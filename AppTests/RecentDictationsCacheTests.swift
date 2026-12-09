@@ -92,6 +92,68 @@ import Testing
 
     // MARK: Refresh and reads
 
+    @Test func historyConsumerEvictsDeletedWordsBeforeBlockedReadsFinish() async {
+        let session = UUID()
+        let last = DictationHistory.key(session)
+        let shelfStarted = RetryGate()
+        let releaseShelf = RetryGate()
+        let releaseLibrary = RetryGate()
+        var libraryReloads = 0
+        let store = CountingStore(
+            [Self.summary(last, .inserted), Self.summary("recent", .copied), Self.summary("keep", .inserted)],
+            afterListRead: { count in
+                guard count == 2 else { return }
+                await shelfStarted.open()
+                await releaseShelf.wait()
+            })
+        let tools = NotchToolsRig()
+        tools.last = LastTranscript(
+            text: "Sample last dictation.", rawText: "sample last dictation", language: .en, time: Date(),
+            cancelled: false, sessionID: session)
+        tools.sync()
+        let cache = RecentDictationsCache(lastSession: { session })
+        var published: [[String]] = []
+        cache.onRows = {
+            published.append($0.map(\.id))
+            tools.rig.host.setShelf($0)
+        }
+        cache.onLastDeleted = { tools.rig.host.lastDictationDeleted($0) }
+        let (changes, events) = AsyncStream.makeStream(of: DictationHistoryChange.self)
+        let consumer = Task {
+            await AppDelegate.consumeHistoryChanges(
+                changes, store: store, recent: cache,
+                reloadLibrary: {
+                    libraryReloads += 1
+                    await releaseLibrary.wait()
+                }, showRecovered: { _, _ in })
+        }
+        #expect(await eventually { cache.rows.map(\.id) == [last, "recent", "keep"] })
+        #expect(tools.openDial()?.text == "Sample last dictation.")
+        #expect(tools.dial?.slots[1]?.id == .paste)
+        events.yield(.changed(id: "keep"))
+        await shelfStarted.wait()
+        #expect(await eventually { libraryReloads == 1 })
+
+        store.summaries.withLock { $0.removeAll { $0.id == "recent" } }
+        events.yield(.removed(id: "recent"))
+        #expect(await eventually { cache.rows.map(\.id) == [last, "keep"] })
+        #expect(tools.dial?.text == "Sample last dictation.")
+
+        store.summaries.withLock { $0.removeAll { $0.id == last } }
+        events.yield(.removed(id: last))
+        #expect(await eventually { cache.rows.map(\.id) == ["keep"] && tools.dial?.text == nil })
+        #expect(tools.dial?.slots[1] == nil && tools.dial?.slots[2] == nil && tools.dial?.slots[3] == nil)
+
+        events.finish()
+        await releaseShelf.open()
+        await releaseLibrary.open()
+        await consumer.value
+        #expect(libraryReloads == 2)
+        #expect(store.reads.withLock { $0 } == 3)
+        #expect(published == [[last, "recent", "keep"], [last, "keep"], ["keep"]])
+        #expect(tools.rig.host.shelfRows.map(\.id) == ["keep"])
+    }
+
     @Test(arguments: [false, true])
     func aLateShelfReadCannotReplaceNewerRowsOrRepopulateAfterDetach(detach: Bool) async {
         let started = RetryGate()
@@ -255,5 +317,15 @@ import Testing
         await cache.attach(store)
         await cache.apply(.reloaded)
         #expect(deleted == [session])
+    }
+}
+
+extension RecentDictationsCache {
+    fileprivate func attach(_ store: (any RecentDictationsStore)?) async {
+        await refresh(revision: beginAttachment(store))
+    }
+
+    fileprivate func apply(_ change: DictationHistoryChange) async {
+        if let revision = record(change) { await refresh(revision: revision) }
     }
 }

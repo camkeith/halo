@@ -269,17 +269,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         historyChanges = Task { [weak self] in
             await history.attach(store)
             let changes = await history.changes()
-            await self?.recentDictations?.attach(store)
-            for await change in changes {
-                await self?.recentDictations?.apply(change)
-                switch change {
-                case .changed, .removed, .reloaded: await self?.libraryModel.reload()
-                case .transcribing: break
-                case .recoveredNotice(let count, let newestID):
-                    guard let self, self.recoveredNotice.take() else { continue }
+            await Self.consumeHistoryChanges(
+                changes, store: store, recent: self?.recentDictations,
+                reloadLibrary: { [weak self] in await self?.libraryModel.reload() },
+                showRecovered: { [weak self] count, newestID in
+                    guard let self, self.recoveredNotice.take() else { return }
                     self.showRecovered(count: count, newestID: newestID)
-                }
-            }
+                })
         }
         let retention = HistoryRetention(settings: historySettings) { windows in
             do {
@@ -301,6 +297,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store, retry: retry, history: history, settings: historySettings, cleanup: dictation?.retryCleanup)
         self.recovery = recovery
         Task { await recovery.run() }
+    }
+
+    static func consumeHistoryChanges(
+        _ changes: AsyncStream<DictationHistoryChange>, store: any RecentDictationsStore,
+        recent: RecentDictationsCache?, reloadLibrary: @escaping @MainActor @Sendable () async -> Void,
+        showRecovered: @MainActor (Int, String) -> Void
+    ) async {
+        // Reads must not hold up removal events. Each worker keeps at most one pending refresh.
+        let (shelfUpdates, shelf) = AsyncStream.makeStream(of: UInt64.self, bufferingPolicy: .bufferingNewest(1))
+        let (libraryUpdates, library) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let shelfWorker = Task {
+            for await revision in shelfUpdates { await recent?.refresh(revision: revision) }
+        }
+        let libraryWorker = Task {
+            for await _ in libraryUpdates { await reloadLibrary() }
+        }
+        if let recent { shelf.yield(recent.beginAttachment(store)) }
+        for await change in changes {
+            if let revision = recent?.record(change) { shelf.yield(revision) }
+            switch change {
+            case .changed, .removed, .reloaded: library.yield(())
+            case .transcribing: break
+            case .recoveredNotice(let count, let newestID): showRecovered(count, newestID)
+            }
+        }
+        shelf.finish()
+        library.finish()
+        if Task.isCancelled {
+            shelfWorker.cancel()
+            libraryWorker.cancel()
+        }
+        await shelfWorker.value
+        await libraryWorker.value
     }
 
     private func makeLibraryModel() -> LibraryWindowModel {

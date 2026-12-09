@@ -21,6 +21,8 @@ extension LocalStore: RecentDictationsStore {}
     private var store: (any RecentDictationsStore)?
     /// A newer attachment or history refresh supersedes results still in flight.
     private var revision: UInt64 = 0
+    /// A bulk change still needs a lookup if a newer event supersedes its refresh.
+    private var needsLastLookup = false
     /// The last transcript's session, whose deletion clears the dial's words.
     private let lastSession: @MainActor () -> UUID?
     /// The rows changed.
@@ -32,41 +34,50 @@ extension LocalStore: RecentDictationsStore {}
         self.lastSession = lastSession
     }
 
-    /// The library opened (or closed, with nil): read the rows once.
-    func attach(_ store: (any RecentDictationsStore)?) async {
+    /// The library opened (or closed, with nil): retire previous reads before scheduling a new one.
+    func beginAttachment(_ store: (any RecentDictationsStore)?) -> UInt64 {
         self.store = store
         revision &+= 1
-        await refresh(revision: revision)
+        needsLastLookup = false
+        return revision
     }
 
-    /// A history change: re-read the four rows; a deleted last dictation leaves the dial (D14).
-    func apply(_ change: DictationHistoryChange) async {
-        if case .transcribing = change { return }
-        if case .recoveredNotice = change { return }
-        revision &+= 1
+    /// Evict an explicit removal before yielding to either the shelf read or the library reload (D14).
+    func record(_ change: DictationHistoryChange) -> UInt64? {
+        switch change {
+        case .transcribing, .recoveredNotice: return nil
+        case .changed, .removed, .reloaded: revision &+= 1
+        }
         let current = revision
         switch change {
         case .removed(let id):
+            publish(rows.filter { $0.id != id })
             if let session = lastSession(), DictationHistory.key(session) == id { onLastDeleted(session) }
         case .reloaded:
-            // A failed read does not tell us whether the row is gone.
-            if let session = lastSession(), let store,
-                (try? await (store.dictationSummary(id: DictationHistory.key(session)) == nil)) == true,
-                current == revision, lastSession() == session
-            {
-                onLastDeleted(session)
-            }
+            needsLastLookup = true
         case .changed, .transcribing, .recoveredNotice:
             break
         }
-        await refresh(revision: current)
+        return current
     }
 
-    private func refresh(revision current: UInt64) async {
+    func refresh(revision current: UInt64) async {
         guard current == revision else { return }
+        if needsLastLookup {
+            if let session = lastSession(), let store {
+                // A failed read does not tell us whether the row is gone.
+                let missing = (try? await (store.dictationSummary(id: DictationHistory.key(session)) == nil)) == true
+                guard current == revision else { return }
+                if missing, lastSession() == session { onLastDeleted(session) }
+            }
+            needsLastLookup = false
+        }
         let summaries = (try? await store?.dictationSummaries(before: nil, limit: Self.limit)) ?? []
         guard current == revision else { return }
-        let next = summaries.map(Self.row)
+        publish(summaries.map(Self.row))
+    }
+
+    private func publish(_ next: [NotchShelfRow]) {
         guard next != rows else { return }
         rows = next
         onRows(next)
