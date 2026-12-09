@@ -171,11 +171,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         strip.columnWidth = columnWidth
         strip.viewport = viewport
         if let host = view.documentView as? NSHostingView<AnyView> {
-            host.rootView = AnyView(
-                HStack(spacing: 0) {
-                    TimeGutterView(hourHeight: hourHeight, calendar: calendar, hiddenHour: nil)
-                    CalendarHoursView(context: self.context, strip: strip)
-                })
+            host.rootView = AnyView(CalendarHoursDocument(context: self.context, strip: strip))
             let size = NSSize(width: max(1, view.contentSize.width), height: hourHeight * 24)
             if host.frame.size != size { host.frame = NSRect(origin: .zero, size: size) }
         }

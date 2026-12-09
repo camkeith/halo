@@ -43,11 +43,49 @@ struct CalendarGridContext {
     var beforeOpenEvent: () -> Void
 }
 
+/// The fixed gutter and moving columns share one now-line projection in document coordinates (D6).
+struct CalendarHoursDocument: View {
+    let context: CalendarGridContext
+    let strip: CalendarStripState
+
+    var body: some View {
+        let grid = context.grid
+        let x = strip.x(ofColumn: strip.window.column(of: context.now))
+        let line =
+            x < strip.viewport && x + strip.columnWidth > 0
+            ? NowLine(
+                now: context.now, days: grid.days, calendar: grid.calendar, rules: CalendarGridRules.rules,
+                hourHeight: grid.layout.hourHeight, isLive: false)
+            : nil
+        HStack(spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                TimeGutterView(
+                    hourHeight: grid.layout.hourHeight, calendar: grid.calendar, hiddenHour: line?.hiddenHour)
+                if let line {
+                    Text(line.pillText)
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .foregroundStyle(line.ink.color)
+                        .fixedSize()
+                        .padding(.horizontal, HaloTokens.Spacing.xs)
+                        .frame(height: NowLine.pillHeight)
+                        .background(line.knockout.color, in: Capsule())
+                        .padding(.trailing, HaloTokens.Spacing.xs)
+                        .offset(y: max(0, line.y - NowLine.pillHeight / 2))
+                        .accessibilityLabel(line.accessibilityLabel)
+                        .allowsHitTesting(false)
+                }
+            }
+            CalendarHoursView(context: context, strip: strip, nowLine: line)
+        }
+    }
+}
+
 /// The hours of the realized days (D4): each column's grounds and rules, its blocks and "+N more" blocks, placed by
 /// the strip's offset. Lives in the vertical scroll view's document, to the right of the fixed gutter.
 struct CalendarHoursView: View {
     let context: CalendarGridContext
     let strip: CalendarStripState
+    let nowLine: NowLine?
 
     var body: some View {
         let layout = context.grid.layout
@@ -57,7 +95,7 @@ struct CalendarHoursView: View {
                 let column = strip.window.column(of: day)
                 CalendarDayColumnView(
                     context: context, dayIndex: index, titleSize: titleSize, width: strip.columnWidth,
-                    height: layout.dayHeight
+                    height: layout.dayHeight, nowLine: nowLine
                 )
                 .offset(x: strip.x(ofColumn: column))
             }
@@ -74,6 +112,7 @@ struct CalendarDayColumnView: View {
     let titleSize: CGFloat
     let width: CGFloat
     let height: CGFloat
+    var nowLine: NowLine? = nil
 
     var body: some View {
         let grid = context.grid
@@ -117,10 +156,34 @@ struct CalendarDayColumnView: View {
             if grid.settings.haloKinds.contains(.dictation) {
                 dictationLane(on: day.date, in: calendar)
             }
+            if let nowLine { nowMarker(nowLine) }
         }
         .frame(width: width, height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+
+    private func nowMarker(_ line: NowLine) -> some View {
+        let isToday = line.column == dayIndex
+        let ink = isToday ? line.ink.color : line.otherDays.color
+        let y = line.y.rounded()
+        return Canvas { canvas, size in
+            for block in context.grid.layout.days[dayIndex].blocks
+            where block.frame.minY <= y + 1 && block.frame.maxY >= y - 1 {
+                let knockout = CGRect(x: block.frame.minX, y: y - 1, width: block.frame.width, height: 3)
+                canvas.fill(Path(knockout), with: .color(line.knockout.color))
+            }
+            canvas.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(ink))
+            if isToday {
+                let dot = NowLine.dotSize
+                canvas.fill(
+                    Path(ellipseIn: CGRect(x: 0, y: y + (1 - dot) / 2, width: dot, height: dot)),
+                    with: .color(ink))
+            }
+        }
+        .frame(width: width, height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func loadingBlocks(hourHeight: CGFloat) -> some View {
