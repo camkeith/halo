@@ -57,7 +57,7 @@ public actor LLMServiceClient {
         return try await request { service, reply in service.activate(data, withReply: reply) }
     }
 
-    /// Returns finish `.cancelled` when the call is cancelled or the connection drops while it runs.
+    /// Returns finish `.cancelled` on cancellation. A dropped connection throws when peer signing is required.
     public func generate(_ generation: LLMRequest) async throws -> LLMResult {
         let data = try generation.jsonData()
         do {
@@ -139,10 +139,13 @@ public actor LLMServiceClient {
                     }
                 }
             }
-        } catch ServiceClientError.connectionFailed {
+        } catch let error as ServiceClientError {
+            guard case .connectionFailed = error else { throw error }
             if peerSigning != nil {
                 active.invalidate()
                 connectionInvalidated(ObjectIdentifier(active))
+                // The transport does not distinguish admission failure from other connection failures.
+                throw error
             }
             throw LLMServiceError.cancelled
         }

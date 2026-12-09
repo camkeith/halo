@@ -54,6 +54,8 @@ SUITES = {
         "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",
         "HaloCoreTests.PeerSigningPolicyTests/pinsDeveloperIDApplicationChainTeamAndExactPeerIdentifiers()",
         "HaloCoreTests.PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)",
+        "HaloCoreTests.PeerSigningPolicyTests/rejectsWrongIdentifierWithOtherIdentityHeldFixed(peer:)",
+        "HaloCoreTests.PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
         "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
         "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
     ),

@@ -144,7 +144,13 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
             endpoint: listener.endpoint, sleep: { try await Task.sleep(for: $0) },
             peerSigning: checkOnClient ? policy : nil)
         for _ in 0..<2 {
-            await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+            if checkOnClient {
+                await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+                    try await client.status()
+                }
+            } else {
+                await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+            }
             let deadline = ContinuousClock.now + .seconds(5)
             while await client.hasLiveConnection, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(5))

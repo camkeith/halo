@@ -29,6 +29,75 @@ import os
         #expect(PeerSigningPolicy(teamIdentifier: team) == nil)
     }
 
+    @Test(arguments: ["app", "speech", "llm"])
+    func rejectsWrongIdentifierWithOtherIdentityHeldFixed(peer: String) throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let (production, expectedIdentifier) =
+            switch peer {
+            case "app": (policy.appRequirement, "io.github.camkeith.halo")
+            case "speech": (policy.serviceRequirement(.speech), "io.github.camkeith.halo.speech")
+            default: (policy.serviceRequirement(.llm), "io.github.camkeith.halo.llm")
+            }
+        let (code, ownIdentifier) = try Self.signedTestProcess()
+        try #require(ownIdentifier != expectedIdentifier)
+        // Isolate the identifier from the Developer ID trust clauses, which the fixture cannot satisfy.
+        // Both checks evaluate the same signed process; only the expected identifier changes.
+        let identifierClause = try #require(production.components(separatedBy: " and anchor apple generic").first)
+        let matchingClause = identifierClause.replacingOccurrences(
+            of: "\"\(expectedIdentifier)\"", with: "\"\(ownIdentifier)\"")
+        #expect(SecCodeCheckValidity(code, [], try Self.compileRequirement(matchingClause)) == errSecSuccess)
+        #expect(SecCodeCheckValidity(code, [], try Self.compileRequirement(identifierClause)) == errSecCSReqFailed)
+    }
+
+    private static func signedTestProcess() throws -> (SecCode, String) {
+        var runningCode: SecCode?
+        try #require(SecCodeCopySelf([], &runningCode) == errSecSuccess)
+        let code = try #require(runningCode)
+        var fileCode: SecStaticCode?
+        try #require(SecCodeCopyStaticCode(code, [], &fileCode) == errSecSuccess)
+        var information: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        try #require(SecCodeCopySigningInformation(try #require(fileCode), flags, &information) == errSecSuccess)
+        let fields = try #require(information as? [String: Any])
+        let identifier = try #require(fields[kSecCodeInfoIdentifier as String] as? String)
+        try #require(!identifier.isEmpty && !identifier.contains("\"") && !identifier.contains("\\"))
+        return (code, identifier)
+    }
+
+    private static func compileRequirement(_ text: String) throws -> SecRequirement {
+        var compiled: SecRequirement?
+        try #require(SecRequirementCreateWithString(text as CFString, [], &compiled) == errSecSuccess)
+        return try #require(compiled)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func admitsMatchingIdentifierBeforePing() async throws {
+        let (_, identifier) = try Self.signedTestProcess()
+        let requirement = "identifier \"\(identifier)\""
+        let delegate = MatchingIdentifierDelegate(requirement: requirement)
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        defer { connection.invalidate() }
+        connection.setCodeSigningRequirement(requirement)
+        connection.remoteObjectInterface = NSXPCInterface(with: HaloServiceXPC.self)
+        connection.activate()
+        let reply: PingReply = try await XPCConnection.call(on: connection, as: (any HaloServiceXPC).self) {
+            service, finish in
+            service.ping { @Sendable data in
+                if let reply = try? PingReply(jsonData: data) {
+                    finish(.success(reply))
+                } else {
+                    finish(.failure(.badReply(description: "fixture_reply")))
+                }
+            }
+        }
+        #expect(reply == PingReply(kind: .speech, version: "1", build: "2", processID: getpid()))
+    }
+
     @Test func pinsDeveloperIDApplicationChainTeamAndExactPeerIdentifiers() throws {
         let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
         for (requirement, identifier) in [
@@ -47,6 +116,22 @@ import os
             #expect(SecRequirementCreateWithString(requirement as CFString, [], &compiled) == errSecSuccess)
             #expect(compiled != nil)
         }
+    }
+}
+
+private final class MatchingIdentifierDelegate: NSObject, NSXPCListenerDelegate, Sendable {
+    private let requirement: String
+
+    init(requirement: String) {
+        self.requirement = requirement
+    }
+
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.setCodeSigningRequirement(requirement)
+        connection.exportedInterface = NSXPCInterface(with: HaloServiceXPC.self)
+        connection.exportedObject = PingResponder(kind: .speech, version: "1", build: "2")
+        connection.activate()
+        return true
     }
 }
 
