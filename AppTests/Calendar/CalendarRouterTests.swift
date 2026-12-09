@@ -12,13 +12,16 @@ import Testing
     static let calendarApp = URL(fileURLWithPath: "/System/Applications/Calendar.app")
 
     var handlers: [String: URL] = ["https": browser, "http": browser]
+    var webHandlers: [URL: URL] = [:]
     var apps: [String: URL] = [CalendarDefaultRouter.calendarBundleID: calendarApp]
     private(set) var opened: [URL] = []
     private(set) var launched: [URL] = []
+    private(set) var browserOpens: [(url: URL, application: URL)] = []
 
-    func applicationURL(toOpen url: URL) -> URL? { url.scheme.flatMap { handlers[$0] } }
+    func applicationURL(toOpen url: URL) -> URL? { webHandlers[url] ?? url.scheme.flatMap { handlers[$0] } }
     func applicationURL(bundleIdentifier: String) -> URL? { apps[bundleIdentifier] }
     func open(_ url: URL) { opened.append(url) }
+    func open(_ url: URL, withApplicationAt app: URL) { browserOpens.append((url, app)) }
     func openApplication(at url: URL) { launched.append(url) }
 }
 
@@ -84,12 +87,35 @@ import Testing
         await router.perform(.join(zoom))
         await router.perform(.openURL(URL(string: "https://example.com/agenda")!))
         await router.perform(.openInCalendar)
-        #expect(workspace.opened == [zoom, URL(string: "https://example.com/agenda")!])
+        #expect(workspace.opened == [zoom])
+        #expect(workspace.browserOpens.map(\.url) == [URL(string: "https://example.com/agenda")!])
         #expect(workspace.launched == [FakeCalendarWorkspace.calendarApp])
         // A hidden action does nothing.
         await router.perform(.openMeeting("m"))
         await router.perform(.join(URL(string: "unknownscheme://x")!))
-        #expect(workspace.opened.count == 2)
+        #expect(workspace.opened == [zoom])
+    }
+
+    @Test func genericLinksRefuseNonWebSchemesCredentialsAndMissingBrowser() async throws {
+        workspace.handlers["example-app"] = FakeCalendarWorkspace.browser
+        workspace.handlers["file"] = FakeCalendarWorkspace.browser
+        workspace.handlers["mailto"] = FakeCalendarWorkspace.browser
+        let router = router
+        for spelling in [
+            "example-app://open/agenda", "file:///tmp/agenda", "mailto:team@example.net",
+            "https://alice:secret@example.com/agenda", "https:/agenda",
+        ] {
+            let action = CalendarAction.openURL(try #require(URL(string: spelling)))
+            #expect(router.availability(action) == .hidden)
+            #expect(await !router.perform(action))
+        }
+        let web = try #require(URL(string: "https://example.com/agenda"))
+        workspace.webHandlers[web] = FakeCalendarWorkspace.browser
+        workspace.handlers["https"] = nil
+        #expect(router.availability(.openURL(web)) == .hidden)
+        #expect(await !router.perform(.openURL(web)))
+        #expect(workspace.opened.isEmpty)
+        #expect(workspace.browserOpens.isEmpty)
     }
 
     @Test func calendarAppMissingHidesOpenInCalendar() {

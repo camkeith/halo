@@ -10,7 +10,7 @@ nonisolated enum CalendarAction: Hashable, Sendable {
     case openCalendarAccessSettings
     /// Opens the call link with its registered app or the browser.
     case join(URL)
-    /// Opens an event's URL or a link in its notes.
+    /// Opens an HTTP(S) event link in the default browser.
     case openURL(URL)
     /// Writes the link alone to the general pasteboard.
     case copyLink(URL)
@@ -51,6 +51,7 @@ protocol CalendarWorkspace: AnyObject {
     /// The installed app with this bundle identifier, nil when none.
     func applicationURL(bundleIdentifier: String) -> URL?
     func open(_ url: URL)
+    func open(_ url: URL, withApplicationAt app: URL)
     func openApplication(at url: URL)
 }
 
@@ -63,6 +64,10 @@ final class SystemCalendarWorkspace: CalendarWorkspace {
     }
 
     func open(_ url: URL) { NSWorkspace.shared.open(url) }
+
+    func open(_ url: URL, withApplicationAt app: URL) {
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
 
     func openApplication(at url: URL) {
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
@@ -94,15 +99,15 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
         case .openCalendarAccessSettings:
             .shown(help: "Opens Privacy & Security › Calendars")
         case .join(let url):
-            if CallLinkHost.provider(for: url) != nil, Self.isCopyableWebLink(url), let destination = opener(for: url) {
+            if CallLinkHost.provider(for: url) != nil, Self.isWebLink(url), let destination = opener(for: url) {
                 .shown(help: "Opens the call \(destination)")
             } else {
                 .hidden
             }
         case .openURL(let url):
-            opener(for: url).map { .shown(help: "Opens \($0)") } ?? .hidden
+            browser(for: url) == nil ? .hidden : .shown(help: "Opens in your browser")
         case .copyLink(let url):
-            Self.isCopyableWebLink(url) ? .shown(help: "Copies the link") : .hidden
+            Self.isWebLink(url) ? .shown(help: "Copies the link") : .hidden
         case .openDictation:
             .shown(help: "Opens in Dictations")
         case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
@@ -120,8 +125,11 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             workspace.openApplication(at: app)
         case .openCalendarAccessSettings:
             workspace.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
-        case .join(let url), .openURL(let url):
+        case .join(let url):
             workspace.open(url)
+        case .openURL(let url):
+            guard let browser = browser(for: url) else { return false }
+            workspace.open(url, withApplicationAt: browser)
         case .copyLink(let url):
             let item = NSPasteboardItem()
             guard item.setString(url.absoluteString, forType: .URL),
@@ -137,18 +145,22 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
         return true
     }
 
-    private static func isCopyableWebLink(_ url: URL) -> Bool {
+    private static func isWebLink(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
             let host = url.host(percentEncoded: true), !host.isEmpty
         else { return false }
         return url.user(percentEncoded: true) == nil && url.password(percentEncoded: true) == nil
     }
 
+    private var defaultBrowser: URL? { workspace.applicationURL(toOpen: URL(string: "https:")!) }
+
+    private func browser(for url: URL) -> URL? { Self.isWebLink(url) ? defaultBrowser : nil }
+
     /// "in your browser" when the link's handler is the default browser (the handler of a plain https URL), else "in"
     /// and the handler's name; nil when nothing opens it.
     private func opener(for url: URL) -> String? {
         guard let handler = workspace.applicationURL(toOpen: url) else { return nil }
-        if let browserProbe = URL(string: "https:"), workspace.applicationURL(toOpen: browserProbe) == handler {
+        if defaultBrowser == handler {
             return "in your browser"
         }
         return "in \(Self.displayName(of: handler))"

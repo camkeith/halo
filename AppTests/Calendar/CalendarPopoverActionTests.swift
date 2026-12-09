@@ -113,6 +113,48 @@ import Testing
             })
     }
 
+    @Test(arguments: [CalendarViewKind.week, .day])
+    func webLinksFromEventFieldsOpenOnlyOnClickInTheBrowser(_ view: CalendarViewKind) async throws {
+        let url = try #require(URL(string: "https://example.com/agenda"))
+        let location = try #require(URL(string: "https://example.com/venue"))
+        let reference = try #require(URL(string: "https://example.net/reference?part=1"))
+        let fixture = try Fixture(
+            hasCalendarApp: true, link: url, location: location.absoluteString,
+            notes: "Read (\(reference.absoluteString)). Email team@example.net for questions.")
+        defer { fixture.closeDetails() }
+        fixture.workspace.webHandlers[url] = URL(fileURLWithPath: "/Applications/Example Document Handler.app")
+        let surface = try await fixture.openDetails(in: view)
+        let before = fixture.harness.model.occurrences
+
+        for (index, destination) in [url, location, reference].enumerated() {
+            let button = try #require(await openButton(in: surface, title: destination.absoluteString))
+            #expect(button.toolTip == "Opens in your browser")
+            #expect(fixture.workspace.opened.isEmpty)
+            #expect(fixture.workspace.browserOpens.count == index)
+            button.performClick(nil)
+            try #require(await eventually { fixture.workspace.browserOpens.count == index + 1 })
+            #expect(fixture.workspace.browserOpens[index].url == destination)
+            #expect(fixture.workspace.browserOpens[index].application == FakeCalendarWorkspace.browser)
+        }
+        #expect(findOpenButton(in: surface, title: "team@example.net") == nil)
+        #expect(fixture.harness.model.occurrences == before)
+        #expect(fixture.workspace.launched.isEmpty)
+    }
+
+    @Test(arguments: [CalendarViewKind.week, .day])
+    func callLocationAndUnsafeEventURLAreNotBrowserControls(_ view: CalendarViewKind) async throws {
+        let unsafe = try #require(URL(string: "example-app://open/agenda"))
+        let fixture = try Fixture(hasCalendarApp: true, link: unsafe, location: Fixture.callLink.absoluteString)
+        defer { fixture.closeDetails() }
+        fixture.workspace.handlers["example-app"] = FakeCalendarWorkspace.browser
+        let surface = try await fixture.openDetails(in: view)
+        _ = try #require(await openButton(in: surface, title: "Join"), "Call location must still serve Join.")
+        #expect(findOpenButton(in: surface, title: Fixture.callLink.absoluteString) == nil)
+        #expect(findOpenButton(in: surface, title: unsafe.absoluteString) == nil)
+        #expect(fixture.workspace.opened.isEmpty)
+        #expect(fixture.workspace.browserOpens.isEmpty)
+    }
+
     @Test(arguments: ["no handler", "canceled", "all day", "embedded credentials", "wrong host", "wrong scheme"])
     func weekDoesNotOfferUnavailableJoin(_ reason: String) async throws {
         let link: String =
@@ -160,14 +202,15 @@ import Testing
 
         init(
             hasCalendarApp: Bool, link: URL? = nil, now: Date = FakeCalendar.date(9, 11),
-            canceled: Bool = false, allDay: Bool = false
+            canceled: Bool = false, allDay: Bool = false, location: String? = nil, notes: String? = nil
         ) throws {
             _ = NSApplication.shared
             let start = allDay ? FakeCalendar.date(9) : FakeCalendar.date(9, 11)
             let end = allDay ? FakeCalendar.date(10) : FakeCalendar.date(9, 12)
-            var fields = FakeCalendar.fields("review", start: start, end: end, allDay: allDay, url: link)
+            var fields = FakeCalendar.fields(
+                "review", start: start, end: end, allDay: allDay, location: location, url: link, hasNotes: notes != nil)
             if canceled { fields.status = .canceled }
-            harness = CalendarModelHarness(events: [FakeCalendar.event(fields)])
+            harness = CalendarModelHarness(events: [FakeCalendar.event(fields, notes: notes)])
             clock = FakeCalendarClock(now: now)
             if !hasCalendarApp { workspace.apps = [:] }
             let defaults = try #require(UserDefaults(suiteName: "CalendarPopoverActionTests.\(UUID())"))

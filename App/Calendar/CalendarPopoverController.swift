@@ -473,6 +473,52 @@ struct CalendarEventPopoverView: View {
         activeCallLink(for: event).map(CalendarAction.join)
     }
 
+    private enum BrowserLinkSource {
+        case location, url, notes
+    }
+
+    private func noteLinks(for key: OccurrenceKey) -> [URL] {
+        guard let detail = model.presentedEventDetail, detail.key == key, let notes = detail.notes
+        else { return [] }
+        return CalendarNoteLinks.find(in: notes)
+    }
+
+    private func locationLink(for event: CalendarOccurrence) -> URL? {
+        guard let location = event.location?.trimmingCharacters(in: .whitespacesAndNewlines),
+            let url = URL(string: location), url.scheme != nil, CallLinkHost.provider(for: url) == nil
+        else { return nil }
+        return url
+    }
+
+    private func presentsBrowserLink(_ url: URL, from source: BrowserLinkSource, for event: CalendarOccurrence)
+        -> Bool
+    {
+        guard isPresenting(event.key) else { return false }
+        switch source {
+        case .location: return locationLink(for: event) == url
+        case .url: return event.url == url
+        case .notes: return noteLinks(for: event.key).contains(url)
+        }
+    }
+
+    @ViewBuilder private func browserLink(
+        to url: URL, from source: BrowserLinkSource, for event: CalendarOccurrence
+    ) -> some View {
+        let action = CalendarAction.openURL(url)
+        if isPresenting(event.key), let router, case .shown(let help) = router.availability(action) {
+            CalendarDetailActionButton(title: url.absoluteString, help: help) {
+                Task { @MainActor in
+                    guard let latest = liveEvent, latest.key == event.key,
+                        presentsBrowserLink(url, from: source, for: latest)
+                    else { return }
+                    await router.perform(action)
+                }
+            }
+        } else if source != .notes {
+            Text(verbatim: url.absoluteString)
+        }
+    }
+
     @ViewBuilder private func details(for event: CalendarOccurrence) -> some View {
         Text(event.title.isEmpty ? "New Event" : event.title)
             .font(.system(size: 17, weight: .semibold))
@@ -493,7 +539,11 @@ struct CalendarEventPopoverView: View {
                 if let location = event.location, !location.isEmpty {
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                         Text("Location").foregroundStyle(detailLabelInk)
-                        Text(location)
+                        if let url = locationLink(for: event) {
+                            browserLink(to: url, from: .location, for: event)
+                        } else {
+                            Text(verbatim: location)
+                        }
                     }
                 }
                 copyCallLink(for: event)
@@ -505,7 +555,20 @@ struct CalendarEventPopoverView: View {
                             Text(invitee.displayName)
                         }
                     }
-                    if let notes = detail.notes, !notes.isEmpty { Text(verbatim: notes) }
+                }
+                if let url = event.url {
+                    Text("URL").foregroundStyle(detailLabelInk)
+                    browserLink(to: url, from: .url, for: event)
+                }
+                if let detail = model.presentedEventDetail, detail.key == event.key,
+                    let notes = detail.notes, !notes.isEmpty
+                {
+                    Text(verbatim: notes)
+                    if isPresenting(event.key) {
+                        ForEach(noteLinks(for: event.key), id: \.self) { url in
+                            browserLink(to: url, from: .notes, for: event)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
