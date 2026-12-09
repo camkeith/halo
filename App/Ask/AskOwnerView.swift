@@ -39,7 +39,8 @@ struct AskOwnerView: View {
                             .map {
                                 AskViewInputs.rows(
                                     $0, session: session, appearance: appearance,
-                                    canChangeVersion: target?.versionID == nil)
+                                    canChangeVersion: target?.versionID == nil,
+                                    moveToTrash: { if chatID == id { library.moveChatToTrash(id) } })
                             } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
                         revealedVersion: target?.versionID)
@@ -59,9 +60,10 @@ struct AskOwnerView: View {
         .task(id: target) {
             if let target {
                 await session.watchChat(target.id, revealing: target.versionID)
-            } else {
-                await session.refreshRecent()
             }
+        }
+        .task(id: id == nil ? library.state.trash.filter { $0.kind == .chat }.map(\.id) : nil) {
+            if id == nil { await session.refreshRecent() }
         }
         .toolbar {
             if id != nil {

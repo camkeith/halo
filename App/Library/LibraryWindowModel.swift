@@ -161,7 +161,9 @@ final class LibraryWindowModel {
                     case .chat: registry.shipped.contains(.ask)
                     }
                 }.map {
-                    LibraryTrashItem(id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt)
+                    LibraryTrashItem(
+                        id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt,
+                        kind: $0.kind == .chat ? .chat : .note)
                 }
             }
             guard generation == loadGeneration else { return }
@@ -364,8 +366,11 @@ final class LibraryWindowModel {
                 state.sheet = .newFolder(parentID: nil)
             }
         case .moveToTrash:
-            let chats = state.trashableChatIDs
-            if chats.isEmpty { moveToTrash(state.selectedNoteIDs) } else { moveChatsToTrash(chats) }
+            switch state.trashableChatIDs {
+            case []: moveToTrash(state.selectedNoteIDs)
+            case let ids where ids.count == 1: moveChatToTrash(ids[0])
+            default: break
+            }
         }
     }
 
@@ -387,8 +392,9 @@ final class LibraryWindowModel {
         case #selector(AppDelegate.libraryBack(_:)):
             return state.canGoBack
         case #selector(AppDelegate.moveLibraryItemsToTrash(_:)):
+            let chats = state.trashableChatIDs
             return !editingText && state.overlay == nil
-                && (!state.trashableChatIDs.isEmpty || !state.selectedNoteIDs.isEmpty)
+                && (chats.count == 1 || (chats.isEmpty && !state.selectedNoteIDs.isEmpty))
         default:
             return true
         }
@@ -396,16 +402,16 @@ final class LibraryWindowModel {
 
     // MARK: Organization and Trash (D6, D12, D13)
 
-    private func moveChatsToTrash(_ ids: [String]) {
+    func moveChatToTrash(_ id: String) {
+        guard state.registry.shipped.contains(.ask) else { return }
         let didTrash: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            state.selection.subtract(ids.map { LibraryWindowState.rowID(.chat, $0) })
-            if case .item(.chat, let id)? = state.path.last, ids.contains(id) { state.back() }
+            state.selection.remove(LibraryWindowState.rowID(.chat, id))
+            if state.path.last == .item(.chat, id) { state.back() }
+            announce("Moved chat to Trash. Press Command-Z to undo.")
         }
         write("Move Chat to Trash", onSuccess: didTrash) { store, now in
-            var sets: [String] = []
-            for id in ids { sets.append(try await store.trashConversation(id: id, at: now)) }
-            return sets
+            [try await store.trashConversation(id: id, at: now)]
         }
     }
 
@@ -484,20 +490,39 @@ final class LibraryWindowModel {
             deleteTag: { [weak self] id in
                 self?.write("Delete Tag") { store, now in [try await store.deleteTag(id: id, at: now)] }
             },
-            restore: { [weak self] ids in self?.restore(ids) },
-            deleteNow: { [weak self] id in
-                // Not undoable; the confirmation says so (D13).
-                self?.write(nil) { store, _ in
-                    try await store.deleteNoteNow(id: id)
-                    return []
-                }
-            },
+            restore: { [weak self] ids in self?.restoreTrashRows(ids) },
+            deleteNow: { [weak self] id in self?.deleteTrashRow(id) },
             emptyTrash: { [weak self] in
-                self?.write(nil) { store, _ in
+                guard let self, state.allowsEmptyTrash else { return }
+                write(nil) { store, _ in
                     try await store.emptyTrash()
                     return []
                 }
             })
+    }
+
+    private func restoreTrashRows(_ rowIDs: [String]) {
+        let rows = state.trashRows.filter { rowIDs.contains($0.id) }
+        if let row = rows.first, rows.count == 1, row.kind == .chat {
+            let didRestore: @MainActor () -> Void = { [weak self] in self?.state.selection.remove(row.id) }
+            write("Put Back Chat", onSuccess: didRestore) { store, now in
+                [try await store.restoreConversation(id: row.itemID, at: now)]
+            }
+        } else if rows.allSatisfy({ $0.kind == .note }) {
+            restore(rows.map(\.itemID))
+        }
+    }
+
+    private func deleteTrashRow(_ rowID: String) {
+        guard let row = state.trashRows.first(where: { $0.id == rowID }) else { return }
+        write(nil) { store, _ in
+            if row.kind == .chat {
+                try await store.deleteConversationNow(id: row.itemID)
+            } else {
+                try await store.deleteNoteNow(id: row.itemID)
+            }
+            return []
+        }
     }
 
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the

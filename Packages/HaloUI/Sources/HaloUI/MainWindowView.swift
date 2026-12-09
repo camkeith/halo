@@ -179,10 +179,12 @@ public struct MainWindowView: View {
                 state.select(.section(.tags))
             }
             actions.deleteTag(id)
-        case .deleteNow(let id):
-            state.selection.remove(LibraryWindowState.rowID(.note, id))
-            actions.deleteNow(id)
+        case .deleteNow(let id, let kind):
+            let rowID = LibraryWindowState.rowID(kind, id)
+            state.selection.remove(rowID)
+            actions.deleteNow(rowID)
         case .emptyTrash:
+            guard state.allowsEmptyTrash else { return }
             state.selection = []
             actions.emptyTrash()
         case .undoUnavailable, .undoKeptLaterChange, .changeNotMade:

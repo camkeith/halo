@@ -4,14 +4,20 @@ import Foundation
 /// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
 /// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
-    public let id: String
+    public let itemID: String
+    public let kind: ItemKind
+    public var id: String { LibraryWindowState.rowID(kind, itemID) }
     public let title: String
     /// The trash date alone ("12/03/2026").
     public let trashedDate: String
     public let erasedText: String
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar) {
-        self.id = id
+    public init(
+        id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
+        kind: ItemKind = .note
+    ) {
+        itemID = id
+        self.kind = kind
         self.title = title
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
@@ -26,7 +32,10 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     /// "Trashed 12/03/2026".
     public var trashedText: String { "Trashed " + trashedDate }
 
-    public var accessibilityLabel: String { "\(title), \(trashedText), \(erasedText)" }
+    public var accessibilityLabel: String {
+        let label = kind == .chat ? "\(title), Chat" : title
+        return "\(label), \(trashedText), \(erasedText)"
+    }
 }
 
 /// One search hit as the window receives it (mirrors `HaloData.SearchHit`). The excerpt marks matches with

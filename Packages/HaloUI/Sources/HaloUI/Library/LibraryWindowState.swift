@@ -75,15 +75,17 @@ public struct HomeHeader: Equatable, Sendable {
     }
 }
 
-/// A trashed note as the Trash view lists it (mirrors `HaloData.TrashRow`).
-public struct LibraryTrashItem: Equatable, Sendable, Identifiable {
+/// A trashed item as the Trash view lists it (mirrors `HaloData.TrashRow`).
+public struct LibraryTrashItem: Equatable, Sendable {
     public var id: String
+    public var kind: ItemKind
     public var title: String
     public var trashedAt: Date
     public var eraseAt: Date
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date) {
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, kind: ItemKind = .note) {
         self.id = id
+        self.kind = kind
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = eraseAt
@@ -105,7 +107,7 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
-    case deleteNow(id: String)
+    case deleteNow(id: String, kind: ItemKind = .note)
     case emptyTrash
     /// The store's reason the change can no longer be undone ("This change is too old to undo.").
     case undoUnavailable(String)
@@ -400,8 +402,16 @@ public struct LibraryWindowState: Equatable, Sendable {
             .map {
                 TrashRowState(
                     id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
-                    calendar: calendar)
+                    calendar: calendar, kind: $0.kind)
             }
+    }
+
+    /// Gate bulk erasure in Ask-enabled builds until the mixed-kind operation is verified.
+    public var allowsEmptyTrash: Bool { !registry.shipped.contains(.ask) }
+
+    func restorableTrashRows(in selection: Set<String>) -> [TrashRowState] {
+        let rows = trashRows.filter { selection.contains($0.id) }
+        return rows.count == 1 || rows.allSatisfy { $0.kind == .note } ? rows : []
     }
 
     /// Home's header, on Home's unfiltered Timeline when it lists dictations; nil elsewhere, and while the Lens
@@ -612,10 +622,14 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
-        case .deleteNow(let id):
-            let title = trash.first { $0.id == id }?.title ?? ""
+        case .deleteNow(let id, let kind):
+            let title = trash.first { $0.id == id && $0.kind == kind }?.title ?? ""
+            let message =
+                kind == .chat
+                ? "This deletes the chat, its messages, replies and unshared attachments. This can't be undone."
+                : "This can't be undone."
             return LibraryAlertCopy(
-                title: "Delete '\(title)' now?", message: "This can't be undone.", confirm: "Delete Now",
+                title: "Delete '\(title)' now?", message: message, confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
             return LibraryAlertCopy(

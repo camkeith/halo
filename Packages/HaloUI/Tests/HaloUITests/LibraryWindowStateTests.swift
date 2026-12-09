@@ -127,6 +127,7 @@ import Testing
             LibraryTrashItem(
                 id: "x", title: "Q1 planning", trashedAt: now, eraseAt: now.addingTimeInterval(86_400 * 30))
         ]
+        #expect(state.trashRows.map(\.id) == [LibraryWindowState.rowID(.note, "x")])
         let folder = state.copy(for: .deleteFolder(id: "f1"))
         #expect(folder.title == "Delete the folder 'Clients'?")
         #expect(folder.message == "Its notes move to 'Work'.")
@@ -135,6 +136,23 @@ import Testing
         #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
         #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+    }
+
+    @Test func sameIDTrashRowsKeepTheirKindForSelectionAndCopy() {
+        var state = state(.shipping)
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "same", title: "Note title", trashedAt: now, eraseAt: erase),
+            LibraryTrashItem(id: "same", title: "Chat title", trashedAt: now, eraseAt: erase, kind: .chat),
+        ]
+        #expect(Set(state.trashRows.map(\.id)) == ["note:same", "chat:same"])
+        #expect(state.restorableTrashRows(in: ["chat:same"]).map(\.title) == ["Chat title"])
+        #expect(state.trashRows.first { $0.kind == .chat }?.accessibilityLabel.hasPrefix("Chat title, Chat,") == true)
+        #expect(state.restorableTrashRows(in: ["chat:same", "note:same"]).isEmpty)
+        let copy = state.copy(for: .deleteNow(id: "same", kind: .chat))
+        #expect(copy.title == "Delete 'Chat title' now?")
+        #expect(copy.message?.contains("attachments") == true)
+        #expect(!state.allowsEmptyTrash)
     }
 
     @Test func footer() {

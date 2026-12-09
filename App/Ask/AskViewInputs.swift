@@ -64,7 +64,8 @@ enum AskViewInputs {
     }
 
     static func rows(
-        _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool
+        _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
+        moveToTrash: @escaping @MainActor () -> Void
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
         let counts = Dictionary(uniqueKeysWithValues: transcript.thread.turns.map { ($0.id, $0.versions.count) })
@@ -161,7 +162,11 @@ enum AskViewInputs {
                 AskReplyView(
                     reply: input, appearance: appearance, recover: { _ in },
                     perform: { action in
-                        if action == .retry { Task { await session.retry(version.id) } }
+                        switch action {
+                        case .retry: Task { await session.retry(version.id) }
+                        case .trash: moveToTrash()
+                        default: break
+                        }
                     },
                     selectVersion: { delta in
                         Task { await session.stepVersion(version.id, by: delta) }
