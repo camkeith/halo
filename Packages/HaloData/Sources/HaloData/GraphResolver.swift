@@ -95,6 +95,11 @@ enum GraphResolver {
         }
 
         let name = nameKey(occurrence.name)
+        func matchesAlias(_ candidate: Candidate) -> Bool {
+            candidate.aliases.contains {
+                $0.confirmed && ($0.scope == nil || $0.scope == occurrence.scope) && nameKey($0.name) == name
+            }
+        }
         if occurrence.form == .firstName {
             // Contacts fallback requires the O2 policy. An address never breaks an attendee tie.
             guard occurrence.kind == .person, !name.isEmpty, !name.contains(" ") else { return .unresolved([]) }
@@ -102,18 +107,13 @@ enum GraphResolver {
                 Set(
                     compatible.filter {
                         occurrence.attendeeIDs.contains($0.id)
-                            && nameKey($0.name).split(separator: " ").first == name[...]
+                            && (nameKey($0.name).split(separator: " ").first == name[...] || matchesAlias($0))
                     }.map(\.id)))
         }
 
         let exact = Set(
             compatible.filter { candidate in
-                !name.isEmpty
-                    && (nameKey(candidate.name) == name
-                        || candidate.aliases.contains {
-                            $0.confirmed && ($0.scope == nil || $0.scope == occurrence.scope)
-                                && nameKey($0.name) == name
-                        })
+                !name.isEmpty && (nameKey(candidate.name) == name || matchesAlias(candidate))
             }.map(\.id))
         if let value = occurrence.address, let key = addressKey(value), occurrence.kind == .person {
             var addressMatches: Set<String> = []
@@ -131,12 +131,19 @@ enum GraphResolver {
                 if addressMatches.count > 1 || (!exact.isEmpty && corroborated.isEmpty) {
                     return .unresolved(addressMatches.union(exact).sorted())
                 }
-                if !confirmed.isEmpty || !corroborated.isEmpty { return choose(addressMatches) }
+                // An unconfirmed address cannot break a tie on the strength of ASR text alone.
+                if !confirmed.isEmpty || (occurrence.form != .asr && !corroborated.isEmpty) {
+                    return choose(addressMatches)
+                }
             }
         }
-        if !exact.isEmpty { return choose(exact) }
-        guard occurrence.form == .asr else { return .unresolved([]) }
-        return .unresolved(fuzzyMatches(name, in: compatible))
+        if occurrence.form == .asr {
+            // The recognizer can emit one person's exact spelling for another person's name.
+            // Keep exact candidates even when the review-only alternatives reach their cap.
+            let alternatives = fuzzyMatches(name, in: compatible, excluding: exact)
+            if !alternatives.isEmpty { return .unresolved(exact.union(alternatives).sorted()) }
+        }
+        return choose(exact)
     }
 
     // Compare literal mailbox bytes (including local-part case, dots and plus tags).
@@ -149,14 +156,18 @@ enum GraphResolver {
         return Array(parts[0].utf8) + [64] + parts[1].utf8.map { (65...90).contains($0) ? $0 + 32 : $0 }
     }
 
-    private static func fuzzyMatches(_ name: String, in candidates: [Candidate]) -> [String] {
+    private static func fuzzyMatches(_ name: String, in candidates: [Candidate], excluding exact: Set<String>)
+        -> [String]
+    {
         let source = fuzzyWords(name)
         guard !source.isEmpty else { return [] }
         let sourceCharacters = Array(source.joined(separator: " "))
         let sourcePhonetics = source.map(phoneticKey)
         var hits: [String] = []
         for candidate in candidates {
-            if hits.contains(candidate.id) || (hits.count == fuzzyLimit && candidate.id > hits[fuzzyLimit - 1]) {
+            if exact.contains(candidate.id) || hits.contains(candidate.id)
+                || (hits.count == fuzzyLimit && candidate.id > hits[fuzzyLimit - 1])
+            {
                 continue
             }
             let target = fuzzyWords(nameKey(candidate.name))

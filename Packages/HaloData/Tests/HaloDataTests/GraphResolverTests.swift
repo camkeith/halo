@@ -7,16 +7,23 @@ struct GraphResolverTests {
         let people = [person("1", "José da Silva"), person("2", "Jоsé da Silva")]
         #expect(resolve("  JOSE\u{301}\tda  silva ", people) == .linked("1"))
         #expect(resolve("Jоsé da Silva", people) == .linked("2"))
+        #expect(resolve("J\u{043E}sé da Silva", [people[0]]) == .unresolved([]))
         let organization = GraphResolver.Candidate(id: "3", kind: .organization, name: "José da Silva")
         #expect(resolve("Jose da Silva", people + [organization]) == .linked("1"))
     }
 
     @Test func preservesSameNameAndAttendeeTies() {
-        let people = [person("b", "Ari Lane"), person("a", "Ari Lane"), person("c", "Ari Vale")]
+        let address = GraphResolver.Address(value: "ari@example.org", scope: "meeting", confirmed: false)
+        let people = [
+            person("b", "Ari Lane"), person("a", "Ari Lane", addresses: [address]), person("c", "Ari Vale"),
+        ]
         #expect(resolve("Ari Lane", people) == .unresolved(["a", "b"]))
         #expect(resolve("Ari", people, form: .firstName, attendees: ["a", "c"]) == .unresolved(["a", "c"]))
         #expect(resolve("Ari", people, form: .firstName, attendees: ["b"]) == .linked("b"))
         #expect(resolve("Ari", people, form: .firstName) == .unresolved([]))
+        #expect(
+            resolve("Ari", people, form: .firstName, scope: "meeting", address: address.value, attendees: ["a", "b"])
+                == .unresolved(["a", "b"]))
     }
 
     @Test func requiresAliasConfirmationAndMatchingScope() {
@@ -28,6 +35,25 @@ struct GraphResolverTests {
         #expect(resolve("Ren Vale", people, scope: "vault-a") == .linked("1"))
         #expect(resolve("Ren Vale", people, scope: "vault-b") == .unresolved([]))
         #expect(resolve("Rae Vale", people) == .unresolved([]))
+    }
+
+    @Test func firstNameAliasesRequireConfirmedScopeAndAnAttendee() {
+        let scoped = GraphResolver.Alias(name: "RéN", scope: "meeting-a", confirmed: true)
+        let unconfirmed = GraphResolver.Alias(name: "Ren", scope: "meeting-a", confirmed: false)
+        let full = GraphResolver.Alias(name: "Ren Pike", scope: "meeting-a", confirmed: true)
+        let people = [
+            person("z", "Iris Shore", aliases: [scoped]),
+            person("a", "Ren Vale"),
+            person("b", "Iris Ross", aliases: [unconfirmed]),
+            person("c", "Iris Pike", aliases: [full]),
+        ]
+        #expect(
+            resolve("REN", people, form: .firstName, scope: "meeting-a", attendees: ["z", "b", "c"]) == .linked("z"))
+        #expect(
+            resolve("Ren", people, form: .firstName, scope: "meeting-a", attendees: ["z", "a"])
+                == .unresolved(["a", "z"]))
+        #expect(resolve("Ren", people, form: .firstName, scope: "meeting-b", attendees: ["z"]) == .unresolved([]))
+        #expect(resolve("Ren", people, form: .firstName, scope: "meeting-a") == .unresolved([]))
     }
 
     @Test func honorsEvidenceBackedKeysBeforeNamesWithoutCrossingScopes() {
@@ -52,6 +78,12 @@ struct GraphResolverTests {
         #expect(
             resolve("Ari Lane", people, scope: "calendar-a", address: "Ari+invite@example.org")
                 == .unresolved(["1", "2"]))
+        #expect(
+            resolve("Ari Lane", people, scope: "calendar-a", address: "ari+invite@ex\u{0430}mple.org")
+                == .unresolved(["1", "2"]))
+        #expect(
+            resolve("Ari Lane", people, form: .asr, scope: "calendar-a", address: address.value)
+                == .unresolved(["1", "2"]))
         #expect(!address.confirmed)
     }
 
@@ -72,6 +104,34 @@ struct GraphResolverTests {
         #expect(resolve("Ari Lane", people, knownID: "1", distinct: [pair]) == .unresolved(["2"]))
         #expect(resolve("Ari Lane", people, authoredID: "2", knownID: "1", distinct: [pair]) == .unresolved(["2"]))
         #expect(resolve("Ari Lane", people, distinct: [pair]) == .linked("2"))
+    }
+
+    @Test func exactASRSpellingDoesNotHidePlausibleDistinctIdentities() {
+        let unconfirmed = GraphResolver.Address(value: "steven@example.org", scope: "meeting", confirmed: false)
+        let key = GraphResolver.SourceKey(scope: "meeting", value: "speaker-1")
+        let people = [
+            person("z", "Steven Clarke", keys: [key], addresses: [unconfirmed]),
+            person("a", "Stephen Clarke"),
+        ]
+        let distinct: Set<GraphResolver.DistinctPair> = [.init("a", "z")]
+        #expect(resolve("Steven Clarke", people, distinct: distinct) == .linked("z"))
+        #expect(resolve("Steven Clarke", [people[0]], form: .asr) == .linked("z"))
+        #expect(resolve("Steven Clarke", people, form: .asr, distinct: distinct) == .unresolved(["a", "z"]))
+        #expect(
+            resolve("Steven Clarke", people, form: .asr, scope: "meeting", address: unconfirmed.value)
+                == .unresolved(["a", "z"]))
+        #expect(resolve("Steven Clarke", people, form: .asr, scope: "meeting", key: key) == .linked("z"))
+
+        let confirmed = GraphResolver.Address(value: unconfirmed.value, scope: "meeting", confirmed: true)
+        let corroborated = [person("z", "Steven Clarke", addresses: [confirmed]), people[1]]
+        #expect(
+            resolve("Steven Clarke", corroborated, form: .asr, scope: "meeting", address: confirmed.value)
+                == .linked("z"))
+
+        let many = (10..<50).map { person(String($0), "Stephen Clarke") }
+        let review = (10..<18).map(String.init) + ["z"]
+        #expect(resolve("Steven Clarke", many + people, form: .asr) == .unresolved(review))
+        #expect(resolve("Steven Clarke", (many + people).reversed(), form: .asr) == .unresolved(review))
     }
 
     @Test func fuzzyASRMatchesStayUnresolvedWithDeterministicBoundedCandidates() {
