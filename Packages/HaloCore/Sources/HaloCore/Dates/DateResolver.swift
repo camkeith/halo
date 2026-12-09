@@ -92,9 +92,11 @@ public struct DateResolver: Sendable {
             return timeWithoutDay(time, now: now, today: today, preference: preference)
         }
         for split in 1..<tokens.count {
-            let left = Self.trimmingConnectors(tokens[..<split])
-            let right = Self.trimmingConnectors(tokens[split...])
-            guard !left.isEmpty, !right.isEmpty else { continue }
+            // Consume at most one separator at the join. The two parsers must read everything else.
+            let rightStart = Self.connectors.contains(tokens[split]) ? split + 1 : split
+            guard rightStart < tokens.count else { continue }
+            let left = Array(tokens[..<split])
+            let right = Array(tokens[rightStart...])
             if let spec = parseDay(left, today: today), let time = parseTime(right) {
                 return combine(spec, time, today: today, preference: preference)
             }
@@ -192,13 +194,6 @@ public struct DateResolver: Sendable {
             }
         }
         return tokens
-    }
-
-    private static func trimmingConnectors(_ slice: ArraySlice<Token>) -> [Token] {
-        var result = slice
-        while let first = result.first, connectors.contains(first) { result.removeFirst() }
-        while let last = result.last, connectors.contains(last) { result.removeLast() }
-        return Array(result)
     }
 
     // MARK: Words

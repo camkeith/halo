@@ -42,6 +42,17 @@ import Testing
         #expect(upcoming("  on   fri ") == day(2026, 12, 11))
     }
 
+    @Test(arguments: [
+        "tomorrow at at 3pm",
+        "3pm on, fri",
+        "tomorrow,, 3pm",
+        "tomorrow 3pm at",
+        "at on tomorrow 3pm",
+    ])
+    func rejectsExtraDateAndTimeConnectors(_ phrase: String) {
+        #expect(upcoming(phrase) == nil)
+    }
+
     @Test func dayWords() {
         #expect(upcoming("today") == day(2026, 12, 7))
         #expect(upcoming("tomorrow") == day(2026, 12, 8))
