@@ -151,6 +151,24 @@ import Testing
         #expect(thread.branch(throughVersionID: alternative.id, at: t0) == nil)
     }
 
+    @Test(arguments: [AskReplyState.waiting, .writing])
+    func branchingAnActiveReplyTakesAStoppedSnapshot(state: AskReplyState) throws {
+        var thread = AskThread.start(text: "first question", lookIn: everything, at: t0)
+        let version = try #require(thread.selectedPath().first)
+        let text = state == .writing ? "partial answer" : ""
+        let reply = AskReply(text: text, state: state, startedAt: t0)
+        thread.setReply(reply, versionID: version.id)
+        let branchTime = t0 + 9
+
+        let copy = try #require(thread.branch(throughVersionID: version.id, at: branchTime))
+        let copied = try #require(copy.selectedPath().first?.reply)
+        #expect(copied.id != reply.id)
+        #expect(copied.state == .stopped)
+        #expect(copied.text == text)
+        #expect(copied.finishedAt == branchTime)
+        #expect(thread.selectedPath().first?.reply == reply)
+    }
+
     @Test func titleComesFromTheFirstLine() {
         #expect(AskThread.title(from: "Plan the launch\nwith details") == "Plan the launch")
         let long = String(repeating: "pricing review ", count: 8)

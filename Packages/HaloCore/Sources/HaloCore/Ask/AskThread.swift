@@ -223,7 +223,8 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// Rule 8, Branch into New Chat: a new chat holding the selected path through `throughVersionID`, with new ids,
-    /// the same texts, replies and attachment references (no byte copy). Nil when that version is not on the path.
+    /// the same texts, replies and attachment references (no byte copy). Active replies are copied as stopped.
+    /// Nil when that version is not on the path.
     public func branch(throughVersionID: String, at date: Date) -> AskThread? {
         let path = selectedPath()
         guard let end = path.firstIndex(where: { $0.id == throughVersionID }) else { return nil }
@@ -239,6 +240,10 @@ public struct AskThread: Codable, Hashable, Sendable, Identifiable {
             version.reply = source.reply.map { reply in
                 var reply = reply
                 reply.id = UUID().uuidString
+                if !reply.state.isFinal {
+                    reply.state = .stopped
+                    reply.finishedAt = date
+                }
                 return reply
             }
             copy.turns.append(

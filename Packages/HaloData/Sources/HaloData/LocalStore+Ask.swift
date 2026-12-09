@@ -134,7 +134,7 @@ extension LocalStore {
                     copy.turnID = turnID
                     try AskStore.insertVersion(db, copy, ordinal: 1, selected: true)
                     try AskStore.insertLinks(db, versionID: versionID, refs: version.attachments)
-                    try AskStore.copyReply(db, fromVersionID: version.id, toVersionID: versionID)
+                    try AskStore.copyReply(db, fromVersionID: version.id, toVersionID: versionID, branchedAt: stamp)
                     parent = versionID
                 }
                 try db.execute(
@@ -785,8 +785,8 @@ enum AskStore {
             ])
     }
 
-    /// Copies a version's reply and its sources to another version, with a new reply id.
-    static func copyReply(_ db: Database, fromVersionID: String, toVersionID: String) throws {
+    /// Copies a reply and its sources with a new id. The branch has no run, so an active reply is copied as stopped.
+    static func copyReply(_ db: Database, fromVersionID: String, toVersionID: String, branchedAt: String) throws {
         guard
             let replyID = try String.fetchOne(
                 db, sql: "SELECT id FROM ask_reply WHERE version_id = ?", arguments: [fromVersionID])
@@ -797,11 +797,14 @@ enum AskStore {
                 INSERT INTO ask_reply (
                   id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
                   evidence_passages, evidence_items, failure)
-                SELECT ?, ?, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
-                  evidence_passages, evidence_items, failure
+                SELECT ?, ?, text,
+                  CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
+                  started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
+                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items,
+                  CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END
                 FROM ask_reply WHERE id = ?
                 """,
-            arguments: [copyID, toVersionID, replyID])
+            arguments: [copyID, toVersionID, branchedAt, replyID])
         try db.execute(
             sql: """
                 INSERT INTO ask_source (

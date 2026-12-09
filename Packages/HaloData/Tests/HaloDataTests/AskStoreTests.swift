@@ -250,6 +250,34 @@ import Testing
         }
     }
 
+    @Test(arguments: [AskReplyState.waiting, .writing])
+    func branchingAnActiveReplyStoresAStoppedSnapshot(state: AskReplyState) async throws {
+        try await withAskStore { store, _ in
+            let thread = AskThread.start(text: "question", lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+            let replyID = try await store.beginReply(versionID: version.id, at: askEpoch)
+            let text = state == .writing ? "partial answer" : ""
+            if state == .writing { try await store.updateReplyText(id: replyID, text: text) }
+            let before = try await store.conversation(id: thread.id)
+            let branchTime = askEpoch.addingTimeInterval(10)
+
+            let branch = try await store.branchConversation(throughVersionID: version.id, at: branchTime)
+            let copied = try #require(try await store.conversation(id: branch)?.selectedPath().first?.reply)
+            #expect(copied.id != replyID)
+            #expect(copied.state == .stopped)
+            #expect(copied.text == text)
+            #expect(copied.finishedAt == branchTime)
+            #expect(try await store.conversation(id: thread.id) == before)
+
+            #expect(try await store.markInterruptedReplies(at: branchTime.addingTimeInterval(30)) == 1)
+            let details = try await store.replyDetails(conversationID: branch)
+            let snapshot = try #require(details.values.first)
+            #expect(snapshot.failure == nil)
+            #expect(try await store.conversation(id: branch)?.selectedPath().first?.reply == copied)
+        }
+    }
+
     @Test func turnsHangOffTheVersionTheyFollow() async throws {
         try await withAskStore { store, _ in
             var thread = try await askChat(store, text: "first")
