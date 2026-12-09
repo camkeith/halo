@@ -138,6 +138,7 @@ extension CalendarViewKind {
 struct CalendarSectionHeader: View {
     @Bindable var section: CalendarSection
     @State private var titleAnchor = CalendarAnchor()
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         let items = CalendarHeaderItem.items(
@@ -158,6 +159,15 @@ struct CalendarSectionHeader: View {
         .background(HaloTokens.Color.ground.color)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Calendar")
+        .onAppear {
+            section.activatePeriodTitle = { [weak section, titleAnchor, focus = $titleFocused] in
+                section?.toggleGoToDate(below: titleAnchor.view) { focus.wrappedValue = true }
+            }
+        }
+        .onDisappear {
+            section.activatePeriodTitle = nil
+            section.datePicker.closeGoToDate()
+        }
     }
 
     @ViewBuilder private func view(for item: CalendarHeaderItem) -> some View {
@@ -186,7 +196,7 @@ struct CalendarSectionHeader: View {
             .accessibilityLabel("Next \(section.model.period.view.segmentTitle)")
         case .title:
             Button {
-                section.toggleGoToDate(below: titleAnchor.view)
+                section.activatePeriodTitle?()
             } label: {
                 HStack(spacing: HaloTokens.Spacing.xs) {
                     Text(section.title)
@@ -199,6 +209,7 @@ struct CalendarSectionHeader: View {
                 }
             }
             .buttonStyle(.plain)
+            .focused($titleFocused)
             .background(CalendarAnchorView(anchor: titleAnchor))
             .help("Go to Date")
             .accessibilityLabel(section.title)

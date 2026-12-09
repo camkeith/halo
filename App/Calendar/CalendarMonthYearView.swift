@@ -189,6 +189,7 @@ nonisolated enum CalendarYearGrid {
 /// title opens Month.
 struct CalendarYearView: View {
     @Bindable var section: CalendarSection
+    @FocusState private var focusedDay: Date?
 
     var body: some View {
         let model = section.model
@@ -199,16 +200,24 @@ struct CalendarYearView: View {
             let spacing = HaloTokens.Spacing.xl
             let monthWidth =
                 ((proxy.size.width - spacing * CGFloat(layout.columns + 1)) / CGFloat(layout.columns)).rounded(.down)
-            ScrollView(.vertical) {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.fixed(monthWidth), spacing: spacing), count: layout.columns),
-                    spacing: spacing
-                ) {
-                    ForEach(layout.months, id: \.month) { month in
-                        monthView(month, width: monthWidth)
+            ScrollViewReader { scroll in
+                ScrollView(.vertical) {
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.fixed(monthWidth), spacing: spacing), count: layout.columns),
+                        spacing: spacing
+                    ) {
+                        ForEach(layout.months, id: \.month) { month in
+                            monthView(month, width: monthWidth).id(month.month)
+                        }
+                    }
+                    .padding(spacing)
+                }
+                .onChange(of: section.yearDateFocus, initial: true) { _, date in
+                    if let date, let month = section.calendar.dateInterval(of: .month, for: date)?.start {
+                        scroll.scrollTo(month, anchor: .center)
                     }
                 }
-                .padding(spacing)
             }
         }
         .background(HaloTokens.Color.ground.color)
@@ -231,6 +240,10 @@ struct CalendarYearView: View {
                             day: day.dayNumber, isToday: day.isToday, isInMonth: true,
                             style: HaloTokens.Typography.caption, diameter: min(cell, 20)
                         ) { section.openDay(day.date) }
+                        .focused($focusedDay, equals: day.date)
+                        .onChange(of: section.yearDateFocus == day.date, initial: true) { _, requested in
+                            if requested { focusedDay = day.date }
+                        }
                         .background(
                             YearLayout.shadeToken(day.shade).color,
                             in: RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)

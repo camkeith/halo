@@ -82,6 +82,7 @@ public enum LibraryShortcuts {
 
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
+    public static let goToDate = KeyChord("t", [.shift, .command])
     public static let back = KeyChord("[", .command)
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
@@ -127,6 +128,9 @@ public enum LibraryShortcuts {
             }
         }
         add(searchLibrary, "Search Library", owner, .bound)
+        if registry.visibleSections.contains(.calendar) {
+            add(goToDate, "Go to Date", calendarOwner, .bound)
+        }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)
         add(copy, "Copy", owner, .bound)

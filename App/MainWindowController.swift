@@ -90,6 +90,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.search)
     }
 
+    @objc func goToDate(_ sender: Any?) {
+        goToDateAction?()
+    }
+
+    private var goToDateAction: (() -> Void)? {
+        guard model.state.destination == .section(.calendar) else { return nil }
+        return calendar?.activatePeriodTitle
+    }
+
     @objc func openQuickly(_ sender: Any?) {
         showAndPerform(.openQuickly)
     }
@@ -117,6 +126,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
+        if menuItem.action == #selector(goToDate(_:)) { return goToDateAction != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
     }

@@ -1,4 +1,5 @@
 import AppKit
+import HaloUI
 
 /// How Go to Date closed (add-date-picker D6's reasons, which the interim keeps so nothing changes at the swap).
 enum CalendarGoToDateResult: Equatable {
@@ -274,6 +275,17 @@ final class GoToDateView: NSView {
     var onToday: (() -> Void)?
     var onReturn: (() -> Void)?
     var onCancel: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        if modifiers == [.command, .shift],
+            event.charactersIgnoringModifiers?.lowercased() == LibraryShortcuts.goToDate.key
+        {
+            onCancel?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([

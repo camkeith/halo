@@ -103,6 +103,10 @@ enum MainMenu {
             item.representedObject = mode.rawValue
             items.append(item)
         }
+        if registry.visibleSections.contains(.calendar) {
+            items.append(
+                chordItem("Go to Date…", #selector(MainWindowController.goToDate(_:)), LibraryShortcuts.goToDate))
+        }
         items += [
             chordItem("Back", #selector(AppDelegate.libraryBack(_:)), LibraryShortcuts.back),
             .separator(),

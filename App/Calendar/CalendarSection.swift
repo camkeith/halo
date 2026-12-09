@@ -15,10 +15,14 @@ import SwiftUI
     var isGridFocused = true
     /// A request to scroll the hours to a minute; the strip applies each id once.
     private(set) var scrollRequest = CalendarScrollRequest(minute: 0, id: 0)
+    /// The civil day to focus after applying Go to Date in Year.
+    private(set) var yearDateFocus: Date?
     /// The Halo kinds that have a source in this build (D29): only these are listed, drawn or named as hidden.
     var sourcedKinds: Set<CalendarHaloKind> { model.sourcedKinds }
     /// The toolbar subtitle changed; the main window shows it.
     @ObservationIgnored var onSubtitle: (@MainActor (String) -> Void)?
+    /// The mounted title's action, also invoked by the View menu.
+    @ObservationIgnored var activatePeriodTitle: (() -> Void)?
 
     @ObservationIgnored let router: any CalendarLinkRouter
     @ObservationIgnored let datePicker: any CalendarDatePickerProvider
@@ -234,12 +238,24 @@ import SwiftUI
     }
 
     /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
-    func toggleGoToDate(below anchor: NSView?) {
+    func toggleGoToDate(below anchor: NSView?, restoreTitleFocus: @escaping () -> Void = {}) {
         guard let anchor else { return }
-        let day = visibleDays.first ?? model.period.interval.start
+        let day = visibleDays.first ?? yearDateFocus ?? model.period.interval.start
+        isHiddenListShown = false
         popovers.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
-            guard let self, case .go(let date) = result else { return }
-            self.show(self.model.period.view, containing: date)
+            guard let self else { return }
+            switch result {
+            case .go(let date):
+                let view = model.period.view
+                show(view, containing: date)
+                if view == .year {
+                    yearDateFocus = calendar.startOfDay(for: date)
+                } else {
+                    restoreTitleFocus()
+                }
+            case .cancel: restoreTitleFocus()
+            case .outside: break
+            }
         }
     }
 
@@ -314,6 +330,7 @@ import SwiftUI
 
     func show(_ view: CalendarViewKind, containing date: Date) {
         let period = Self.period(view, containing: date, settings: settings, calendar: calendar)
+        yearDateFocus = nil
         model.show(period)
         model.stripPosition = CalendarStripPosition(leadingDay: period.interval.start)
     }
@@ -335,8 +352,12 @@ import SwiftUI
     /// The palette's and the menus' period commands (D20).
     func perform(_ command: PaletteCommand) {
         switch command {
-        case .previousPeriod: model.show(stepped(-1))
-        case .nextPeriod: model.show(stepped(1))
+        case .previousPeriod:
+            yearDateFocus = nil
+            model.show(stepped(-1))
+        case .nextPeriod:
+            yearDateFocus = nil
+            model.show(stepped(1))
         case .today: today()
         default: break
         }
