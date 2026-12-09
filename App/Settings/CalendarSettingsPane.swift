@@ -12,18 +12,64 @@ struct CalendarSettingsPane: View {
                 timeRow("Day starts at", \.dayStart)
                 timeRow("Day ends at", \.dayEnd)
             }
+            Section("Week") {
+                choiceRow("Days per week", options: [("7", 7), ("5", 5)], key: \.daysPerWeek)
+                choiceRow("Swipe moves by", options: [("Day", false), ("Week", true)], key: \.swipeByWeek)
+            }
         }
+    }
+
+    private func binding<Value>(_ key: WritableKeyPath<CalendarSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { section.settings[keyPath: key] },
+            set: { value in section.update { $0[keyPath: key] = value } })
     }
 
     private func timeRow(_ label: String, _ key: WritableKeyPath<CalendarSettings, Int>) -> some View {
         LabeledContent(label) {
-            CalendarTimeField(
-                label: label,
-                minute: Binding(
-                    get: { section.settings[keyPath: key] },
-                    set: { minute in section.update { $0[keyPath: key] = minute } })
-            )
-            .fixedSize()
+            CalendarTimeField(label: label, minute: binding(key)).fixedSize()
+        }
+    }
+
+    private func choiceRow<Value: Equatable>(
+        _ label: String, options: [(title: String, value: Value)], key: WritableKeyPath<CalendarSettings, Value>
+    ) -> some View {
+        LabeledContent(label) {
+            CalendarChoiceField(label: label, options: options, selection: binding(key)).fixedSize()
+        }
+    }
+}
+
+private struct CalendarChoiceField<Value: Equatable>: NSViewRepresentable {
+    let label: String
+    let options: [(title: String, value: Value)]
+    @Binding var selection: Value
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.addItems(withTitles: options.map(\.title))
+        button.setAccessibilityLabel(label)
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.commit(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let binding = $selection
+        context.coordinator.onChange = { index in
+            guard options.indices.contains(index) else { return }
+            binding.wrappedValue = options[index].value
+        }
+        button.selectItem(at: options.firstIndex { $0.value == selection } ?? -1)
+    }
+
+    final class Coordinator: NSObject {
+        var onChange: (Int) -> Void = { _ in }
+
+        @objc func commit(_ button: NSPopUpButton) {
+            onChange(button.indexOfSelectedItem)
         }
     }
 }

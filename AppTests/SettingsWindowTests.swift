@@ -135,7 +135,7 @@ import Testing
         }
     }
 
-    @Test func calendarSettingsOffersWorkingHoursAfterDictation() async throws {
+    @Test func calendarSettingsApplyWorkingHoursAndWeekChoicesToTheGrid() async throws {
         let harness = CalendarSectionHarness {
             $0.firstWeekday = 2
             $0.hourHeight = 96
@@ -183,6 +183,43 @@ import Testing
             })
         #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
         #expect(strip.documentView === document)
+        try await checkCalendarWeekSettings(in: pane, grid: grid, strip: strip, harness: harness)
+    }
+
+    private func checkCalendarWeekSettings(
+        in pane: NSView, grid: NSView, strip: DayStripScrollView, harness: CalendarSectionHarness
+    ) async throws {
+        let choices = descendants(NSPopUpButton.self, in: pane)
+        let days = try #require(choices.first { $0.accessibilityLabel() == "Days per week" })
+        let swipe = try #require(choices.first { $0.accessibilityLabel() == "Swipe moves by" })
+        #expect(days.itemTitles == ["7", "5"])
+        #expect(swipe.itemTitles == ["Day", "Week"])
+        #expect(days.titleOfSelectedItem == "7")
+        #expect(swipe.titleOfSelectedItem == "Day")
+        #expect(strip.configuration.periodColumns == 7)
+        #expect(strip.configuration.unit.columns == 1)
+
+        swipe.selectItem(withTitle: "Week")
+        #expect(swipe.sendAction(swipe.action, to: swipe.target))
+        #expect(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                return strip.configuration.unit.columns == 7
+            })
+        #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
+
+        days.selectItem(withTitle: "5")
+        #expect(days.sendAction(days.action, to: days.target))
+        #expect(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                guard let current = self.descendants(DayStripScrollView.self, in: grid).first else { return false }
+                return current.configuration.periodColumns == 5 && current.configuration.unit.columns == 5
+            })
+        #expect(harness.section.visibleDays.count == 5)
+        let saved = CalendarSettingsStore(defaults: harness.defaults).load()
+        #expect(saved.daysPerWeek == 5)
+        #expect(saved.swipeByWeek)
     }
 
     private func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
