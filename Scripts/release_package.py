@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -9,6 +10,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -83,11 +85,9 @@ def read_receipt(path):
     return receipt
 
 
-def write_receipt(path, receipt):
-    with tempfile.TemporaryDirectory(dir=path.parent) as temporary:
-        staged = Path(temporary) / path.name
-        staged.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-        os.link(staged, path)  # Publish the complete receipt without replacing an existing one.
+def stage_receipt(path, receipt):
+    path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    sync_path(path)
 
 
 def sync_path(path, flags=os.O_RDONLY):
@@ -96,6 +96,33 @@ def sync_path(path, flags=os.O_RDONLY):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def sync_bundle(path):
+    for child in path.iterdir():
+        if child.is_symlink():
+            continue
+        if child.is_dir():
+            sync_bundle(child)
+        else:
+            sync_path(child)
+    sync_path(path, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def bundle_binding(path):
+    fingerprint = app_fingerprint(path)
+    info = path.lstat()
+    return {"device": info.st_dev, "inode": info.st_ino, "sha256": fingerprint}
+
+
+def swap_bundles(first, second):
+    # Darwin RENAME_SWAP atomically exchanges the two nonempty directories.
+    rename = ctypes.CDLL(None, use_errno=True).renamex_np
+    rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(os.fsencode(first), os.fsencode(second), 0x00000002) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
 
 
 @contextmanager
@@ -168,22 +195,74 @@ class PackageRelease:
     def notarize_app(self):
         if not self.profile:
             raise ValueError("NOTARY_PROFILE is required")
-        if self.app_receipt.exists() or self.app_receipt.is_symlink():
+        with package_lock(self.directory):
+            return self.complete_app()
+
+    def complete_app(self):
+        if os.path.lexists(self.app_receipt):
             raise ValueError("app-notary.json already exists; use a fresh candidate directory")
-        self.check_signed_app(self.app)
-        self.run(SYSPOLICY, "notary-submission", self.app)
-        original = app_fingerprint(self.app)
-        with tempfile.TemporaryDirectory(dir=self.directory) as temporary:
-            archive = Path(temporary) / "Halo.zip"
-            self.run(DITTO, "-c", "-k", "--sequesterRsrc", "--keepParent", self.app, archive)
-            receipt = self.notarize(archive)
-        if app_fingerprint(self.app) != original:
-            raise ValueError("exported app changed during submission")
-        self.run(XCRUN, "stapler", "staple", self.app)
-        self.check_stapled_app(self.app)
-        receipt["app_sha256"] = app_fingerprint(self.app)
-        write_receipt(self.app_receipt, receipt)
+        pending = self.directory / ".app-pending"
+        if not os.path.lexists(pending):
+            self.prepare_app(pending)
+
+        staged = pending / self.app.name
+        record = pending / self.app_receipt.name
+        bindings_path = pending / "bundles.json"
+        if pending.is_symlink() or not pending.is_dir() or set(pending.iterdir()) != {staged, record, bindings_path}:
+            raise ValueError("invalid pending app package")
+        receipt = read_receipt(record)
+        read_log(receipt)
+        bindings = read_receipt(bindings_path)
+        original, stapled = bindings.get("original"), bindings.get("stapled")
+        current, staged_binding = bundle_binding(self.app), bundle_binding(staged)
+        if (current, staged_binding) == (original, stapled):
+            self.check_pending_app(staged, receipt, staged_binding)
+            swap_bundles(self.app, staged)
+        elif (current, staged_binding) == (stapled, original):
+            self.check_pending_app(self.app, receipt, current)
+        else:
+            raise ValueError("existing Halo.app does not belong to the pending app package")
+
+        # Only the receipt makes the verified bundle eligible for packaging.
+        sync_path(pending, os.O_RDONLY | os.O_DIRECTORY)
+        sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        os.link(record, self.app_receipt)
+        sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        shutil.rmtree(pending)
         return receipt
+
+    def check_pending_app(self, app, receipt, binding):
+        if binding["sha256"] != receipt.get("app_sha256"):
+            raise ValueError("pending app differs from its notarization receipt")
+        self.check_stapled_app(app)
+
+    def prepare_app(self, pending):
+        original = bundle_binding(self.app)
+        with tempfile.TemporaryDirectory(dir=self.directory) as temporary:
+            work = Path(temporary)
+            ready = work / "ready"
+            ready.mkdir(mode=0o700)
+            app = ready / self.app.name
+            self.run(DITTO, self.app, app)
+            if app_fingerprint(app) != original["sha256"]:
+                raise ValueError("staged app differs from the exported app")
+            self.check_signed_app(app)
+            self.run(SYSPOLICY, "notary-submission", app)
+            archive = work / "Halo.zip"
+            self.run(DITTO, "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive)
+            receipt = self.notarize(archive)
+            if app_fingerprint(app) != original["sha256"] or bundle_binding(self.app) != original:
+                raise ValueError("exported app changed during submission")
+            self.run(XCRUN, "stapler", "staple", app)
+            self.check_stapled_app(app)
+            stapled = bundle_binding(app)
+            receipt["app_sha256"] = stapled["sha256"]
+            sync_bundle(app)
+            stage_receipt(ready / self.app_receipt.name, receipt)
+            stage_receipt(ready / "bundles.json", {"original": original, "stapled": stapled})
+            sync_path(ready, os.O_RDONLY | os.O_DIRECTORY)
+            ready.rename(pending)
+            sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
 
     def verified_app_receipt(self):
         receipt = read_receipt(self.app_receipt)

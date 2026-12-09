@@ -1014,6 +1014,82 @@ class PackageTests(unittest.TestCase):
         self.assertEqual([call[3].suffix for call in calls if call[1:3] == ("notarytool", "submit")], [".zip", ".dmg"])
         self.assertEqual(sum(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls), 2)
 
+    def test_app_retry_finishes_same_stapled_bundle_after_receipt_interruption(self):
+        from release_package import PackageRelease, app_fingerprint
+
+        release, _, calls = self.fixture()
+        link = os.link
+
+        def interrupt(source, destination, *args, **kwargs):
+            if destination == release.app_receipt:
+                raise OSError("fixture interrupted before app receipt publication")
+            return link(source, destination, *args, **kwargs)
+
+        with patch("release_package.os.link", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "fixture interrupted"):
+                release.notarize_app()
+        self.assertFalse(release.app_receipt.exists())
+        with self.assertRaisesRegex(ValueError, "missing app-notary.json"):
+            release.package_dmg()
+        self.assertEqual((release.app / "ticket").read_bytes(), b"app ticket")
+        stapled = (release.app.stat().st_ino, app_fingerprint(release.app))
+        calls.clear()
+        retry = PackageRelease(release.directory, release.team, profile=release.profile,
+                               feed_url=release.feed_url, public_key=release.public_key,
+                               tool=release.tool, check_app=release.check_app)
+        receipt = retry.notarize_app()
+        self.assertEqual((retry.app.stat().st_ino, app_fingerprint(retry.app)), stapled)
+        self.assertEqual(receipt, retry.verified_app_receipt())
+        self.assertEqual(receipt["submission_id"], self.APP_ID)
+        self.assertFalse((retry.directory / ".app-pending").exists())
+        with self.assertRaisesRegex(ValueError, "app-notary.json already exists"):
+            retry.notarize_app()
+        self.assertFalse(any(call[1:2] == ("notarytool",) or call[1:3] == ("stapler", "staple") for call in calls))
+
+    def test_app_retry_refuses_same_bytes_from_another_bundle(self):
+        release, path, calls = self.fixture()
+        with patch("release_package.os.link", side_effect=OSError("fixture interrupted")):
+            with self.assertRaisesRegex(OSError, "fixture interrupted"):
+                release.notarize_app()
+        release.app.rename(path / "displaced.app")
+        shutil.copytree(path / "displaced.app", release.app, symlinks=True)
+        replacement = release.app.stat().st_ino
+        calls.clear()
+        with self.assertRaisesRegex(ValueError, "does not belong to the pending app package"):
+            release.notarize_app()
+        self.assertEqual(release.app.stat().st_ino, replacement)
+        self.assertFalse(release.app_receipt.exists())
+        self.assertFalse(any(call[1:2] == ("notarytool",) or call[1:3] == ("stapler", "staple") for call in calls))
+
+    def test_app_retry_uses_staged_bundle_if_install_was_interrupted(self):
+        from release_package import app_fingerprint
+
+        release, _, calls = self.fixture()
+        original = (release.app.stat().st_ino, app_fingerprint(release.app))
+        with patch("release_package.swap_bundles", side_effect=OSError("fixture interrupted")):
+            with self.assertRaisesRegex(OSError, "fixture interrupted"):
+                release.notarize_app()
+        self.assertEqual((release.app.stat().st_ino, app_fingerprint(release.app)), original)
+        self.assertFalse(release.app_receipt.exists())
+        calls.clear()
+        receipt = release.notarize_app()
+        self.assertNotEqual(release.app.stat().st_ino, original[0])
+        self.assertEqual((release.app / "ticket").read_bytes(), b"app ticket")
+        self.assertEqual(receipt, release.verified_app_receipt())
+        self.assertFalse(any(call[1:2] == ("notarytool",) or call[1:3] == ("stapler", "staple") for call in calls))
+
+    def test_app_failed_staple_validation_preserves_original_export(self):
+        from release_package import app_fingerprint
+
+        release, _, calls = self.fixture(("missing ticket", ".app"))
+        original = (release.app.stat().st_ino, app_fingerprint(release.app))
+        with self.assertRaisesRegex(ValueError, "stapler validate failed"):
+            release.notarize_app()
+        self.assertEqual((release.app.stat().st_ino, app_fingerprint(release.app)), original)
+        self.assertFalse(release.app_receipt.exists())
+        self.assertFalse((release.directory / ".app-pending").exists())
+        self.assertTrue(any(call[1:3] == ("stapler", "staple") for call in calls))
+
     def test_rejected_or_unavailable_notary_stops_before_stapling(self):
         for failure, diagnostic in (("rejected", "not accepted"), ("unavailable", "notarytool submit failed")):
             with self.subTest(failure=failure):
