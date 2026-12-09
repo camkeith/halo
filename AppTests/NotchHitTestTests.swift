@@ -542,7 +542,7 @@ import Testing
         rig.update { screen.apply(to: &$0) }
         #expect(rig.host.snapshot.clickOnly)
 
-        let normal = screen.beginProbe()
+        let normal = screen.generation
         let acceptedNormal = screen.accept(.normalWindow, generation: normal)
         #expect(acceptedNormal)
         rig.update { screen.apply(to: &$0) }
@@ -557,10 +557,10 @@ import Testing
             screen.apply(to: &$0)
         }
 
-        let stale = screen.beginProbe()
+        let stale = screen.generation
         screen.invalidate()
         rig.update { screen.apply(to: &$0) }
-        let current = screen.beginProbe()
+        let current = screen.generation
         let acceptedStale = screen.accept(.normalWindow, generation: stale)
         #expect(!acceptedStale)
         rig.update { screen.apply(to: &$0) }

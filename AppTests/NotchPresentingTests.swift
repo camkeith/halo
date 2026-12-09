@@ -317,6 +317,68 @@ import Testing
         #expect(!panel.isVisible && panel.ignoresMouseEvents)
     }
 
+    @Test func freshSpaceDefersBackgroundNoticesWithoutPointerMovement() async throws {
+        let clock = TestClock()
+        let fixture = BarFixture(noticeClock: clock)
+        let probe = FullScreenReads()
+        let workspace = NotificationCenter()
+        let link = fixture.liveLink(workspace: workspace, read: { await probe.read() })
+        defer {
+            probe.finish()
+            link.host.setScreenSuppressed(true)
+        }
+        link.start()
+        clock.advance(by: .seconds(2))
+        try #require(await eventually { !probe.pending.isEmpty }, "must probe without a sensor reach")
+        // Supersede the launch read while its normal-window result is still in flight.
+        workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        fixture.notices.post(NoticeCatalog.h1())
+        fixture.notices.post(NoticeCatalog.m2(modelID: "fixture", modelName: "Fixture"))
+        #expect(fixture.notices.queue.visible == nil, "no unsolicited notice before classification")
+        #expect(probe.pending.count == 1)
+        probe.reply(.normalWindow)
+        try #require(await eventually { !probe.pending.isEmpty }, "must classify the new Space")
+        #expect(fixture.notices.queue.visible == nil, "the old normal-window result cannot admit a notice")
+        probe.reply(.attributeTrue)
+        try #require(await eventually { link.host.snapshot.fullScreen })
+        #expect(fixture.notices.queue.visible == nil)
+        fixture.notices.post(NoticeCatalog.b1())
+        #expect(fixture.notices.queue.visible?.notice.row == .b1)
+        fixture.notices.close()
+
+        workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        try #require(await eventually { !probe.pending.isEmpty })
+        probe.reply(.timeout)
+        try #require(await eventually { !link.host.snapshot.fullScreen && link.host.snapshot.fullScreenUnconfirmed })
+        clock.advance(by: .seconds(2))
+        #expect(fixture.notices.queue.visible == nil, "a failed read is not a normal window")
+
+        workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        try #require(await eventually { !probe.pending.isEmpty })
+        clock.advance(by: .seconds(2))
+        probe.reply(.normalWindow)
+        try #require(await eventually { fixture.notices.queue.visible?.notice.row == .h1 })
+    }
+
+    private final class FullScreenReads {
+        private(set) var pending: [CheckedContinuation<IslandFullScreenFact, Never>] = []
+        private var finished = false
+
+        func read() async -> IslandFullScreenFact {
+            guard !finished else { return .timeout }
+            return await withCheckedContinuation { pending.append($0) }
+        }
+
+        func reply(_ fact: IslandFullScreenFact) {
+            pending.removeFirst().resume(returning: fact)
+        }
+
+        func finish() {
+            finished = true
+            while !pending.isEmpty { reply(.timeout) }
+        }
+    }
+
     @MainActor private final class BarFixture {
         let bar: FloatingBarController
         let host: IslandHost
@@ -386,6 +448,18 @@ import Testing
                 self.visibilityAtPresentingAnnouncement = self.panel?.isVisible
                 self.sizeAtPresentingAnnouncement = self.panel?.frame.size
             }
+        }
+
+        func liveLink(
+            workspace: NotificationCenter, read: @escaping @MainActor () async -> IslandFullScreenFact
+        ) -> IslandLiveLink {
+            let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
+            settings.showHaloIn = HaloSurfacePreference.floatingBar.rawValue
+            return IslandLiveLink(
+                .init(
+                    controller: dictation, settings: settings, bar: bar, status: nil,
+                    speech: { nil }, keepsDictations: { false }, shortcuts: .fixed(), perform: { _ in },
+                    notices: notices), fullScreenSource: .init(workspace: workspace, read: read))
         }
 
         private var visibleBar: FloatingBarPanel? {

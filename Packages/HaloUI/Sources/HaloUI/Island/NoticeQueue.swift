@@ -37,6 +37,8 @@ public struct NoticeQueue: Sendable {
         public var hidden = false
         /// A full-screen app is in front.
         public var fullScreen = false
+        /// No confirmed window mode yet. Wait rather than drawing an unsolicited notice over a full-screen app.
+        public var fullScreenUnconfirmed = false
         public var dialOpen = false
         /// Keys whose fact a visible Halo window already shows (Settings › Models, Dictations, onboarding).
         public var shownByHaloWindow: Set<String> = []
@@ -354,10 +356,8 @@ public struct NoticeQueue: Sendable {
 
     /// What Aware shows: the compact form of the newest unresolved P2, or nil for the empty lean.
     public var awareNotice: HaloNotice? {
-        guard !conditions.locked, !conditions.presenting, !conditions.hidden, conditions.attentionNotices else {
-            return nil
-        }
-        return unresolved.last
+        guard let notice = unresolved.last, gate(notice) == .draw else { return nil }
+        return notice
     }
 
     /// True while a P2 shows or waits for the user's return, so the App polls the idle time once a second.
@@ -404,7 +404,8 @@ public struct NoticeQueue: Sendable {
             if tier == .p3 && !conditions.backgroundNotices { return .route }
         }
         if conditions.dictationActive && !(tier == .p0 && notice.fromHotkey) { return .wait }
-        if tier >= .p2 && (conditions.fullScreen || (conditions.dialOpen && !fromStatusFigure)) { return .wait }
+        let deferBackground = conditions.fullScreenUnconfirmed || conditions.dialOpen
+        if tier >= .p2 && (conditions.fullScreen || (deferBackground && !fromStatusFigure)) { return .wait }
         return .draw
     }
 

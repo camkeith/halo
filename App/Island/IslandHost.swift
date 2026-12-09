@@ -86,6 +86,7 @@ struct NotchEnvironment: Equatable {
         /// Environment requires click or shortcut: full screen, unknown, or an auto-hiding menu bar.
         var clickOnly = false
         var fullScreen = false
+        var fullScreenUnconfirmed = false
         var settings = IslandSettings.defaults
         var reduceMotion = false
         var increaseContrast = false
@@ -376,6 +377,7 @@ struct NotchEnvironment: Equatable {
         conditions.presenting = env.presenting
         conditions.hidden = env.hiddenByUser
         conditions.fullScreen = snapshot.fullScreen
+        conditions.fullScreenUnconfirmed = snapshot.fullScreenUnconfirmed
         conditions.dialOpen = hover.phase == .open || hover.phase == .hub
         conditions.surface = selectedNoticeSurface
         conditions.notchAvailable = snapshot.metrics != nil

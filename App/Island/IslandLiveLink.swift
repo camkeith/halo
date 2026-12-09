@@ -41,16 +41,11 @@ struct NotchDownload: Equatable {
 /// A full-screen observation belongs to one probe in the current app and Space.
 struct IslandFullScreenState {
     private var fact: IslandFullScreenFact?
-    private var generation = 0
+    private(set) var generation = 0
 
     mutating func invalidate() {
         generation += 1
         fact = nil
-    }
-
-    mutating func beginProbe() -> Int {
-        invalidate()
-        return generation
     }
 
     mutating func accept(_ result: IslandFullScreenFact, generation: Int) -> Bool {
@@ -60,8 +55,9 @@ struct IslandFullScreenState {
     }
 
     func apply(to snapshot: inout IslandHost.Snapshot) {
-        // An unknown fact restricts hover, without asserting that the app is in full screen.
+        // Do not infer a normal window from a pending or failed read.
         snapshot.fullScreen = fact == .attributeTrue || fact == .attributeMissing(fullWidth: true)
+        snapshot.fullScreenUnconfirmed = fact == nil || fact == .timeout
         snapshot.clickOnly = IslandFullScreen.clickOnly(
             fact ?? .timeout, menuBarAutoHides: snapshot.metrics.map { $0.m < $0.h } ?? false)
     }
@@ -125,9 +121,15 @@ struct IslandFullScreenState {
         var readiness: @MainActor () -> [ModelSpec.ID: ModelReadiness] = { [:] }
     }
 
+    struct FullScreenSource {
+        var workspace = NSWorkspace.shared.notificationCenter
+        var read: (@MainActor () async -> IslandFullScreenFact)?
+    }
+
     let host: IslandHost
     let gaps: MenuBarGaps
     private let sources: Sources
+    private let fullScreenSource: FullScreenSource
     private var applyGate = IslandSettingsApply()
     private var surface: HaloSurface = .floatingBar
     private var availableMetrics: NotchMetrics?
@@ -143,10 +145,12 @@ struct IslandFullScreenState {
     private var silenceSession: UUID?
     private var downloadingIDs: Set<ModelSpec.ID> = []
     private let axReader = AXReader()
+    private var fullScreenTask: Task<Void, Never>?
     private var started = false
 
-    init(_ sources: Sources) {
+    init(_ sources: Sources, fullScreenSource: FullScreenSource = FullScreenSource()) {
         self.sources = sources
+        self.fullScreenSource = fullScreenSource
         let controller = sources.controller
         let status = sources.status
         let gaps = MenuBarGaps()
@@ -214,6 +218,7 @@ struct IslandFullScreenState {
             }
         }
         observeNotifications()
+        refreshFullScreen()
         refreshScreens()
         observe()
         #if DEBUG
@@ -407,14 +412,13 @@ struct IslandFullScreenState {
 
     private func observeNotifications() {
         let center = NotificationCenter.default
-        let workspace = NSWorkspace.shared.notificationCenter
+        let workspace = fullScreenSource.workspace
         screenAvailability = IslandScreenAvailability(
             workspace: workspace, session: DistributedNotificationCenter.default()
         ) { [weak self] suppressed in
             guard let self else { return }
-            self.fullScreen.invalidate()
             if suppressed { self.host.setScreenSuppressed(true) }
-            self.applyFullScreen()
+            self.refreshFullScreen()
             if !suppressed { self.host.setScreenSuppressed(false) }
         }
         let entries: [(NotificationCenter, Notification.Name)] = [
@@ -442,15 +446,13 @@ struct IslandFullScreenState {
             guard let window, window === sources.status?.buttonWindow else { return }
             refreshScreens()
         case NSWorkspace.didActivateApplicationNotification.rawValue:
-            fullScreen.invalidate()
-            applyFullScreen()
+            refreshFullScreen()
             gaps.refresh(metrics: builtInMetrics())
             host.frontmostChanged()
             return
         case NSWorkspace.activeSpaceDidChangeNotification.rawValue,
             NSApplication.didChangeScreenParametersNotification.rawValue:
-            fullScreen.invalidate()
-            applyFullScreen()
+            refreshFullScreen()
             refreshScreens()
         default:
             refreshScreens()
@@ -472,35 +474,55 @@ struct IslandFullScreenState {
         gaps.refresh(metrics: metrics)
     }
 
-    /// The pointer reached the sensor: whether the frontmost app is full screen, read off the main thread.
-    private func probeFullScreen() {
-        let generation = fullScreen.beginProbe()
+    /// The cached fact expires on environment changes, even if the pointer never comes near Halo.
+    private func refreshFullScreen() {
+        fullScreen.invalidate()
         applyFullScreen()
-        guard let frame = builtInScreen()?.frame else { return }
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-        let reader = axReader
-        Task { @MainActor [weak self] in
-            let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
-                IslandFullScreenProbe.fact(pid: pid, screen: frame)
+        probeFullScreen()
+    }
+
+    /// Sensor entry can also refresh the fact. Coalesce overlapping reads to the latest environment.
+    private func probeFullScreen() {
+        guard fullScreenTask == nil, screenAvailability?.suppressed != true else { return }
+        fullScreenTask = Task { @MainActor [weak self] in
+            while let self, self.screenAvailability?.suppressed != true {
+                let generation = self.fullScreen.generation
+                let fact = await self.readFullScreen()
+                guard self.fullScreen.accept(fact, generation: generation) else { continue }
+                self.applyFullScreen()
+                break
             }
-            guard let self, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-                self.builtInScreen()?.frame == frame
-            else { return }
-            let fact: IslandFullScreenFact
-            switch outcome {
-            case .value(let value): fact = value
-            case .unknown: fact = .timeout
-            }
-            guard self.fullScreen.accept(fact, generation: generation) else { return }
-            self.applyFullScreen()
+            self?.fullScreenTask = nil
         }
+    }
+
+    private func readFullScreen() async -> IslandFullScreenFact {
+        if let read = fullScreenSource.read { return await read() }
+        guard let frame = fullScreenReferenceFrame(),
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        else { return .timeout }
+        let outcome = await axReader.read(pid: pid) { IslandFullScreenProbe.fact(pid: pid, screen: frame) }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            fullScreenReferenceFrame() == frame, case .value(let fact) = outcome
+        else { return .timeout }
+        return fact
+    }
+
+    private func fullScreenReferenceFrame() -> CGRect? {
+        guard let screen = builtInScreen() ?? NSScreen.main,
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        else { return nil }
+        return CGDisplayBounds(number.uint32Value)
     }
 
     private func applyFullScreen() {
         let old = host.snapshot
         var snapshot = old
         fullScreen.apply(to: &snapshot)
-        guard snapshot.clickOnly != old.clickOnly || snapshot.fullScreen != old.fullScreen else { return }
+        guard
+            snapshot.clickOnly != old.clickOnly || snapshot.fullScreen != old.fullScreen
+                || snapshot.fullScreenUnconfirmed != old.fullScreenUnconfirmed
+        else { return }
         host.update(snapshot)
     }
 
