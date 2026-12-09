@@ -2,6 +2,7 @@
 
 import re
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 
 SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
@@ -19,6 +20,23 @@ def appcast_channel(feed):
     if feed.tag != "rss" or feed.get("version") != "2.0" or len(channels) != 1:
         raise ValueError("expected one RSS 2.0 appcast channel")
     return channels[0]
+
+
+def approved_enclosure(data, inputs, dmg_size):
+    try:
+        feed = ElementTree.fromstring(data)
+    except ElementTree.ParseError as error:
+        raise ValueError("approved appcast is not valid XML") from error
+    channel = appcast_channel(feed)
+    # Consider either identifier, so a second item cannot shadow the approved one.
+    identifiers = {SPARKLE_NS + "version": inputs.build,
+                   SPARKLE_NS + "shortVersionString": inputs.version}
+    items = [item for item in channel.findall("item")
+             if any(node.text == identifiers.get(node.tag) for node in item if node.tag in identifiers)]
+    if len(items) != 1:
+        raise ValueError("expected one appcast item for the approved version and build")
+    item, = items
+    return validate_candidate_item(item, inputs, dmg_size)
 
 
 def eligibility_fields(inputs):

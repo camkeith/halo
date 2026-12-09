@@ -13,6 +13,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release_approval import GATES, read_object, verify_fixture
+from release_appcast import approved_enclosure
 from release_inputs import build_order
 
 
@@ -94,15 +95,21 @@ class FixturePromotionStore:
         self._state = (generation, owned_state[1])
 
 
-def promote_fixture(directory, store):
-    approved, expected, prior_digest = fixture_candidate(directory)
-    inputs = approved.source.inputs
+def fixture_artifacts(directory, approved):
     dmg = (directory / "Halo.dmg").read_bytes()
     feed = (directory / "appcast.xml").read_bytes()
-    # Verify the very bytes handed to the in-memory store, not earlier reads.
+    # Check the exact bytes returned to the caller, not earlier reads.
     if (hashlib.sha256(dmg).hexdigest() != approved.dmg_sha256
             or hashlib.sha256(feed).hexdigest() != approved.feed_sha256):
         raise ValueError("artifact receipt does not match the candidate")
+    approved_enclosure(feed, approved.source.inputs, len(dmg))
+    return dmg, feed
+
+
+def promote_fixture(directory, store):
+    approved, expected, prior_digest = fixture_candidate(directory)
+    inputs = approved.source.inputs
+    dmg, feed = fixture_artifacts(directory, approved)
     with store.locked():
         check_state(expected, store.state(), inputs.build)
         # Retain the seeded verified bytes, not the potentially faulty served readback.
@@ -142,6 +149,7 @@ def main():
         candidate = Path(directory)
         if mode == "fixture":
             approved, expected, _ = fixture_candidate(candidate)
+            fixture_artifacts(candidate, approved)
             check_state(expected, fixture_live_state(candidate), approved.source.inputs.build)
             result = "promotion admission fixture only; nothing published"
         else:

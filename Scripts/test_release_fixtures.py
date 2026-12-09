@@ -2353,11 +2353,27 @@ class PublishedTests(ApprovalFixture):
 class PromotionTests(ApprovalFixture):
     def setUp(self):
         super().setUp()
+        self.feed = f'''<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+          <channel><item><sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+          <sparkle:version>7</sparkle:version>
+          <sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+          <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+          <enclosure url="https://example.invalid/releases/download/v0.1.0/Halo.dmg"
+                     length="{(self.stage / 'Halo.dmg').stat().st_size}"/>
+          </item></channel></rss>'''.encode()
+        self.bind_feed(self.feed)
         self.entry = {"event": "workflow_dispatch", "protected_tag": True, "environment_approved": True,
                       "tag": "v0.1.0", "commit": "a" * 40,
                       "expected": {"generation": None, "build_watermark": "0"}}
         self.write("promotion-request.json", self.entry)
         self.write("promotion-live.json", self.entry["expected"])
+
+    def bind_feed(self, feed):
+        (self.stage / "appcast.xml").write_bytes(feed)
+        self.binding["feed_sha256"] = hashlib.sha256(feed).hexdigest()
+        hashes = {"privacy.md": "c" * 64, "terms.md": "d" * 64}
+        self.write_gate("legal", legal_hashes={"canonical": hashes, "mounted": hashes})
+        self.write_gate("qa")
 
     def run_promotion(self, mode="fixture"):
         return subprocess.run(["make", "release-promote", f"MODE={mode}", f"RELEASE_DIR={self.stage}"],
@@ -2422,6 +2438,24 @@ class PromotionTests(ApprovalFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("fixture transaction verified; nothing published remotely", result.stdout)
         self.assertEqual({p: p.read_bytes() for p in self.stage.rglob("*") if p.is_file()}, before)
+
+    def test_refuses_ineligible_approved_feed_before_mutating_store(self):
+        from release_promotion import FixturePromotionStore, promote_fixture
+
+        for feed, reason in ((b"not an appcast", "approved appcast is not valid XML"),
+                             (self.feed.replace(b">arm64<", b">x86_64<"), "hardwareRequirements")):
+            with self.subTest(reason=reason):
+                self.bind_feed(feed)
+                for mode in ("fixture", "fixture-transaction"):
+                    with self.subTest(mode=mode):
+                        self.assert_refused(reason, mode=mode)
+                store = FixturePromotionStore(None, "0")
+                with self.assertRaisesRegex(ValueError, reason):
+                    promote_fixture(self.stage, store)
+                self.assertEqual(store.state(), (None, "0"))
+                self.assertIsNone(store.feed)
+                with self.assertRaises(KeyError):
+                    store.read_asset("v0.1.0")
 
     def test_promotes_bound_asset_before_feed_and_keeps_same_tag_immutable(self):
         from release_promotion import FixturePromotionStore, promote_fixture

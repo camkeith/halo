@@ -4,25 +4,11 @@ import hashlib
 import json
 import os
 import plistlib
-from xml.etree import ElementTree
 
 from release_approval import GATES, read_object, verify_fixture
-from release_appcast import SPARKLE_NS, appcast_channel, require_https, validate_candidate_item
+from release_appcast import approved_enclosure, require_https
 from release_inputs import digest
 from release_lanes import STRICT_UPDATE_KEYS
-
-
-def approved_enclosure(data, inputs, dmg_size):
-    channel = appcast_channel(ElementTree.fromstring(data))
-    # Consider either identifier, so a second item cannot shadow the approved one.
-    identifiers = {SPARKLE_NS + "version": inputs.build,
-                   SPARKLE_NS + "shortVersionString": inputs.version}
-    items = [item for item in channel.findall("item")
-             if any(node.text == identifiers.get(node.tag) for node in item if node.tag in identifiers)]
-    if len(items) != 1:
-        raise ValueError("expected one appcast item for the approved version and build")
-    item, = items
-    return validate_candidate_item(item, inputs, dmg_size)
 
 
 def verify_published_fixture(candidate, readback):
@@ -57,8 +43,6 @@ def verify_published_fixture(candidate, readback):
             info = plistlib.load(client)
     except OSError as error:
         raise ValueError("published readback unavailable") from error
-    except ElementTree.ParseError as error:
-        raise ValueError("approved appcast is not valid XML") from error
     if not isinstance(info, dict):
         raise ValueError("invalid client metadata")
     for key, value in expected.items():
