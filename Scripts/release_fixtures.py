@@ -135,6 +135,7 @@ SUITES = {
         "test_release_fixtures.OfflinePreflightTests.test_offline_subprocess_cannot_write_shared_inputs",
         "test_release_fixtures.OfflinePreflightTests.test_offline_updater_is_present_only_in_the_staged_info",
         "test_release_fixtures.OfflinePreflightTests.test_verify_cache_rejects_malformed_workspace_state",
+        "test_release_fixtures.OfflinePreflightTests.test_verify_cache_rejects_checkout_bytes_hidden_from_git_status",
         "test_release_fixtures.OfflinePreflightTests.test_private_cache_rebases_checkout_objects_without_editing_seed",
         "test_release_fixtures.OfflinePreflightTests.test_cache_refuses_redirected_root_and_intermediate_directories",
         "test_release_fixtures.OfflinePreflightTests.test_missing_cache",

@@ -151,6 +151,40 @@ def verify_extracted(archive, prefix, parent):
                 raise ValueError(f"corrupt extracted input: {path}")
 
 
+def verify_checkout(path, revision, identity):
+    def git(*args):
+        return output("/usr/bin/git", "--no-replace-objects", "--no-optional-locks", *args, cwd=path)
+
+    def invalid(name):
+        return ValueError(f"corrupt or dirty checkout: {identity}/{name}")
+
+    if (not (path / ".git").exists() or git("rev-parse", "HEAD").decode().strip() != revision
+            or git("status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none")):
+        raise ValueError(f"corrupt or dirty checkout: {identity}")
+
+    # An index may mark paths assume-unchanged or skip-worktree. Compare the actual
+    # files to the pinned tree's blob IDs, without Git status, filters or stat caching.
+    for entry in git("ls-tree", "-r", "-z", revision).split(b"\0")[:-1]:
+        metadata, raw_name = entry.split(b"\t", 1)
+        mode, kind, oid = metadata.split()
+        name = os.fsdecode(raw_name)
+        target = local_path(path / name, path)
+        if mode == b"160000" and kind == b"commit" and target.is_dir():
+            verify_checkout(target, oid.decode(), f"{identity}/{name}")
+            continue
+        if kind != b"blob" or mode not in {b"100644", b"100755"} or not target.is_file():
+            raise invalid(name)
+        with target.open("rb") as source:
+            info = os.fstat(source.fileno())
+            if bool(info.st_mode & stat.S_IXUSR) != (mode == b"100755"):
+                raise invalid(name)
+            blob = hashlib.sha1(f"blob {info.st_size}\0".encode())
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                blob.update(chunk)
+        if blob.hexdigest().encode() != oid:
+            raise invalid(name)
+
+
 def verify_cache(lock_bytes, cache=None, *, original=None):
     cache = CACHE if cache is None else cache
     original = cache if original is None else original
@@ -174,10 +208,7 @@ def verify_cache(lock_bytes, cache=None, *, original=None):
         path = cache / "checkouts" / name
         if Path(name).name != name or not (path / ".git").exists():
             raise ValueError(f"missing pinned checkout: {identity}")
-        if (output("/usr/bin/git", "rev-parse", "HEAD", cwd=path).decode().strip() != pin["state"]["revision"]
-                or output("/usr/bin/git", "--no-optional-locks", "status", "--porcelain", "--ignored",
-                          "--untracked-files=all", cwd=path)):
-            raise ValueError(f"corrupt or dirty checkout: {identity}")
+        verify_checkout(path, pin["state"]["revision"], identity)
     if artifacts.keys() != ARTIFACTS.keys() or prebuilts:
         raise ValueError("unexpected or missing SwiftPM binary inputs; review the staged input inventory")
     for identity, (asset, checksum, name) in ARTIFACTS.items():

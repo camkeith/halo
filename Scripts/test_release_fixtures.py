@@ -889,6 +889,51 @@ class OfflinePreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "corrupt SwiftPM workspace cache"):
                 release_preflight.verify_cache(b'{"pins": []}')
 
+    def test_verify_cache_rejects_checkout_bytes_hidden_from_git_status(self):
+        import release_preflight
+
+        def git(path, *args):
+            return subprocess.check_output(["/usr/bin/git", *args], cwd=path, stderr=subprocess.PIPE)
+
+        def repository(path):
+            path.mkdir(parents=True)
+            git(path, "init", "--quiet")
+            (path / "source.swift").write_bytes(b"let value = 1\n")
+            git(path, "add", "source.swift")
+            return path
+
+        def commit(path):
+            git(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "pin")
+            return git(path, "rev-parse", "HEAD").decode().strip()
+
+        cache = self.stage / "cache"
+        checkout = repository(cache / "checkouts/Package")
+        submodule = repository(checkout / "Vendor/Module")
+        submodule_pin = commit(submodule)
+        git(checkout, "update-index", "--add", "--cacheinfo", f"160000,{submodule_pin},Vendor/Module")
+        pin = commit(checkout)
+        state = {"object": {"dependencies": [{"packageRef": {"identity": "package"}, "subpath": "Package"}],
+                            "artifacts": [], "prebuilts": []}}
+        (cache / "workspace-state.json").write_text(json.dumps(state))
+        lock = json.dumps({"pins": [{"identity": "package", "state": {"revision": pin}}]}).encode()
+
+        with patch.object(release_preflight, "ARTIFACTS", {}), patch.object(release_preflight, "verified_asset"), \
+                patch.object(release_preflight, "verify_extracted"):
+            release_preflight.verify_cache(lock, cache)
+            for repo, flag in ((checkout, "--skip-worktree"), (submodule, "--assume-unchanged")):
+                with self.subTest(repo=repo.name):
+                    git(repo, "update-index", flag, "source.swift")
+                    file = repo / "source.swift"
+                    file.write_bytes(b"let value = 2\n")
+                    self.assertEqual(git(checkout, "status", "--porcelain", "--ignored", "--untracked-files=all"), b"")
+                    try:
+                        with self.assertRaisesRegex(ValueError, r"corrupt or dirty checkout: package.*source\.swift"):
+                            release_preflight.verify_cache(lock, cache)
+                    finally:
+                        file.write_bytes(b"let value = 1\n")
+            release_preflight.verify_cache(lock, cache)
+
     def test_private_cache_rebases_checkout_objects_without_editing_seed(self):
         from unittest.mock import patch
         import release_preflight
