@@ -207,8 +207,12 @@ import Testing
         await reopened.close()
     }
 
-    @Test(arguments: [false, true])
-    func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites(sendNow: Bool) async throws {
+    enum QueueSend: Sendable {
+        case automatic, shortcut, button
+    }
+
+    @Test(arguments: [QueueSend.automatic, .shortcut, .button])
+    func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites(action: QueueSend) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let file = fixture.support.appending(path: "follow-up.txt")
@@ -266,15 +270,35 @@ import Testing
         #expect(await service.requestCount == 1)
         #expect(await service.cancellations.isEmpty)
 
-        if sendNow {
-            // Command-Return sends the queued message, not the newer text left in the field.
+        if action != .automatic {
             let newDraft = "Keep this for later"
             composer.insertText(newDraft, replacementRange: NSRange(location: NSNotFound, length: 0))
-            composer.keyDown(with: Key.commandReturn.event(in: window))
+            if action == .button {
+                func buttons(_ title: String) -> [NSButton] {
+                    content.layoutSubtreeIfNeeded()
+                    return allViews(in: content).compactMap { $0 as? NSButton }.filter { $0.title == title }
+                }
+                try await waitForAsk { buttons("Send Now").count == 1 }
+                #expect(session.queuedMessage?.version.text == combined)
+                try #require(buttons("Remove").first).performClick(nil)
+                try await waitForAsk { buttons("Send Now").isEmpty && buttons("Undo").count == 1 }
+                #expect(await runner.queuedMessage(in: chatID) == nil)
+                #expect(composer.string == newDraft)
+                try #require(buttons("Undo").first).performClick(nil)
+                try await waitForAsk { buttons("Send Now").count == 1 && buttons("Undo").isEmpty }
+                let restored = try #require(await runner.queuedMessage(in: chatID))
+                #expect(restored.version == queued.version)
+                #expect(restored.attachments.map(\.hash) == [ref.blobHash])
+                #expect(try await fixture.store.blob(hash: ref.blobHash) == nil)
+                #expect(!FileManager.default.fileExists(atPath: attachments.path))
+                try #require(buttons("Send Now").first).performClick(nil)
+            } else {
+                composer.keyDown(with: Key.commandReturn.event(in: window))
+            }
             let sentWhileHeld = try await askIsReady {
                 session.transcript?.thread.selectedPath().last?.id == queued.version.id
             }
-            #expect(sentWhileHeld, "Command-Return must send the queue without waiting for the first answer")
+            #expect(sentWhileHeld, "Send Now must dispatch without waiting for the first answer")
             #expect(composer.string == newDraft)
         }
         await service.finish("A finished reply")
@@ -285,8 +309,8 @@ import Testing
         await runner.waitForReply(in: chatID)
         #expect(await runner.queuedMessage(in: chatID) == nil)
         #expect(await service.requestCount == 2)
-        #expect(window.firstResponder === composer)
-        #expect(composer.string == (sendNow ? "Keep this for later" : ""))
+        if action != .button { #expect(window.firstResponder === composer) }
+        #expect(composer.string == (action == .automatic ? "" : "Keep this for later"))
         let reopened = try await fixture.reopened()
         let saved = try #require(try await reopened.conversation(id: chatID))
         #expect(saved.turns.count == 2)
@@ -294,7 +318,7 @@ import Testing
         #expect(saved.turns.first { $0.id == queued.version.turnID }?.parentVersionID == parent)
         #expect(saved.selectedPath().last?.text == combined)
         #expect(saved.selectedPath().last?.attachments == [ref])
-        if sendNow {
+        if action != .automatic {
             #expect(saved.selectedPath().first?.reply?.state == .stopped)
             #expect(saved.selectedPath().first?.reply?.text == "Accepted partial")
             #expect(await service.cancellations.count == 1)

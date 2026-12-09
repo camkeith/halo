@@ -41,6 +41,8 @@ import Observation
     private(set) var recent: [AskConversationRow] = []
     private(set) var transcript: Transcript?
     private(set) var preview: AskRunner.Preview?
+    private(set) var queuedMessage: AskRunner.QueuedMessage?
+    private var removedQueue: (chatID: String, parentID: String, message: AskRunner.QueuedMessage)?
     private(set) var scope = AskScope(shipped: [.dictations, .chats])
     private(set) var composerFocusRequest = 0
     private(set) var edit: MessageEdit?
@@ -132,6 +134,8 @@ import Observation
         scope.everything()
         transcript = nil
         preview = nil
+        queuedMessage = nil
+        removedQueue = nil
         notice = nil
     }
 
@@ -164,11 +168,31 @@ import Observation
         await runner.stop(chatID: chatID)
     }
 
-    func sendQueuedMessageNow(in chatID: String) async {
+    func sendQueuedMessageNow(in chatID: String, versionID: String? = nil) async {
         guard !isSending, !isChangingVersion, !isRevealingSearch, edit == nil,
             transcript?.thread.id == chatID
         else { return }
-        await runner.sendNow(in: chatID)
+        await runner.sendNow(in: chatID, versionID: versionID)
+    }
+
+    func canUndoQueuedRemoval(in chatID: String) -> Bool {
+        guard let removedQueue, removedQueue.chatID == chatID else { return false }
+        return queuedMessage == nil && preview?.versionID == removedQueue.parentID
+    }
+
+    func removeQueuedMessage(in chatID: String, versionID: String) async {
+        guard !isRevealingSearch, transcript?.thread.id == chatID, let parentID = preview?.versionID else { return }
+        let read = chatRead
+        guard let removed = await runner.removeQueuedMessage(in: chatID, versionID: versionID), chatRead == read else {
+            return
+        }
+        removedQueue = (chatID, parentID, removed)
+    }
+
+    func undoQueuedRemoval(in chatID: String) async {
+        guard canUndoQueuedRemoval(in: chatID), !isRevealingSearch, let removedQueue else { return }
+        self.removedQueue = nil
+        await runner.restoreQueuedMessage(removedQueue.message, in: chatID)
     }
 
     func updateScope(_ id: String) {
@@ -209,19 +233,27 @@ import Observation
         isRevealingSearch = versionID != nil
         if transcript?.thread.id != id || versionID != nil { transcript = nil }
         preview = nil
+        queuedMessage = nil
+        removedQueue = nil
         defer {
             if chatRead == read {
                 edit = nil
                 transcript = nil
                 preview = nil
+                queuedMessage = nil
+                removedQueue = nil
             }
         }
         async let saved: Void = watchSavedConversation(id, revealing: versionID, read: read)
-        let updates = await runner.previews(in: id)
-        for await update in updates {
+        let updates = await runner.updates(in: id)
+        for await state in updates {
             guard !Task.isCancelled, chatRead == read else { return }
+            queuedMessage = versionID == nil ? state.queued : nil
+            if let removedQueue, state.preview?.versionID != removedQueue.parentID || state.queued != nil {
+                self.removedQueue = nil
+            }
             // Retain the last preview until the atomic terminal snapshot replaces it in the view.
-            if let update,
+            if let update = state.preview,
                 transcript?.thread.selectedPath().contains(where: {
                     $0.id == update.versionID && $0.reply?.state.isFinal == true
                 }) != true

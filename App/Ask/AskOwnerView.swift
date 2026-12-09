@@ -65,7 +65,7 @@ struct AskOwnerView: View {
                                     moveToTrash: { if chatID == id { library.moveChatToTrash(id) } },
                                     showCitation: { record, source, anchor in
                                         showCitation(record, source: source, anchor: anchor, chat: id)
-                                    })
+                                    }) + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
                         revealedVersion: target?.versionID)
@@ -137,12 +137,21 @@ struct AskOwnerView: View {
 
     private func composer(_ appearance: AskAppearance) -> some View {
         let id = chatID
+        let undo: (@MainActor () -> Void)? = id.flatMap { chat in
+            guard library.state.askSearchVersionID == nil, session.canUndoQueuedRemoval(in: chat) else { return nil }
+            return {
+                Task {
+                    guard chatID == chat, library.state.askSearchVersionID == nil else { return }
+                    await session.undoQueuedRemoval(in: chat)
+                }
+            }
+        }
         return AskSessionComposer(
             session: session, field: field, chatID: id, appearance: appearance,
             dictationKey: library.state.dictationKeyName, showsThreadDraft: true,
             canSendInThread: id.map { session.canSendFollowUp(in: $0) && library.state.askSearchVersionID == nil }
                 ?? false,
-            sendNow: { sendQueuedMessageNow(in: id) }, send: send
+            undoQueuedRemoval: undo, sendNow: { sendQueuedMessageNow(in: id) }, send: send
         )
         .task(id: session.composerFocusRequest) {
             await Task.yield()
@@ -166,13 +175,34 @@ struct AskOwnerView: View {
         }
     }
 
-    private func sendQueuedMessageNow(in id: String?) {
+    private func queuedRows(in id: String, transcript: AskSession.Transcript, appearance: AskAppearance)
+        -> [AskThreadRow]
+    {
+        guard library.state.askSearchVersionID == nil, let queued = session.queuedMessage,
+            transcript.thread.version(id: queued.version.id) == nil
+        else { return [] }
+        return [
+            AskViewInputs.queuedRow(queued, appearance: appearance) { action in
+                switch action {
+                case .sendNow: sendQueuedMessageNow(in: id, versionID: queued.version.id)
+                case .remove:
+                    Task {
+                        guard chatID == id, library.state.askSearchVersionID == nil else { return }
+                        await session.removeQueuedMessage(in: id, versionID: queued.version.id)
+                    }
+                default: break
+                }
+            }
+        ]
+    }
+
+    private func sendQueuedMessageNow(in id: String?, versionID: String? = nil) {
         guard let id else { return }
         Task {
             guard library.state.destination == .section(.ask), chatID == id,
                 library.state.askSearchVersionID == nil
             else { return }
-            await session.sendQueuedMessageNow(in: id)
+            await session.sendQueuedMessageNow(in: id, versionID: versionID)
         }
     }
 
@@ -215,6 +245,7 @@ struct AskSessionComposer: View {
     var placeholder: String?
     var escape: @MainActor () -> Void = {}
     var openInHalo: (@MainActor () -> Void)?
+    var undoQueuedRemoval: (@MainActor () -> Void)?
     var sendNow: @MainActor () -> Void = {}
     let send: @MainActor () -> Void
 
@@ -229,7 +260,9 @@ struct AskSessionComposer: View {
             state: AskComposerState(
                 host: host, placeholder: placeholder ?? scope.placeholder(short: false),
                 shortPlaceholder: placeholder ?? scope.placeholder(short: true),
-                notice: session.notice.map { .init(text: $0) },
+                notice: undoQueuedRemoval != nil
+                    ? .init(text: "Queued message removed.", actionTitle: "Undo")
+                    : session.notice.map { .init(text: $0) },
                 cards: showsFiles ? session.draftFiles.map(AskViewInputs.draftCard) : [],
                 lookIn: AskViewInputs.lookIn(scope),
                 model: .init(
@@ -257,6 +290,7 @@ struct AskSessionComposer: View {
                 },
                 chooseModel: { session.chooseModel($0) },
                 getModel: { session.openModels?() },
+                noticeAction: { undoQueuedRemoval?() },
                 openInHalo: { openInHalo?() },
                 card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
             isLongPaste: { _ in false }, fieldHandle: field

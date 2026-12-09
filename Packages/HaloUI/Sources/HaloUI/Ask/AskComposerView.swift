@@ -148,9 +148,7 @@ public struct AskComposerView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let title = notice.actionTitle {
-                Button(title, action: actions.noticeAction)
-                    .buttonStyle(HaloButtonStyle(.plain, size: .small))
-                    .fixedSize()
+                AskInlineButton(title: title, action: actions.noticeAction).fixedSize()
             }
         }
         .padding(.top, 12)

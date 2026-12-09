@@ -104,7 +104,7 @@ Follow-up progress (10.1): the main composer sends an idle follow-up after the s
 
 Reply action progress (10.1): Copy writes only the chosen reply's text on explicit action. The checkmark confirms a successful write, and replies with no text omit Copy. `AskReplyCopyTests` uses the mounted main Ask owner and a private pasteboard. Copy as Markdown and the Copy Answer shortcut are separate work.
 
-Queued shortcut progress (10.1): Command-Return in the main Ask composer stops the current reply, keeps its partial text, and sends the queued follow-up with its cards. Text still in the composer stays a draft. The queued bubble, Remove and Undo, menu and Quick Ask bindings remain open.
+Queued follow-up progress (10.1): The main Ask preview shows one queued bubble with Send Now and Remove. Undo restores the same queued text and attachments while the parent reply is still running and no newer message is queued. Send Now and Command-Return keep the partial reply and send the queue, not the draft still in the composer. Menu and Quick Ask bindings remain open.
 
 Landing progress (10.1): The isolated Ask preview offers starters from kept dictations only when local retrieval finds passages. Selecting a starter fills and focuses the existing composer without sending. `AskLandingStarterTests` uses the mounted landing and a temporary encrypted library. Recent states, Show All and the remaining owner actions are separate work.
 

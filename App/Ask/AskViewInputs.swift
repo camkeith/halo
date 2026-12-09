@@ -63,6 +63,26 @@ enum AskViewInputs {
             ordinal: version.ordinal, count: count)
     }
 
+    static func queuedRow(
+        _ queued: AskRunner.QueuedMessage, appearance: AskAppearance, perform: @escaping (AskMessageAction) -> Void
+    ) -> AskThreadRow {
+        let version = queued.version
+        let cards = zip(version.attachments, queued.attachments).enumerated().map { index, pair in
+            let (ref, file) = pair
+            return card(
+                id: String(index), name: ref.name, kind: file.kind, pages: file.pageCount,
+                lines: file.lineCount, thumbnail: file.thumbnail)
+        }
+        let message = AskMessageInput(
+            text: version.text, cards: cards, lookIn: lookIn(version.lookIn), time: "",
+            sentTooltip: "Queued message", queued: true)
+        return AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "Queued message") {
+            AskMessageRow(
+                message: message, canSend: false, appearance: appearance, cards: AskCardActions(),
+                toggleLookIn: { _ in nil }, perform: perform)
+        }
+    }
+
     static func rows(
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,

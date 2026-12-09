@@ -53,6 +53,11 @@ actor AskRunner: AskQuitWork {
         let model: Model?
     }
 
+    struct Update: Sendable {
+        let preview: Preview?
+        let queued: QueuedMessage?
+    }
+
     private struct Run {
         let versionID: String
         let requestID = UUID()
@@ -72,7 +77,7 @@ actor AskRunner: AskQuitWork {
     private let appendTurn: AppendTurn
     private var admission: AskAdmission<String>
     private var runs: [String: Run] = [:]
-    private var observers: [String: [UUID: AsyncStream<Preview?>.Continuation]] = [:]
+    private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
     private var trashingChats: Set<String> = []
     private var recovery: Task<Int, Error>?
@@ -134,13 +139,13 @@ actor AskRunner: AskQuitWork {
         runs.values.contains { $0.producer != nil && !$0.stopping }
     }
 
-    /// A nil update means the visible chat can read its terminal reply from the store.
-    func previews(in chatID: String) -> AsyncStream<Preview?> {
+    /// The queue and preview reflect the same actor turn. Neither owns a run.
+    func updates(in chatID: String) -> AsyncStream<Update> {
         let id = UUID()
-        let (stream, sink) = AsyncStream<Preview?>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (stream, sink) = AsyncStream<Update>.makeStream(bufferingPolicy: .bufferingNewest(1))
         sink.onTermination = { [weak self] _ in Task { await self?.removeObserver(id, chatID: chatID) } }
         observers[chatID, default: [:]][id] = sink
-        sink.yield(preview(in: chatID))
+        sink.yield(update(in: chatID))
         return stream
     }
 
@@ -151,7 +156,14 @@ actor AskRunner: AskQuitWork {
 
     private func publishPreview(in chatID: String) {
         guard let sinks = observers[chatID] else { return }
-        for sink in sinks.values { sink.yield(preview(in: chatID)) }
+        let state = update(in: chatID)
+        for sink in sinks.values { sink.yield(state) }
+    }
+
+    private func update(in chatID: String) -> Update {
+        let run = runs[chatID]
+        let queued = queuedMessages[chatID]
+        return Update(preview: run?.preview, queued: queued?.parentRequestID == run?.requestID ? queued : nil)
     }
 
     func queuePosition(in chatID: String) -> Int? { admission.position(of: chatID) }
@@ -182,15 +194,28 @@ actor AskRunner: AskQuitWork {
             throw StoreError.invalidAttachment
         }
         queuedMessages[chatID] = message
+        publishPreview(in: chatID)
     }
 
     @discardableResult
-    func removeQueuedMessage(in chatID: String) -> QueuedMessage? {
-        queuedMessages.removeValue(forKey: chatID)
+    func removeQueuedMessage(in chatID: String, versionID: String? = nil) -> QueuedMessage? {
+        guard versionID == nil || queuedMessages[chatID]?.version.id == versionID else { return nil }
+        let removed = queuedMessages.removeValue(forKey: chatID)
+        publishPreview(in: chatID)
+        return removed
     }
 
-    func sendNow(in chatID: String) async {
-        guard let message = queuedMessages[chatID], message.parentRequestID == runs[chatID]?.requestID
+    func restoreQueuedMessage(_ message: QueuedMessage, in chatID: String) {
+        guard let run = runs[chatID], run.requestID == message.parentRequestID,
+            !run.stopping, !run.finalizing, queuedMessages[chatID] == nil
+        else { return }
+        queuedMessages[chatID] = message
+        publishPreview(in: chatID)
+    }
+
+    func sendNow(in chatID: String, versionID: String? = nil) async {
+        guard let message = queuedMessages[chatID], message.parentRequestID == runs[chatID]?.requestID,
+            versionID == nil || message.version.id == versionID
         else { return }
         await stop(chatID: chatID)
     }
@@ -318,6 +343,7 @@ actor AskRunner: AskQuitWork {
             let message = queuedMessages[chatID], message.parentRequestID == run.requestID
         else { return nil }
         queuedMessages[chatID] = nil
+        publishPreview(in: chatID)
         // The stopped producer is cancelled, but a normal Stop still sends its follow-up.
         // Stop All and Trash can cancel this save until the store commits. A committed question is no longer a draft.
         let save = Task { [appendTurn] in

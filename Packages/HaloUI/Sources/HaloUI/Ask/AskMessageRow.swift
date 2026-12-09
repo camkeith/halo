@@ -62,6 +62,31 @@ struct AskVersions: View {
     }
 }
 
+/// A text action that participates directly in the window's AppKit key loop.
+struct AskInlineButton: NSViewRepresentable {
+    let title: String
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        button.bezelStyle = .inline
+        button.controlSize = .small
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.title = title
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: (() -> Void)?
+        @objc func press() { action?() }
+    }
+}
+
 /// Places the bubble at its final trailing edge using the width proposed in the very first layout pass.
 struct AskBubbleLayout: Layout {
     static func width(_ available: CGFloat) -> CGFloat { min(available * 0.85, HaloTokens.Layout.bubbleMaxWidth) }
@@ -165,8 +190,8 @@ public struct AskMessageRow: View {
                 if message.queued {
                     HStack {
                         Text("Sends after this reply")
-                        Button("Send Now") { perform(.sendNow) }
-                        Button("Remove") { perform(.remove) }
+                        AskInlineButton(title: "Send Now") { perform(.sendNow) }
+                        AskInlineButton(title: "Remove") { perform(.remove) }
                     }
                 } else if editing == nil {
                     HStack {
