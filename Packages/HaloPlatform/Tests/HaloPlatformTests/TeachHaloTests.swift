@@ -1,0 +1,134 @@
+import AppKit
+import HaloCore
+import Testing
+
+@testable import HaloPlatform
+
+@Suite @MainActor struct TeachHaloTests {
+    private static let notes = DictationRig.notes
+    private static let spelling = SpellCheckerCommonWords(
+        lookup: SpellLookup(
+            languages: { ["en"] }, isCorrect: { word, _ in ["send", "it", "to", "the"].contains(word) }))
+
+    /// A pasteboard that counts its reads.
+    @MainActor private final class Pasteboard {
+        var contents: PasteboardText
+        private(set) var reads = 0
+
+        init(_ contents: PasteboardText) { self.contents = contents }
+
+        var reading: PasteboardReading {
+            PasteboardReading { [self] in
+                reads += 1
+                return contents
+            }
+        }
+    }
+
+    private static func ax(selection: String?, focus read: FocusRead = focus(.native)) -> FakeTargetAX {
+        let ax = FakeTargetAX(world: World())
+        ax.setFocus(read, pid: notes.pid)
+        ax.setSelection(selection)
+        return ax
+    }
+
+    private static func run(
+        _ ax: FakeTargetAX, readable: Bool = true, pasteboard: Pasteboard = Pasteboard(.empty),
+        last: String? = nil
+    ) async -> TeachOutcome {
+        await TeachHalo.run(
+            app: notes, readable: readable, accessibility: ax, pasteboard: pasteboard.reading, lastText: last,
+            spelling: spelling, language: .en)
+    }
+
+    @Test func aSelectionAfterAMissGivesAnAlias() async {
+        let ax = Self.ax(selection: "Siobhan")
+        #expect(await Self.run(ax, last: "send it to Shivon") == .aliased("Siobhan", alias: "Shivon"))
+        #expect(ax.selectionReads == 1)
+    }
+
+    @Test func aSelectionWithoutANearMissIsAdded() async {
+        #expect(await Self.run(Self.ax(selection: " Siobhan "), last: "send it to Steve") == .added("Siobhan"))
+        #expect(await Self.run(Self.ax(selection: "Siobhan"), last: "send it to Siobhan") == .added("Siobhan"))
+        #expect(await Self.run(Self.ax(selection: "Siobhan")) == .added("Siobhan"))
+    }
+
+    @Test func anEmptySelectionAsksForOneAndNeverReadsThePasteboard() async {
+        let pasteboard = Pasteboard(.text("Siobhan"))
+        #expect(await Self.run(Self.ax(selection: ""), pasteboard: pasteboard) == .needsSelection)
+        #expect(await Self.run(Self.ax(selection: nil), pasteboard: pasteboard) == .needsSelection)
+        #expect(
+            await Self.run(Self.ax(selection: "x", focus: focus(.native, secure: true)), pasteboard: pasteboard)
+                == .needsSelection)
+        #expect(pasteboard.reads == 0)
+    }
+
+    @Test func fourWordsAreTooLong() async {
+        #expect(await Self.run(Self.ax(selection: "one two three four")) == .tooLong)
+        #expect(await Self.run(Self.ax(selection: String(repeating: "a", count: 61))) == .tooLong)
+        #expect(await Self.run(Self.ax(selection: "2026")) == .tooLong)
+        #expect(await Self.run(Self.ax(selection: "---")) == .tooLong)
+    }
+
+    @Test func anUntrustedAppReadsThePasteboardOnceAndAsks() async {
+        let ax = Self.ax(selection: "Ignored")
+        let pasteboard = Pasteboard(.text("Siobhan\n"))
+        #expect(
+            await Self.run(ax, readable: false, pasteboard: pasteboard, last: "send it to Shivon")
+                == .confirm("Siobhan"))
+        #expect(pasteboard.reads == 1)
+        #expect(ax.selectionReads == 0)
+        #expect(ax.targetReads == 0)
+    }
+
+    @Test func aDisabledAccessibilityAPIFallsBackToThePasteboard() async {
+        let pasteboard = Pasteboard(.text("Siobhan"))
+        #expect(
+            await Self.run(Self.ax(selection: nil, focus: .apiDisabled), pasteboard: pasteboard) == .confirm("Siobhan"))
+        #expect(pasteboard.reads == 1)
+    }
+
+    @Test func aConcealedOrEmptyPasteboardAsksForACopy() async {
+        #expect(
+            await Self.run(Self.ax(selection: nil), readable: false, pasteboard: Pasteboard(.concealed)) == .needsCopy)
+        #expect(await Self.run(Self.ax(selection: nil), readable: false, pasteboard: Pasteboard(.empty)) == .needsCopy)
+        #expect(
+            await Self.run(Self.ax(selection: nil), readable: false, pasteboard: Pasteboard(.text("  "))) == .needsCopy)
+    }
+
+    @Test func aConcealedOrTransientItemIsNeverRead() {
+        var reads = 0
+        let string: () -> String? = {
+            reads += 1
+            return "hunter2"
+        }
+        #expect(
+            PasteboardReading.classify(types: [.string, PasteboardWriter.concealedType], string: string) == .concealed)
+        #expect(
+            PasteboardReading.classify(types: [PasteboardWriter.transientType, .string], string: string) == .concealed)
+        #expect(reads == 0)
+        #expect(PasteboardReading.classify(types: [.string], string: string) == .text("hunter2"))
+        #expect(reads == 1)
+        #expect(PasteboardReading.classify(types: [], string: { nil }) == .empty)
+    }
+
+    @Test func aServiceSelectionIsAddedWithoutAnyRead() {
+        #expect(
+            TeachHalo.accept(text: "Siobhan", lastText: nil, spelling: Self.spelling, language: .en)
+                == .added("Siobhan"))
+        #expect(
+            TeachHalo.accept(text: "Siobhan", lastText: "send it to Shivon", spelling: Self.spelling, language: .en)
+                == .aliased("Siobhan", alias: "Shivon"))
+        #expect(
+            TeachHalo.accept(text: "a b c d", lastText: nil, spelling: Self.spelling, language: .en) == .tooLong)
+    }
+
+    @Test func aMultiWordTermAliasesASpanOfTheSameLength() {
+        let spelling = SpellCheckerCommonWords(
+            lookup: SpellLookup(languages: { ["en"] }, isCorrect: { word, _ in ["ask", "about", "it"].contains(word) }))
+        #expect(
+            TeachHalo.accept(
+                text: "Joaquín Núñez", lastText: "ask Joaquin Nunes about it", spelling: spelling, language: .en)
+                == .aliased("Joaquín Núñez", alias: "Joaquin Nunes"))
+    }
+}

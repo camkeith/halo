@@ -1,10 +1,13 @@
 import AppKit
+import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
 /// A Halo action the user can record a shortcut for (add-dictation D4).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    /// Adds the selected word to the dictionary (add-personalization D13).
+    case teachHalo
 
     /// The action's name in Settings and in the duplicate refusal (D14).
     public var title: String {
@@ -13,6 +16,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .teachHalo: "Teach Halo the selected word"
         }
     }
 }
@@ -110,8 +114,8 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers for Toggle Dictation, Paste Last and Copy Last, and
-    /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
+    /// Installs the always-on handlers and keeps the pause name disabled:
+    /// Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
         for action in Self.alwaysOn {
@@ -120,8 +124,8 @@ public final class LiveShortcuts {
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
 
-    /// The always-on names: Toggle Dictation, Paste Last and Copy Last.
-    private static let alwaysOn: [ShortcutAction] = [.toggleDictation, .pasteLastTranscript, .copyLastTranscript]
+    /// Every recorded shortcut except the session-only pause chord.
+    private static let alwaysOn = ShortcutAction.allCases.filter { $0 != .pauseDictation }
 
     /// Disables (`true`) or re-enables (`false`) the always-on shortcuts while the onboarding
     /// Shortcuts step shows (D4). Pause stays disabled either way, as `install(onPress:)`
@@ -137,7 +141,7 @@ public final class LiveShortcuts {
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
 
-    /// The conflicts of the stored Toggle, Pause, Paste Last and Copy Last chords (D7).
+    /// The conflicts of the stored chords (D7).
     /// `sessionHeld` holds the chords Halo's session key registrar has registered right now;
     /// they are skipped. Any other chord that is not a system shortcut is probed with a
     /// Carbon register then unregister, so call it while `suspend(true)` is in effect, or
@@ -233,6 +237,7 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .teachHalo: .teachHalo
         }
     }
 }
@@ -241,7 +246,7 @@ extension ShortcutAction {
     /// The one source of the default chords: the names' initials and `defaultChords`.
     fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
         switch self {
-        case .toggleDictation: nil
+        case .toggleDictation, .teachHalo: nil
         // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
@@ -258,4 +263,5 @@ extension KeyboardShortcuts.Name {
         "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.defaultShortcut)
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
+    fileprivate static let teachHalo = Self("teachHalo")
 }

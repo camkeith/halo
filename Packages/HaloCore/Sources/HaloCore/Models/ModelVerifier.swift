@@ -20,6 +20,21 @@ public enum ModelVerifier {
     /// `EACCES` on a parent folder, is `unreadable`), no folder of its repository-relative path is a symbolic link,
     /// it is a regular file and not a symbolic link, has the manifest size, and has the manifest SHA-256.
     public static func verifyFile(_ file: ModelFile, at url: URL) throws(ModelIntegrityError) {
+        try verifyFile(file, at: url, shouldPause: { false })
+    }
+
+    /// `verifyFile(_:at:)` that yields to dictation (add-llm-service D11): before each 4 MiB read it asks
+    /// `shouldPause` and sleeps 50 ms at a time while it returns true.
+    public static func verifyFile(
+        _ file: ModelFile, at url: URL, shouldPause: () -> Bool
+    ) throws(ModelIntegrityError) {
+        try verifyFile(file, at: url, shouldPause: shouldPause, onRead: { _ in })
+    }
+
+    /// The seam behind the public calls; `onRead` sees the byte count of every read (tests count them).
+    static func verifyFile(
+        _ file: ModelFile, at url: URL, shouldPause: () -> Bool, onRead: (Int) -> Void
+    ) throws(ModelIntegrityError) {
         let manager = FileManager.default
         do {
             _ = try manager.attributesOfItem(atPath: url.path)
@@ -53,7 +68,7 @@ public enum ModelVerifier {
 
         let digest: SHA256.Digest
         do {
-            digest = try sha256(of: url)
+            digest = try sha256(of: url, shouldPause: shouldPause, onRead: onRead)
         } catch {
             throw .unreadable(path: file.path)
         }
@@ -64,8 +79,16 @@ public enum ModelVerifier {
     /// Verifies every manifest file of `spec` inside `directory` and throws the first failure.
     /// Files in `directory` that the manifest does not list are ignored.
     public static func verify(_ spec: ModelSpec, in directory: URL) throws(ModelIntegrityError) {
+        try verify(spec, in: directory, shouldPause: { false })
+    }
+
+    /// `verify(_:in:)` with the pause condition of `verifyFile(_:at:shouldPause:)`.
+    public static func verify(
+        _ spec: ModelSpec, in directory: URL, shouldPause: () -> Bool
+    ) throws(ModelIntegrityError) {
         for file in spec.files {
-            try verifyFile(file, at: directory.appending(path: file.path, directoryHint: .notDirectory))
+            try verifyFile(
+                file, at: directory.appending(path: file.path, directoryHint: .notDirectory), shouldPause: shouldPause)
         }
     }
 
@@ -73,13 +96,19 @@ public enum ModelVerifier {
         Int32(truncatingIfNeeded: (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code ?? 0)
     }
 
-    private static func sha256(of url: URL) throws -> SHA256.Digest {
+    private static let pauseInterval: TimeInterval = 0.05
+
+    private static func sha256(
+        of url: URL, shouldPause: () -> Bool, onRead: (Int) -> Void
+    ) throws -> SHA256.Digest {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
         while true {
+            while shouldPause() { Thread.sleep(forTimeInterval: pauseInterval) }
             let chunk = try autoreleasepool { try handle.read(upToCount: readSize) }
             guard let chunk, !chunk.isEmpty else { break }
+            onRead(chunk.count)
             hasher.update(data: chunk)
         }
         return hasher.finalize()

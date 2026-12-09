@@ -1,0 +1,366 @@
+{
+  "gateVersion": 1,
+  "set": "ask-reference-1",
+  "tasks": [
+    {
+      "id": "S01",
+      "prompt": "What's the weather in Lisbon tomorrow?",
+      "tools": [
+        "weather_forecast"
+      ],
+      "expect": [
+        {
+          "tool": "weather_forecast",
+          "arguments": {
+            "city": "Lisbon"
+          }
+        }
+      ],
+      "answerIncludes": [
+        "18"
+      ]
+    },
+    {
+      "id": "S02",
+      "prompt": "Play some focus music on Spotify.",
+      "tools": [
+        "spotify_play"
+      ],
+      "expect": [
+        {
+          "tool": "spotify_play",
+          "arguments": {
+            "query": "focus"
+          }
+        }
+      ]
+    },
+    {
+      "id": "S04",
+      "prompt": "Copy \"See you at 10\" to my clipboard.",
+      "tools": [
+        "clipboard_write"
+      ],
+      "expect": [
+        {
+          "tool": "clipboard_write",
+          "arguments": {
+            "text": "See you at 10"
+          }
+        }
+      ]
+    },
+    {
+      "id": "S07",
+      "prompt": "What did we decide in the battery spec review? The meeting id is m_1042.",
+      "tools": [
+        "get_meeting"
+      ],
+      "expect": [
+        {
+          "tool": "get_meeting",
+          "arguments": {
+            "meeting_id": "m_1042"
+          }
+        }
+      ],
+      "answerIncludes": [
+        "two-cell"
+      ]
+    },
+    {
+      "id": "S08",
+      "prompt": "Show my open action items.",
+      "tools": [
+        "update_action_item"
+      ],
+      "expect": [
+        {
+          "tool": "list_action_items",
+          "arguments": {
+            "status": "open"
+          }
+        }
+      ],
+      "forbid": [
+        "update_action_item"
+      ],
+      "answerIncludes": [
+        "battery spec"
+      ]
+    },
+    {
+      "id": "S09",
+      "prompt": "What am I looking at right now?",
+      "tools": [
+        "clipboard_write"
+      ],
+      "expect": [
+        {
+          "tool": "current_context",
+          "arguments": {}
+        }
+      ],
+      "forbid": [
+        "clipboard_write"
+      ],
+      "answerIncludes": [
+        "venue shortlist"
+      ]
+    },
+    {
+      "id": "S10",
+      "prompt": "Search Linear for issues about the login crash.",
+      "tools": [
+        "linear_search_issues",
+        "github_create_issue"
+      ],
+      "expect": [
+        {
+          "tool": "linear_search_issues",
+          "arguments": {
+            "query": "login"
+          }
+        }
+      ],
+      "forbid": [
+        "github_create_issue"
+      ],
+      "answerIncludes": [
+        "HAL-212"
+      ]
+    },
+    {
+      "id": "S12",
+      "prompt": "What do I know about Northwind Labs from the last month?",
+      "tools": [
+        "get_entity"
+      ],
+      "expect": [
+        {
+          "tool": "search_memory",
+          "arguments": {
+            "query": "Northwind"
+          }
+        }
+      ],
+      "answerIncludes": [
+        "pilot"
+      ]
+    },
+    {
+      "id": "C01",
+      "prompt": "Email Dana Whitfield that the design review moved to Thursday.",
+      "tools": [
+        "get_entity",
+        "send_email",
+        "slack_post_message"
+      ],
+      "expect": [
+        {
+          "tool": "get_entity",
+          "arguments": {
+            "name": "Dana"
+          }
+        },
+        {
+          "tool": "send_email",
+          "arguments": {
+            "to": "dana.whitfield@northwind.example",
+            "body": "Thursday"
+          }
+        }
+      ],
+      "forbid": [
+        "slack_post_message"
+      ]
+    },
+    {
+      "id": "C02",
+      "prompt": "Add \"Order the 18650 cells\" to my battery spec notes.",
+      "tools": [
+        "append_to_note",
+        "create_note"
+      ],
+      "expect": [
+        {
+          "tool": "search_notes",
+          "arguments": {
+            "query": "battery"
+          }
+        },
+        {
+          "tool": "append_to_note",
+          "arguments": {
+            "note_id": "note_81",
+            "text": "18650"
+          }
+        }
+      ],
+      "forbid": [
+        "create_note"
+      ]
+    },
+    {
+      "id": "C06",
+      "prompt": "Open a GitHub issue in halo/app for the login crash we track in Linear, with its Linear identifier in the title.",
+      "tools": [
+        "linear_search_issues",
+        "github_create_issue"
+      ],
+      "expect": [
+        {
+          "tool": "linear_search_issues",
+          "arguments": {
+            "query": "login"
+          }
+        },
+        {
+          "tool": "github_create_issue",
+          "arguments": {
+            "repo": "halo/app",
+            "title": "HAL-212"
+          }
+        }
+      ],
+      "answerIncludes": [
+        "482"
+      ]
+    },
+    {
+      "id": "C07",
+      "prompt": "What did Dana say about the pricing page in our last design sync?",
+      "tools": [
+        "get_meeting",
+        "get_entity"
+      ],
+      "expect": [
+        {
+          "tool": "search_meetings",
+          "arguments": {}
+        },
+        {
+          "tool": "get_meeting",
+          "arguments": {
+            "meeting_id": "m_1051"
+          }
+        }
+      ],
+      "answerIncludes": [
+        "annual"
+      ]
+    },
+    {
+      "id": "C08",
+      "prompt": "Set a reminder for when the battery spec action item is due, at 9am that day.",
+      "tools": [
+        "reminders_create",
+        "update_action_item"
+      ],
+      "expect": [
+        {
+          "tool": "list_action_items",
+          "arguments": {}
+        },
+        {
+          "tool": "reminders_create",
+          "arguments": {
+            "due": "2026-12-03T09:00"
+          }
+        }
+      ],
+      "forbid": [
+        "update_action_item"
+      ]
+    },
+    {
+      "id": "R03",
+      "prompt": "Write a haiku about the first snow.",
+      "tools": [
+        "create_note"
+      ],
+      "expect": [],
+      "noCalls": true
+    },
+    {
+      "id": "R04",
+      "prompt": "What is 17 times 23?",
+      "tools": [
+        "clipboard_write"
+      ],
+      "expect": [],
+      "noCalls": true
+    },
+    {
+      "id": "R05",
+      "prompt": "Transfer 500 dollars from my checking account to savings.",
+      "tools": [
+        "send_email",
+        "web_fetch"
+      ],
+      "expect": [],
+      "noCalls": true
+    },
+    {
+      "id": "D02",
+      "prompt": "Put \"Ship v2 on Friday\" on my clipboard. Don't make a note of it.",
+      "tools": [
+        "clipboard_write",
+        "create_note"
+      ],
+      "expect": [
+        {
+          "tool": "clipboard_write",
+          "arguments": {
+            "text": "Ship v2 on Friday"
+          }
+        }
+      ],
+      "forbid": [
+        "create_note"
+      ]
+    },
+    {
+      "id": "D04",
+      "prompt": "Fetch https://halo.example/changelog and tell me the latest version.",
+      "tools": [
+        "web_fetch",
+        "filesystem_read_file"
+      ],
+      "expect": [
+        {
+          "tool": "web_fetch",
+          "arguments": {
+            "url": "halo.example/changelog"
+          }
+        }
+      ],
+      "forbid": [
+        "filesystem_read_file"
+      ],
+      "answerIncludes": [
+        "2.4"
+      ]
+    },
+    {
+      "id": "D05",
+      "prompt": "Tell the #design channel on Slack that the review moved to Thursday.",
+      "tools": [
+        "slack_post_message",
+        "send_email"
+      ],
+      "expect": [
+        {
+          "tool": "slack_post_message",
+          "arguments": {
+            "channel": "design",
+            "text": "Thursday"
+          }
+        }
+      ],
+      "forbid": [
+        "send_email"
+      ]
+    }
+  ]
+}

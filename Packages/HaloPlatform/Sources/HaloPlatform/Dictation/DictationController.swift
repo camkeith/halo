@@ -127,6 +127,19 @@ public struct InputEnvironment: Sendable, Equatable {
         public var timebase: MachTimebase
         /// The hand-off to dictation history (add-dictation-history D3).
         public var history: DictationHistorySink
+        /// Use names on screen and Learn from my corrections (add-personalization D16).
+        public var personalization: PersonalizationSettings
+        /// The common-word answers snap and screen names use (D5).
+        public var commonWords: SpellCheckerCommonWords
+        /// The app glossary as last published, with its term words' answers; copied at key-down (D3).
+        public var glossary: @MainActor () -> AppGlossary
+        /// The snippets as last published; copied at key-down (D14).
+        public var snippets: @MainActor () -> SnippetSet
+        /// The clipboard's plain text for a snippet's `{clipboard}`, nil when the clipboard policy skips the read or
+        /// the item is concealed or transient (D14).
+        public var snippetClipboard: @MainActor () -> String?
+        /// Pairs learned from the same field at the next dictation, for the store to record (D12).
+        public var learned: @MainActor (UUID, [LearnedPair]) -> Void
 
         public init(
             source: any KeyEventSource,
@@ -150,7 +163,13 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer: Announcer,
             clock: any InsertionClock,
             timebase: MachTimebase = .live,
-            history: DictationHistorySink = .none
+            history: DictationHistorySink = .none,
+            personalization: PersonalizationSettings,
+            commonWords: SpellCheckerCommonWords,
+            glossary: @escaping @MainActor () -> AppGlossary = { .empty },
+            snippets: @escaping @MainActor () -> SnippetSet = { .empty },
+            snippetClipboard: @escaping @MainActor () -> String? = { nil },
+            learned: @escaping @MainActor (UUID, [LearnedPair]) -> Void = { _, _ in }
         ) {
             self.source = source
             self.hotkeys = hotkeys
@@ -174,8 +193,34 @@ public struct InputEnvironment: Sendable, Equatable {
             self.clock = clock
             self.timebase = timebase
             self.history = history
+            self.personalization = personalization
+            self.commonWords = commonWords
+            self.glossary = glossary
+            self.snippets = snippets
+            self.snippetClipboard = snippetClipboard
+            self.learned = learned
         }
     }
+
+    /// How long the last insertion is remembered for learning from the same field (add-personalization D12).
+    public static let learnWindow: Duration = .seconds(600)
+    /// The UTF-16 units of text kept on each side of an insertion to find it again.
+    static let anchorLength = 40
+
+    /// Browsers whose own text fields (address and search bars, outside any web page) the context read skips, so
+    /// it never reads a page address (add-personalization D8).
+    public static let browserBundleIDs: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "com.google.Chrome.beta",
+        "com.google.Chrome.canary", "company.thebrowser.Browser", "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "com.microsoft.edgemac", "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
+        "com.kagi.kagimacOS", "app.zen-browser.zen", "com.duckduckgo.macos.browser",
+    ]
+
+    /// The messaging apps whose conversation the context read walks for names (add-personalization D8).
+    public static let threadApps: Set<String> = [
+        "com.apple.mail", "com.apple.MobileSMS", "com.tinyspeck.slackmacgap", "com.microsoft.teams2",
+    ]
 
     /// How long an inserted or failed outcome stays the state before `idle` (D10).
     public static let outcomeDisplay: Duration = .milliseconds(1_500)
@@ -198,6 +243,8 @@ public struct InputEnvironment: Sendable, Equatable {
     public private(set) var listener = ListenerState.off
     /// The last session's key-down to first audio, in milliseconds (D6).
     public private(set) var keyToAudioMilliseconds: Int?
+    /// The personalization counts of the last `dictation done` line (add-personalization D18).
+    public private(set) var lastPersonalization: PersonalizationCounts?
     /// While true (onboarding's Try it is visible, D12) key events, session keys and shortcuts are ignored and no
     /// session key is registered; the tap stays alive.
     public var suspended = false {
@@ -258,8 +305,6 @@ public struct InputEnvironment: Sendable, Equatable {
         let language: DictationLanguage
         let keyMachTime: UInt64
         var targetRead: Task<InsertionTarget?, Never>?
-        /// The one caret context read (add-dictation-cleanup D5), nil when it was not made. Memory only.
-        var caretRead: Task<CaretContext?, Never>?
         /// The cleaned transcript, for the done line's cleanup codes.
         var cleaned: CleanedTranscript?
         var forward: Task<Bool, Never>?
@@ -288,6 +333,22 @@ public struct InputEnvironment: Sendable, Equatable {
         var appName: String?
         var keyToAudio: OSSignpostIntervalState?
         var endToInsert: OSSignpostIntervalState?
+        /// The app glossary at key-down plus this session's names on screen (add-personalization D3, D9).
+        var glossary = Glossary.empty
+        var commonWords = CommonWords()
+        var snippets = SnippetSet.empty
+        /// The one context read (D8), after the target read.
+        var contextRead: Task<ContextRead?, Never>?
+        /// The context read ended or was skipped, so the session glossary is complete.
+        var glossaryComplete = false
+        /// Key-up or a cancel: no vocabulary is sent after it (D6).
+        var vocabularyClosed = false
+        /// The vocabulary send; `transcribe` waits for it before `finish`, so it reaches the service first.
+        var vocabulary: Task<Void, Never>?
+        var counts = PersonalizationCounts()
+        /// The element the context read read and what it found, for the insertion record (D12).
+        var readToken: ElementToken?
+        var readResult: ContextRead?
 
         init(number: SessionNumber, mode: DictationMode, language: DictationLanguage, keyMachTime: UInt64) {
             self.number = number
@@ -329,6 +390,14 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
     @ObservationIgnored private let history: DictationHistorySink
+    @ObservationIgnored private let personalization: PersonalizationSettings
+    @ObservationIgnored private let commonWords: SpellCheckerCommonWords
+    @ObservationIgnored private let glossary: @MainActor () -> AppGlossary
+    @ObservationIgnored private let snippets: @MainActor () -> SnippetSet
+    @ObservationIgnored private let snippetClipboard: @MainActor () -> String?
+    @ObservationIgnored private let learned: @MainActor (UUID, [LearnedPair]) -> Void
+    /// The last verified insertion, in memory only and never logged (D12).
+    @ObservationIgnored private var insertionRecord: InsertionRecord?
 
     @ObservationIgnored private var registrar: SessionKeyRegistrar?
     @ObservationIgnored private var mapper = KeyMapper()
@@ -384,6 +453,12 @@ public struct InputEnvironment: Sendable, Equatable {
         clock = dependencies.clock
         timebase = dependencies.timebase
         history = dependencies.history
+        personalization = dependencies.personalization
+        commonWords = dependencies.commonWords
+        glossary = dependencies.glossary
+        snippets = dependencies.snippets
+        snippetClipboard = dependencies.snippetClipboard
+        learned = dependencies.learned
         let registering = dependencies.hotkeys { [weak self] hotkey in self?.sessionHotkeyPressed(hotkey) }
         registrar = SessionKeyRegistrar(registering, pauseChord: nil)
     }
@@ -450,7 +525,16 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// The Mac is going to sleep: a running session ends without inserting (`notInserted(.interrupted)`).
     public func systemWillSleep() {
+        insertionRecord = nil
         feed(.sleep)
+    }
+
+    /// Drops the learning record (add-personalization D12) unless it was kept for the app with `pid`: the app calls
+    /// it with the newly active app's pid on every app change, and with nil when the screen locks or learning is
+    /// turned off.
+    public func dropInsertionRecord(unlessIn pid: pid_t? = nil) {
+        guard let record = insertionRecord, record.pid != pid else { return }
+        insertionRecord = nil
     }
 
     // MARK: Signals
@@ -502,6 +586,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         }
     }
 
@@ -779,11 +864,15 @@ public struct InputEnvironment: Sendable, Equatable {
             targetRead(target, for: session)
             return target
         }
-        session.caretRead = Task { [weak self, targetRead = session.targetRead] in
-            guard let target = await targetRead?.value, let self, let element = target.element,
-                readsCaretContext(target)
-            else { return nil }
-            return await accessibility.caretContext(token: element.token)
+        let appGlossary = glossary()
+        session.glossary = appGlossary.glossary
+        session.commonWords = appGlossary.termWords
+        session.snippets = snippets()
+        let pendingTarget = session.targetRead
+        session.contextRead = Task { [weak self] in
+            let target = await pendingTarget?.value
+            guard let self else { return nil }
+            return await contextRead(session, target: target)
         }
         if mode == .pushToTalk {
             session.snapshotTimer = Task { [weak self, clock] in
@@ -828,6 +917,7 @@ public struct InputEnvironment: Sendable, Equatable {
                 session.beginError = error
                 return false
             }
+            self?.sendVocabulary(session)
             for await chunk in chunks {
                 if session.samples == 0 { self?.firstAudio(session) }
                 session.samples += chunk.count
@@ -879,6 +969,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// Ends the session and drops everything: the audio, the speech session and the snapshot.
     private func cancel(_ number: SessionNumber) {
         guard let session = sessions[number] else { return }
+        session.vocabularyClosed = true
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()
         stopCapture(session, tail: false)
@@ -896,6 +987,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func cancelKeepingTranscript(_ number: SessionNumber) {
         guard let session = sessions[number] else { return }
         session.cancelled = true
+        session.vocabularyClosed = true
         session.insertionAllowed.withLock { $0 = false }
         session.snapshotTimer?.cancel()
         session.snapshot?.cancel()
@@ -912,9 +1004,10 @@ public struct InputEnvironment: Sendable, Equatable {
                 let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
                 let start = await session.targetRead?.value
-                let cleaned = await clean(transcript, session: session, bundleID: start?.app.bundleID, context: nil)
-                historyTranscribed(session, transcript, words: words, cleaned: cleaned)
-                keep(cleaned, language: transcript.language, session: session, cancelled: true)
+                let personalized = await personalize(
+                    session, transcript, bundleID: start?.app.bundleID, context: nil)
+                historyTranscribed(session, transcript, words: words, personalized: personalized)
+                keep(personalized, language: transcript.language, session: session, cancelled: true)
                 historySettled(session, .cancelled)
             case .failure:
                 historyEnded(session, keepingAudio: true)
@@ -927,6 +1020,7 @@ public struct InputEnvironment: Sendable, Equatable {
         guard let session = sessions[number] else { return }
         session.snapshotTimer?.cancel()
         session.stoppedAt = clock.now
+        session.vocabularyClosed = true
         insertionTiming.keyReleaseHostTime = mach_absolute_time()
         let audioSeconds = Double(session.samples) / 16_000
         processingEstimate = ProcessingEstimate.make(
@@ -956,6 +1050,8 @@ public struct InputEnvironment: Sendable, Equatable {
                 if case SpeechServiceError.noEngine? = session.beginError { return .failure(.noSpeechEngine) }
                 return .failure(.transcriptionFailed)
             }
+            // The vocabulary, when one was sent, reaches the service before `finish` (add-personalization D6).
+            await session.vocabulary?.value
             if session.captureLost, session.samples == 0 {
                 await transcriber.cancel(session.id)
                 return .failure(.microphoneUnavailable)
@@ -993,14 +1089,16 @@ public struct InputEnvironment: Sendable, Equatable {
                     now = await InsertionTarget.capture(
                         app: app, readFocus: typingAllowed(app), accessibility: accessibility)
                 }
+                // Personalization waits for the session's one context read, so names on screen apply and the caret
+                // context comes from the same read (add-personalization D1, D21).
                 let context = await caretContext(of: session, insertingInto: now)
-                var cleaned = await clean(
-                    transcript, session: session, bundleID: (now ?? start)?.app.bundleID, context: context)
+                var personalized = await personalize(
+                    session, transcript, bundleID: (now ?? start)?.app.bundleID, context: context)
                 // A model request can take the deadline and its grace, so the target is read again after it. When
                 // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
                 // it, and push-to-talk cleans again for the new app without the old element's caret context. A web leaf
                 // rebuilt in the same window is the same target and is not cleaned twice.
-                if let before = now, !session.cancelled, Self.askedTheModel(cleaned),
+                if let before = now, !session.cancelled, let cleaned = session.cleaned, Self.askedTheModel(cleaned),
                     let app = frontmost() ?? start?.app
                 {
                     let fresh = await InsertionTarget.capture(
@@ -1008,23 +1106,23 @@ public struct InputEnvironment: Sendable, Equatable {
                     if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
                         now = fresh
                         if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
-                            cleaned = await clean(
-                                transcript, session: session, bundleID: fresh.app.bundleID, context: nil)
+                            personalized = await personalize(
+                                session, transcript, bundleID: fresh.app.bundleID, context: nil)
                         }
                     }
                 }
                 // History gets the raw and cleaned words just after cleanup, before insertion and every cancelled,
-                // holding or focus check (add-dictation-cleanup D11).
-                historyTranscribed(session, transcript, words: words, cleaned: cleaned)
-                let text = cleaned.text
+                // holding or focus check (add-dictation-cleanup D11, add-personalization D23).
+                historyTranscribed(session, transcript, words: words, personalized: personalized)
+                let text = personalized.text
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     // A filler-only dictation: nothing to insert; history keeps the raw words.
                     outcome = .failed(.nothingHeard)
                 } else if session.cancelled {
-                    keep(cleaned, language: transcript.language, session: session, cancelled: true)
+                    keep(personalized, language: transcript.language, session: session, cancelled: true)
                     outcome = .cancelled
                 } else {
-                    keep(cleaned, language: transcript.language, session: session, cancelled: false)
+                    keep(personalized, language: transcript.language, session: session, cancelled: false)
                     if let holding {
                         outcome = .failed(.notInserted(holding, appName: start?.app.name))
                     } else if let now {
@@ -1041,6 +1139,7 @@ public struct InputEnvironment: Sendable, Equatable {
                                 proceed: { allowed.withLock { $0 } })
                             insertion = inserted
                             outcome = inserted.outcome
+                            remember(session, words: text, target: now, outcome: inserted.outcome)
                         }
                     } else {
                         outcome = .failed(.notInserted(.focusChanged, appName: nil))
@@ -1076,28 +1175,32 @@ public struct InputEnvironment: Sendable, Equatable {
             || [.guardTripped, .deadline, .modelFailed, .serviceUnavailable].contains(cleaned.reason)
     }
 
-    /// Keeps the cleaned text and the raw words for Paste Last and the "as Spoken" alternates.
-    private func keep(_ cleaned: CleanedTranscript, language: DictationLanguage, session: Session, cancelled: Bool) {
-        let text = cleaned.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Keeps the text Halo inserts and the raw words for Paste Last and the "as Spoken" alternates.
+    private func keep(
+        _ personalized: PersonalizedText, language: DictationLanguage, session: Session, cancelled: Bool
+    ) {
+        let text = personalized.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         lastTranscript = LastTranscript(
-            text: text, rawText: cleaned.transcript, language: language, time: Date(), cancelled: cancelled,
+            text: text, rawText: personalized.rawText, language: language, time: Date(), cancelled: cancelled,
             sessionID: session.id)
     }
 
-    /// Cleans a transcript for the app it goes to (add-dictation-cleanup D9) and keeps the result for the done line.
+    /// Cleans the snapped text for the app it goes to (add-dictation-cleanup D9) with the session's glossary for
+    /// snap 2, the glossary lock and the casing pass (add-personalization D7), and keeps the result for the done line.
     private func clean(
-        _ transcript: Transcript, session: Session, bundleID: String?, context: CaretContext?
+        _ text: String, language: DictationLanguage, session: Session, bundleID: String?, context: CaretContext?,
+        glossary: Glossary, commonWords: CommonWords
     ) async -> CleanedTranscript {
         let cleaned = await DictationCleanup.run(
-            text: transcript.text, language: transcript.language, bundleID: bundleID, context: context,
-            settings: cleanupSettings, cleaner: cleaner, lowPower: lowPower(), clock: clock)
+            text: text, language: language, bundleID: bundleID, context: context, settings: cleanupSettings,
+            cleaner: cleaner, lowPower: lowPower(), clock: clock, glossary: glossary, commonWords: commonWords)
         session.cleaned = cleaned
         return cleaned
     }
 
-    /// The D5 conditions for the one caret context read: cleanup and Match the text around the cursor are on,
-    /// typing is allowed for the target, the field is not secure, and the target is neither a terminal nor a
+    /// The D5 conditions for the caret context in the one context read: cleanup and Match the text around the cursor
+    /// are on, typing is allowed for the target, the field is not secure, and the target is neither a terminal nor a
     /// rules-only app.
     private func readsCaretContext(_ target: InsertionTarget) -> Bool {
         guard cleanupSettings.enabled, cleanupSettings.matchContext, typingAllowed(target.app),
@@ -1107,12 +1210,12 @@ public struct InputEnvironment: Sendable, Equatable {
             bundleID: target.app.bundleID, effectiveList: cleanupSettings.effectiveRulesOnly)
     }
 
-    /// The session's caret context, only when it was read from the element the text goes to.
+    /// The caret context of the session's context read, only when it was read from the element the text goes to.
     private func caretContext(of session: Session, insertingInto target: InsertionTarget?) async -> CaretContext? {
-        guard let token = target?.element?.token, let context = await session.caretRead?.value,
-            context.elementToken == String(token.rawValue)
+        guard let token = target?.element?.token, let read = await session.contextRead?.value, let caret = read.caret,
+            session.readToken == token
         else { return nil }
-        return context
+        return CaretContext(before: caret.before, after: caret.after, elementToken: String(token.rawValue))
     }
 
     /// Swaps the last transcript's text when it came from session `id`, so Paste Last pastes the text the user chose
@@ -1122,23 +1225,164 @@ public struct InputEnvironment: Sendable, Equatable {
         lastTranscript?.text = text
     }
 
+    // MARK: Personalization (add-personalization D1, D6, D8, D9)
+
+    /// The one context read, after the target read and only behind D8's gates; then, on the main actor, the names on
+    /// screen join the session glossary. Ends by marking the glossary complete, which may send the vocabulary.
+    private func contextRead(_ session: Session, target: InsertionTarget?) async -> ContextRead? {
+        defer {
+            session.glossaryComplete = true
+            sendVocabulary(session)
+        }
+        guard let target, let element = target.element else { return nil }
+        let record = learningRecord(for: target)
+        var options = contextOptions(for: target)
+        guard !options.isEmpty else { return nil }
+        options.learn = record != nil
+        if record != nil { insertionRecord = nil }
+        session.counts.contextRead = true
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("contextRead", id: signposter.makeSignpostID())
+        let read = await accessibility.contextRead(token: element.token, window: element.window, options: options)
+        signposter.endInterval("contextRead", interval)
+        session.readToken = element.token
+        session.readResult = read
+        if options.screenNames {
+            let candidates = ScreenNames.candidates(
+                windowTitle: read.windowTitle, around: read.around, thread: read.thread)
+            let answers = commonWords.answers(for: candidates, language: session.language)
+            let names = ScreenNames.extract(
+                windowTitle: read.windowTitle, around: read.around, thread: read.thread, commonWords: answers)
+            session.glossary = session.glossary.adding(screenNames: names)
+            session.commonWords = session.commonWords.merging(answers)
+        }
+        if let record, let region = read.fieldRegion { learn(session, from: region, record: record) }
+        return read
+    }
+
+    /// The insertion record when this key-down is in the same app and element, within the window, with learning on;
+    /// a record for another app, an expired one or one kept while learning is off is dropped (D12).
+    private func learningRecord(for target: InsertionTarget) -> InsertionRecord? {
+        guard let record = insertionRecord else { return nil }
+        guard personalization.learn, clock.now - record.time <= Self.learnWindow, record.pid == target.app.pid else {
+            insertionRecord = nil
+            return nil
+        }
+        return record.token == target.element?.token ? record : nil
+    }
+
+    /// Finds the inserted text again between its anchors and reports what the user changed in it (D12).
+    private func learn(_ session: Session, from region: String, record: InsertionRecord) {
+        session.counts.learnRead = true
+        guard let edited = LearnRules.locate(record: record.text, fieldRegion: region) else { return }
+        let words = SnapPass.lookupWords(record.text.inserted).union(SnapPass.lookupWords(edited))
+        let answers = commonWords.answers(for: words, language: session.language)
+        let pairs = LearnRules.pairs(
+            inserted: record.text.inserted, edited: edited, commonWords: answers,
+            tombstones: session.glossary.tombstones)
+        if !pairs.isEmpty { learned(session.id, pairs) }
+    }
+
+    /// Keeps the one insertion record after a verified insertion into the element the context read read, with the
+    /// text around the caret as anchors (D12).
+    private func remember(_ session: Session, words: String, target: InsertionTarget, outcome: DictationOutcome) {
+        guard case .inserted(.verified) = outcome, personalization.learn, let token = session.readToken,
+            token == target.element?.token, let read = session.readResult, let around = read.around,
+            let caret = read.aroundCaret
+        else { return }
+        let units = Array(around.utf16)
+        let caretAt = min(max(caret, 0), units.count)
+        let before = ContextReadWalker.whole(
+            Array(units[max(0, caretAt - Self.anchorLength)..<caretAt]), caretAt: 0)
+        let after = ContextReadWalker.whole(
+            Array(units[caretAt..<min(units.count, caretAt + Self.anchorLength)]), caretAt: 0)
+        insertionRecord = InsertionRecord(
+            pid: target.app.pid, token: token,
+            text: LearnRecord(inserted: words, anchorBefore: before.text, anchorAfter: after.text), time: clock.now)
+    }
+
+    /// D8's gates: typing is allowed, not a password field, a terminal, Halo or a browser's own fields (its address
+    /// and search bars, outside any web page). Cleanup's caret context follows D5's conditions; the other fields need
+    /// a trusted target and their settings on.
+    private func contextOptions(for target: InsertionTarget) -> ContextReadOptions {
+        let app = target.app
+        guard let bundleID = app.bundleID, typingAllowed(app), !target.isSecure, target.appClass != .terminal,
+            app.pid != ProcessInfo.processInfo.processIdentifier,
+            !Self.browserBundleIDs.contains(bundleID) || target.element?.hasWebAreaAncestor == true
+        else { return ContextReadOptions() }
+        let caret = readsCaretContext(target)
+        guard trusted(bundleID) else { return ContextReadOptions(caret: caret) }
+        let names = personalization.screenNames
+        return ContextReadOptions(
+            caret: caret, around: names || personalization.learn, screenNames: names,
+            thread: names && Self.threadApps.contains(bundleID))
+    }
+
+    /// Sends the boost vocabulary once the session glossary is complete and the service has begun the session, and
+    /// never after key-up (D6). English with a boostable dictionary term only.
+    private func sendVocabulary(_ session: Session) {
+        guard session.glossaryComplete, session.engine != nil, !session.vocabularyClosed, session.vocabulary == nil
+        else { return }
+        let terms = BoostVocabulary.make(glossary: session.glossary, language: session.language)
+        guard !terms.isEmpty else { return }
+        session.counts.boosted = terms.count
+        let request = BoostVocabularyRequest(sessionID: session.id, terms: terms)
+        session.vocabulary = Task { [transcriber] in await transcriber.setVocabulary(request) }
+    }
+
+    /// D1 steps 3 to 7 on the main actor: waits for the context read so names on screen apply, looks up the
+    /// transcript's words, then reverts tombstoned CTC changes, snaps, cleans for `bundleID` with the caret context
+    /// and the session glossary (D7, D21), and expands snippets. The `snap` interval spans all of it; cleanup has its
+    /// own `cleanup` interval inside.
+    private func personalize(
+        _ session: Session, _ transcript: Transcript, bundleID: String?, context: CaretContext?
+    ) async -> PersonalizedText {
+        _ = await session.contextRead?.value
+        let signposter = HaloLog.signposter
+        let interval = signposter.beginInterval("snap", id: signposter.makeSignpostID())
+        let lookups =
+            session.glossary.isEmpty
+            ? CommonWords()
+            : commonWords.answers(for: SnapPass.lookupWords(transcript.text), language: session.language)
+        let (glossary, words, language) = (session.glossary, session.commonWords.merging(lookups), transcript.language)
+        let result = await DictationPersonalization.run(
+            transcript: transcript, glossary: glossary, commonWords: words, snippets: session.snippets,
+            variables: SnippetVariables(date: Date(), clipboard: nil), clipboard: snippetClipboard
+        ) { [weak self] text in
+            guard let self else { return CleanStep.identity(text) }
+            let cleaned = await clean(
+                text, language: language, session: session, bundleID: bundleID, context: context,
+                glossary: glossary, commonWords: words)
+            return CleanStep(text: cleaned.text, ruleText: cleaned.ruleText, modelRan: cleaned.route == .model)
+        }
+        signposter.endInterval("snap", interval)
+        session.counts.ctcHits = result.ctcHits
+        session.counts.snapHits = result.snapHits
+        session.counts.snippets = result.snippets
+        session.counts.snippetFallback = result.snippetFallback
+        return result
+    }
+
     // MARK: History hand-off (add-dictation-history D3)
 
-    /// The session's non-empty raw words and their cleanup, before insertion (add-dictation-cleanup D11). The raw
-    /// text is the trimmed transcript; the cleaned text is the trimmed text Halo inserts.
+    /// The session's non-empty raw words and their cleanup, before insertion (add-dictation-cleanup D11): the cleaned
+    /// text is the text Halo inserts, with the raw text and the replacement log (add-personalization D10, D23). A
+    /// dictation that cleans to nothing keeps its raw words as the text.
     private func historyTranscribed(
-        _ session: Session, _ transcript: Transcript, words: String, cleaned: CleanedTranscript
+        _ session: Session, _ transcript: Transcript, words: String, personalized: PersonalizedText
     ) {
         guard session.journal == .recording else { return }
         session.journal = .transcribed
         var kept = transcript
         kept.text = words
-        let fields = cleaned.historyFields
+        let fields = session.cleaned?.historyFields
+        let shown = personalized.text.trimmingCharacters(in: .whitespacesAndNewlines)
         history.transcribed(
             session.id,
             DictationHistoryText(
-                transcript: kept, cleanedText: fields.cleanedText.trimmingCharacters(in: .whitespacesAndNewlines),
-                cleanupModel: fields.cleanupModel, cleanupMilliseconds: fields.cleanupMilliseconds))
+                transcript: kept, cleanedText: shown.isEmpty ? personalized.rawText : shown,
+                cleanupModel: fields?.cleanupModel, cleanupMilliseconds: fields?.cleanupMilliseconds,
+                rawText: personalized.rawText, replacements: personalized.replacements))
     }
 
     /// How a transcribed session ended.
@@ -1272,10 +1516,11 @@ public struct InputEnvironment: Sendable, Equatable {
         if let state = session.endToInsert { HaloLog.signposter.endInterval("endOfSpeechToInserted", state) }
         session.keyToAudio = nil
         session.endToInsert = nil
+        lastPersonalization = session.counts
         let line = Self.doneLine(
             mode: session.mode, outcome: Self.codes(outcome), insertion: insertion, engine: session.engine,
             audioMilliseconds: session.samples / 16, endToInsertMilliseconds: endToInsertMilliseconds(session),
-            pauses: session.pauses, cleanup: session.cleaned)
+            pauses: session.pauses, cleanup: session.cleaned, personalization: session.counts)
         HaloLog.app.notice("\(line, privacy: .public)")
     }
 
@@ -1285,7 +1530,7 @@ public struct InputEnvironment: Sendable, Equatable {
     public static func doneLine(
         mode: DictationMode, outcome: (outcome: String, reason: String), insertion: InsertionResult?,
         engine: SpeechEngineID?, audioMilliseconds: Int, endToInsertMilliseconds: Int?, pauses: Int,
-        cleanup: CleanedTranscript? = nil
+        cleanup: CleanedTranscript? = nil, personalization: PersonalizationCounts = PersonalizationCounts()
     ) -> String {
         "dictation done mode=\(mode.rawValue) outcome=\(outcome.outcome) reason=\(outcome.reason)"
             + " route=\(insertion?.route.code ?? "none") class=\(insertion?.appClass.rawValue ?? "none")"
@@ -1294,7 +1539,7 @@ public struct InputEnvironment: Sendable, Equatable {
             + " audioMs=\(audioMilliseconds) endToInsertMs=\(endToInsertMilliseconds.map(String.init) ?? "none")"
             + " pauses=\(pauses) cleanup=\(cleanup?.route.rawValue ?? "none")"
             + " cleanupReason=\(cleanup?.reason.rawValue ?? "none") cleanupTrip=\(cleanup?.trip?.rawValue ?? "none")"
-            + " cleanupMs=\(cleanup?.milliseconds.map(String.init) ?? "none")"
+            + " cleanupMs=\(cleanup?.milliseconds.map(String.init) ?? "none") " + personalization.doneFields
     }
 
     /// The `outcome=` and `reason=` codes.

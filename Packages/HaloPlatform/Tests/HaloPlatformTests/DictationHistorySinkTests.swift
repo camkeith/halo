@@ -53,15 +53,21 @@ final class HistoryRecorder {
 
     var sink: DictationHistorySink {
         DictationHistorySink(
-            willCapture: { [unowned self] in events.append(.willCapture(startsBefore: microphone?.starts ?? -1)) },
-            began: { [unowned self] start in
+            willCapture: { [weak self] in
+                guard let self else { return }
+                events.append(.willCapture(startsBefore: microphone?.starts ?? -1))
+            },
+            began: { [weak self] start in
+                guard let self else { return }
                 starts.append(start)
                 events.append(.began(start.id))
             },
-            audio: { [unowned self] id, samples in
+            audio: { [weak self] id, samples in
+                guard let self else { return }
                 events.append(.audio(id, first: samples.first ?? -1, count: samples.count))
             },
-            transcribed: { [unowned self] id, text in
+            transcribed: { [weak self] id, text in
+                guard let self else { return }
                 let untouched = world.map {
                     let snapshot = $0.snapshot
                     return snapshot.value.value == "Hi " && snapshot.axWrites == 0 && snapshot.events.isEmpty
@@ -71,9 +77,9 @@ final class HistoryRecorder {
                 // Cleanup ran before the hand-off, so its text comes with the raw words (add-dictation-cleanup D11).
                 #expect(text.cleanedText != nil)
             },
-            settled: { [unowned self] id, outcome in events.append(.settled(id, outcome)) },
-            untranscribed: { [unowned self] id in events.append(.untranscribed(id)) },
-            discarded: { [unowned self] id in events.append(.discarded(id)) })
+            settled: { [weak self] id, outcome in self?.events.append(.settled(id, outcome)) },
+            untranscribed: { [weak self] id in self?.events.append(.untranscribed(id)) },
+            discarded: { [weak self] id in self?.events.append(.discarded(id)) })
     }
 
     /// The kinds in order, with each run of audio shown once.

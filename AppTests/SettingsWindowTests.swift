@@ -27,6 +27,10 @@ import Testing
         SettingsWindowController.Sources(
             settings: SettingsFixtures.settings(),
             cleanup: SettingsFixtures.cleanup(),
+            personalization: PersonalizationSettings(
+                defaults: UserDefaults(suiteName: "halo.settings.personal.\(UUID().uuidString)")!),
+            personalStore: { nil },
+            commonWords: rareWords(),
             alwaysOn: AlwaysOnSettings(defaults: UserDefaults(suiteName: "halo.settings.tests.\(UUID().uuidString)")!),
             history: HistorySettingsModel(settings: temporaryHistorySettings()),
             report: { world.report },
@@ -84,7 +88,11 @@ import Testing
         try await show(window)
 
         let content = try #require(window.contentView)
-        #expect(content.bounds.size == NSSize(width: 600, height: 620))
+        #expect(
+            content.bounds.size
+                == NSSize(
+                    width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
+        #expect(content.bounds.size == NSSize(width: 720, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
@@ -93,8 +101,53 @@ import Testing
         #expect(tabs.tabStyle == .toolbar)
         #expect(
             tabs.tabViewItems.map(\.label)
-                == ["General", "Dictation", "Always-on", "Models", "Privacy", "Advanced", "About"])
+                == [
+                    "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Models", "Privacy", "Advanced",
+                    "About",
+                ])
         #expect(tabs.selectedTabViewItemIndex == 1)
+    }
+
+    /// Nine tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16).
+    @Test func everyTabIsVisibleInTheToolbar() async throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        try await show(window)
+        let toolbar = try #require(window.toolbar)
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let labels = tabs.tabViewItems.map(\.label)
+        let visible = (toolbar.visibleItems ?? []).map(\.label).filter(labels.contains)
+        #expect(visible == labels, "visible \(visible)")
+        // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
+        // too: nine, inside the window, clear of the zoom button. AppKit centers them; at 720 pt the leftmost
+        // starts 88 pt in (measured 2026-12-07; nine labels span 543 pt).
+        let frame = try #require(window.contentView?.superview)
+        let zoom = try #require(window.standardWindowButton(.zoomButton))
+        let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX
+        func viewers(_ view: NSView) -> [NSView] {
+            let mine = String(describing: type(of: view)).hasSuffix("ToolbarItemViewer") ? [view] : []
+            return mine + view.subviews.flatMap(viewers)
+        }
+        let drawn = viewers(frame).map { $0.convert($0.bounds, to: nil) }
+        #expect(drawn.count == labels.count)
+        for item in drawn {
+            #expect(item.minX > zoomEdge && item.maxX <= window.frame.width, "item \(NSStringFromRect(item))")
+        }
+    }
+
+    /// The live window lists the same nine tabs in the same order as the fixtures.
+    @Test func theLiveWindowHasTheNineTabs() throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.show()
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(
+            tabs.tabViewItems.map(\.label) == [
+                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Models", "Privacy", "Advanced",
+                "About",
+            ])
+        #expect(window.undoManager === controller.undoManager)
     }
 
     /// AppKit would tint the selected tab with the graphite accent, dimmer than the others in dark (13.2 defect 5), so
@@ -107,11 +160,11 @@ import Testing
         let tabs = try #require(window.contentViewController as? SettingsTabViewController)
         let toolbar = try #require(window.toolbar)
         #expect(toolbar.displayMode == .iconOnly)
-        #expect(toolbar.items.count == 7)
+        #expect(toolbar.items.count == 9)
         #expect(toolbar.items.allSatisfy { $0.view is NSHostingView<SettingsTab> })
         #expect(tabs.selection.label == "Dictation")
 
-        tabs.selectedTabViewItemIndex = 4
+        tabs.selectedTabViewItemIndex = 6
         #expect(tabs.selection.label == "Privacy")
         #expect(toolbar.selectedItemIdentifier?.rawValue == "Privacy")
 
@@ -134,7 +187,7 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
             window.sendEvent(event)
         }
-        try await waitUntil { tabs.selectedTabViewItemIndex == 3 }
+        try await waitUntil { tabs.selectedTabViewItemIndex == 5 }
         #expect(tabs.selection.label == "Models")
     }
 

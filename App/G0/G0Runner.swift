@@ -152,7 +152,10 @@
                     isActive: { NSApp.isActive },
                     voiceOverRunning: { false },
                     announcer: Announcer { _ in },
-                    clock: SystemInsertionClock()))
+                    clock: SystemInsertionClock(),
+                    history: .none,
+                    personalization: PersonalizationSettings(defaults: defaults),
+                    commonWords: SpellCheckerCommonWords()))
         }
 
         private static func nextSettled(

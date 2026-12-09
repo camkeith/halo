@@ -88,6 +88,9 @@ public enum LibraryShortcuts {
     public static let settings = KeyChord(",", .command)
     /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12).
     public static let keyboardShortcuts = KeyChord("/", .command)
+    /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
+    /// Selection for Find does not hold the chord here.
+    public static let correctDictation = KeyChord("e", .command)
 
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
@@ -125,6 +128,7 @@ public enum LibraryShortcuts {
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)
         add(copy, "Copy", owner, .bound)
+        add(correctDictation, "Correct Dictation", "add-personalization", .bound)
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
         add(moveToTrash, "Move to Trash", owner, notes)

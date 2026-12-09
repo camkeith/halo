@@ -105,6 +105,16 @@ enum IslandFixtures {
         var busy = listening()
         #expect(busy.handle(.recovered(count: 1)).capture == .listening)
 
+        // add-personalization D17: a learning or Teach Halo notice shows from rest only, announced as displayed.
+        var idle = IslandMachine()
+        let learned = FloatingBarNotice.learned(term: "Siobhan", alias: "Shivon").message
+        let personal = idle.handle(.personal(message: learned))
+        #expect(personal.capture == .fault(.personal))
+        #expect(personal.announcement == learned)
+        #expect(idle.handle(.noticeEnded).capture == .rest)
+        var dictating = listening()
+        #expect(dictating.handle(.personal(message: learned)).capture == .listening)
+
         var blocked = IslandMachine()
         let missing = blocked.handle(
             .hotkey(modelCold: false, microphoneReady: false, accessibilityTrusted: true, appName: nil))

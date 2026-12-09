@@ -559,12 +559,25 @@ import Testing
         #expect(!harness.progress.downloadConsent)
         #expect(harness.model.state.currentStep == .microphone)
         let phases = harness.model.state.ledger.map(\.phase)
-        #expect(phases == ModelRegistry.all.map { .notDownloaded(totalBytes: $0.totalBytes) })
+        #expect(phases == DownloadChoice.firstRunModels.map { .notDownloaded(totalBytes: $0.totalBytes) })
         #expect(harness.model.state.recommendationLine == "Recommended for this Mac.")
         // The ledger's Download stores consent and starts the same sequence.
         harness.model.actions.downloadModels()
         #expect(harness.progress.downloadConsent)
         #expect(await eventually { harness.installer.installed == ModelRegistry.onboarding.map(\.id) })
+    }
+
+    /// add-personalization D6: first run never offers the word boosting model; Settings › Models still lists it.
+    @Test func theLedgerHasNoWordBoostingRow() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        #expect(!harness.model.state.ledger.contains { $0.id == boosting })
+        #expect(harness.model.state.ledger.map(\.id) == ModelRegistry.all.map(\.id).filter { $0 != boosting })
+        #expect(!DownloadChoice.firstRunModels.contains { $0.id == boosting })
+        let choice = DownloadChoice(progress: harness.progress, memoryBytes: 64 * HardwareModelTiers.gibibyte)
+        #expect(!choice.recommended.contains(boosting))
+        #expect(!choice.installOrder.contains(boosting))
     }
 
     @Test func anUncheckedModelIsLeftOutAndTheLineHides() async {
