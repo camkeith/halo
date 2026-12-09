@@ -74,7 +74,7 @@ public struct GeneralSettingsViewState: Sendable, Equatable {
     public static let keepNoticesTitle = "Keep notices on screen"
     public static let announceTitle = "Announce when listening starts"
     public static let announceFootnote =
-        "On speakers, the microphone may hear VoiceOver and type its words, so Halo plays a tone instead."
+        "By default, Halo plays a tone on speakers: the microphone may hear VoiceOver and type its words."
     public static let noticesFooter = "Notices about a dictation you just made always show."
 
     public static let openAtLoginTitle = "Open Halo at login"

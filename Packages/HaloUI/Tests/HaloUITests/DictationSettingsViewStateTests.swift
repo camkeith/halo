@@ -389,8 +389,11 @@ import Testing
             ])
         #expect(G.AnnounceListening.allCases.map(\.rawValue) == ["headphonesElseTone", "always", "tone", "never"])
         #expect(G.noticesFooter == "Notices about a dictation you just made always show.")
+    }
+
+    @Test func announcementFootnoteDescribesTheDefaultNotTheCurrentChoice() {
         #expect(
-            G.announceFootnote
-                == "On speakers, the microphone may hear VoiceOver and type its words, so Halo plays a tone instead.")
+            S.announceFootnote
+                == "By default, Halo plays a tone on speakers: the microphone may hear VoiceOver and type its words.")
     }
 }

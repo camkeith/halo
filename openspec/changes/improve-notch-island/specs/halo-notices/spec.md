@@ -149,7 +149,7 @@ Settings › General SHALL contain a Notices section for the notch and the float
 - **THEN** nothing is drawn at the notch
 
 ### Requirement: Announce when listening starts setting
-The Notices section SHALL contain Announce when listening starts (Speak on headphones, tone on speakers by default; Always speak; Tone only; Never) with the footer "On speakers, the microphone may hear VoiceOver and type its words, so Halo plays a tone instead."
+The Notices section SHALL contain Announce when listening starts (Speak on headphones, tone on speakers by default; Always speak; Tone only; Never) with the footer "By default, Halo plays a tone on speakers: the microphone may hear VoiceOver and type its words."
 
 #### Scenario: Always
 - **WHEN** the user chooses Always speak and holds Fn with the built-in speakers as output
