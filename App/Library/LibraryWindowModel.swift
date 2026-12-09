@@ -258,7 +258,7 @@ final class LibraryWindowModel {
         var query = SearchQuery.parse(text, visibleKinds: Self.scopes(state.registry.visibleKinds))
         for path in state.effectiveLens.tagPaths.sorted() { query = query.scoped(tag: path) }
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
-        let kinds = state.currentKinds
+        let kinds = state.searchKinds
         let range = state.lens.range
         let calendar = state.calendar
         let search = self.search
@@ -267,7 +267,7 @@ final class LibraryWindowModel {
                 let results = try await search(query, Set(kinds.map(Self.scope)), range, calendar)
                 guard let self, !results.isCancelled, generation == self.searchGeneration else { return }
                 self.state.search = SearchResultsState(
-                    query: text, groups: results.groups.compactMap(Self.group), problems: results.problems,
+                    query: text, groups: results.groups.map(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
                     calendar: calendar, now: self.state.now)
             } catch is CancellationError {
@@ -608,23 +608,23 @@ final class LibraryWindowModel {
 
     static func scopes(_ kinds: Set<ItemKind>) -> Set<SearchScope> { Set(kinds.map(scope)) }
 
-    /// Nil for chats: the library window does not search them until Ask's section ships its item kind.
-    private static func kind(_ scope: SearchScope) -> ItemKind? {
+    private static func kind(_ scope: SearchScope) -> ItemKind {
         switch scope {
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation
-        case .chat: nil
+        case .chat: .chat
         }
     }
 
-    private static func group(_ group: SearchGroup) -> SearchGroupValue? {
-        guard let kind = kind(group.kind) else { return nil }
+    private static func group(_ group: SearchGroup) -> SearchGroupValue {
+        let kind = kind(group.kind)
         return SearchGroupValue(
             kind: kind,
             hits: group.hits.map { hit in
                 SearchHitValue(
-                    id: hit.id, kind: kind, title: hit.title, createdAt: hit.createdAt, excerpt: hit.excerpt)
+                    id: hit.id, kind: kind, title: hit.title, createdAt: hit.createdAt, excerpt: hit.excerpt,
+                    versionID: hit.versionID)
             },
             total: group.total)
     }

@@ -48,9 +48,10 @@ import Observation
         if let rows = try? await store.recentConversations(limit: 5), !Task.isCancelled { recent = rows }
     }
 
-    func watchChat(_ id: String) async {
+    func watchChat(_ id: String, revealing versionID: String? = nil) async {
         let read = UUID()
         chatRead = read
+        if transcript?.thread.id != id || versionID != nil { transcript = nil }
         preview = nil
         defer {
             if chatRead == read {
@@ -58,7 +59,7 @@ import Observation
                 preview = nil
             }
         }
-        async let saved: Void = watchSavedConversation(id, read: read)
+        async let saved: Void = watchSavedConversation(id, revealing: versionID, read: read)
         let updates = await runner.previews(in: id)
         for await update in updates {
             guard !Task.isCancelled, chatRead == read else { return }
@@ -74,14 +75,16 @@ import Observation
         _ = await saved
     }
 
-    private func watchSavedConversation(_ id: String, read: UUID) async {
+    private func watchSavedConversation(_ id: String, revealing versionID: String?, read: UUID) async {
         do {
             let snapshots = try await store.observeAskConversation(id: id)
             for try await snapshot in snapshots {
                 guard !Task.isCancelled, chatRead == read else { return }
                 guard let snapshot else { throw StoreError.invalidChat }
-                transcript = Transcript(thread: snapshot.thread, replies: snapshot.replies)
-                if snapshot.thread.selectedPath().contains(where: {
+                var thread = snapshot.thread
+                if let versionID { reveal(versionID, in: &thread) }
+                transcript = Transcript(thread: thread, replies: snapshot.replies)
+                if thread.selectedPath().contains(where: {
                     $0.id == preview?.versionID && $0.reply?.state.isFinal == true
                 }) {
                     preview = nil
@@ -93,6 +96,18 @@ import Observation
                 preview = nil
                 notice = "Ask can’t open your library right now."
             }
+        }
+    }
+
+    /// A search result can be on a hidden fork. Select its ancestors only in the displayed snapshot.
+    private func reveal(_ versionID: String, in thread: inout AskThread) {
+        var next: String? = versionID
+        var visited = Set<String>()
+        while let id = next, visited.insert(id).inserted,
+            let turn = thread.turns.first(where: { $0.versions.contains { $0.id == id } })
+        {
+            thread.select(versionID: id)
+            next = turn.parentVersionID
         }
     }
 

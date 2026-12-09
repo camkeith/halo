@@ -12,6 +12,11 @@ struct AskOwnerView: View {
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero
 
+    private struct ChatTarget: Equatable {
+        let id: String
+        let versionID: String?
+    }
+
     private var chatID: String? {
         guard case .item(.chat, let id)? = library.state.path.last else { return nil }
         return id
@@ -20,6 +25,7 @@ struct AskOwnerView: View {
     var body: some View {
         let appearance = AskAppearance.system
         let id = chatID
+        let target = id.map { ChatTarget(id: $0, versionID: library.state.askSearchVersionID) }
         GeometryReader { column in
             let width = min(
                 HaloTokens.Layout.readingMeasure, max(0, column.size.width - 2 * HaloTokens.Layout.contentInset))
@@ -31,7 +37,8 @@ struct AskOwnerView: View {
                     AskThreadSurface(
                         rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }
                             .map { AskViewInputs.rows($0, preview: session.preview, appearance: appearance) } ?? [],
-                        appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field)
+                        appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
+                        revealedVersion: target?.versionID)
                 }
                 composer(appearance)
                     .frame(width: width)
@@ -45,9 +52,9 @@ struct AskOwnerView: View {
             .coordinateSpace(.named("askColumn"))
         }
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-        .task(id: id) {
-            if let id {
-                await session.watchChat(id)
+        .task(id: target) {
+            if let target {
+                await session.watchChat(target.id, revealing: target.versionID)
             } else {
                 await session.refreshRecent()
             }
@@ -132,11 +139,12 @@ private struct AskThreadSurface: NSViewRepresentable {
     let appearance: AskAppearance
     let inset: CGFloat
     let field: AskComposerFieldHandle
+    let revealedVersion: String?
 
     func makeNSView(context: Context) -> AskThreadView { AskThreadView(frame: .zero) }
 
     func updateNSView(_ view: AskThreadView, context: Context) {
         view.setComposerInset(inset, field: field)
-        view.update(rows: rows, appearance: appearance)
+        view.update(rows: rows, appearance: appearance, revealing: revealedVersion)
     }
 }

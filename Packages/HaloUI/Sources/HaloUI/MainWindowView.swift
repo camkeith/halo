@@ -51,7 +51,7 @@ public struct MainWindowView: View {
                 overlay.animation(overlayAnimation, value: state.overlay)
             }
         }
-        .searchable(text: $state.lens.query, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
+        .searchable(text: searchText, isPresented: $searchPresented, placement: .toolbar, prompt: "Search")
         .searchFocused($searchFocused)
         .onChange(of: state.focusSearchRequest) {
             searchPresented = true
@@ -76,6 +76,16 @@ public struct MainWindowView: View {
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
     }
 
+    private var searchText: Binding<String> {
+        Binding(
+            get: { state.lens.query },
+            set: { text in
+                guard state.lens.query != text else { return }
+                if state.showsOwnedChat, !text.trimmingCharacters(in: .whitespaces).isEmpty { state.back() }
+                state.lens.query = text
+            })
+    }
+
     /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it.
     private var stackPath: Binding<[LibraryRoute]> {
         Binding(
@@ -90,6 +100,7 @@ public struct MainWindowView: View {
     /// A dictation always has the built-in item view; any other kind opens only when its owner supplies one (D3).
     private func canOpen(_ route: LibraryRoute) -> Bool {
         guard case .item(let kind, let id) = route else { return false }
+        if kind == .chat { return state.ownedSections.contains(.ask) && state.registry.shipped.contains(.ask) }
         return kind == .dictation || ownerView(.item(kind, id)) != nil
     }
 
@@ -261,7 +272,7 @@ private struct LibraryDetailRoot: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 if state.lens.showsClear { LensBar(state: $state) }
             }
-        } else if state.isSearching {
+        } else if state.isSearching && !state.showsOwnedChat {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
         } else if let owned, state.section == .ask {

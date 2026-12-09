@@ -158,6 +158,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var lens: Lens
     public var kinds: KindSelection
     public var path: [LibraryRoute]
+    /// The matched version when the top chat was opened from a search result. This is not a saved version selection.
+    public private(set) var askSearchVersionID: String?
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
     public var selection: Set<String>
     public var listSort: ListSort
@@ -275,10 +277,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func select(_ destination: LibraryDestination) {
         guard destination != self.destination else {
             path = []
+            askSearchVersionID = nil
             return
         }
         self.destination = destination
         path = []
+        askSearchVersionID = nil
         selection = []
         overlay = nil
     }
@@ -289,6 +293,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     public mutating func back() {
         guard !path.isEmpty else { return }
         path.removeLast()
+        askSearchVersionID = nil
     }
 
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
@@ -300,6 +305,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             select(.section(kind.section))
         }
         path.append(route)
+        askSearchVersionID = nil
+    }
+
+    mutating func openRow(_ route: LibraryRoute) {
+        let versionID: String? =
+            if showsSearchResults, case .item(.chat, let id) = route {
+                search?.groups.first { $0.kind == .chat }?.rows.first { $0.itemID == id }?.versionID
+            } else {
+                nil
+            }
+        open(route)
+        askSearchVersionID = versionID
     }
 
     // MARK: What the collection shows
@@ -322,6 +339,14 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
+
+    /// Home searches chats too when no specific kind is selected, without listing them on its Timeline.
+    public var searchKinds: Set<ItemKind> {
+        if section == .home, kinds.option(in: .home, registry: registry) == .all {
+            return registry.visibleKinds
+        }
+        return currentKinds
+    }
 
     public var content: CollectionContent {
         if case .tag = destination {
@@ -430,7 +455,14 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The detail root draws the results: a query is active and the library could be read. A library that could not
     /// open shows why, with Try Again, even while a query is typed (D20).
-    public var showsSearchResults: Bool { isSearching && load != .unavailable }
+    public var showsSearchResults: Bool {
+        isSearching && load != .unavailable && !showsOwnedChat
+    }
+
+    var showsOwnedChat: Bool {
+        guard section == .ask, ownedSections.contains(.ask), case .item(.chat, _)? = path.last else { return false }
+        return true
+    }
 
     // MARK: Items and selection
 

@@ -37,13 +37,16 @@ public struct SearchHitValue: Equatable, Sendable {
     public let title: String
     public let createdAt: Date
     public let excerpt: String?
+    public let versionID: String?
 
-    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?) {
+    public init(id: String, kind: ItemKind, title: String, createdAt: Date, excerpt: String?, versionID: String? = nil)
+    {
         self.id = id
         self.kind = kind
         self.title = title
         self.createdAt = createdAt
         self.excerpt = excerpt
+        self.versionID = versionID
     }
 }
 
@@ -102,6 +105,7 @@ public struct SearchResultRow: Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public let time: String
     public let excerpt: [ExcerptRun]?
+    public let versionID: String?
     public let accessibilityLabel: String
 }
 
@@ -163,6 +167,7 @@ public struct SearchResultsState: Equatable, Sendable {
                     return SearchResultRow(
                         id: "\(hit.kind.rawValue):\(hit.id)", itemID: hit.id, kind: hit.kind, title: hit.title,
                         createdAt: hit.createdAt, time: time, excerpt: hit.excerpt.map(Excerpt.runs),
+                        versionID: hit.versionID,
                         accessibilityLabel: LibraryViewState.rowLabel(time: time, title: hit.title, kind: hit.kind))
                 }
                 let capped =

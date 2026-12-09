@@ -1,0 +1,117 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloUI
+import Testing
+
+@testable import Halo
+
+@Suite(.serialized) @MainActor struct AskSearchOpeningTests {
+    @Test func librarySearchRevealsAnOlderAnswerWithoutChangingTheSavedBranch() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let quote = "The draft covers the summer review."
+        let dictation = try await store.insertDictation(rawText: quote, cleanedText: nil, bundleID: nil, createdAt: now)
+        let scope = AskScope(shipped: [.dictations, .chats])
+        var thread = AskThread.start(text: "First question", lookIn: scope, at: now)
+        let root = try #require(thread.selectedPath().first)
+        _ = try await store.createConversation(id: thread.id, firstVersion: root, attachments: [], at: now)
+        let older = thread.append(text: "Original follow-up", attachments: [], lookIn: scope, at: now)
+        try await store.appendTurn(conversationID: thread.id, parentVersionID: root.id, version: older, attachments: [])
+        let reply = try await store.beginReply(versionID: older.id, at: now)
+        let phrase = "Cobalt sundial"
+        try await store.finishReply(
+            id: reply, state: .done, text: "\(phrase) [1].", modelID: HardwareModelTiers.qwen4B, durationMs: 10,
+            sources: [.init(number: 1, kind: "dictation", itemID: dictation, excerpt: quote)], at: now)
+        // Leave later rows on the historical branch so an ordinary jump to latest misses the match.
+        var parent = older.id
+        for index in 0..<8 {
+            let text = Array(repeating: "A later question on the original branch.", count: 12).joined(separator: " ")
+            let later = thread.append(text: "\(index) \(text)", attachments: [], lookIn: scope, at: now)
+            try await store.appendTurn(
+                conversationID: thread.id, parentVersionID: parent, version: later, attachments: [])
+            parent = later.id
+        }
+        let edit = thread.edit(versionID: root.id, text: "Current branch", at: now)
+        let current = try #require(edit)
+        try await store.addVersion(turnID: root.turnID, version: current, attachments: [], select: true)
+        let query = "\"\(phrase)\""
+        let stored = try await store.searchLibrary(
+            SearchQuery.parse(query, visibleKinds: [.chat]), kinds: [.chat], calendar: .current)
+        #expect(stored.groups.flatMap(\.hits).map(\.versionID) == [older.id])
+
+        let model = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        let runner = AskRunner(store: store, service: NoGeneration(), tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let controller = MainWindowController(model: model, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func openOnlyResult(kind: ItemKind, id: String, query: String) async throws {
+            model.state.lens.query = query
+            try await waitUntil {
+                model.state.search?.query == query
+            }
+            let search = try #require(model.state.search)
+            let rows = search.groups.flatMap(\.rows)
+            let row = try #require(rows.first, "The library dropped the \(kind) search result")
+            #expect(rows.map(\.itemID) == [id])
+            #expect(row.kind == kind)
+            try await waitUntil {
+                content.layoutSubtreeIfNeeded()
+                return collectionTable(in: window)?.numberOfRows == 2
+            }
+            let table = try #require(collectionTable(in: window))
+            try #require(window.makeFirstResponder(table))
+            table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+            window.sendEvent(Key.returnKey.event(in: window))
+        }
+
+        try await openOnlyResult(kind: .chat, id: thread.id, query: query)
+        try await waitUntil { model.state.destination == .section(.ask) && !model.state.path.isEmpty }
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            guard let pane = allViews(in: content).compactMap({ $0 as? AskThreadView }).first,
+                let anchor = allViews(in: pane).first(where: { $0.toolTip?.contains(quote) == true })
+            else { return false }
+            let clip = pane.contentView
+            var visible = clip.bounds
+            visible.size.height -= pane.contentInsets.bottom
+            return visible.intersects(anchor.convert(anchor.bounds, to: clip))
+        }
+        #expect(
+            session.transcript?.thread.selectedPath().contains {
+                $0.id == older.id && $0.reply?.text.contains(phrase) == true
+            } == true)
+        #expect(try await store.conversation(id: thread.id)?.selectedPath().map(\.id) == [current.id])
+
+        controller.perform(.back)
+        #expect(model.state.path.isEmpty)
+        #expect(model.state.showsSearchResults)
+        #expect(model.state.askSearchVersionID == nil)
+        model.state.select(.section(.home))
+        try await openOnlyResult(kind: .dictation, id: dictation, query: "\"summer review\"")
+        try await waitUntil { model.state.path.last == .item(.dictation, dictation) }
+    }
+
+    private func waitUntil(_ condition: () -> Bool, at location: SourceLocation = #_sourceLocation) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(condition(), sourceLocation: location)
+    }
+
+    private actor NoGeneration: AskStreamingService {
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            Issue.record("Opening a search result must not start a reply")
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+}

@@ -62,6 +62,8 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
     private var revealTimer: Timer?
     private var savedAnchor: (AskThreadRow.ID, CGFloat)?
     private var anchoredEnd: CGFloat?
+    private var requestedReveal: String?
+    private var revealedVersion: String?
     private var lastWidth: CGFloat = -1
     var onInsert: ((NSView) -> Void)?
     private var layingOut = false
@@ -107,7 +109,11 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
 
     required init?(coder: NSCoder) { nil }
 
-    public func update(rows next: [AskThreadRow], appearance: AskAppearance) {
+    public func update(rows next: [AskThreadRow], appearance: AskAppearance, revealing versionID: String? = nil) {
+        if requestedReveal != versionID {
+            requestedReveal = versionID
+            revealedVersion = nil
+        }
         let old = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
         let previousOwners = Dictionary(
             uniqueKeysWithValues: rows.filter { $0.id.side == .owner }.map { ($0.turn, $0.id) })
@@ -223,7 +229,15 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
             }
             dirty.removeAll()
             document.frame = NSRect(x: 0, y: 0, width: available, height: y)
-            if let (id, offset) = savedAnchor, let frame = hosts[id]?.frame {
+            if let version = requestedReveal, revealedVersion != version,
+                let match = hosts[.init(version: version, side: .reply)] ?? hosts[.init(version: version, side: .owner)]
+            {
+                revealedVersion = version
+                pinned = false
+                savedAnchor = nil
+                anchoredEnd = nil
+                scrollTo(match.frame.minY)
+            } else if let (id, offset) = savedAnchor, let frame = hosts[id]?.frame {
                 scrollTo(frame.minY - offset)
                 savedAnchor = nil
                 anchoredEnd = endY

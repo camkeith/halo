@@ -189,6 +189,6 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
 
     /// Search Everything is offered only when Home covers more visible kinds than `section`.
     public func widerScopeAddsKinds(from section: LibrarySection) -> Bool {
-        !kinds(in: .home).subtracting(kinds(in: section)).isEmpty
+        section != .home && !visibleKinds.subtracting(kinds(in: section)).isEmpty
     }
 }

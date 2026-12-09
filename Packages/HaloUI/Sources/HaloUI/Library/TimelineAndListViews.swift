@@ -335,7 +335,7 @@ extension View {
         let route = (ordered.isEmpty ? Array(ids) : ordered).compactMap(LibraryWindowState.route(rowID:))
             .first(where: canOpen)
     else { return }
-    state.open(route)
+    state.openRow(route)
 }
 
 /// Edit › Copy on the selection: the dictations' text, in row order (D3). The App writes the pasteboard after the
@@ -365,7 +365,7 @@ struct RowMenu: View {
             return id
         }
         if let first = ordered.first(where: canOpen) {
-            Button("Open") { state.open(first) }
+            Button("Open") { state.openRow(first) }
         }
         if !dictations.isEmpty {
             Button("Copy") { actions.copyDictations(dictations) }

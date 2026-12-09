@@ -84,7 +84,7 @@ import Testing
         #expect(!shipping.showsNoteActions)
         #expect(!shipping.showsTagLens(hasTags: true))
         #expect(!shipping.showsKindsMenu)
-        #expect(!shipping.widerScopeAddsKinds(from: .dictations))
+        #expect(shipping.widerScopeAddsKinds(from: .dictations))
         #expect(!shipping.widerScopeAddsKinds(from: .home))
 
         #expect(fixture.showsNoteActions)
