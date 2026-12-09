@@ -159,6 +159,44 @@ import Testing
         #expect(try await rig.store.attachmentData(name: "Unreadable.pdf") == nil)
     }
 
+    @Test(arguments: [false, true]) func fileURLRefusesSymbolicLinks(targetIsImage: Bool) async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let target = rig.files.support.appending(path: targetIsImage ? "Original.png" : "Original.txt")
+        try (targetIsImage ? Self.png() : Data("Plain text".utf8)).write(to: target)
+        let link = rig.files.support.appending(path: "Linked.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        try await expectFilePasteRefused(link, in: rig, caption: NoteAttachments.readRefusal)
+    }
+
+    @Test(arguments: ["Fake.png", "Fake.pdf"]) func fileURLRefusesDisguisedText(name: String) async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let file = rig.files.support.appending(path: name)
+        try Data("Not an image or a PDF".utf8).write(to: file)
+
+        try await expectFilePasteRefused(file, in: rig, caption: NoteAttachments.typeRefusal)
+    }
+
+    private func expectFilePasteRefused(_ url: URL, in rig: NotesRig, caption: String) async throws {
+        let id = try await rig.store.createNote(title: "Files", body: "Keep this", at: rig.instant)
+        let session = try await rig.open(id)
+        let attachments = attachments(rig)
+        let pasteboard = FakeNotePasteboard()
+        pasteboard.strings[.fileURL] = url.absoluteString
+
+        try #require(attachments.paste(from: pasteboard, into: session.view))
+        await attachments.pending?.value
+        await session.flush()
+
+        #expect(attachments.caption == caption)
+        #expect(try await rig.body(id) == "Keep this")
+        #expect(try await rig.store.attachmentData(name: url.lastPathComponent) == nil)
+        let folder = rig.files.root.appending(path: "Attachments")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
     @Test func readerStopsOneBytePastTheLimitEvenWithShortReads() {
         var consumed = 0
         #expect(throws: NoteAttachments.Refusal.size) {
@@ -171,11 +209,12 @@ import Testing
         #expect(consumed == 9)
     }
 
-    @Test func regularFilePasteKeepsItsBytes() async throws {
+    @Test(arguments: ["Image.png", "Document.pdf"]) func regularFilePasteKeepsItsBytes(name: String) async throws {
         let rig = try await NotesRig()
         defer { rig.close() }
-        let file = rig.files.support.appending(path: "Image.png")
-        let bytes = Self.png()
+        let file = rig.files.support.appending(path: name)
+        let bounds = NSRect(x: 0, y: 0, width: 50, height: 50)
+        let bytes = name == "Image.png" ? Self.png() : NSView(frame: bounds).dataWithPDF(inside: bounds)
         try bytes.write(to: file)
         let id = try await rig.store.createNote(title: "Files", at: rig.instant)
         let session = try await rig.open(id)
@@ -188,8 +227,8 @@ import Testing
         await session.flush()
 
         #expect(attachments.caption == nil)
-        #expect(try await rig.body(id) == "![[Image.png]]")
-        #expect(try await rig.store.attachmentData(name: "Image.png")?.data == bytes)
+        #expect(try await rig.body(id) == "![[\(name)]]")
+        #expect(try await rig.store.attachmentData(name: name)?.data == bytes)
     }
 
     @Test func refusalsShowTheirCaptions() throws {

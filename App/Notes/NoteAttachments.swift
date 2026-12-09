@@ -4,6 +4,7 @@ import HaloCore
 import HaloData
 import HaloPlatform
 import HaloUI
+import ImageIO
 import Observation
 import UniformTypeIdentifiers
 
@@ -77,15 +78,16 @@ import UniformTypeIdentifiers
             switch self {
             case .file(let url, let type):
                 let data = try Self.readFile(url)
+                guard Self.matchesFileType(type, data: data) else { throw Refusal.type }
                 return Item(name: url.lastPathComponent, contentType: type, data: data)
             case .image(let item): return item
             }
         }
 
-        /// Check the opened file, then bound reads even if it grows after that check.
+        /// Refuse a symlink at the file URL. Check the opened file, then bound reads even if it grows.
         private nonisolated static func readFile(_ url: URL) throws -> Data {
             let descriptor = url.withUnsafeFileSystemRepresentation { path in
-                path.map { Darwin.open($0, O_RDONLY | O_NONBLOCK | O_CLOEXEC) } ?? -1
+                path.map { Darwin.open($0, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW) } ?? -1
             }
             guard descriptor >= 0 else { throw Refusal.unreadable }
             let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -97,6 +99,15 @@ import UniformTypeIdentifiers
             let limit = LocalStore.attachmentByteLimit
             guard info.st_size <= limit else { throw Refusal.size }
             return try readBounded(limit: limit) { try handle.read(upToCount: $0) }
+        }
+
+        /// Inspect the bytes we will store, not metadata derived from the file name. Do not decode pixels.
+        private nonisolated static func matchesFileType(_ type: String, data: Data) -> Bool {
+            if type == "application/pdf" { return data.starts(with: "%PDF-".utf8) }
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                let identifier = CGImageSourceGetType(source)
+            else { return false }
+            return UTType(identifier as String)?.preferredMIMEType?.lowercased() == type
         }
 
         nonisolated static func readBounded(limit: Int, read: (Int) throws -> Data?) throws -> Data {

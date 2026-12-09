@@ -187,6 +187,13 @@ Pasting or dropping an image (PNG, JPEG, HEIC, GIF, WebP, TIFF) or a PDF up to 1
 ### Requirement: Attachment refusal
 A file of another type SHALL be refused with "Halo keeps images and PDFs in notes. This file wasn't added." and an image or PDF over 100 MB with "That file is over 100 MB, so Halo didn't add it.", each shown as an inline caption under the editor.
 
+For a pasted or dropped file URL, Halo SHALL open a regular file without following a symbolic link at the file itself and check that the bytes match the attachment type indicated by its extension before storing them.
+
+#### Scenario: Symbolic link or disguised file
+- **WHEN** the owner pastes a symbolic link named `Image.png` or a regular text file named `Image.png`
+- **THEN** the note is unchanged and no attachment is stored
+- **AND** the symbolic link shows "Halo couldn't read this file. It wasn't added." and the regular text file shows the attachment type refusal
+
 #### Scenario: Large PDF
 - **WHEN** the owner drops a 120 MB PDF into a note
 - **THEN** the note is unchanged and the caption reads "That file is over 100 MB, so Halo didn't add it."
