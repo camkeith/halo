@@ -175,9 +175,14 @@ import Testing
         page = nil
         #expect(model.state.path.isEmpty)
         #expect(try await store.trashRows().map(\.id) == [id])
+        #expect(try await store.search(.meeting, query: "quarterly").isEmpty)
+        // This fixture does not wire the app's onChanged library refresh. Observe the deletion before waiting
+        // on the Undo reload, so the pre-delete snapshot cannot satisfy the restoration check.
+        await model.reload()
+        try #require(model.state.snapshot.meetings.isEmpty)
         #expect(undo.undoActionName == "Delete Meeting")
         undo.undo()
-        #expect(await eventually { model.state.snapshot.meetings.map(\.id) == [id] })
+        try #require(await eventually { model.state.snapshot.meetings.map(\.id) == [id] })
         #expect(try await store.search(.meeting, query: "quarterly") == [id])
         #expect(undo.canRedo)
         undo.redo()
