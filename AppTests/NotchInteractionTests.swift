@@ -596,6 +596,26 @@ import Testing
         }
     }
 
+    @Test func theFirstPinnedDialShowsTheHintWithoutLosingKeyboardFocus() throws {
+        let rig = NotchRig(clock: { 10 })
+        rig.update { $0.presentingChord = "⌃⇧⌘H" }
+
+        rig.host.showControls()
+        let first = try #require(rig.canvas.commits.last?.content)
+        #expect(first.focus == .slot(0))
+        #expect(first.captionSlot == nil)
+        #expect(Self.meta(rig)?.text == "Presenting? ⌃⇧⌘H hides Halo")
+        #expect(rig.host.snapshot.presentingHintShown)
+
+        rig.host.dialKey(.close)
+        rig.host.showControls()
+        let reopened = try #require(rig.canvas.commits.last?.content)
+        #expect(reopened.contentShown)
+        #expect(reopened.focus == .slot(0))
+        #expect(reopened.captionSlot?.id == .start)
+        #expect(Self.meta(rig) != .presentingHint(chord: "⌃⇧⌘H"))
+    }
+
     @Test func noHintWithoutABoundChordOrOnceShown() {
         let unbound = NotchToolsRig()
         _ = unbound.openDial()

@@ -40,6 +40,18 @@ import Testing
         #expect(state.captionSlot?.id == .copy)
     }
 
+    @Test func theInitialFocusCaptionDoesNotReplaceThePresentingHint() {
+        let slots = DialCatalog.slots(for: DialInputs())
+        var state = NotchContentState(
+            metrics: metrics, shape: .dial(withText: false),
+            body: .dial(.init(slots: slots, meta: .presentingHint(chord: "⌃⇧⌘H"))), focus: .slot(0))
+        #expect(state.captionSlot == nil)
+        state.hoveredControl = .more
+        #expect(state.captionSlot?.id == .more)
+        state.hoveredControl = nil
+        #expect(state.captionSlot == nil)
+    }
+
     @Test func noticeKeepsItsActionAndCloseInSlotsSevenAndEight() {
         let state = NotchContentState(
             metrics: metrics, shape: .notice(width: 320), body: .notice(NoticeCatalog.d5(app: "Figma")))

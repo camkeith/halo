@@ -169,12 +169,13 @@ public struct NotchContentState: Sendable, Equatable {
         return frame
     }
 
-    /// The slot whose caption replaces the meta row: the hovered one, else the focused one.
+    /// A hovered control takes precedence. Keyboard focus alone does not replace the one-time presenting hint.
     public var captionSlot: DialSlot? {
         guard case .dial(let dial) = body else { return nil }
         if let hoveredControl, let slot = dial.slots.compactMap({ $0 }).first(where: { $0.id == hoveredControl }) {
             return slot
         }
+        if case .presentingHint = dial.meta { return nil }
         if case .slot(let index) = focus, dial.slots.indices.contains(index) { return dial.slots[index] }
         return nil
     }
