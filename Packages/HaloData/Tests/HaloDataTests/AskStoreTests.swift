@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import HaloCore
@@ -180,9 +181,14 @@ import Testing
         try await askChat(store, text: "keep", drafts: [(draft, "stored.txt")])
         let stored = attachmentFiles(fixture)
         // A file written for a send whose transaction never committed.
-        let orphan = fixture.root.appending(path: "Attachments/\(UUID().uuidString.lowercased()).haloatt")
-        try Data("orphan".utf8).write(to: orphan)
-        let unrelated = fixture.root.appending(path: "Attachments/metadata.txt")
+        let orphan = try writeOrphan(in: fixture.root.appending(path: "Attachments"))
+        let unrelated = fixture.root.appending(path: "Attachments/\(UUID().uuidString.lowercased()).haloatt")
+        let outside = try writeOrphan(in: fixture.support)
+        let outsideBytes = try Data(contentsOf: outside)
+        let linked = fixture.root.appending(path: "Attachments/\(outside.lastPathComponent)")
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: outside)
+        let mismatched = fixture.root.appending(path: "Attachments/\(UUID().uuidString.lowercased()).haloatt")
+        try FileManager.default.copyItem(at: outside, to: mismatched)
         let directory = fixture.root.appending(path: "Attachments/archive.haloatt", directoryHint: .isDirectory)
         let nested = directory.appending(path: "keep.txt")
         let payload = Data("not an Ask attachment".utf8)
@@ -193,13 +199,56 @@ import Testing
 
         let reopened = fixture.store()
         try await reopened.open()
-        let kept = stored + [unrelated.lastPathComponent, directory.lastPathComponent]
+        let kept = stored + [unrelated, directory, linked, mismatched].map(\.lastPathComponent)
         #expect(attachmentFiles(fixture) == kept.sorted())
         #expect(!FileManager.default.fileExists(atPath: orphan.path))
         #expect((try? Data(contentsOf: unrelated)) == payload)
         #expect((try? Data(contentsOf: nested)) == payload)
+        #expect(try Data(contentsOf: outside) == outsideBytes)
+        #expect(try Data(contentsOf: mismatched) == outsideBytes)
         #expect(try await reopened.blobData(hash: draft.hash) == Data("stored".utf8))
         await reopened.close()
+    }
+
+    @Test(arguments: [false, true])
+    func startupDoesNotFollowAnAttachmentsDirectoryLink(hasExpiredChat: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let outside = fixture.support.appending(path: "outside", directoryHint: .isDirectory)
+        let linked = fixture.root.appending(path: "Attachments")
+        let sentinel: URL
+        if hasExpiredChat {
+            let draft = askDraft("expired bytes")
+            let chat = try await askChat(store, text: "expired", drafts: [(draft, "expired.txt")])
+            try await store.trashConversation(id: chat.id, at: Date(timeIntervalSince1970: 1_700_000_000))
+            let file = try #require(attachmentFiles(fixture).first)
+            try FileManager.default.moveItem(at: linked, to: outside)
+            sentinel = outside.appending(path: file)
+        } else {
+            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+            sentinel = try writeOrphan(in: outside)
+        }
+        await store.close()
+        let bytes = try Data(contentsOf: sentinel)
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: outside)
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect((try? Data(contentsOf: sentinel)) == bytes)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: linked.path) == outside.path)
+        #expect(try await askCount(reopened, "ask_blob") == 0)
+        await reopened.close()
+    }
+
+    private func writeOrphan(in directory: URL) throws -> URL {
+        let id = UUID()
+        let url = directory.appending(path: "\(id.uuidString.lowercased()).haloatt")
+        try AttachmentFile.write(
+            from: .data(Data("orphan".utf8)), to: url, fileID: id,
+            fileKey: SymmetricKey(size: .bits256))
+        return url
     }
 
     @Test func markInterruptedRepliesStopsEveryUnfinishedReply() async throws {

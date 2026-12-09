@@ -67,9 +67,7 @@ enum AttachmentFile {
             throw StoreError.invalidAttachment
         }
         defer { try? handle.close() }
-        guard let head = try? handle.read(upToCount: headerLength), head.count == headerLength,
-            head.prefix(8) == magic, readUInt16(head, at: 8) == 1, readUInt16(head, at: 10) == UInt16(headerLength)
-        else { throw StoreError.invalidAttachment }
+        guard let head = readHeader(from: handle) else { throw StoreError.invalidAttachment }
         let fileID = uuid(from: head.subdata(in: 12..<28))
         let prefix = head.subdata(in: 28..<32)
         let frameBytes = Int(readUInt32(head, at: 32))
@@ -101,6 +99,19 @@ enum AttachmentFile {
         let rest = try? handle.read(upToCount: 1)
         guard rest?.isEmpty ?? true else { throw StoreError.invalidAttachment }
         return plain
+    }
+
+    /// The wrapped key may already be gone. Match the Ask format and the UUID embedded by the writer.
+    static func hasHeader(in handle: FileHandle, fileID: UUID) -> Bool {
+        guard let head = readHeader(from: handle) else { return false }
+        return uuid(from: head.subdata(in: 12..<28)) == fileID
+    }
+
+    private static func readHeader(from handle: FileHandle) -> Data? {
+        guard let head = try? handle.read(upToCount: headerLength), head.count == headerLength,
+            head.prefix(8) == magic, readUInt16(head, at: 8) == 1, readUInt16(head, at: 10) == UInt16(headerLength)
+        else { return nil }
+        return head
     }
 
     /// Calls `body` with each frame's plain bytes and whether it is the last. Empty content is one empty final frame.

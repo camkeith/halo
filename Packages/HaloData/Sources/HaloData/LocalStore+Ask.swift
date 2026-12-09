@@ -458,7 +458,7 @@ extension LocalStore {
             }
             if count > 0 || !paths.isEmpty {
                 try await self.requireFullTruncate()
-                for path in paths { try self.removeRelative(path) }
+                try self.removePurgedAskAttachments(paths)
             }
             return count
         }
@@ -553,7 +553,7 @@ extension LocalStore {
                 return try AskStore.purge(db, conversationIDs: [id])
             }
             try await self.requireFullTruncate()
-            for path in paths { try self.removeRelative(path) }
+            try self.removePurgedAskAttachments(paths)
         }
     }
 
@@ -655,23 +655,27 @@ extension LocalStore {
         return try fileURL(relative)
     }
 
-    /// The open sweep (D3 rule 4): removes `.haloatt` files in `Attachments/` that no `ask_blob` row names.
-    /// They come from an uncommitted send or a purge cut off before unlink. Runs after the open's full truncate.
-    func sweepAttachments() async throws {
-        let directory = root.appending(path: AskStore.directoryName, directoryHint: .isDirectory)
-        guard fileManager.fileExists(atPath: directory.path) else { return }
-        let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
-        var swept = 0
-        let children = try fileManager.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: [.isRegularFileKey])
-        for child in children {
-            guard child.pathExtension == "haloatt",
-                !known.contains(child.deletingPathExtension().lastPathComponent),
-                try child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-            else { continue }
-            try fileManager.removeItem(at: child)
-            swept += 1
+    /// Called after committing the row deletions and truncating the WAL. Detach only files in the real directory.
+    func removePurgedAskAttachments(_ paths: [String]) throws {
+        guard !paths.isEmpty else { return }
+        let prefix = AskStore.directoryName + "/"
+        _ = try AskAttachmentCleanup.withDirectory(at: root) { directory in
+            for path in paths {
+                guard path.hasPrefix(prefix) else { throw StoreError.invalidPath }
+                try AskAttachmentCleanup.remove(String(path.dropFirst(prefix.count)), in: directory)
+            }
         }
+    }
+
+    /// The open sweep (D3 rule 4): after WAL truncation, removes only recognizable Ask files with no blob row.
+    func sweepAttachments() async throws {
+        let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
+        let swept =
+            try AskAttachmentCleanup.withDirectory(at: root) { directory in
+                try AskAttachmentCleanup.names(in: directory).reduce(into: 0) { count, name in
+                    if try AskAttachmentCleanup.remove(name, in: directory, keeping: known) { count += 1 }
+                }
+            } ?? 0
         if swept > 0 { HaloLog.store.notice("\(AskLogLine.attachmentsSwept(swept), privacy: .public)") }
     }
 }

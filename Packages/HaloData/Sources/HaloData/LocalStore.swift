@@ -331,7 +331,7 @@ public actor LocalStore {
                         db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL"))
             }
             try await self.requireFullTruncate()
-            for path in paths { try self.removeRelative(path) }
+            try self.removePurgedAskAttachments(paths)
         }
     }
 
@@ -1097,7 +1097,7 @@ public actor LocalStore {
         let handlers = derivedHandlers
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
-        let (paths, deleted, shredded) = try await write { db -> ([String], Int, Int) in
+        let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
             let dictationIDs = try String.fetchAll(
                 db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
             var paths: [String] = []
@@ -1160,18 +1160,19 @@ public actor LocalStore {
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
-            paths += try AskStore.purge(
+            let askPaths = try AskStore.purge(
                 db,
                 conversationIDs: try String.fetchAll(
                     db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
                     arguments: [trashCutoff]))
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
-            return (paths, dictationIDs.count, dictationAudio.count)
+            return (paths, askPaths, dictationIDs.count, dictationAudio.count)
         }
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        try removePurgedAskAttachments(askPaths)
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }
 
