@@ -76,6 +76,71 @@ import Testing
         #expect(state.applyValue == expected)
     }
 
+    @Test func rangeGridFollowsTheSystemZoneButKeepsThePendingBounds() throws {
+        let instant = F.utc("2026-12-08T05:30:00Z")
+        let west = F.calendar("America/Los_Angeles")
+        let bounds = F.days((2026, 12, 2), (2026, 12, 8))
+        var state = DatePickerState(range: bounds, now: instant, calendar: us)
+        #expect(state.isSelected(.range(.last7Days)))
+        state.page(by: 1)
+        let focus = state.focusedDay
+        state.refresh(now: instant, calendar: west)
+
+        #expect(state.today == F.date(2026, 12, 7, in: "America/Los_Angeles"))
+        #expect(state.gridModel.title == "January 2027")
+        #expect(state.gridModel.calendar.timeZone == west.timeZone)
+        #expect(
+            west.dateComponents([.year, .month, .day], from: state.focusedDay)
+                == us.dateComponents([.year, .month, .day], from: focus))
+        #expect(!state.isSelected(.range(.last7Days)))
+        #expect(state.applyValue == .range(bounds))
+        let first = try #require(state.displayedMonth.days.first?.date)
+        state.setMarks([first.addingTimeInterval(1800)])
+        #expect(state.marks == [first])
+        #expect(west.startOfDay(for: first) == first)
+        #expect(state.marksInterval.start == first)
+        state.page(by: -1)
+        #expect(state.gridModel.position(of: F.date(2026, 12, 1, in: "America/Los_Angeles")) == .start)
+        state.type("today", at: instant)
+        #expect(state.applyValue == DateRangePreset.today.interval(now: instant, calendar: west).map { .range($0) })
+        #expect(state.isSelected(.range(.today)))
+    }
+
+    @Test(arguments: [false, true]) func onlyAnExplicitValueZoneStaysPinned(explicit: Bool) {
+        let instant = F.utc("2026-12-08T05:30:00Z")
+        let west = F.calendar("America/Los_Angeles")
+        let value = F.date(2026, 12, 8, 15)
+        var state = DatePickerState(
+            mode: .dateAndTime, value: value, timeZone: explicit ? us.timeZone : nil, now: instant, calendar: us)
+        state.refresh(now: instant, calendar: west)
+        #expect(state.timeZone == (explicit ? us.timeZone : west.timeZone))
+        #expect(state.timeText == (explicit ? "3:00 PM" : "12:00 PM"))
+        #expect(state.applyValue == .date(value))
+    }
+
+    @Test func marksStopAtTheActualEndOfTheTrailingGridDay() throws {
+        // A Monday-first October grid ends on November 5, when São Paulo skipped midnight.
+        let instant = F.utc("2006-10-12T15:00:00Z")
+        let calendar = F.calendar("America/Sao_Paulo", firstWeekday: 2)
+        let state = DatePickerState(range: nil, now: instant, calendar: calendar)
+        let last = try #require(state.displayedMonth.days.last?.date)
+        let nextDay = F.utc("2006-11-06T02:00:00Z")
+        #expect(last == F.utc("2006-11-05T03:00:00Z"))
+        #expect(state.marksInterval.end == nextDay)
+        #expect(state.displayedMonth.move(.right, from: last).focus == nextDay)
+        let twoDays = DateInterval(start: last, end: F.utc("2006-11-07T02:00:00Z"))
+        #expect(DateEntryFormat.dayCount(twoDays, calendar: calendar) == 2)
+    }
+
+    @Test(arguments: [0.0, 0.25]) func fractionalEndShowsEveryTouchedDay(overrun: Double) {
+        let midnight = F.date(2026, 12, 8)
+        let bounds = DateInterval(start: F.date(2026, 12, 7), end: midnight.addingTimeInterval(overrun))
+        let state = DatePickerState(range: bounds, now: now, calendar: us)
+        #expect(state.applyValue == .range(bounds))
+        #expect(state.rangeLine == (overrun == 0 ? "Dec 7 · 1 day" : "Dec 7 to 8 · 2 days"))
+        #expect(state.gridModel.position(of: midnight) == (overrun == 0 ? nil : .end))
+    }
+
     @Test func rangeModeAppliesAChipAndStaysOnAClick() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
         #expect(state.select(day: F.date(2026, 12, 2)) == .stay)

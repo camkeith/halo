@@ -73,9 +73,10 @@ public struct MonthGridModel: Equatable, Sendable {
 
     /// The day lies in the selection (its band, ends included).
     public func isInBand(_ day: Date) -> Bool {
-        guard let selection else { return false }
-        let start = calendar.startOfDay(for: day)
-        return selection.start <= start && start < selection.end
+        guard let selection, selection.start < selection.end,
+            let cell = calendar.dateInterval(of: .day, for: day)
+        else { return false }
+        return selection.start < cell.end && cell.start < selection.end
     }
 
     /// The day is a graphite end: the first or last day of the selection, only when `selectionEnds`.
@@ -114,14 +115,14 @@ public struct MonthGridModel: Equatable, Sendable {
     public var interval: DateInterval {
         let first = grid.days.first?.date ?? grid.interval.start
         let last = grid.days.last?.date ?? grid.interval.end
-        let end = calendar.date(byAdding: .day, value: 1, to: last) ?? grid.interval.end
+        let end = calendar.dateInterval(of: .day, for: last)?.end ?? grid.interval.end
         return DateInterval(start: first, end: end)
     }
 
     private var selectionDays: (Date, Date)? {
         guard let selection else { return nil }
         let first = calendar.startOfDay(for: selection.start)
-        let last = calendar.startOfDay(for: max(selection.start, selection.end.addingTimeInterval(-1)))
+        let last = calendar.lastCivilDay(of: selection)
         return (first, last)
     }
 }

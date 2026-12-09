@@ -66,7 +66,7 @@ public struct DatePickerState: Equatable, Sendable {
     public let mode: Mode
     /// The pending single value (`.date`: the start of a day; `.dateAndTime`: a day and a time).
     public private(set) var value: Date?
-    /// The pending range (`.range`): day-aligned, exclusive end.
+    /// The pending range (`.range`): exclusive end. New selections are day-aligned; opening bounds are kept.
     public private(set) var range: DateInterval?
     /// What the field held when the popover opened.
     public let initialValue: Date?
@@ -97,8 +97,9 @@ public struct DatePickerState: Equatable, Sendable {
     public private(set) var now: Date
     /// The Mac's calendar, Gregorian (D18).
     public private(set) var calendar: Calendar
-    /// The value's time zone.
-    public let timeZone: TimeZone
+    /// The value's time zone, or the current Mac zone when none was specified.
+    public var timeZone: TimeZone { valueTimeZone ?? calendar.timeZone }
+    private let valueTimeZone: TimeZone?
     public var increaseContrast = false
     public var reduceMotion = false
     /// Pointer state, settable so fixtures can show it.
@@ -137,7 +138,7 @@ public struct DatePickerState: Equatable, Sendable {
         self.preference = preference
         self.now = now
         self.calendar = mac
-        self.timeZone = local.timeZone
+        self.valueTimeZone = timeZone
         self.displayedMonth = CalendarGrid.month(containing: start, calendar: local)
         self.focusedDay = local.startOfDay(for: start)
         self.timeText = DateEntryFormat.timeText(start, timeZone: local.timeZone, calendar: mac)
@@ -149,17 +150,17 @@ public struct DatePickerState: Equatable, Sendable {
     ) {
         let mac = Calendar.gregorian(matching: calendar)
         let opening = DateDefaults.rangeOpening(current: range, now: now, calendar: mac)
-        let lastDay = mac.startOfDay(for: opening.map { max($0.start, $0.end.addingTimeInterval(-1)) } ?? now)
+        let lastDay = opening.map { mac.lastCivilDay(of: $0) } ?? mac.startOfDay(for: now)
         self.mode = .range
         self.value = nil
-        self.range = opening.flatMap { Self.dayRange($0.start, lastDay, mac) }
+        self.range = opening
         self.initialValue = nil
         self.initialRange = range
         self.isOptional = false
         self.preference = preference
         self.now = now
         self.calendar = mac
-        self.timeZone = mac.timeZone
+        self.valueTimeZone = nil
         self.displayedMonth = CalendarGrid.month(containing: lastDay, calendar: mac)
         self.focusedDay = lastDay
     }
@@ -505,16 +506,27 @@ public struct DatePickerState: Equatable, Sendable {
     /// follow; the pending value and the shown month stay.
     public mutating func refresh(now: Date, calendar: Calendar) {
         let mac = Calendar.gregorian(matching: calendar)
-        let month = self.localCalendar.dateComponents([.year, .month], from: displayedMonth.interval.start)
+        let previous = localCalendar
+        let month = previous.dateComponents([.year, .month], from: displayedMonth.interval.start)
         // Reformat the committed time in a new locale, but leave an in-progress edit for Return or blur.
         if let value, timeError == nil, mac != self.calendar,
             timeText == DateEntryFormat.timeText(value, timeZone: timeZone, calendar: self.calendar)
         {
-            timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: mac)
+            timeText = DateEntryFormat.timeText(value, timeZone: valueTimeZone ?? mac.timeZone, calendar: mac)
         }
         self.now = now
         self.calendar = mac
         let local = localCalendar
+        if local.timeZone != previous.timeZone {
+            // These are grid coordinates, not pending selection bounds. Keep their civil day in the new grid.
+            func rebase(_ day: Date) -> Date {
+                let components = previous.dateComponents([.year, .month, .day], from: day)
+                return local.startOfDay(for: local.date(from: components) ?? day)
+            }
+            focusedDay = rebase(focusedDay)
+            anchor = anchor.map(rebase)
+            hoveredDay = nil
+        }
         if let first = local.date(from: month) {
             displayedMonth = CalendarGrid.month(containing: first, calendar: local)
         }

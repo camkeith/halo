@@ -269,6 +269,44 @@ import Testing
         #expect(rig.pickerWindow?.frame == frame)
     }
 
+    @Test func anOpenRangePickerRefreshesItsZoneAndRequestsMarksAfterPaging() async throws {
+        let host = PickerHost()
+        let instant = D.date(2026, 12, 8, 0, 30)
+        host.context = .fixed(now: instant, calendar: D.calendar, reduceMotion: true)
+        host.rangeState = DatePickerState(range: nil, now: instant, calendar: D.calendar)
+        let pending = host.rangeState.applyValue
+        let rig = try await PickerRig(host: host)
+        defer { rig.close() }
+        host.rangeOpen = true
+        try await waitUntil { rig.typedLineIsEditing }
+        let frame = try #require(rig.pickerWindow?.frame)
+        #expect(host.rangeState.isSelected(.range(.last7Days)))
+
+        var west = D.calendar
+        west.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let mark = west.startOfDay(for: instant)
+        host.marks = [mark]
+        host.context = .fixed(now: instant, calendar: west, reduceMotion: true)
+        try await waitUntil { host.rangeState.today == mark && host.rangeState.marks.contains(mark) }
+        try await waitUntil {
+            rig.pickerItems.contains { $0.label == "Monday, December 7, today, in range, has items" }
+        }
+        #expect(host.rangeState.applyValue == pending)
+        #expect(!host.rangeState.isSelected(.range(.last7Days)))
+        #expect(host.rangeState.gridModel.title == "December 2026")
+        #expect(host.rangeMarkRequests.last?.start == west.date(from: DateComponents(year: 2026, month: 11, day: 29)))
+        #expect(rig.pickerWindow?.frame == frame)
+
+        try await rig.press(.down)
+        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await rig.press(.pageDown)
+        let januaryLead = west.date(from: DateComponents(year: 2026, month: 12, day: 27))
+        try await waitUntil { host.rangeMarkRequests.last?.start == januaryLead }
+        #expect(host.rangeState.gridModel.title == "January 2027")
+        #expect(host.rangeState.applyValue == pending)
+        #expect(rig.pickerWindow?.frame == frame)
+    }
+
     @Test func theContentFollowsTheWindowsAppearance() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -418,6 +456,7 @@ import Testing
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         calendar.locale = Locale(identifier: "en_US")
+        calendar.firstWeekday = 1
         return calendar
     }()
     static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
@@ -681,6 +720,7 @@ struct AXItem: CustomStringConvertible {
     var showsRange = true
     var rangeOpen = false
     var rangeState = DatePickerState(range: nil, now: PickerRig.now, calendar: PickerRig.calendar)
+    @ObservationIgnored var rangeMarkRequests: [DateInterval] = []
     var range: DateInterval?
     var frames: [String: CGRect] = [:]
 }
@@ -705,7 +745,10 @@ struct PickerHostView: View {
                     .padding(6)
                     .dateRangePickerPopover(
                         isPresented: $host.rangeOpen, state: $host.rangeState, context: host.context,
-                        marks: { _ in marks }, onApply: { host.range = $0 })
+                        marks: { interval in
+                            host.rangeMarkRequests.append(interval)
+                            return marks
+                        }, onApply: { host.range = $0 })
             }
         }
         .padding(40)

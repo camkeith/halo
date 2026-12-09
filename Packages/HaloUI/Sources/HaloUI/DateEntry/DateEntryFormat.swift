@@ -68,7 +68,7 @@ public enum DateEntryFormat {
     public static func rangeWords(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
         let calendar = Calendar.gregorian(matching: calendar)
         let first = calendar.startOfDay(for: range.start)
-        let last = calendar.startOfDay(for: max(range.start, range.end.addingTimeInterval(-1)))
+        let last = calendar.lastCivilDay(of: range)
         let firstYear = calendar.component(.year, from: first)
         let lastYear = calendar.component(.year, from: last)
         let year = lastYear == calendar.component(.year, from: now) ? "" : "y"
@@ -90,12 +90,19 @@ public enum DateEntryFormat {
         return start + " to " + LibraryFormat.words(last, "dMMM" + year, calendar: calendar)
     }
 
-    /// Calendar days in a day-aligned range, counted with the calendar (a daylight saving day is still one day).
+    /// Calendar days touched by a half-open range (a daylight saving day is still one day).
     public static func dayCount(_ range: DateInterval, calendar: Calendar) -> Int {
         let calendar = Calendar.gregorian(matching: calendar)
         let first = calendar.startOfDay(for: range.start)
-        let end = calendar.startOfDay(for: max(range.start, range.end.addingTimeInterval(-1)))
-        return (calendar.dateComponents([.day], from: first, to: end).day ?? 0) + 1
+        let last = calendar.lastCivilDay(of: range)
+        var neutral = calendar
+        neutral.timeZone = TimeZone(secondsFromGMT: 0)!
+        // Count civil dates without inheriting a missing midnight's wall time.
+        let fields: Set<Calendar.Component> = [.era, .year, .month, .day]
+        guard let firstDate = neutral.date(from: calendar.dateComponents(fields, from: first)),
+            let lastDate = neutral.date(from: calendar.dateComponents(fields, from: last))
+        else { return 1 }
+        return (neutral.dateComponents([.day], from: firstDate, to: lastDate).day ?? 0) + 1
     }
 
     // MARK: Parts
@@ -142,5 +149,17 @@ public enum DateEntryFormat {
         let style: NSTimeZone.NameStyle =
             short ? (daylight ? .shortDaylightSaving : .shortStandard) : (daylight ? .daylightSaving : .standard)
         return zone.localizedName(for: style, locale: calendar.locale ?? .current) ?? zone.identifier
+    }
+}
+
+extension Calendar {
+    /// The last civil day touched by a half-open interval, without rounding off fractional seconds.
+    func lastCivilDay(of range: DateInterval) -> Date {
+        let firstDay = startOfDay(for: range.start)
+        let endDay = startOfDay(for: range.end)
+        guard endDay > firstDay, range.end == endDay,
+            let previous = date(byAdding: .day, value: -1, to: endDay)
+        else { return endDay }
+        return startOfDay(for: previous)
     }
 }
