@@ -157,6 +157,26 @@ import SwiftUI
         model.weekPopoverNavigation = nil
     }
 
+    func followWeekScroll(in clip: NSClipView, model: CalendarModel, calendar: Calendar) {
+        guard model.period.view == .week, model.service.access == .fullAccess,
+            case .event(let key) = model.openPopover,
+            model.weekPopoverMove(for: key, in: calendar) == nil,
+            let current = model.weekPopoverEvent(for: key, in: calendar), span(of: current) == eventSpan,
+            let anchor = eventAnchor, anchor.isDescendant(of: clip),
+            let positioning = eventPositioning, let root = positioning.superview, let window = root.window
+        else { return }
+        let viewport = clip.convert(clip.visibleRect, to: root)
+        guard viewport.width > TimeGutterView.width, !viewport.isEmpty else { return }
+        let placement = PopoverPlacement(
+            anchor: .block(segments: [anchor.convert(anchor.bounds, to: root)], clicked: 0),
+            visibleRect: viewport, leadingInset: TimeGutterView.width, topInset: 0, isFlipped: root.isFlipped,
+            viewOnScreen: window.convertToScreen(root.convert(root.bounds, to: nil)),
+            screens: NSScreen.screens.map(\.visibleFrame), popoverWidth: positioning.bounds.width)
+        guard positioning.frame != placement.rect else { return }
+        positioning.frame = placement.rect
+        presenter.reposition(beside: positioning)
+    }
+
     private func span(of event: CalendarOccurrence) -> DateInterval {
         DateInterval(start: event.start, end: max(event.start, event.end))
     }

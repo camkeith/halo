@@ -162,6 +162,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
     func updateNSView(_ view: DayStripScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.model = model
+        coordinator.popovers = self.context.popovers
         coordinator.periodColumns = periodColumns
         coordinator.calendar = calendar
         let hourHeight = settings.hourHeight
@@ -191,6 +192,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
     @MainActor final class Coordinator {
         weak var view: DayStripScrollView?
         weak var model: CalendarModel?
+        weak var popovers: CalendarPopoverCoordinator?
         var periodColumns = 7
         var calendar = Calendar.current
         private var shownPeriod: CalendarPeriod?
@@ -234,6 +236,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         /// period change keeps the place (D10).
         func hoursScrolled() {
             guard let view, let model, applied != nil else { return }
+            popovers?.followWeekScroll(in: view.contentView, model: model, calendar: calendar)
             let minute = Int((view.contentView.bounds.minY / max(1, hourHeight) * 60).rounded())
             if model.scrollAnchor.minute != minute { model.scrollAnchor.minute = minute }
         }

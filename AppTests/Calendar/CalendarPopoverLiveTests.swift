@@ -121,6 +121,85 @@ import Testing
         #expect(child.contentView.flatMap { findButton("Go There", in: $0) } == nil)
     }
 
+    @Test func verticalWeekScrollReanchorsTheSameEventPopover() async throws {
+        _ = NSApplication.shared
+        let fixture = CalendarSectionHarness(
+            events: [fixture()],
+            configure: {
+                $0.firstWeekday = 2
+                $0.hourHeight = 64
+            })
+        let section = fixture.section
+        let harness = fixture.model
+        try #require(await harness.drawn(["review"]))
+        let model = harness.model
+        let key = CalendarModelHarness.key("review")
+        let event = try #require(model.occurrences[key])
+        let popovers = section.popovers
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        let screen = try #require(NSScreen.main).visibleFrame
+        let window = NSWindow(
+            contentRect: NSRect(x: screen.midX - 448, y: screen.midY - 310, width: 896, height: 540),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let root = try #require(window.contentView)
+        host.sizingOptions = []
+        host.frame = root.bounds
+        host.autoresizingMask = [.width, .height]
+        root.addSubview(host)
+        window.orderFront(nil)
+        section.setWindowVisible(true)
+        defer {
+            popovers.dismissEventImmediately()
+            window.close()
+        }
+        try #require(await eventually { findStrip(in: host)?.contentSize.width ?? 0 > 800 })
+        harness.setAccessibility(reduceMotion: true, increaseContrast: true)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return findStrip(in: host)?.documentView?.bounds.width ?? 0 > 800
+            })
+        let strip = try #require(findStrip(in: host))
+        let document = try #require(strip.documentView)
+        let clip = strip.contentView
+        func scroll(to y: CGFloat) {
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            strip.reflectScrolledClipView(clip)
+        }
+        scroll(to: 8 * 64)
+        let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
+        let block = try #require(blockAnchor(in: document, at: gridPoint(x: x, hour: 10.5, in: document)))
+        let originalAnchor = block.convert(block.bounds, to: root)
+        model.selection = .event(key)
+        popovers.openWeekEvent(event, in: model, calendar: section.calendar, at: block)
+        let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let positioning = try #require(root.subviews.first { $0 !== host && $0.frame == originalAnchor })
+        try #require(await eventually { guests(in: model) == ["First guest"] })
+        let originalChild = child.frame
+
+        scroll(to: 8 * 64 + 32)
+        let followed = await eventually {
+            positioning.frame == block.convert(block.bounds, to: root) && child.frame != originalChild
+        }
+        #expect(followed, "The native child must follow an unchanged event during vertical scrolling.")
+
+        scroll(to: 10 * 64 + 32)
+        let clipped = block.convert(block.bounds, to: root).intersection(clip.convert(clip.bounds, to: root))
+        try #require(abs(clipped.height - 32) < 0.5)
+        #expect(await eventually { positioning.frame == clipped })
+
+        scroll(to: 11 * 64 + 24)
+        let viewport = clip.convert(clip.bounds, to: root)
+        let clamped = NSRect(x: clipped.minX, y: viewport.maxY - 8, width: clipped.width, height: 8)
+        #expect(await eventually { positioning.frame == clamped })
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+        #expect(model.openPopover == .event(key))
+        #expect(model.selection == .event(key))
+        #expect(model.occurrences[key] == event)
+        #expect(guests(in: model) == ["First guest"])
+    }
+
     private func gridPoint(x: CGFloat, hour: CGFloat, in document: NSView) -> NSPoint {
         let y = hour * 64
         return document.convert(NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y), to: nil)
