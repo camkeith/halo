@@ -261,20 +261,24 @@ import Testing
 }
 
 @Suite struct IslandSettingsTests {
-    @Test func defaultsAndDeferredApply() {
+    @Test func onlyTheSurfacePreferenceWaitsForTheStateBoundary() {
         let settings = IslandSettings.defaults
         #expect(settings.showHaloIn == .automatic)
         #expect(settings.showLatency)
         #expect(settings.showLastDictation)
-        var gate = IslandSettingsApply()
+        var gate = IslandSettingsApply(live: IslandSettings(showRecentDictations: true))
         gate.capturing = true
-        gate.edit(IslandSettings(showHaloIn: .floatingBar, showLatency: false, showLastDictation: false))
-        #expect(gate.live.showHaloIn == .automatic)
-        #expect(gate.live.showLatency)
+        let edit = IslandSettings(
+            showHaloIn: .floatingBar, showLatency: false, showLastDictation: false,
+            openOnClick: true, trackpadFeedback: false, showRecentDictations: false,
+            keepNotices: .longer, attentionNotices: false, backgroundNotices: false)
+        gate.edit(edit)
+        var expected = edit
+        expected.showHaloIn = .automatic
+        #expect(gate.live == expected)
+        #expect(gate.capturing)
         gate.stateBoundary()
-        #expect(gate.live.showHaloIn == .floatingBar)
-        #expect(!gate.live.showLatency)
-        #expect(!gate.live.showLastDictation)
+        #expect(gate.live == edit)
     }
 
     /// improve-notch-island D20: the new Notch and Notices rows and their defaults.

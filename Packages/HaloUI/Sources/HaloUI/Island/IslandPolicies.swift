@@ -49,7 +49,7 @@ public struct IslandSettings: Sendable, Equatable {
     }
 }
 
-/// Applies a settings edit at the next state boundary, never mid-utterance.
+/// Applies interaction and privacy edits immediately, holding only the surface preference until a state boundary.
 public struct IslandSettingsApply: Sendable, Equatable {
     public var live: IslandSettings
     public var staged: IslandSettings
@@ -62,8 +62,10 @@ public struct IslandSettingsApply: Sendable, Equatable {
     }
 
     public mutating func edit(_ next: IslandSettings) {
+        let surface = live.showHaloIn
         staged = next
-        if !capturing { live = next }
+        live = next
+        if capturing { live.showHaloIn = surface }
     }
 
     public mutating func stateBoundary() {

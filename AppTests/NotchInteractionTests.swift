@@ -314,6 +314,43 @@ import Testing
         #expect(!off.host.pinned)
     }
 
+    @Test func turningOffLastWordsAndRecentUpdatesAnOpenShelfDuringCapture() throws {
+        let rig = NotchRig()
+        let state = HaloPlatform.DictationState.listening(.toggle, sessionID: UUID())
+        let last = Self.transcript()
+        var gate = IslandSettingsApply(live: IslandSettings(showRecentDictations: true))
+        gate.capturing = true
+        rig.update {
+            $0.state = state
+            $0.settings = gate.live
+            $0.lastTranscript = last
+            $0.historyOn = true
+        }
+        rig.host.setShelf([Self.shelfRow])
+        rig.host.showControls()
+        rig.host.showControls()
+        let open = try #require(Self.renderedDial(rig))
+        #expect(open.text == last.text)
+        #expect(open.shelf.first?.text == Self.shelfRow.preview)
+
+        var edit = gate.live
+        edit.showLastDictation = false
+        gate.edit(edit)
+        rig.update { $0.settings = gate.live }
+        let hiddenWords = try #require(Self.renderedDial(rig))
+        #expect(hiddenWords.text == nil)
+        #expect(hiddenWords.shelf.first?.text == "Slack · 0:04")
+        #expect(hiddenWords.shelf.first?.accessibilityLabel.contains(Self.shelfRow.preview) == false)
+        #expect(rig.host.snapshot.state == state)
+
+        edit.showRecentDictations = false
+        gate.edit(edit)
+        rig.update { $0.settings = gate.live }
+        #expect(Self.shape(rig) == .capturingDial)
+        #expect(Self.renderedDial(rig)?.shelf.isEmpty == true)
+        #expect(rig.host.snapshot.state == state)
+    }
+
     @Test func aShelfThatCannotFitRoutesToDictationsInstead() throws {
         var actions: [DialAction] = []
         let rig = NotchRig(perform: { actions.append($0) })
