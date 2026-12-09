@@ -40,7 +40,7 @@ Renaming a note SHALL rewrite every `[[Old...]]`, `![[Old...]]` and link-valued 
 - **THEN** C contains `[[Q1 plan#Budget|budget]]` and `owner: "[[Q1 plan]]"`, and one Undo restores both the title and C's text
 
 #### Scenario: Rename while a referrer is open
-- **WHEN** note C is open with unsaved typing and the owner renames a note C links to
+- **WHEN** note C is open with unsaved typing that adds its first link to another note, and the owner renames that target before C is saved
 - **THEN** C's typing is saved first, C's editor shows the rewritten link, and the typing is still there after Undo of the rename
 
 ### Requirement: Heading and block links
@@ -75,6 +75,10 @@ The Links tab SHALL list, collapsed by default, whole-word case-insensitive ment
 #### Scenario: Not inside code
 - **WHEN** note E contains `` `Bob` `` only inside a code span
 - **THEN** E does not appear under Unlinked mentions
+
+#### Scenario: Mention ranges are stale
+- **WHEN** a source note changes after a mention is listed, so the listed range no longer identifies that occurrence in the current version
+- **THEN** Link does not rewrite the stale range, and Link All recomputes matches after saving open drafts and applies only ranges that still match the current versions
 
 ### Requirement: Tags are text
 A note's tags SHALL be its front matter `tags` values plus its body `#tags`, including nested paths, and the tag index SHALL be rebuilt from them on every body write. The library's Tag, Remove Tag, Rename Tag and Delete Tag actions SHALL edit note text and SHALL each be one change set.

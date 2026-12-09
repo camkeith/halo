@@ -13,6 +13,10 @@ The inspector's History tab SHALL list a note's versions newest first with time,
 - **WHEN** the owner writes "alpha", waits 2 seconds, adds a line "beta" and waits 2 seconds
 - **THEN** History lists two versions after creation and the newest shows "beta" as an added line
 
+#### Scenario: An edit changes only Unicode normalization
+- **WHEN** the owner saves a note body that differs from the previous version only in its Unicode normalization
+- **THEN** History shows a new version and a changed line, and Restore, Undo and Redo preserve the exact UTF-8 bytes of the resulting version
+
 ### Requirement: Diff banner
 The diff SHALL replace the editor only under a banner "Comparing <time> with the version before" with Restore This Version and Done, and Done or Esc SHALL return the editor at its previous selection and scroll.
 
@@ -51,6 +55,11 @@ Typing SHALL undo in the text view. A Halo write to an open note (a Today append
 #### Scenario: Undo a Today append after typing
 - **WHEN** a dictation is appended to the open Today note, the owner then types "ok" at the top, and presses ⌘Z twice
 - **THEN** the first ⌘Z removes "ok", the second removes the appended line, and the note never loses other text
+
+#### Scenario: Input arrives during the save before a write
+- **WHEN** a Today append starts while the editor has unsaved changes and the owner types while the pending save is running
+- **THEN** Halo holds the editor before the save starts, queues the new input while saving, and replays it once after reloading the append; Undo of the append leaves the typing intact
+- **AND** if the pending save fails, Halo abandons the append and keeps the draft rather than reloading the old stored body
 
 #### Scenario: Redo
 - **WHEN** the owner undoes a rename and chooses Redo

@@ -85,6 +85,10 @@ The editor SHALL commit the note's text and taint runs as a version after 2 seco
 - **WHEN** the owner types and then stops for 2 seconds
 - **THEN** one new version holds the typed text and `noteText(id:asOf: now)` returns it
 
+#### Scenario: Closing after a failed save
+- **WHEN** the owner closes an Untitled note with unsaved text and taint runs and the save fails
+- **THEN** Halo keeps the note and its in-memory draft, reports the failure, and restores the exact draft and runs when the owner reopens the note to retry
+
 #### Scenario: Quit while a note is still saving
 - **WHEN** the owner quits while a note save, attachment paste or editor write is still in progress
 - **THEN** Halo waits for the work and any resulting edits to save, shows "Still saving your notes…" if the wait takes 2 seconds, and quits once the edits are saved; a timeout never discards edits or counts as a failure
@@ -184,6 +188,15 @@ Pasting or dropping an image (PNG, JPEG, HEIC, GIF, WebP, TIFF) or a PDF up to 1
 - **WHEN** the owner pastes a PNG
 - **THEN** the body gains `![[Pasted image <timestamp>.png]]`, the file on disk is not a PNG (it is sealed), and the Reading view shows the image
 
+#### Scenario: Native pasteboard image without a file URL
+- **WHEN** the pasteboard contains only a raw JPEG, HEIC, GIF or WebP representation
+- **THEN** pasting creates a third-party embed and stores the image bytes with their matching media type
+
+#### Scenario: Editing during an attachment paste
+- **WHEN** the owner changes text before the insertion point while Halo is adding an attachment
+- **THEN** the embed appears at the shifted insertion point, not at a newly selected caret, and closing the note waits for the paste before saving
+- **AND** if the insertion point was removed, Halo refuses the insertion and removes the unused attachment
+
 ### Requirement: Attachment refusal
 A file of another type SHALL be refused with "Halo keeps images and PDFs in notes. This file wasn't added." and an image or PDF over 100 MB with "That file is over 100 MB, so Halo didn't add it.", each shown as an inline caption under the editor.
 
@@ -197,6 +210,10 @@ For a pasted or dropped file URL, Halo SHALL open a regular file without followi
 #### Scenario: Large PDF
 - **WHEN** the owner drops a 120 MB PDF into a note
 - **THEN** the note is unchanged and the caption reads "That file is over 100 MB, so Halo didn't add it."
+
+#### Scenario: File grows during a paste
+- **WHEN** a regular image or PDF grows past the 100 MB limit after Halo checks its size but before the read completes
+- **THEN** Halo stops reading at the limit plus the byte needed to detect overflow, shows the same size refusal, and stores no attachment
 
 ### Requirement: Attachment deletion
 Deleting a note now SHALL remove its attachment rows and files. Remove from History and history thinning SHALL delete an attachment that no remaining version of its note embeds, and the Remove from History confirmation SHALL say so.
@@ -219,6 +236,10 @@ Nothing rendered in a note SHALL fetch a remote resource without a click. A remo
 #### Scenario: Tainted remote image
 - **WHEN** the owner presses Load on a remote image inside pasted text
 - **THEN** a confirmation names the host before any request is made
+
+#### Scenario: Remote image redirects
+- **WHEN** a requested remote image returns a redirect
+- **THEN** Halo follows only an HTTPS destination and removes `Referer`, `Cookie` and `Authorization` from each followed request
 
 #### Scenario: Plain-http image
 - **WHEN** a note contains `![](http://img.example/a.png)`

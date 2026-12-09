@@ -246,3 +246,5 @@ Sections 5 and 6 run before task 7.1 and therefore must not read or write librar
   Done on `061e07226d368cc650836debdee03aff49253778`: `Change 'add-notes-editor' is valid`.
 - [x] 20.8 No em dash in any file this change touched, and nothing staged outside the change's paths. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-notes-editor && ! git diff --name-only develop... | xargs grep -ln "$(printf '\342\200\224')" 2>/dev/null && echo ok` prints `ok`.
   Done on `061e07226d368cc650836debdee03aff49253778`: `ok`; a byte scan covered all 252 changed paths with zero matches. Only this task ledger was staged.
+
+Review reconciliation: D7, D9, D10, D12, D14 and D15 and the matching spec scenarios now describe the already-implemented safeguards for failed saves, edits during a pending save, the first unsaved referrer, stale mention ranges, exact history bytes, bounded file reads, native pasteboard images, tracked attachment insertion and redirect headers. Quit behavior was already documented in D7 and `notes-editor`. Documentation verification is separate from the full 20.4 test plan.
