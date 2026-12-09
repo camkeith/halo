@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 import Testing
 
 @testable import HaloUI
@@ -122,6 +123,14 @@ import Testing
         #expect(DateEntryFormat.timeText(value, timeZone: ny, calendar: gb) == "14:30")
         #expect(DateEntryFormat.timeExample(calendar: us) == "2:30 PM")
         #expect(DateEntryFormat.timeExample(calendar: gb) == "14:30")
+    }
+
+    @Test(arguments: ["en-GB-u-nu-arab", "en-US-u-nu-arab", "en-US-u-nu-deva", "fa_IR"])
+    func timeErrorExampleWithLocalizedDigitsCanBeTypedBack(_ locale: String) {
+        let calendar = PickerFixture.calendar(locale: locale)
+        let example = DateEntryFormat.timeExample(calendar: calendar)
+        #expect(example.contains { !$0.isASCII && $0.isNumber })
+        #expect(DateResolver(calendar: calendar).resolveTime(example) == TimeOfDay(hour: 14, minute: 30))
     }
 
     @Test func rangeInOneMonth() {

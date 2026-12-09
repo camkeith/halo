@@ -52,6 +52,12 @@ import Testing
         }
     }
 
+    @Test(arguments: ["⑭:30", "1️⃣4:30", "١٤:٣", "١٤:٦٠"])
+    func rejectsNonDecimalSymbolsAndInvalidLocalizedTimes(_ phrase: String) {
+        let calendar = DateFixture.calendar(locale: "en-GB-u-nu-arab")
+        #expect(DateResolver(calendar: calendar).resolveTime(phrase) == nil)
+    }
+
     @Test(arguments: ["3rd pm", "3:30th pm", "noon.", "3pm."])
     func rejectsMisplacedOrdinalsAndPeriods(_ phrase: String) {
         #expect(us.resolveTime(phrase) == nil)

@@ -121,7 +121,7 @@ public struct DateResolver: Sendable {
 
     /// A time of day alone, including a bare hour ("6" is 6:00 PM on a 12-hour Mac and 06:00 on a 24-hour one).
     public func resolveTime(_ text: String) -> TimeOfDay? {
-        var tokens = Self.tokens(text)
+        var tokens = Self.tokens(text, acceptsLocalizedDigits: true)
         if tokens.first == .word("at") { tokens.removeFirst() }
         return parseTime(tokens)
     }
@@ -160,14 +160,21 @@ public struct DateResolver: Sendable {
 
     /// Keep ordinal suffixes and periods attached to their tokens so only the matching grammar consumes them.
     /// An en dash is equivalent to "-".
-    static func tokens(_ text: String) -> [Token] {
+    static func tokens(_ text: String, acceptsLocalizedDigits: Bool = false) -> [Token] {
         let characters = Array(text.lowercased())
         var tokens: [Token] = []
         var index = 0
         func isLetter(at position: Int) -> Bool { position < characters.count && characters[position].isLetter }
         func digit(at position: Int) -> Int? {
-            guard position < characters.count, characters[position].isASCII else { return nil }
-            return characters[position].wholeNumberValue
+            guard position < characters.count else { return nil }
+            let character = characters[position]
+            if !character.isASCII {
+                // Accept decimal glyphs without treating circled numbers or keycap emoji as digits.
+                guard acceptsLocalizedDigits, character.unicodeScalars.count == 1,
+                    character.unicodeScalars.first?.properties.numericType == .decimal
+                else { return nil }
+            }
+            return character.wholeNumberValue
         }
         while index < characters.count {
             let character = characters[index]
