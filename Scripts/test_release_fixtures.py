@@ -1201,6 +1201,48 @@ class ExportTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, rf"missing payload.*{filename}"):
                 self.check_export(payload=payload)
 
+    def test_make_export_verify_uses_candidate_directory_and_independent_inputs(self):
+        with tempfile.TemporaryDirectory(prefix="export fixture ") as directory:
+            app = Path(directory) / "Halo.app"
+            app.mkdir()
+            sentinel = app / "fixture-only.txt"
+            sentinel.write_bytes(b"synthetic payload")
+            inputs = {"RELEASE_DIR": directory, "TEAM_ID": self.TEAM,
+                      "RELEASE_FEED_URL": self.FEED_URL, "RELEASE_PUBLIC_ED_KEY": self.PUBLIC_KEY}
+
+            def verify(settings):
+                return subprocess.run(
+                    ["/usr/bin/make", "-s", "release-export", "MODE=verify",
+                     *(f"{key}={value}" for key, value in settings.items())], cwd=ROOT,
+                    capture_output=True, text=True,
+                )
+
+            result = verify(inputs)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("release-export-check: Distribution layout: unexpected payload: fixture-only.txt",
+                          result.stderr)
+            for key in inputs:
+                with self.subTest(missing=key):
+                    result = verify({**inputs, key: ""})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"{key} is required", result.stderr)
+            self.assertEqual(sentinel.read_bytes(), b"synthetic payload")
+            self.assertEqual(list(Path(directory).iterdir()), [app])
+
+    def test_make_archive_and_export_require_authorized_preflight(self):
+        for target, mode in (("release-archive", ""), ("release-archive", "authorized"),
+                             ("release-archive", "verify"), ("release-export", ""),
+                             ("release-export", "authorized"), ("release-export", "offline")):
+            with self.subTest(target=target, mode=mode):
+                result = subprocess.run(
+                    ["/usr/bin/make", "-s", target, f"MODE={mode}", "RELEASE_DIR=",
+                     "RELEASE_AUTHORIZED_RECEIPT=fixture-receipt.json"], cwd=ROOT,
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{target}: requires the owner-authorized release preflight (task 7.1)",
+                              result.stderr)
+
 
 class PackageTests(unittest.TestCase):
     APP_ID = "00000000-0000-0000-0000-000000000001"

@@ -33,7 +33,8 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
-	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build
+	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
+	release-archive release-export
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -138,6 +139,16 @@ release-preflight release-offline:
 # Owner-authorized packaging of a signed export only. No publication.
 release-app-notary release-dmg release-verify:
 	@$(PYTHON) -I -B Scripts/release_package.py $@
+
+# Signing and export stay closed until 7.1. Verify mode only inspects an existing app.
+release-archive release-export:
+	@if [ "$@" != release-export ] || [ "$${MODE:-}" != verify ]; then \
+		echo "$@: requires the owner-authorized release preflight (task 7.1)" >&2; exit 1; \
+	fi; \
+	: "$${RELEASE_DIR:?RELEASE_DIR is required}" "$${TEAM_ID:?TEAM_ID is required}" \
+		"$${RELEASE_FEED_URL:?RELEASE_FEED_URL is required}" "$${RELEASE_PUBLIC_ED_KEY:?RELEASE_PUBLIC_ED_KEY is required}"; \
+	$(PYTHON) -I -B Scripts/release_export.py --app="$$RELEASE_DIR/Halo.app" --team="$$TEAM_ID" \
+		--feed-url="$$RELEASE_FEED_URL" --public-ed-key="$$RELEASE_PUBLIC_ED_KEY"
 
 # Explicit acceptance selectors; live drivers require separate authorization and setup.
 release-acceptance:
