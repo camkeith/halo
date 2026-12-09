@@ -10,7 +10,7 @@ import Testing
 /// The live main window model (add-library-views D1, D3, D9, D12, D14, D20): search ordering, menu commands and
 /// their validation, Copy, Undo and Redo through the window's undo manager, and the unavailable state. Stores are
 /// temporary with `MemoryKeyStore`; defaults use a suite; Copy uses a private pasteboard.
-@Suite @MainActor struct LibraryWindowModelTests {
+@Suite(.serialized) @MainActor struct LibraryWindowModelTests {
     // MARK: Search (D9)
 
     @Test func outOfOrderCompletionKeepsNewerResults() async throws {
@@ -60,6 +60,112 @@ import Testing
         let window = try #require(delegate.mainWindowController?.window)
         #expect(window.isVisible)
         #expect(delegate.libraryModel.state.destination == .section(.home))
+    }
+
+    @Test func customLensRangeCancelsAppliesAndReturnsFocus() async throws {
+        let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        model.state = LibraryFixtures.state(registry: .shipping)
+        model.state.fixedNow = PickerRig.now
+        model.state.calendar = PickerRig.calendar
+        let controller = MainWindowController(model: model)
+        let window = controller.window
+        defer { window.close() }
+        window.setFrameAutosaveName("")
+        try await PickerRig.activate(window)
+        let content = try #require(window.contentView)
+        let table = try #require(collectionTable(in: window))
+        let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
+
+        for key in [Key.escape, .returnKey] {
+            try #require(window.makeFirstResponder(table))
+            let previous = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+            let picker = try await openCustomLensRange(in: window, label: "All time")
+            if case .escape = key {
+                for character in "Dec 2 to 4" { NSApp.sendEvent(Key.character(String(character)).event(in: picker)) }
+                try await waitUntil {
+                    self.pickerItems(in: picker).contains { $0.label == "Apply Dec 2 to 4" }
+                }
+            }
+            NSApp.sendEvent(key.event(in: picker))
+            try await waitUntil { window.isKeyWindow && !picker.isVisible }
+            let label: String
+            if case .escape = key {
+                #expect(model.state.effectiveLens.range == nil)
+                label = "All time"
+            } else {
+                #expect(model.state.lens.rangePreset == .last7Days)
+                #expect(
+                    model.state.effectiveLens.range
+                        == DateInterval(
+                            start: PickerRig.date(2026, 12, 1), end: PickerRig.date(2026, 12, 8)))
+                label = "Last 7 days"
+            }
+            try await waitUntil { AXItem.tree(content).contains { $0.label == label && $0.id == "library-lens-range" } }
+            let focused = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+            if fullKeyboardAccess {
+                #expect(focused.accessibilityLabel() == label)
+                #expect(focused.accessibilityIdentifier() == "library-lens-range")
+            } else {
+                #expect(focused.isEqual(previous), "\(responderReport(window))")
+            }
+        }
+
+        let picker = try await openCustomLensRange(in: window, label: "Last 7 days")
+        let chip = try #require(pickerItems(in: picker).first { $0.id == "date-picker-chip-last-30-days" })
+        let point = picker.convertPoint(fromScreen: NSPoint(x: chip.frame.midX, y: chip.frame.midY))
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: picker.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            NSApp.postEvent(event, atStart: false)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await waitUntil { !picker.isVisible && model.state.lens.rangePreset == .last30Days }
+    }
+
+    private func openCustomLensRange(in window: NSWindow, label: String) async throws -> NSWindow {
+        let content = try #require(window.contentView)
+        let anchor = try #require(AXItem.tree(content).first { $0.label == label && $0.id == "library-lens-range" })
+        let range = try #require(allViews(in: content).compactMap { $0 as? NSPopUpButton }.first { $0.title == label })
+        // SwiftUI builds the native menu on tracking, not when it creates the pop-up button.
+        let tracking = NotificationCenter.default.addObserver(
+            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
+        ) { notification in
+            guard let menu = notification.object as? NSMenu else { return }
+            let tracked = MainActorMenu(menu)
+            MainActor.assumeIsolated {
+                let index = tracked.value.indexOfItem(withTitle: "Custom…")
+                RunLoop.main.perform(inModes: [.eventTracking, .default]) {
+                    MainActor.assumeIsolated {
+                        tracked.value.cancelTracking()
+                        if index >= 0 { tracked.value.performActionForItem(at: index) }
+                    }
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(tracking) }
+        range.performClick(nil)
+        try await waitUntil { NSApp.keyWindow.map(PickerRig.isPicker) == true }
+        let picker = try #require(NSApp.keyWindow)
+        try #require(PickerRig.isPicker(picker))
+        try await waitUntil { editedField(picker) != nil }
+        let focus = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+        #expect(focus.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
+        #expect(picker.frame.minX < anchor.frame.midX && anchor.frame.midX < picker.frame.maxX)
+        #expect(min(abs(picker.frame.maxY - anchor.frame.minY), abs(picker.frame.minY - anchor.frame.maxY)) < 24)
+        return picker
+    }
+
+    // The observer and the tracking-mode callback both execute on the main thread.
+    private struct MainActorMenu: @unchecked Sendable {
+        let value: NSMenu
+        init(_ value: NSMenu) { self.value = value }
+    }
+
+    private func pickerItems(in window: NSWindow) -> [AXItem] {
+        window.contentView.map { AXItem.tree($0) } ?? []
     }
 
     @Test func modeNotInSectionIsDisabled() {

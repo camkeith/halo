@@ -68,10 +68,21 @@ extension View {
         marks: @escaping (DateInterval) -> Set<Date> = { _ in [] }, focus: FocusState<Bool>.Binding? = nil,
         onApply: @escaping (DateInterval) -> Void
     ) -> some View {
+        dateRangePickerPopover(
+            isPresented: isPresented, state: state, context: context, marks: marks, focus: focus,
+            menuIdentifier: nil, onApply: onApply)
+    }
+
+    /// A menu anchor uses K9 restoration rather than treating its FocusState request as acknowledgement.
+    func dateRangePickerPopover(
+        isPresented: Binding<Bool>, state: Binding<DatePickerState>, context: DatePickerContext,
+        marks: @escaping (DateInterval) -> Set<Date>, focus: FocusState<Bool>.Binding?, menuIdentifier: String?,
+        onApply: @escaping (DateInterval) -> Void
+    ) -> some View {
         background(
             DatePickerAnchor(
                 isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
-                marks: marks, focus: focus,
+                marks: marks, focus: focus, menuIdentifier: menuIdentifier,
                 apply: { value in
                     if case .range(let range) = value { onApply(range) }
                 }))
@@ -89,6 +100,7 @@ struct DatePickerAnchor: NSViewRepresentable {
     let pickerContext: DatePickerContext
     let marks: (DateInterval) -> Set<Date>
     let focus: FocusState<Bool>.Binding?
+    var menuIdentifier: String? = nil
     let apply: (DatePickerState.Value) -> Void
 
     func makeCoordinator() -> DatePickerPresenter { DatePickerPresenter() }
@@ -428,24 +440,38 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         if reason != .outside { returnFocus() }
     }
 
-    /// After Apply and Cancel: the anchor's window becomes key again and the caller's focus binding takes focus;
-    /// when it cannot (a `Menu` with Full Keyboard Access off) the responder from before the popover gets it back
-    /// (K9).
+    /// A menu cannot take focus with Full Keyboard Access off. When it is on, check actual accessibility focus
+    /// after SwiftUI handles the request. A focus binding set to true does not prove the menu got focus (K9).
     private func returnFocus() {
-        guard let window = anchor?.window else { return }
+        guard let window = anchor?.window, let config else { return }
         window.makeKey()
-        config?.focus?.wrappedValue = true
         let previous = previousResponder
+        let menuIdentifier = config.menuIdentifier
+        if menuIdentifier != nil, !NSApp.isFullKeyboardAccessEnabled {
+            Self.restorePreviousResponder(previous, in: window, focusRequested: false, menuIdentifier: nil)
+            return
+        }
+        config.focus?.wrappedValue = true
         Task { @MainActor [weak self] in
-            guard let self, let window = self.anchor?.window, !self.isShown else { return }
-            if self.config?.focus?.wrappedValue != true, let previous, Self.responder(previous, isIn: window) {
-                window.makeFirstResponder(previous)
-            }
+            guard let self, self.anchor?.window === window, window.isKeyWindow, !self.isShown else { return }
+            Self.restorePreviousResponder(
+                previous, in: window, focusRequested: self.config?.focus?.wrappedValue == true,
+                menuIdentifier: menuIdentifier)
         }
     }
 
-    private static func responder(_ responder: NSResponder, isIn window: NSWindow) -> Bool {
-        responder === window || (responder as? NSView)?.window === window
+    static func restorePreviousResponder(
+        _ previous: NSResponder?, in window: NSWindow, focusRequested: Bool, menuIdentifier: String?
+    ) {
+        let anchorHasFocus =
+            menuIdentifier.map { identifier in
+                let focused = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol
+                return focused?.accessibilityIdentifier() == identifier
+            } ?? focusRequested
+        guard !anchorHasFocus, let previous, previous === window || (previous as? NSView)?.window === window else {
+            return
+        }
+        window.makeFirstResponder(previous)
     }
 
     /// True for the mouse-up of the click whose mouse-down just closed the popover from inside the anchor.

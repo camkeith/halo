@@ -522,6 +522,7 @@ struct LibraryTableView: View {
 /// The Lens bar (D5): the range menu, the tag tokens and Home's kinds menu (each only when it can act, D2), and
 /// Clear when the Lens is not All time with no tags. A pinned row on opaque `ground`, never glass.
 struct LensBar: View {
+    private static let rangeIdentifier = "library-lens-range"
     @Binding var state: LibraryWindowState
     @State private var pickerState: DatePickerState?
     @FocusState private var rangeFocused: Bool
@@ -551,13 +552,15 @@ struct LensBar: View {
             .buttonStyle(.borderless)
             .fixedSize()
             .help("Range")
+            .accessibilityIdentifier(Self.rangeIdentifier)
             .focused($rangeFocused)
             .dateRangePickerPopover(
                 isPresented: $state.isRangePickerOpen,
                 state: Binding(
                     get: { pickerState ?? state.rangePickerState },
                     set: { pickerState = $0 }),
-                context: context, marks: { snapshot.daysWithItems(in: $0) }, focus: $rangeFocused
+                context: context, marks: { snapshot.daysWithItems(in: $0) }, focus: $rangeFocused,
+                menuIdentifier: Self.rangeIdentifier
             ) { range in
                 state.applyPickerRange(range, preset: pickerState?.appliedRangePreset)
             }
