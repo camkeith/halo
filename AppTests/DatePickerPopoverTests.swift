@@ -136,7 +136,7 @@ import Testing
 
     // MARK: Time field (D9)
 
-    @Test(arguments: ["return", "tab", "up", "restore"])
+    @Test(arguments: ["return", "tab", "restore"])
     func editingTheTimeFieldAppliesTheTimeItNames(_ action: String) async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -165,9 +165,8 @@ import Testing
             try await waitUntil { timeField.stringValue == "3:07 PM" }
             #expect(rig.host.start == D.date(2026, 12, 11, 15))
         }
-        if action == "up" { try await rig.press(.up) }
-        let minute = action == "up" ? 10 : action == "restore" ? 0 : 7
-        let time = action == "up" ? "3:10 PM" : action == "restore" ? "3:00 PM" : "3:07 PM"
+        let minute = action == "restore" ? 0 : 7
+        let time = action == "restore" ? "3:00 PM" : "3:07 PM"
         try await waitUntil {
             rig.pickerItems.contains {
                 $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 11, \(time)"
@@ -185,6 +184,36 @@ import Testing
             try await rig.press(.commandZ)
             try await waitUntil { rig.host.start == D.date(2026, 12, 11, 15) }
         }
+    }
+
+    @Test(
+        arguments: [
+            (.up, "3:10 PM", 15, 10),
+            (.down, "3:05 PM", 15, 5),
+            (.shiftUp, "4:07 PM", 16, 7),
+            (.shiftDown, "2:07 PM", 14, 7),
+        ] as [(Key, String, Int, Int)])
+    func timeArrowKeysStepTheDraft(_ key: Key, _ time: String, _ hour: Int, _ minute: Int) async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.clickItem(DatePickerIdentifier.time)
+        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+        try await rig.replaceEditedText(with: "3:07 PM")
+
+        try await rig.press(key)
+        try await waitUntil {
+            rig.pickerItems.contains {
+                $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 11, \(time)"
+            }
+        }
+        #expect(rig.focusedIdentifier == DatePickerIdentifier.time)
+        #expect(rig.host.start == D.date(2026, 12, 11, 15))
+
+        try await rig.press(.returnKey)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.start == D.date(2026, 12, 11, hour, minute))
     }
 
     // MARK: Tab order (D7)

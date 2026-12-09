@@ -118,7 +118,7 @@ import Testing
 
 /// A key as the window receives it.
 enum Key {
-    case down, up, returnKey, escape, commandDelete, space, tab, delete, commandZ, pageDown
+    case down, up, shiftDown, shiftUp, returnKey, escape, commandDelete, space, tab, delete, commandZ, pageDown
     /// A printable character as typed, with no modifier (add-date-picker's typed line).
     case character(String)
 
@@ -127,6 +127,8 @@ enum Key {
             switch self {
             case .down: ("\u{F701}", 125, [.numericPad, .function])
             case .up: ("\u{F700}", 126, [.numericPad, .function])
+            case .shiftDown: ("\u{F701}", 125, [.numericPad, .function, .shift])
+            case .shiftUp: ("\u{F700}", 126, [.numericPad, .function, .shift])
             case .returnKey: ("\r", 36, [])
             case .escape: ("\u{1B}", 53, [])
             case .commandDelete: ("\u{7F}", 51, .command)
