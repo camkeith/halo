@@ -285,6 +285,22 @@ import Testing
         #expect(gb.timeError == "Type a time like 14:30.")
     }
 
+    @Test func leavingTheTimeFieldCannotDiscardAnUnreadableDate() {
+        let initial = F.date(2026, 12, 7, 14, 30)
+        var state = picker(.dateAndTime, initial)
+        state.type("blue moon", at: now)
+        state.timeText = "4pm"
+
+        // The time row commits on blur, before the Apply button handles its click.
+        state.commitTimeText()
+        #expect(state.pressReturn() == .stay)
+        #expect(state.applyValue == nil)
+        #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
+        #expect(state.typedText == "blue moon")
+        #expect(state.timeText == "4pm")
+        #expect(state.value == initial)
+    }
+
     @Test func returnCommitsAnEditedTime() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.timeText = "4pm"

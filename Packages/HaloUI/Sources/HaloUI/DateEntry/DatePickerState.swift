@@ -316,17 +316,12 @@ public struct DatePickerState: Equatable, Sendable {
         preview = .unreadable(unreadableMessage)
     }
 
-    /// Return or Apply: rejects unreadable date text before committing an edited time, then applies when there
-    /// is a value. An unreadable line shows its message at once and stays open.
+    /// Return or Apply: tries to commit an edited time, then applies when there is a value. An unreadable line
+    /// shows its message at once and stays open.
     public mutating func pressReturn() -> Outcome {
         if mode == .dateAndTime, let value,
             timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
         {
-            // Committing the time clears the typed date. Do not let that hide an unreadable phrase.
-            if hasTypedText, typedValue() == nil {
-                preview = .unreadable(unreadableMessage)
-                return .stay
-            }
             commitTimeText()
         }
         if applyValue != nil { return .apply }
@@ -478,6 +473,8 @@ public struct DatePickerState: Equatable, Sendable {
         guard mode == .dateAndTime, let value,
             timeError != nil || timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
         else { return }
+        // Committing a time clears the typed date. A blur or submit must not erase an unreadable phrase.
+        guard !hasTypedText || typedValue() != nil else { return }
         guard let time = DateResolver(calendar: calendar).resolveTime(timeText) else {
             timeError = "Type a time like \(DateEntryFormat.timeExample(calendar: calendar))."
             timeErrorUnannounced = true
