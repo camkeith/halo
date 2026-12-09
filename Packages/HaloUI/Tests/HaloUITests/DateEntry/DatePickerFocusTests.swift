@@ -121,6 +121,80 @@ import Testing
         #expect(request.state.preview == .resolved(words))
     }
 
+    @Test func reduceMotionControlsTheNativePopoverAtShowAndWhileOpen() async throws {
+        _ = NSApplication.shared
+        let window = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let motion = Mutex(true)
+        let now = request.state.now
+        let calendar = request.state.calendar
+        request.context = DatePickerContext(
+            now: { now }, calendar: { calendar }, increaseContrast: { false },
+            reduceMotion: { motion.withLock { $0 } })
+        let shown = PopoverShowCapture(presenter: request.presenter)
+        defer { shown.stop() }
+
+        request.open()
+        try await waitFor("the native popover begins showing") { shown.popover != nil }
+        let popover = try #require(shown.popover)
+        #expect(shown.animatesAtShow == false)
+        #expect(!popover.animates)
+
+        motion.withLock { $0 = false }
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        #expect(popover.isShown)
+        #expect(popover.animates)
+
+        motion.withLock { $0 = true }
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        #expect(popover.isShown)
+        #expect(!popover.animates)
+    }
+
+    @Test func settledPreviewReachesTheOpenPickersAnnouncementSinkOnce() async throws {
+        _ = NSApplication.shared
+        let window = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let now = request.state.now
+        let calendar = request.state.calendar
+        request.state = DatePickerState(mode: .date, value: now, now: now, calendar: calendar)
+        var announcements: [String] = []
+        var context = DatePickerContext.fixed(now: now, calendar: calendar, reduceMotion: true)
+        context.postAnnouncement = { announcements.append($0) }
+        request.context = context
+        let shown = PopoverShowCapture(presenter: request.presenter)
+        defer { shown.stop() }
+        request.open()
+        try await waitFor("the native popover is shown") { shown.popover?.isShown == true }
+
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)))
+        let expected = DateEntryFormat.previewText(
+            tomorrow, hasTime: false, timeZone: calendar.timeZone, calendar: calendar, now: now)
+        request.presenter.type("today")
+        request.presenter.type("tomorrow")
+        #expect(announcements.isEmpty)
+        try await waitFor("the settled preview reaches the injected announcement sink") { !announcements.isEmpty }
+        #expect(announcements == [expected])
+    }
+
     private func waitFor(_ message: Comment, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(2))
@@ -149,6 +223,31 @@ import Testing
             previous, in: window, focusRequested: true, menuIdentifier: "library-lens-range")
 
         #expect(window.firstResponder === previous)
+    }
+}
+
+@MainActor private final class PopoverShowCapture: NSObject {
+    private weak var presenter: DatePickerPresenter?
+    private(set) var popover: NSPopover?
+    private(set) var animatesAtShow: Bool?
+
+    init(presenter: DatePickerPresenter) {
+        self.presenter = presenter
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(willShow(_:)), name: NSPopover.willShowNotification, object: nil)
+    }
+
+    @objc private func willShow(_ notification: Notification) {
+        guard popover == nil, let presenter, let native = notification.object as? NSPopover,
+            native.delegate === presenter
+        else { return }
+        popover = native
+        animatesAtShow = native.animates
+    }
+
+    func stop() {
+        NotificationCenter.default.removeObserver(self)
     }
 }
 
