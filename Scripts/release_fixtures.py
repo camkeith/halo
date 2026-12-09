@@ -45,7 +45,9 @@ SUITES = {
         "test_release_fixtures.FixtureGateTests.test_skipped_case",
         "test_release_fixtures.FixtureGateTests.test_failed_case",
         "test_release_fixtures.FixtureGateTests.test_complete_passing_suite",
+        "test_release_fixtures.FixtureGateTests.test_pr_runs_only_the_selected_headless_release_suites_after_bootstrap",
         "test_release_fixtures.HostedPeerGateTests.test_package_success_cannot_substitute_for_a_hosted_peer_run",
+        "test_release_fixtures.HostedPeerGateTests.test_package_peer_command_uses_a_network_fence_and_disables_resolution",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_result_requires_each_case_to_pass",
         "test_release_fixtures.HostedPeerGateTests.test_peer_gate_requires_guard_admission_and_cleanup_cases",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_receipt_binds_commit_and_result",
@@ -296,7 +298,10 @@ def run_peers():
         stream = Path(folder).resolve() / "peers.jsonl"
         selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"]
                             if case.startswith("HaloCoreTests."))
-        subprocess.run(["swift", "test", "--jobs", "6", "--package-path", "Packages/HaloCore",
+        # SwiftPM cannot nest its manifest sandbox inside the network fence.
+        subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1) (allow default) (deny network*)",
+                        "/usr/bin/swift", "test", "--disable-sandbox", "--disable-automatic-resolution", "--jobs", "6",
+                        "--package-path", "Packages/HaloCore",
                         "--filter", selected, "--event-stream-output-path", str(stream)], check=True)
         with stream.open(encoding="utf-8") as records:
             return package_peer_statuses(map(json.loads, records))

@@ -31,7 +31,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline \
+	g0 g0-check personalization-eval-data release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
 	release-archive release-export
@@ -127,6 +127,13 @@ test-core:
 # Headless release fixture suites, selected by name (add-release-pipeline task 1.0).
 release-fixtures:
 	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
+
+# Source and synthetic policy checks only. Built products, mounts and hosted peers are separate lanes.
+release-fixtures-ci:
+	$(PYTHON) -I -B Scripts/release_fixtures.py harness
+	$(PYTHON) -I -B Scripts/release_fixtures.py distribution-graph
+	$(PYTHON) -I -B Scripts/release_fixtures.py lane-policy
+	$(PYTHON) -I -B Scripts/release_fixtures.py location-confinement
 
 # Explicit network warmup, separate from the offline lane. Stages archives only.
 release-stage-pins:

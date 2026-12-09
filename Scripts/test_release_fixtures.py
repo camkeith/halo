@@ -210,8 +210,41 @@ class FixtureGateTests(unittest.TestCase):
         results = dict.fromkeys(release_fixtures.SUITES["harness"], "passed")
         self.assertEqual(suite_problems("harness", results), [])
 
+    def test_pr_runs_only_the_selected_headless_release_suites_after_bootstrap(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text().splitlines()
+        bootstrap = workflow.index("      - run: make bootstrap")
+        self.assertIn("      - run: make release-fixtures-ci", workflow[bootstrap + 1:])
+        recipe = subprocess.check_output(["/usr/bin/make", "-n", "release-fixtures-ci"], cwd=ROOT, text=True)
+        suites = [shlex.split(line)[-1] for line in recipe.splitlines() if "Scripts/release_fixtures.py" in line]
+        self.assertEqual(suites, ["harness", "distribution-graph", "lane-policy", "location-confinement"])
+
 
 class HostedPeerGateTests(unittest.TestCase):
+    def test_package_peer_command_uses_a_network_fence_and_disables_resolution(self):
+        run = subprocess.run
+
+        def probe_network(command, **kwargs):
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(command[:2], ["/usr/bin/sandbox-exec", "-p"])
+            self.assertIn("--disable-automatic-resolution", command[3:])
+            # Exercise the actual fence, with no external network or Swift build in PR CI.
+            probe = (
+                "import socket\n"
+                "with socket.socket() as listener:\n"
+                "    try:\n"
+                "        listener.bind(('127.0.0.1', 0))\n"
+                "    except PermissionError:\n"
+                "        pass\n"
+                "    else:\n"
+                "        raise AssertionError('peer subprocess: network allowed')\n"
+            )
+            run([*command[:3], "/usr/bin/python3", "-I", "-B", "-c", probe], check=True)
+            Path(command[command.index("--event-stream-output-path") + 1]).touch()
+
+        with patch.object(release_fixtures.subprocess, "run", side_effect=probe_network) as launch:
+            self.assertEqual(release_fixtures.run_peers(), {})
+        launch.assert_called_once()
+
     def test_peer_gate_requires_guard_admission_and_cleanup_cases(self):
         cases = {
             "LLMServiceResponderTests/firstActivationWaitsForAppliedGuard(retire:)",
@@ -271,10 +304,11 @@ class HostedPeerGateTests(unittest.TestCase):
     def test_package_success_cannot_substitute_for_a_hosted_peer_run(self):
         package_results = {case: "passed" for case in release_fixtures.SUITES["peers"]
                            if case.startswith("HaloCoreTests.")}
-        with patch.object(release_fixtures, "run_peers", return_value=package_results), \
+        with patch.object(release_fixtures, "run_peers", return_value=package_results) as package, \
              patch.dict(os.environ, {"PEER_HOSTED_XCRESULT": ""}), \
              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
             self.assertEqual(release_fixtures.main("peers"), 1)
+        package.assert_not_called()
         self.assertIn("PEER_HOSTED_XCRESULT", stderr.getvalue())
 
     def test_hosted_receipt_binds_commit_and_result(self):
