@@ -82,12 +82,15 @@ public struct DialControl: Sendable, Equatable, Identifiable {
 }
 
 public enum DialCatalog {
-    public static func rest(chord: String) -> [DialControl] {
+    public static func rest(chord: String, quickAskChord: String? = nil) -> [DialControl] {
         [
             DialControl(id: "dictate", help: "Start dictation, \(chord)", symbol: nil, labelled: true),
             DialControl(id: "repaste", help: "Paste last dictation again", symbol: "text.insert", labelled: false),
             DialControl(id: "copy", help: "Copy last dictation", symbol: "doc.on.doc", labelled: false),
             DialControl(id: "record", help: "Record a meeting", symbol: "record.circle", labelled: false),
+            DialControl(
+                id: "ask", help: quickAskChord.map { "Quick Ask, \($0)" } ?? "Quick Ask",
+                symbol: "bubble.left.and.text.bubble.right", labelled: false),
             DialControl(id: "mode", help: "Choose how Halo listens", symbol: nil, labelled: true),
             DialControl(id: "hide", help: "Hide Halo", symbol: nil, labelled: true),
         ]
@@ -142,12 +145,15 @@ public struct DialModel: Sendable, Equatable {
     public var lastText: String
     public var hallmark: String
     public var paused: Bool
+    public var quickAskAvailable: Bool
+    public var quickAskChord: String?
 
     public init(
         layout: Layout = .rest, showLastDictation: Bool = true, hasLastDictation: Bool = true,
         hoveredID: String? = nil, increaseContrast: Bool = false, chord: String = "Fn",
         transcriptWords: [String] = [], stateLabel: String = "Listening", accessibilityValue: String = "Rest",
-        lastText: String = "", hallmark: String = "on this Mac", paused: Bool = false
+        lastText: String = "", hallmark: String = "on this Mac", paused: Bool = false,
+        quickAskAvailable: Bool = false, quickAskChord: String? = nil
     ) {
         self.layout = layout
         self.showLastDictation = showLastDictation
@@ -161,11 +167,14 @@ public struct DialModel: Sendable, Equatable {
         self.lastText = lastText
         self.hallmark = hallmark
         self.paused = paused
+        self.quickAskAvailable = quickAskAvailable
+        self.quickAskChord = quickAskChord
     }
 
     public var controls: [DialControl] {
         switch layout {
-        case .rest: DialCatalog.rest(chord: chord)
+        case .rest:
+            DialCatalog.rest(chord: chord, quickAskChord: quickAskChord).filter { quickAskAvailable || $0.id != "ask" }
         case .capturing: DialCatalog.capturing(paused: paused)
         }
     }

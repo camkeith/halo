@@ -68,26 +68,34 @@ public struct DialView: View {
 
     private func button(_ control: DialControl) -> some View {
         let hovered = model.hoveredID == control.id
-        return Button(control.help) { onAction(control.id) }
-            .buttonStyle(.plain)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle((hovered && !control.labelled ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
-            .padding(.horizontal, control.labelled ? HaloTokens.Spacing.sm : HaloTokens.Spacing.xs)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
-                    .fill(
-                        (hovered && !control.labelled ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken)
-                            .color)
-            )
-            .overlay {
-                if model.increaseContrast && !control.labelled {
-                    RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
-                        .strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
-                }
+        return Button {
+            onAction(control.id)
+        } label: {
+            if control.id == "ask", let symbol = control.symbol {
+                Image(systemName: symbol)
+            } else {
+                Text(control.help)
             }
-            .help(control.help)
-            .accessibilityLabel(control.help)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle((hovered && !control.labelled ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
+        .padding(.horizontal, control.labelled ? HaloTokens.Spacing.sm : HaloTokens.Spacing.xs)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                .fill(
+                    (hovered && !control.labelled ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken)
+                        .color)
+        )
+        .overlay {
+            if model.increaseContrast && !control.labelled {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                    .strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
+            }
+        }
+        .help(control.help)
+        .accessibilityLabel(control.help)
     }
 }
 
