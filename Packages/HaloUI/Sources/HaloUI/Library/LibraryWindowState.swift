@@ -114,13 +114,14 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
     /// sentence says why.
     case changeNotMade(String)
+    case dictationCleanupIncomplete
 
     public var id: Self { self }
 
     /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
     public var isNotice: Bool {
         switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade: true
+        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade, .dictationCleanupIncomplete: true
         case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
         }
     }
@@ -586,6 +587,10 @@ public struct LibraryWindowState: Equatable, Sendable {
         case .changeNotMade(let reason):
             return LibraryAlertCopy(
                 title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
+        case .dictationCleanupIncomplete:
+            return LibraryAlertCopy(
+                title: "Erasure incomplete", message: DictationsCopy.deleteCleanupIncomplete, confirm: "OK",
+                isDestructive: false)
         }
     }
 }

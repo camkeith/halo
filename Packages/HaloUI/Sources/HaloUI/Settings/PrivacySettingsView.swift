@@ -1,5 +1,9 @@
 import SwiftUI
 
+public enum DictationDeletion: Equatable, Sendable {
+    case finished, failed, cleanupIncomplete
+}
+
 /// The Privacy pane: everything stays on this Mac, the permissions Halo asks for today, the one way data leaves
 /// (model downloads), and delete controls for data that exists.
 public struct PrivacySettingsViewState: Sendable, Equatable {
@@ -30,19 +34,26 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         public var confirmation: String?
         /// The library is open, so Delete All Dictations can act; the button is absent otherwise.
         public var canDeleteAll: Bool
-        /// True after Delete All Dictations failed; the pane says so under the button.
-        public var deleteAllFailed: Bool
+        public var deletion: DictationDeletion
+
+        public var deletionWarning: String? {
+            switch deletion {
+            case .finished: nil
+            case .failed: "Couldn't delete your dictations. They are still on this Mac."
+            case .cleanupIncomplete: DictationsCopy.deleteCleanupIncomplete
+            }
+        }
 
         public init(
             keep: String, audio: String, audioChoices: [String], confirmation: String? = nil, canDeleteAll: Bool = true,
-            deleteAllFailed: Bool = false
+            deletion: DictationDeletion = .finished
         ) {
             self.keep = keep
             self.audio = audio
             self.audioChoices = audioChoices
             self.confirmation = confirmation
             self.canDeleteAll = canDeleteAll
-            self.deleteAllFailed = deleteAllFailed
+            self.deletion = deletion
         }
 
         /// 30 days (synthesis section 11), audio with the dictation, every audio choice offered.
@@ -87,7 +98,6 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let deleteAllConfirm =
         "Delete every dictation and its audio from this Mac? Meetings and notes stay. This can't be undone."
     public static let shortenConfirmTitle = "Delete Now"
-    public static let deleteAllFailed = "Couldn't delete your dictations. They are still on this Mac."
 
     /// The dictation windows, shortest to longest, then Don't keep. Ids are `DictationKeep`'s raw values.
     public static let keepOptions: [Option] = [
@@ -317,10 +327,10 @@ public struct PrivacySettingsView: View {
             }
             if state.history.canDeleteAll {
                 Button(S.deleteAllTitle, role: .destructive) { confirmDeleteAll = true }
-                if state.history.deleteAllFailed {
+                if let warning = state.history.deletionWarning {
                     HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
                         StatusGlyph(.attention)
-                        SettingsLine(text: S.deleteAllFailed)
+                        SettingsLine(text: warning)
                     }
                     .accessibilityElement(children: .combine)
                 }

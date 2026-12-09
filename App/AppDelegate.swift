@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
-        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? false })
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?

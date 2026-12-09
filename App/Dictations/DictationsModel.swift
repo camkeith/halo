@@ -6,6 +6,8 @@ import HaloPlatform
 import HaloUI
 import Observation
 
+typealias DictationDeleteCommit = @MainActor @Sendable (Set<String>) -> Void
+
 /// The store operations the Dictations section uses. `LocalStore` conforms; tests pass a temporary one.
 protocol DictationsStore: Sendable {
     func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary]
@@ -16,8 +18,8 @@ protocol DictationsStore: Sendable {
     func retryDictation(id: String, fields: DictationTextFields) async throws
     func restorePreviousTranscript(id: String) async throws -> Bool
     func setAIEditUndone(id: String, _ undone: Bool) async throws
-    func deleteDictation(id: String) async throws
-    func deleteAllDictations() async throws -> Set<String>
+    func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws
+    func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String>
 }
 
 extension LocalStore: DictationsStore {}
@@ -194,6 +196,7 @@ extension LocalStore: DictationsStore {}
             await reload()
             return
         }
+        let generation = loadGeneration
         let summary: DictationSummary?
         do {
             summary = try await store.dictationSummary(id: id)
@@ -211,7 +214,7 @@ extension LocalStore: DictationsStore {}
                 retryOptions[key] = await engineOptions(language: summary.language, engine: summary.engine)
             }
         }
-        guard reloadsInFlight == 0 else {
+        guard generation == loadGeneration, reloadsInFlight == 0 else {
             await reload()
             return
         }
@@ -414,47 +417,72 @@ extension LocalStore: DictationsStore {}
         }
     }
 
-    func delete(id: String) async {
-        guard let store, !isRunning(id) else { return }
-        if player.loadedID == id { player.stop() }
-        do {
-            try await store.deleteDictation(id: id)
-        } catch {
-            HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
+    @discardableResult func delete(id: String) async -> DictationDeletion? {
+        guard let store, !isRunning(id) else { return nil }
+        let result = await performDeletion { try await store.deleteDictation(id: id, onCommit: $0) }
+        switch result {
+        case .failed:
             deleteFailedID = id
             environment.announce(DictationsCopy.deleteFailed)
-            return
+        case .cleanupIncomplete: environment.announce(DictationsCopy.deleteCleanupIncomplete)
+        case .finished: break
         }
-        if deleteFailedID == id { deleteFailedID = nil }
-        transcriptions[id] = nil
-        if selection == id {
-            selection = nil
-            record = nil
-        }
-        environment.dictationsDeleted([id])
-        await history?.post(.removed(id: id))
-        await refresh(id: id)
+        return result
     }
 
-    /// Settings › Privacy › Delete All Dictations. False when the store failed, so Settings can say so.
-    @discardableResult func deleteAll() async -> Bool {
-        guard let store else { return false }
-        player.stop()
-        let deleted: Set<String>
+    /// Settings › Privacy › Delete All Dictations.
+    func deleteAll() async -> DictationDeletion {
+        guard let store else { return .failed }
+        return await performDeletion { _ = try await store.deleteAllDictations(onCommit: $0) }
+    }
+
+    private func performDeletion(_ operation: (DictationDeleteCommit?) async throws -> Void) async
+        -> DictationDeletion
+    {
+        // The store calls this synchronously on the main actor after commit, before checkpointing or unlinking.
+        @MainActor final class Commit { var ids: Set<String>? }
+        let commit = Commit()
+        let result: DictationDeletion
         do {
-            deleted = try await store.deleteAllDictations()
+            try await operation { ids in
+                commit.ids = ids
+                self.evictDeleted(ids)
+            }
+            result = .finished
         } catch {
-            HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return false
+            let phase = commit.ids == nil ? "delete" : "delete cleanup"
+            let reason = DictationHistory.reason(error)
+            HaloLog.app.notice("history \(phase, privacy: .public) failed reason=\(reason, privacy: .public)")
+            result = commit.ids == nil ? .failed : .cleanupIncomplete
         }
-        deleteFailedID = nil
-        transcriptions = [:]
-        selection = nil
-        record = nil
-        environment.dictationsDeleted(deleted)
-        await history?.post(.deletedAll)
-        await reload()
-        return true
+        if let ids = commit.ids, !ids.isEmpty {
+            if ids.count == 1, let id = ids.first {
+                await history?.post(.removed(id: id))
+            } else {
+                await history?.post(.deletedAll)
+            }
+            await reload()
+        }
+        return result
+    }
+
+    private func evictDeleted(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        loadGeneration += 1
+        summaries.removeAll { ids.contains($0.id) }
+        for id in ids {
+            transcriptions[id] = nil
+            recovering.remove(id)
+            rowFineness[id] = nil
+        }
+        if let copiedID, ids.contains(copiedID) { self.copiedID = nil }
+        if let deleteFailedID, ids.contains(deleteFailedID) { self.deleteFailedID = nil }
+        if let loadedID = player.loadedID, ids.contains(loadedID) { player.stop() }
+        if let selection, ids.contains(selection) {
+            self.selection = nil
+            record = nil
+        }
+        environment.dictationsDeleted(ids)
     }
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.

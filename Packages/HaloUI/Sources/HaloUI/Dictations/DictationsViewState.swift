@@ -474,6 +474,7 @@ public enum DictationsCopy {
     public static let copy = "Copy"
     public static let copied = "Copied"
     public static let deleteFailed = "Couldn't delete this dictation. It is still on this Mac."
+    public static let deleteCleanupIncomplete = "Removed from Dictations, but Halo couldn't finish erasing the data."
     public static let transcribed = "Transcribed"
 
     public static func aiEditTitle(undone: Bool) -> String { undone ? "Redo AI Edit" : "Undo AI Edit" }

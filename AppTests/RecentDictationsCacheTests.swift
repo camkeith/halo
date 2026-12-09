@@ -284,12 +284,27 @@ import Testing
         }
     }
 
-    @Test(arguments: [false, true])
-    func committedDeletionRevokesRetainedNoticeAndDialActions(bulk: Bool) async throws {
+    enum DeletionCleanup: CaseIterable { case succeeds, failsWithPaste, failsWithRetry }
+
+    @Test(arguments: [false, true], DeletionCleanup.allCases)
+    func committedDeletionRevokesRetainedNoticeAndDialActions(bulk: Bool, cleanup: DeletionCleanup) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let session = try await dictate(fixture.store, "sample deleted words", outcome: .copied)
         let id = DictationHistory.key(session)
+        let other = DictationHistory.key(try await dictate(fixture.store, "other sample words", outcome: .copied))
+        let active = UUID()
+        try await fixture.store.beginDictationJournal(
+            id: active, createdAt: Date(), language: "en", mode: "pushToTalk", appName: nil, bundleID: nil,
+            expiresAt: nil, audioExpiresAt: nil)
+        let audioDirectory = fixture.root.appending(path: "Audio").path
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: audioDirectory) }
+        if cleanup != .succeeds {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: audioDirectory)
+        }
+        var revoked: Set<String> = []
+        var audioAtCommit: [String] = []
+        var announcements: [String] = []
         let shelfStarted = RetryGate()
         let releaseShelf = RetryGate()
         let shelf = CountingStore(
@@ -300,9 +315,15 @@ import Testing
                 await releaseShelf.wait()
             })
         var pasted: [UUID] = []
+        var retried: [UUID] = []
         var wordActions: [DialAction] = []
         var effects = NoticeCenter.Effects()
         effects.pasteLast = { pasted.append($0) }
+        effects.canFinishRetry = { _ in true }
+        effects.retry = {
+            retried.append($0)
+            return nil
+        }
         let rig = NotchRig(effects: effects, clock: { 10 }, perform: { wordActions.append($0) })
         let status = StatusItemController(
             openWindow: {}, openOnboarding: {}, openDiagnostics: {}, menuWillShow: {})
@@ -322,9 +343,13 @@ import Testing
             player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: history,
             pasteboard: PasteboardWriter(pasteboard: NSPasteboard.withUniqueName(), sourceBundleID: ""),
             settings: settings,
-            environment: .init(dictationsDeleted: { ids in
-                AppDelegate.revokeDeletedDictations(ids, recent: cache, notices: rig.notices)
-            }))
+            environment: .init(
+                dictationsDeleted: { ids in
+                    revoked.formUnion(ids)
+                    audioAtCommit = fixture.audioFiles().filter { $0.hasPrefix("Audio/") }
+                    AppDelegate.revokeDeletedDictations(ids, recent: cache, notices: rig.notices)
+                },
+                announce: { announcements.append($0) }))
         await model.attach(fixture.store)
         let changes = await history.changes()
         let consumer = Task {
@@ -338,36 +363,64 @@ import Testing
         let copy = try #require(dial.slots[2]?.action)
         let canvasActions = try #require(rig.canvas.actions)
         let outcome: DictationOutcome = .failed(.copiedInstead(.couldNotType, appName: "Notes"))
-        rig.notices.dictationEnded(outcome, sessionID: session, context: .init(saved: true))
+        let retry = cleanup == .failsWithRetry
+        rig.notices.dictationEnded(
+            retry ? .failed(.transcriptionFailed) : outcome, sessionID: session,
+            context: .init(saved: true, audioKept: retry))
         let notice = try #require(rig.notices.queue.visible?.notice)
         let notchAction = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
         rig.notices.hotkeyDown()
         rig.update { _ in }
-        #expect(rig.notices.queue.menuLine(at: 10) == notice)
-        #expect(rig.notices.queue.statusFigure(at: 10) == notice)
-        let menuAction = try #require(status.preparedMenu().item(withTitle: "Paste into Notes"))
-        let retainedMenuAction = try #require(menuAction.copy() as? NSMenuItem)
-        let selector = try #require(retainedMenuAction.action)
-        let target = try #require(menuAction.target)
+        #expect(notice.action?.effect == (retry ? .retryTranscription : .pasteLast))
+        if !retry {
+            #expect(rig.notices.queue.menuLine(at: 10) == notice)
+            #expect(rig.notices.queue.statusFigure(at: 10) == notice)
+        }
+        let menuAction = status.preparedMenu().item(withTitle: "Paste into Notes")
+        let retainedMenuAction = try menuAction.map { try #require($0.copy() as? NSMenuItem) }
+        let target = menuAction?.target
+        if !retry { _ = try #require(retainedMenuAction) }
         await history.post(.changed(id: id))
         await shelfStarted.wait()
         shelf.summaries.withLock { $0 = [] }
 
+        let expectedResult: DictationDeletion = cleanup == .succeeds ? .finished : .cleanupIncomplete
+        let warning = cleanup == .succeeds ? nil : DictationsCopy.deleteCleanupIncomplete
         if bulk {
-            #expect(await model.deleteAll())
+            let privacy = HistorySettingsModel(settings: settings, deleteAll: { await model.deleteAll() })
+            privacy.store = fixture.store
+            await privacy.deleteAll()
+            #expect(privacy.state.deletion == expectedResult)
+            #expect(privacy.state.deletionWarning == warning)
         } else {
-            await model.delete(id: id)
+            #expect(await model.delete(id: id) == expectedResult)
+            #expect(model.deleteFailedID == nil)
+            #expect(announcements == (warning.map { [$0] } ?? []))
         }
+        #expect(try await fixture.store.dictation(id: id) == nil)
+        #expect((try await fixture.store.dictation(id: other) == nil) == bulk)
+        #expect(revoked == (bulk ? [id, other] : [id]))
+        #expect(audioAtCommit.count == 2)
+        if !bulk { try await fixture.store.deleteDictation(id: DictationHistory.key(active)) }
+        try await fixture.store.appendJournal(id: active, samples: historySamples(16_000))
+        #expect(try await fixture.store.dictation(id: DictationHistory.key(active))?.state == .recording)
+        let remainingAudio = cleanup == .succeeds ? (bulk ? 0 : 1) : 2
+        #expect(fixture.audioFiles().filter { $0.hasPrefix("Audio/") }.count == remainingAudio)
         #expect(cache.rows.isEmpty)
         #expect(rig.notices.queue.menuLine(at: 10) == nil)
         #expect(rig.notices.queue.statusFigure(at: 10) == nil)
-        #expect(menuAction.isHidden)
-        #expect(NSApp.sendAction(selector, to: target, from: retainedMenuAction))
+        if let retainedMenuAction {
+            #expect(menuAction?.isHidden == true)
+            let selector = try #require(retainedMenuAction.action)
+            #expect(NSApp.sendAction(selector, to: target, from: retainedMenuAction))
+        }
         canvasActions.perform(notchAction)
         canvasActions.performTranscript(paste, session)
         canvasActions.performTranscript(copy, session)
         #expect(pasted.isEmpty)
         #expect(wordActions.isEmpty)
+        await rig.notices.retry(session: session)
+        #expect(retried.isEmpty)
         await releaseShelf.open()
         consumer.cancel()
         await consumer.value

@@ -433,7 +433,7 @@ import Testing
         #expect(model.state.detail?.failureLine == DictationsCopy.deleteFailed)
         #expect(spoken.lines == [DictationsCopy.deleteFailed])
         #expect(try await fixture.store.dictation(id: id) != nil)
-        #expect(await model.deleteAll() == false)
+        #expect(await model.deleteAll() == .failed)
     }
 
     @Test func chordFollowsTheGlobeKey() {
@@ -485,8 +485,12 @@ final class GatedReads: DictationsStore {
         try await store.restorePreviousTranscript(id: id)
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
-    func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
-    func deleteAllDictations() async throws -> Set<String> { try await store.deleteAllDictations() }
+    func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws {
+        try await store.deleteDictation(id: id, onCommit: onCommit)
+    }
+    func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> {
+        try await store.deleteAllDictations(onCommit: onCommit)
+    }
 }
 
 /// The library, except that deletes fail.
@@ -516,8 +520,8 @@ struct FailingStore: DictationsStore {
         try await store.restorePreviousTranscript(id: id)
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
-    func deleteDictation(id: String) async throws { throw Failure() }
-    func deleteAllDictations() async throws -> Set<String> { throw Failure() }
+    func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws { throw Failure() }
+    func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> { throw Failure() }
 }
 
 /// Holds callers until opened.

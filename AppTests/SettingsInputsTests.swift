@@ -486,7 +486,7 @@ import Testing
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private static func historyModel(
-        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> Bool = { true }
+        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished }
     ) -> (HistorySettingsModel, DictationHistorySettings) {
         let settings = temporaryHistorySettings()
         let model = HistorySettingsModel(settings: settings, now: { Self.now }, deleteAll: deleteAll)
@@ -572,21 +572,21 @@ import Testing
         let calls = Calls()
         let (model, _) = Self.historyModel(FakeHistoryCounts()) {
             calls.deleteAll += 1
-            return true
+            return .finished
         }
         #expect(model.state.canDeleteAll)
         await model.deleteAll()
         #expect(calls.deleteAll == 1)
-        #expect(!model.state.deleteAllFailed)
+        #expect(model.state.deletionWarning == nil)
         model.store = nil
         await model.deleteAll()
         #expect(calls.deleteAll == 1)
     }
 
     @Test func aFailedDeleteAllSaysSo() async {
-        let (model, _) = Self.historyModel(FakeHistoryCounts()) { false }
+        let (model, _) = Self.historyModel(FakeHistoryCounts()) { .failed }
         await model.deleteAll()
-        #expect(model.state.deleteAllFailed)
+        #expect(model.state.deletionWarning == "Couldn't delete your dictations. They are still on this Mac.")
     }
 
     @Test func deleteAllEmptiesTheLibraryAndTheDictationsList() async throws {
