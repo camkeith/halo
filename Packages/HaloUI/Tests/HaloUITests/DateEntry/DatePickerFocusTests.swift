@@ -121,6 +121,33 @@ import Testing
         #expect(request.state.preview == .resolved(words))
     }
 
+    @Test func unchangedTextFromTheEditorDoesNotStartASettleTimer() {
+        _ = NSApplication.shared
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let now = request.state.now
+        let calendar = request.state.calendar
+        request.state = DatePickerState(mode: .date, value: now, now: now, calendar: calendar)
+        request.state.type("tomorrow")
+        let originalEdit = ContinuousClock.now.advanced(by: .seconds(-1))
+        request.state.type("tomorrow at", at: originalEdit)
+        let pending = request.state.preview
+        request.update()
+
+        request.presenter.type("tomorrow at")
+        #expect(request.state.lastEdit == originalEdit)
+        #expect(request.state.preview == pending)
+
+        request.presenter.type("tomorrow at 3pm")
+        #expect(request.state.lastEdit != originalEdit)
+        #expect(request.state.applyValue != nil)
+    }
+
     @Test func reduceMotionControlsTheNativePopoverAtShowAndWhileOpen() async throws {
         _ = NSApplication.shared
         let window = PickerKeyWindow(

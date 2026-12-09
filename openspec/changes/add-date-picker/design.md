@@ -391,3 +391,7 @@ The outer `make snapshots` invocation timed out while waiting for the app. The a
 ### Complete registry comparison (task 9.4)
 
 After a successful slotted Debug build at `45e29d5f10bf3b8442c1dea2bdf14d9238b5c5f8`, `make snapshots MAKE=:` ran under the shared GUI lock, ended with `snapshot done`, and exited successfully without any `key=false` entries. All 446 PNG headers matched the capture log, including all 54 date picker images and both redrawn Lens images. Every open-picker fixture and both Lens images logged a child popover. The four-row and six-row month popovers both measured 338x498 pt in each appearance. The other 390 baseline filenames and dimensions matched exactly. This verifies the registry and geometry receipts, not visual appearance or contrast (task 9.5).
+
+### Pending snapshot fixture (task 9.5)
+
+The first complete render showed the unreadable error in both `date-picker-typed-pending` captures. The fixture had seeded an edit timestamp 60 seconds in the future, which still let the preview settle during a delayed capture. The Debug fixture now seeds the pending preview without leaving an active edit timestamp. A later edit starts the normal 500 ms debounce again.

@@ -384,7 +384,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     func type(_ text: String) {
-        guard let config, let box else { return }
+        // SwiftUI can echo the seeded text when AppKit attaches the field editor. That is not an edit.
+        guard let config, let box, text != box.state.typedText else { return }
         var state = box.state
         // Relative time input needs the current instant even when the displayed day has not changed.
         state.refresh(now: config.pickerContext.now(), calendar: config.pickerContext.calendar())

@@ -187,8 +187,8 @@
                 picker.type("next fri 3pm")
             case .pending:
                 picker.type("tomorrow")
-                // Keep this edit unsettled while the snapshot runner waits for the glass.
-                picker.type("tomorrow at", at: .now.advanced(by: .seconds(60)))
+                picker.type("tomorrow at")
+                picker.holdFixturePreview()
             case .unreadable:
                 let now = ContinuousClock.now
                 picker.type("blue moon", at: now.advanced(by: .zero - DatePickerState.settleDelay))

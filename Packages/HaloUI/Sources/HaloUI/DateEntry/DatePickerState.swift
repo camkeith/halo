@@ -340,6 +340,13 @@ public struct DatePickerState: Equatable, Sendable {
         preview = .unreadable(unreadableMessage)
     }
 
+    #if DEBUG
+        /// Keep a seeded preview pending until the next edit, independent of snapshot capture time.
+        @_spi(DatePickerSnapshots) public mutating func holdFixturePreview() {
+            lastEdit = nil
+        }
+    #endif
+
     /// Return or Apply: tries to commit an edited time, then applies when there is a value. An unreadable line
     /// shows its message at once and stays open.
     public mutating func pressReturn() -> Outcome {

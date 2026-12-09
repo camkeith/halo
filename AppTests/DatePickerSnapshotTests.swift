@@ -26,6 +26,27 @@
             try checkRegistration(name)
         }
 
+        @Test func pendingSnapshotDoesNotSettleWhileWaitingForCapture() throws {
+            let window = try makeRegisteredWindow("date-picker-typed-pending")
+            defer { window.close() }
+            typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.SinglePicker>
+            let host = try #require(window.contentView as? NSHostingView<Root>)
+            var picker = host.rootView.content.picker
+            let pending = DatePickerState.Preview.pending(lastResolved: "Tomorrow, Tue, Dec 8")
+            #expect(picker.typedText == "tomorrow at")
+            #expect(picker.preview == pending)
+            #expect(picker.isApplyEnabled)
+            picker.settle(at: .now.advanced(by: .seconds(120)))
+            #expect(picker.preview == pending)
+            #expect(picker.isApplyEnabled)
+            #expect(picker.applyValue == nil)
+
+            let edit = ContinuousClock.now
+            picker.type("tomorrow at q", at: edit)
+            picker.settle(at: edit.advanced(by: DatePickerState.settleDelay))
+            #expect(picker.preview == .unreadable(DatePickerState.unreadableDate))
+        }
+
         @Test(arguments: [
             ("date-picker-month-four-rows", "February 2026", 4, nil as Int?, nil as Int?),
             ("date-picker-month-six-rows", "August 2026", 6, nil, nil),
