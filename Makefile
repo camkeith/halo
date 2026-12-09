@@ -169,7 +169,7 @@ release-verify-approval:
 release-promote:
 	@$(PYTHON) -I -B Scripts/release_promotion.py
 
-# Assemble an unsigned local fixture draft, never the production appcast.
+# Assemble a local draft or sign it with public fixture trust, never production.
 release-feed-draft:
 	@$(PYTHON) -I -B Scripts/release_feed.py
 

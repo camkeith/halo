@@ -1,18 +1,14 @@
 """Local appcast fixtures. Disposable EdDSA trust only, no network or publication."""
 
-import base64
 import hashlib
-import io
 import json
-import os
 import subprocess
-import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from xml.etree import ElementTree as XML
 
-from release_preflight import SPARKLE_TOOLS, local_path
+from release_fixture_signer import FixtureSigner
 
 ROOT = Path(__file__).resolve().parents[1]
 NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
@@ -33,47 +29,11 @@ length: 0
 '''
 
 
-class FixtureSigner:
-    def __init__(self, root):
-        self.root = root.resolve(strict=True)
-        relative, expected = SPARKLE_TOOLS
-        data = local_path(ROOT / relative).read_bytes()
-        if hashlib.sha256(data).hexdigest() != expected:
-            raise ValueError("corrupt staged Sparkle tools archive")
-        self.tool = self.root / "sign_update"
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as archive:
-            entry = archive.getmember("./bin/sign_update")
-            source = archive.extractfile(entry) if entry.isfile() else None
-            if source is None:
-                raise ValueError("expected a regular Sparkle sign_update tool")
-            with source:
-                self.tool.write_bytes(source.read())
-        self.tool.chmod(0o700)
-        self.seed = base64.b64encode(os.urandom(32)) + b"\n"
-        self.darwin_temp = Path(subprocess.check_output(
-            ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip()).resolve(strict=True)
-
-    def run(self, *args):
-        profile = ('(version 1)(allow default)(deny network*)(deny file-write*)'
-                   '(deny mach-lookup (global-name "com.apple.securityd")'
-                   ' (global-name "com.apple.SecurityServer"))')
-        # Sparkle uses Foundation's atomic replacement only when signing the XML.
-        if args[0] == "--disable-signing-warning":
-            profile += '(allow file-write* (subpath (param "FIXTURE")) (subpath (param "DARWIN_TEMP")))'
-        return subprocess.run(
-            ["/usr/bin/sandbox-exec", "-D", f"FIXTURE={self.root}", "-D", f"DARWIN_TEMP={self.darwin_temp}",
-             "-p", profile, self.tool, "--ed-key-file", "-", *args],
-            cwd=self.root, input=self.seed, capture_output=True, timeout=30,
-            env={"HOME": str(self.root), "CFFIXED_USER_HOME": str(self.root),
-                 "TMPDIR": str(self.root) + "/", "PATH": "/usr/bin:/bin"},
-        )
-
-
 class FeedTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve(strict=True)
         self.dmg = self.root / "Halo.dmg"
         self.dmg.write_bytes(b"final synthetic DMG bytes")
         self.source = self.root / "source-receipt.json"
@@ -174,22 +134,38 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         draft = self.draft.read_bytes()
         dmg = self.dmg.read_bytes()
-        signer = FixtureSigner(self.root)
-        enclosure_result = signer.run("-p", self.dmg)
-        self.assertEqual(enclosure_result.returncode, 0, "Sparkle could not sign the fixture enclosure")
-        signature = enclosure_result.stdout.decode("ascii").strip()
-        self.assertEqual(len(base64.b64decode(signature, validate=True)), 64)
+        signed = self.root / "appcast.fixture-signed.xml"
+        self.dmg.write_bytes(b"X" * len(dmg))
+        result = self.draft_command(MODE="fixture-signed")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("DMG differs", result.stdout)
+        self.assertFalse(signed.exists())
+        self.dmg.write_bytes(dmg)
 
-        feed = XML.fromstring(draft)
-        enclosure = feed.find("./channel/item/enclosure")
-        assert enclosure is not None
-        enclosure.set(NS + "edSignature", signature)
-        XML.register_namespace("sparkle", NS[1:-1])
-        signed = self.root / "signed-fixture.xml"
-        XML.ElementTree(feed).write(signed, encoding="utf-8", xml_declaration=True)
-        self.assertEqual(signer.run("--disable-signing-warning", signed).returncode, 0,
-                         "Sparkle could not sign the fixture feed")
-        self.assert_signed_fixture(signer, signed, self.dmg)
+        self.draft.write_bytes(draft.replace(b"Halo 0.2.0", b"Halo 9.2.0", 1))
+        result = self.draft_command(MODE="fixture-signed")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("draft differs", result.stdout)
+        self.assertFalse(signed.exists())
+        self.draft.write_bytes(draft)
+
+        result = self.draft_command(MODE="fixture-signed", RELEASE_DMG_URL=URL.replace(".invalid", ".com"))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(".invalid fixture URL", result.stdout)
+        self.assertFalse(signed.exists())
+
+        result = self.draft_command(MODE="fixture-signed")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("non-promotable", result.stdout)
+        self.assertFalse((self.root / "appcast.xml").exists())
+        self.assertEqual(list(self.root.glob(".fixture-feed-*")), [])
+        with tempfile.TemporaryDirectory() as verification:
+            self.assert_signed_fixture(FixtureSigner(Path(verification)), signed, self.dmg)
+        signed_bytes = signed.read_bytes()
+        retry = self.draft_command(MODE="fixture-signed")
+        self.assertNotEqual(retry.returncode, 0, retry.stdout)
+        self.assertIn("already exists", retry.stdout)
+        self.assertEqual(signed.read_bytes(), signed_bytes)
         self.assertEqual(self.draft.read_bytes(), draft)
         self.assertEqual(self.dmg.read_bytes(), dmg)
 
