@@ -28,6 +28,34 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents == false)
     }
 
+    @Test func animatedNoticeOnlyTakesClicksAfterCoveringTheStillPointer() throws {
+        let rig = NotchRig(clock: { 10 })
+        rig.update { $0.reduceMotion = false }
+        let point = rig.global(x: 25, y: rig.metrics.t + 12)
+        rig.pointer.location = point
+        let panelSize = IslandPanelSpec.panelSize(metrics: rig.metrics)
+        rig.canvas.presentedHullPath = NotchHullLayer.path(
+            NotchLayout.target(.rest, metrics: rig.metrics), metrics: rig.metrics, panelSize: panelSize)
+
+        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        let frame = try #require(rig.canvas.commits.last)
+        try #require(frame.spring != nil)
+        #expect(rig.host.hitTester?.contains(point) == false)
+        #expect(rig.canvas.ignoresMouseEvents, "the target outline is not painted yet")
+
+        rig.canvas.presentedHullPath = NotchHullLayer.path(frame.target, metrics: rig.metrics, panelSize: panelSize)
+        let onFrame = try #require(rig.canvas.onHullFrame)
+        onFrame()
+        #expect(rig.host.hitTester?.contains(point) == true)
+        #expect(!rig.canvas.ignoresMouseEvents, "coverage changes even without a mouse event")
+        #expect(!rig.canvas.acceptsBodyClicks, "coverage does not open the controls' click gate")
+
+        rig.canvas.presentedHullPath = NotchHullLayer.path(
+            NotchLayout.target(.rest, metrics: rig.metrics), metrics: rig.metrics, panelSize: panelSize)
+        onFrame()
+        #expect(rig.canvas.ignoresMouseEvents, "a receding hull gives the covered point back without pointer motion")
+    }
+
     @Test func mappedLongDestinationCommitsTheCompleteSentenceInTheNotch() throws {
         let rig = NotchRig(clock: { 10 })
         let app = "StudioX" + String(repeating: "W", count: 120) + "7"

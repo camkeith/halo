@@ -9,8 +9,13 @@ import os
 
 /// What the renderer draws through (improve-notch-island D5). Live: `LiveNotchCanvas` over `NotchPanel` and
 /// `NotchSensorWindow`; tests pass a fake.
-@MainActor protocol NotchCanvas: NotchMouseTarget {
+@MainActor protocol NotchCanvas: AnyObject {
+    var ignoresMouseEvents: Bool { get set }
     func update(metrics: NotchMetrics)
+    /// The hull currently on screen, in panel coordinates; nil uses the committed target.
+    var presentedHullPath: CGPath? { get }
+    /// Event-free re-tests during an in-flight hull spring only.
+    func observeHullFrames(_ onFrame: @escaping () -> Void)
     /// Commits one frame: the content and the hull's target in one transaction, and orders the panel in.
     func commit(_ content: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval)
     /// The transition settled: the static shadow of an expanded shape fades in.
@@ -22,6 +27,11 @@ import os
     var sensorActive: Bool { get set }
     /// `BodyClickGate`'s answer for the SwiftUI content.
     var acceptsBodyClicks: Bool { get set }
+}
+
+extension NotchCanvas {
+    var presentedHullPath: CGPath? { nil }
+    func observeHullFrames(_ onFrame: @escaping () -> Void) {}
 }
 
 /// The floating bar as the renderer drives it (D7, D8).
@@ -1228,6 +1238,7 @@ struct NotchEnvironment: Equatable {
         let canvas = deps.makeCanvas(metrics, actions)
         self.canvas = canvas
         let tester = NotchHitTester(target: canvas, pointer: deps.pointer, monitors: deps.monitors)
+        canvas.observeHullFrames { [weak tester] in tester?.retest() }
         tester.onEvent = { [weak self] event, region in self?.pointer(event.kind, event.pointer, region: region) }
         hitTester = tester
         Self.logMetrics(metrics)
@@ -1849,6 +1860,22 @@ struct NotchEnvironment: Equatable {
 @MainActor final class LiveNotchCanvas: NotchCanvas {
     let panel: NotchPanel
     let sensorWindow: NotchSensorWindow
+    private var onHullFrame: (() -> Void)?
+    private var hullLink: CADisplayLink?
+    private var lastHullPath: CGPath?
+    private var awaitingHullFrame = false
+
+    @MainActor private final class HullFrameTarget: NSObject {
+        weak var canvas: LiveNotchCanvas?
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let canvas else {
+                link.invalidate()
+                return
+            }
+            canvas.hullFrame()
+        }
+    }
 
     init(
         metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions,
@@ -1860,17 +1887,68 @@ struct NotchEnvironment: Equatable {
     }
 
     func update(metrics: NotchMetrics) {
+        stopHullFrames()
         panel.update(metrics: metrics)
         sensorWindow.update(metrics: metrics)
     }
 
     func commit(_ content: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval) {
+        let hull = panel.content.hull
+        let changesPath = target != hull.target || hull.hull.path == nil
+        let previousPath = changesPath ? presentedHullPath : nil
         panel.content.show(content, target: target, spring: spring, at: time)
         if !panel.isVisible { panel.orderFrontRegardless() }
+        guard changesPath else { return }
+        if spring != nil {
+            // Until Core Animation presents a frame, the model path already points at the destination.
+            lastHullPath =
+                previousPath
+                ?? NotchHullLayer.path(
+                    NotchLayout.target(.rest, metrics: content.metrics), metrics: content.metrics,
+                    panelSize: hull.panelSize)
+            awaitingHullFrame = true
+            if hullLink == nil {
+                let receiver = HullFrameTarget()
+                receiver.canvas = self
+                let link = panel.content.displayLink(target: receiver, selector: #selector(HullFrameTarget.tick(_:)))
+                link.add(to: .main, forMode: .common)
+                hullLink = link
+            }
+        } else {
+            stopHullFrames()
+        }
+    }
+
+    var presentedHullPath: CGPath? {
+        let layer = panel.content.hull.hull
+        if hullLink == nil { return layer.path }
+        if awaitingHullFrame { return lastHullPath }
+        return layer.presentation()?.path ?? lastHullPath
+    }
+
+    func observeHullFrames(_ onFrame: @escaping () -> Void) { onHullFrame = onFrame }
+
+    private func hullFrame() {
+        let layer = panel.content.hull.hull
+        if layer.animation(forKey: "path") == nil {
+            stopHullFrames()
+        } else if let path = layer.presentation()?.path {
+            lastHullPath = path
+            awaitingHullFrame = false
+        }
+        onHullFrame?()
+    }
+
+    private func stopHullFrames() {
+        hullLink?.invalidate()
+        hullLink = nil
+        lastHullPath = nil
+        awaitingHullFrame = false
     }
 
     func settle() { panel.content.hull.settle() }
     func orderOut() {
+        stopHullFrames()
         panel.orderOut(nil)
         panel.content.clearContent()
     }

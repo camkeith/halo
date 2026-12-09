@@ -21,11 +21,14 @@ import Testing
     var sensorActive = false
     var ignoresMouseEvents = true
     var acceptsBodyClicks = false
+    var presentedHullPath: CGPath?
+    var onHullFrame: (() -> Void)?
     var actions: NotchContentActions?
     /// Runs inside `commit`, after the frame is recorded (the first-frame stall).
     var afterCommit: (() -> Void)?
 
     func update(metrics: NotchMetrics) {}
+    func observeHullFrames(_ onFrame: @escaping () -> Void) { onHullFrame = onFrame }
 
     func commit(_ content: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval) {
         commits.append(Commit(content: content, target: target, spring: spring))
