@@ -30,7 +30,7 @@ import Testing
         clicked.select(day: F.date(2027, 3, 14))
         #expect(clicked.applyValue == .date(F.utc("2027-03-14T13:00:00Z")))
         var typed = picker(.dateAndTime, start, now: start)
-        typed.type("in 1 day", at: start)
+        typed.type("in 1 day", at: F.editStart)
         #expect(typed.applyValue == .date(F.utc("2027-03-14T13:00:00Z")))
     }
 
@@ -101,7 +101,7 @@ import Testing
         #expect(state.marksInterval.start == first)
         state.page(by: -1)
         #expect(state.gridModel.position(of: F.date(2026, 12, 1, in: "America/Los_Angeles")) == .start)
-        state.type("today", at: instant)
+        state.type("today", at: F.editStart)
         #expect(state.applyValue == DateRangePreset.today.interval(now: instant, calendar: west).map { .range($0) })
         #expect(state.isSelected(.range(.today)))
     }
@@ -194,7 +194,7 @@ import Testing
 
     @Test func typedPreviewAndReturn() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
-        state.type("next fri 3pm", at: now)
+        state.type("next fri 3pm", at: F.editStart)
         #expect(state.preview == .resolved("Fri, Dec 11, 3:00 PM"))
         #expect(state.gridModel.position(of: F.date(2026, 12, 11)) == .selected)
         #expect(state.initialValue == F.date(2026, 12, 7, 14, 30))
@@ -204,7 +204,7 @@ import Testing
 
     @Test func emptyLineReturnAppliesTheGrid() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
-        state.type("tomorrow", at: now)
+        state.type("tomorrow", at: F.editStart)
         state.type("", at: F.at(1))
         #expect(state.preview == .none)
         #expect(state.applyValue == .date(F.date(2026, 12, 7, 14, 30)))
@@ -214,7 +214,7 @@ import Testing
     @Test func pendingTextDoesNotFlicker() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         let lastPreview = "Fri, Dec 11, 2:30 PM"
-        state.type("fri", at: now)
+        state.type("fri", at: F.editStart)
         #expect(state.preview == .resolved(lastPreview))
         let edits = ["fri b", "fri bl", "fri blu", "fri blue", "fri blue "]
         for (index, text) in edits.enumerated() {
@@ -235,7 +235,7 @@ import Testing
 
     @Test func pendingWithNoEarlierPreview() {
         var state = picker(.date, nil, optional: true)
-        state.type("blue moon", at: now)
+        state.type("blue moon", at: F.editStart)
         #expect(state.preview == .pending(lastResolved: nil))
         state.settle(at: F.at(0.5))
         #expect(state.preview == .unreadable("Halo can't read that as a date. Try “tomorrow 3pm” or “Dec 9”."))
@@ -248,7 +248,7 @@ import Testing
 
     @Test func returnWithUnreadableTextSettlesAtOnce() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
-        state.type("blue moon", at: now)
+        state.type("blue moon", at: F.editStart)
         #expect(state.pressReturn() == .stay)
         #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
         #expect(!state.isApplyEnabled)
@@ -257,7 +257,7 @@ import Testing
     @Test func unreadableDateBlocksReturnWithAnEditedTime() {
         let initial = F.date(2026, 12, 7, 14, 30)
         var state = picker(.dateAndTime, initial)
-        state.type("blue moon", at: now)
+        state.type("blue moon", at: F.editStart)
         state.timeText = "4pm"
 
         #expect(state.pressReturn() == .stay)
@@ -271,14 +271,14 @@ import Testing
 
     @Test func aTypedTimeKeepsTheDay() {
         var state = picker(.dateAndTime, F.date(2026, 12, 11, 14, 30))
-        state.type("3pm", at: now)
+        state.type("3pm", at: F.editStart)
         #expect(state.preview == .resolved("Fri, Dec 11, 3:00 PM"))
         #expect(state.applyValue == .date(F.date(2026, 12, 11, 15)))
     }
 
     @Test func aBareHourOnAnEmptyFieldRollsToTomorrow() {
         var state = picker(.dateAndTime, nil, optional: true)
-        state.type("6", at: now)
+        state.type("6", at: F.editStart)
         #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8, 6:00 PM"))
         #expect(state.applyValue == .date(F.date(2026, 12, 8, 18)))
     }
@@ -286,13 +286,13 @@ import Testing
     @Test func aBareHourAfterChoosingADayKeepsIt() {
         var state = picker(.dateAndTime, nil, optional: true)
         state.select(day: F.date(2026, 12, 11))
-        state.type("6", at: now)
+        state.type("6", at: F.editStart)
         #expect(state.preview == .resolved("Fri, Dec 11, 6:00 PM"))
     }
 
     @Test func aTypedDayKeepsTheTime() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
-        state.type("tomorrow", at: now)
+        state.type("tomorrow", at: F.editStart)
         #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8, 2:30 PM"))
         #expect(state.applyAccessibilityLabel == "Apply Tomorrow, 2:30 PM")
         #expect(state.timeText == "2:30 PM")
@@ -392,7 +392,7 @@ import Testing
     @Test func leavingTheTimeFieldCannotDiscardAnUnreadableDate() {
         let initial = F.date(2026, 12, 7, 14, 30)
         var state = picker(.dateAndTime, initial)
-        state.type("blue moon", at: now)
+        state.type("blue moon", at: F.editStart)
         state.timeText = "4pm"
 
         // The time row commits on blur, before the Apply button handles its click.
@@ -508,7 +508,7 @@ import Testing
 
     @Test func typedRangeLooksBackForTheLens() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
-        state.type("March", at: now)
+        state.type("March", at: F.editStart)
         #expect(state.applyValue == .range(F.days((2026, 3, 1), (2026, 3, 31))))
         #expect(state.displayedMonth.interval.start == F.date(2026, 3, 1))
         state.type("blue moon", at: F.at(1))
@@ -567,7 +567,7 @@ import Testing
 
     @Test func refreshAfterPagingKeepsTheBrowsedMonthForATypedRange() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
-        state.type("March", at: now)
+        state.type("March", at: F.editStart)
         #expect(state.displayedMonth.interval.start == F.date(2026, 3, 1))
         state.page(by: 1)
         let aprilGrid = state.marksInterval
@@ -583,7 +583,7 @@ import Testing
     @Test func midnightDoesNotChangeTheTypedLensRangeUntilAnotherEdit() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
         let selected = F.days((2026, 12, 1), (2026, 12, 7))
-        state.type("last 7 days", at: now)
+        state.type("last 7 days", at: F.editStart)
         #expect(state.applyValue == .range(selected))
 
         let midnight = F.date(2026, 12, 8, 0, 1)
@@ -591,17 +591,17 @@ import Testing
         #expect(state.today == F.date(2026, 12, 8))
         #expect(!state.isSelected(.range(.last7Days)))
         #expect(state.preview == .resolved("Dec 1 to 7 · 7 days"))
-        #expect(state.announcement(at: midnight) == "Dec 1 to 7 · 7 days")
+        #expect(state.announcement(at: F.at(1)) == "Dec 1 to 7 · 7 days")
         #expect(state.pressReturn() == .apply)
         #expect(state.applyValue == .range(selected))
 
-        state.type("last 7 days ", at: midnight)
+        state.type("last 7 days ", at: F.at(1))
         #expect(state.applyValue == .range(F.days((2026, 12, 2), (2026, 12, 8))))
     }
 
     @Test func midnightKeepsTheTypedDateButUpdatesItsPreviewWording() {
         var state = picker(.date, F.date(2026, 12, 7))
-        state.type("tomorrow", at: now)
+        state.type("tomorrow", at: F.editStart)
         #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8"))
 
         let midnight = F.date(2026, 12, 8, 0, 1)

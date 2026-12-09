@@ -140,7 +140,7 @@ import Testing
         #expect(state.rangeOption == .custom)
         #expect(state.rangeTitle(for: state.rangeOption) == "Dec 2 to 4")
         var reopened = state.rangePickerState
-        reopened.type("March", at: state.now)
+        reopened.type("March", at: PickerFixture.editStart)
         let march = DateInterval(
             start: LibraryTestSupport.local(calendar, 2026, 3, 1, 0),
             end: LibraryTestSupport.local(calendar, 2026, 4, 1, 0))

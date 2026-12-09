@@ -44,7 +44,7 @@ import Testing
     @Test func applyNamesTheValue() {
         var state = DatePickerState(mode: .dateAndTime, value: F.date(2026, 12, 11, 15), now: now, calendar: us)
         #expect(state.applyAccessibilityLabel == "Apply Fri, Dec 11, 3:00 PM")
-        state.type("blue moon", at: now)
+        state.type("blue moon", at: F.editStart)
         state.settle(at: F.at(1))
         #expect(state.applyAccessibilityLabel == "Apply")
         let range = DatePickerState(range: nil, now: now, calendar: us)
@@ -66,7 +66,7 @@ import Testing
 
     @Test func settledPreviewIsAnnouncedOnce() {
         var state = DatePickerState(mode: .dateAndTime, value: F.date(2026, 12, 7, 14, 30), now: now, calendar: us)
-        state.type("next fri 3pm", at: now)
+        state.type("next fri 3pm", at: F.editStart)
         #expect(state.announcement(at: F.at(0.3)) == nil)
         #expect(state.takeAnnouncement(at: F.at(0.5)) == "Fri, Dec 11, 3:00 PM")
         #expect(state.takeAnnouncement(at: F.at(0.9)) == nil)
@@ -74,12 +74,31 @@ import Testing
 
     @Test func unreadableTextIsAnnouncedWhenItSettles() {
         var state = DatePickerState(mode: .date, value: F.date(2026, 12, 7), now: now, calendar: us)
-        state.type("blue moon", at: now)
+        state.type("blue moon", at: F.editStart)
         #expect(state.announcement(at: F.at(0.2)) == nil)
         #expect(state.takeAnnouncement(at: F.at(0.6)) == DatePickerState.unreadableDate)
         var range = DatePickerState(range: nil, now: now, calendar: us)
-        range.type("blue moon", at: now)
+        range.type("blue moon", at: F.editStart)
         #expect(range.takeAnnouncement(at: F.at(0.5)) == DatePickerState.unreadableRange)
+    }
+
+    @Test func submittingUnreadableTextAnnouncesItImmediatelyAndOnlyOncePerEdit() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        for (index, text) in ["b", "bl", "blue"].enumerated() {
+            let time = F.at(Double(index) * 0.1)
+            state.type(text, at: time)
+            #expect(state.takeAnnouncement(at: time) == nil)
+        }
+        #expect(state.pressReturn() == .stay)
+        #expect(state.takeAnnouncement(at: F.at(0.2)) == DatePickerState.unreadableRange)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.takeAnnouncement(at: F.at(0.3)) == nil)
+        state.settle(at: F.at(1))
+        #expect(state.takeAnnouncement(at: F.at(1)) == nil)
+
+        state.type("blue moon", at: F.at(2))
+        #expect(state.pressReturn() == .stay)
+        #expect(state.takeAnnouncement(at: F.at(2)) == DatePickerState.unreadableRange)
     }
 
     @Test func noAnnouncementWhileTyping() {
@@ -89,7 +108,7 @@ import Testing
         for (index, text) in edits.enumerated() {
             let time = F.at(0.2 * Double(index))
             state.type(text, at: time)
-            if let text = state.takeAnnouncement(at: time.addingTimeInterval(0.19)) { announced.append(text) }
+            if let text = state.takeAnnouncement(at: time.advanced(by: .milliseconds(190))) { announced.append(text) }
         }
         #expect(announced.isEmpty)
         if let text = state.takeAnnouncement(at: F.at(0.8 + 0.5)) { announced.append(text) }
@@ -108,7 +127,12 @@ import Testing
         var state = DatePickerState(mode: .dateAndTime, value: F.date(2026, 12, 7, 14, 30), now: now, calendar: us)
         state.timeText = "25:99"
         state.commitTimeText()
-        #expect(state.takeAnnouncement(at: now) == "Type a time like 2:30 PM.")
+        #expect(state.takeAnnouncement(at: F.editStart) == "Type a time like 2:30 PM.")
         #expect(state.takeAnnouncement(at: F.at(1)) == nil)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.takeAnnouncement(at: F.at(2)) == nil)
+        state.timeText = "26:99"
+        #expect(state.pressReturn() == .stay)
+        #expect(state.takeAnnouncement(at: F.at(3)) == "Type a time like 2:30 PM.")
     }
 }

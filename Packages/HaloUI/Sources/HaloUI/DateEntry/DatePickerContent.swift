@@ -15,11 +15,11 @@ struct DatePickerContent: View {
     let close: @MainActor (DatePickerClose) -> Void
     /// The shown month changed, so the presenter asks for its marks.
     let monthChanged: @MainActor () -> Void
+    let postAnnouncement: @MainActor (String) -> Void
 
     @FocusState private var typedFocused: Bool
     @FocusState private var gridFocused: Bool
     @FocusState private var timeFocused: Bool
-    @State private var settleTask: Task<Void, Never>?
 
     private var colors: PickerColors { PickerColors(highContrast: state.increaseContrast) }
 
@@ -58,7 +58,13 @@ struct DatePickerContent: View {
         .defaultFocus($typedFocused, true)
         .onExitCommand { close(.cancel) }
         .onChange(of: state.displayedMonth.interval.start) { monthChanged() }
-        .onDisappear { settleTask?.cancel() }
+        .task(id: state.lastEdit) { [edit = state.lastEdit] in
+            guard let edit else { return }
+            try? await Task.sleep(until: edit.advanced(by: DatePickerState.settleDelay), clock: .continuous)
+            guard !Task.isCancelled, state.lastEdit == edit else { return }
+            state.settle(at: .now)
+            announce()
+        }
     }
 
     // MARK: Typed line (D10)
@@ -67,7 +73,7 @@ struct DatePickerContent: View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
         return TextField(
             state.typedPlaceholder,
-            text: Binding(get: { state.typedText }, set: { edit($0) }),
+            text: Binding(get: { state.typedText }, set: { state.type($0) }),
             prompt: Text(state.typedPlaceholder).foregroundStyle(colors(HaloTokens.Color.ink2))
         )
         .textFieldStyle(.plain)
@@ -227,37 +233,13 @@ struct DatePickerContent: View {
     /// Return or Apply: applies the current value, or shows the unreadable message (or the time error) at once,
     /// announces it and stays open.
     private func apply() {
-        settleTask?.cancel()
         let outcome = state.pressReturn()
-        if outcome == .stay {
-            if let text = state.takeAnnouncement(at: Date()) {
-                post(text)
-            } else if case .unreadable(let message) = state.preview {
-                post(message)
-            }
-        }
+        if outcome == .stay { announce() }
         handle(outcome)
     }
 
-    /// An edit of the typed line, then the 500 ms settle that shows an unreadable message and announces the result
-    /// (D10, D14), so nothing flickers or chatters per keystroke.
-    private func edit(_ text: String) {
-        state.type(text, at: Date())
-        settleTask?.cancel()
-        settleTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(DatePickerState.settleDelay))
-            guard !Task.isCancelled else { return }
-            state.settle(at: Date())
-            announce()
-        }
-    }
-
     private func announce() {
-        guard let text = state.takeAnnouncement(at: Date()) else { return }
-        post(text)
-    }
-
-    private func post(_ text: String) {
-        AccessibilityNotification.Announcement(text).post()
+        guard let text = state.takeAnnouncement(at: .now) else { return }
+        postAnnouncement(text)
     }
 }

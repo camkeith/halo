@@ -59,7 +59,7 @@ public struct DatePickerState: Equatable, Sendable {
     public static let stepHint = "Hold Shift for an hour."
     public static let removeDateTitle = "Remove Date"
     /// Typing pauses this long before an unreadable message shows or anything is announced.
-    public static let settleDelay: TimeInterval = 0.5
+    public static let settleDelay: Duration = .milliseconds(500)
 
     // MARK: Stored values
 
@@ -80,11 +80,18 @@ public struct DatePickerState: Equatable, Sendable {
     public private(set) var typedText = ""
     public private(set) var preview = Preview.none
     /// When the typed line last changed.
-    public private(set) var lastEdit: Date?
+    public private(set) var lastEdit: ContinuousClock.Instant?
     /// The edit whose settled preview or message was last announced.
-    public private(set) var announcedEdit: Date?
+    public private(set) var announcedEdit: ContinuousClock.Instant?
     /// The time field's text; the view binds to it and `commitTimeText()` reads it.
-    public var timeText = ""
+    public var timeText = "" {
+        didSet {
+            if timeText != oldValue {
+                diagnosedTimeText = nil
+                timeErrorUnannounced = false
+            }
+        }
+    }
     public private(set) var timeError: String?
     /// The range's anchor (the first click, the press of a drag, the start of a keyboard extension).
     public private(set) var anchor: Date?
@@ -108,6 +115,8 @@ public struct DatePickerState: Equatable, Sendable {
 
     /// The value or range the typed line resolved from (the value before typing began).
     private var timeErrorUnannounced = false
+    private var diagnosedTimeText: String?
+    private var submittedUnreadableEdit = false
     private var typingBase: Date?
     private var typingBaseRange: DateInterval?
 
@@ -275,16 +284,17 @@ public struct DatePickerState: Equatable, Sendable {
     /// The text to announce: a new time error at once (it comes from Return, Tab or leaving the field, never per
     /// keystroke); otherwise, once typing has paused for 500 ms, the resolved preview or the unreadable message,
     /// once per edit. nil while typing continues, for an empty line, or when that edit was already announced.
-    public func announcement(at time: Date) -> String? {
+    public func announcement(at time: ContinuousClock.Instant) -> String? {
         if timeErrorUnannounced, let timeError { return timeError }
-        guard Self.announcementDue(lastEdit: lastEdit, announced: announcedEdit, at: time), hasTypedText
+        guard let lastEdit, lastEdit != announcedEdit, hasTypedText,
+            submittedUnreadableEdit || Self.announcementDue(lastEdit: lastEdit, announced: announcedEdit, at: time)
         else { return nil }
         if case .resolved(let text) = preview { return text }
         return unreadableMessage
     }
 
     /// `announcement(at:)`, recorded so the same edit is not announced twice.
-    public mutating func takeAnnouncement(at time: Date) -> String? {
+    public mutating func takeAnnouncement(at time: ContinuousClock.Instant) -> String? {
         guard let text = announcement(at: time) else { return nil }
         if timeErrorUnannounced, timeError != nil {
             timeErrorUnannounced = false
@@ -296,28 +306,31 @@ public struct DatePickerState: Equatable, Sendable {
 
     /// The debounce as a function of edit times: due once `settleDelay` has passed since the last edit and that
     /// edit has not been announced.
-    public static func announcementDue(lastEdit: Date?, announced: Date?, at time: Date) -> Bool {
+    public static func announcementDue(
+        lastEdit: ContinuousClock.Instant?, announced: ContinuousClock.Instant?, at time: ContinuousClock.Instant
+    ) -> Bool {
         guard let lastEdit, lastEdit != announced else { return false }
-        return time.timeIntervalSince(lastEdit) >= settleDelay
+        return lastEdit.duration(to: time) >= settleDelay
     }
 
     // MARK: Typed line (D10)
 
     /// An edit of the typed line at `time`. A readable result previews at once and the grid follows it; text that
     /// does not resolve yet keeps the last preview, dimmed, until `settle(at:)`.
-    public mutating func type(_ text: String, at time: Date) {
+    public mutating func type(_ text: String, at time: ContinuousClock.Instant = .now) {
         if typedText.isEmpty {
             typingBase = value
             typingBaseRange = range
         }
         typedText = text
         lastEdit = time
+        submittedUnreadableEdit = false
         resolveTyped()
     }
 
     /// After a 500 ms pause, unreadable non-empty text shows its message and Apply turns off.
-    public mutating func settle(at time: Date) {
-        guard case .pending = preview, let lastEdit, time.timeIntervalSince(lastEdit) >= Self.settleDelay else {
+    public mutating func settle(at time: ContinuousClock.Instant) {
+        guard case .pending = preview, let lastEdit, lastEdit.duration(to: time) >= Self.settleDelay else {
             return
         }
         preview = .unreadable(unreadableMessage)
@@ -328,7 +341,10 @@ public struct DatePickerState: Equatable, Sendable {
     public mutating func pressReturn() -> Outcome {
         commitTimeText()
         if applyValue != nil { return .apply }
-        if case .pending = preview { preview = .unreadable(unreadableMessage) }
+        if hasUnresolvedText {
+            preview = .unreadable(unreadableMessage)
+            submittedUnreadableEdit = true
+        }
         return .stay
     }
 
@@ -498,7 +514,10 @@ public struct DatePickerState: Equatable, Sendable {
 
     private mutating func markUnreadableTime() {
         timeError = "Type a time like \(DateEntryFormat.timeExample(calendar: calendar))."
-        timeErrorUnannounced = true
+        if diagnosedTimeText != timeText {
+            diagnosedTimeText = timeText
+            timeErrorUnannounced = true
+        }
     }
 
     // MARK: Remove Date
@@ -629,6 +648,8 @@ public struct DatePickerState: Equatable, Sendable {
     private mutating func clearTyped() {
         appliedRangePreset = nil
         typedText = ""
+        lastEdit = nil
+        submittedUnreadableEdit = false
         preview = .none
         typingBase = nil
         typingBaseRange = nil

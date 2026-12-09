@@ -35,6 +35,9 @@ enum PickerFixture {
         return DateInterval(start: date(first.0, first.1, first.2), end: end)
     }
 
-    /// Instants `offsets` seconds after `start`.
-    static func at(_ seconds: Double, after start: Date = now) -> Date { start.addingTimeInterval(seconds) }
+    /// Monotonic instants for the editor, independent of the fixture's civil clock.
+    static let editStart = ContinuousClock.now
+    static func at(_ seconds: Double) -> ContinuousClock.Instant {
+        editStart.advanced(by: .milliseconds(Int64((seconds * 1_000).rounded())))
+    }
 }

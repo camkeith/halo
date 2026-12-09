@@ -200,7 +200,7 @@ public struct DateField: View {
         var state = DatePickerState(
             mode: mode, value: value.wrappedValue, timeZone: timeZone, isOptional: isOptional,
             preference: preference, now: context.now(), calendar: context.calendar())
-        if let characters { state.type(characters, at: Date()) }
+        if let characters { state.type(characters) }
         picker = state
         focusBinding.wrappedValue = true
         isPresented = true

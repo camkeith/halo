@@ -60,6 +60,35 @@ import Testing
         #expect(rig.host.day == D.date(2026, 12, 8))
     }
 
+    @Test func seededCharacterSettlesWithoutAnotherKey() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.focusField("day")
+        try await rig.press(.character("b"))
+        try await waitUntil { rig.typedLineIsEditing }
+        #expect(rig.editedText == "b")
+        try await waitUntil { rig.host.announcements == [DatePickerState.unreadableDate] }
+        try await rig.press(.returnKey)
+        #expect(rig.host.announcements == [DatePickerState.unreadableDate])
+        #expect(rig.pickerWindow?.isKeyWindow == true)
+    }
+
+    @Test func unreadableBurstPostsOnceEvenAfterRepeatedReturn() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.type("blue")
+        #expect(rig.host.announcements.isEmpty)
+        try await rig.press(.returnKey)
+        #expect(rig.host.announcements == [DatePickerState.unreadableDate])
+        try await rig.press(.returnKey)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rig.host.announcements == [DatePickerState.unreadableDate])
+        #expect(rig.host.day == D.date(2026, 12, 7))
+        #expect(rig.pickerWindow?.isKeyWindow == true)
+    }
+
     @Test func downArrowFromTheTypedLineFocusesTheGrid() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -155,6 +184,17 @@ import Testing
             : [DatePickerIdentifier.typedLine, DatePickerIdentifier.grid]
         #expect(range == expectedRange, "\(rig.report)")
         #expect(!range.contains(DatePickerIdentifier.time), "a range picker has no time field")
+        try await rig.press(.escape)
+        try await waitUntil { rig.pickerWindow == nil }
+
+        try await rig.click("due")
+        try await waitUntil { rig.typedLineIsEditing }
+        var expectedOptional = expected
+        if fullKeyboardAccess, let cancelIndex = expectedOptional.firstIndex(of: DatePickerIdentifier.cancel) {
+            expectedOptional.insert(DatePickerIdentifier.removeDate, at: cancelIndex)
+        }
+        let optional = try await rig.tabCycle()
+        #expect(optional == expectedOptional, "\(rig.report)")
     }
 
     // MARK: Closing and focus back (D6, K9)
@@ -410,6 +450,18 @@ import Testing
 
     // MARK: Accessibility elements (D14)
 
+    @Test func timeRowNamesTheZoneAndBothSteppers() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("due")
+        try await waitUntil { rig.typedLineIsEditing }
+        let items = rig.pickerItems
+        #expect(items.contains { $0.label == "Pacific Standard Time" })
+        #expect(items.contains { $0.label == "Later by 5 minutes" && $0.role == NSAccessibility.Role.button.rawValue })
+        let earlier = items.first { $0.label == "Earlier by 5 minutes" }
+        #expect(earlier?.role == NSAccessibility.Role.button.rawValue)
+    }
+
     @Test func theHostedElementsCarryTheirStrings() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -633,9 +685,10 @@ import Testing
         for _ in 0..<16 {
             try await press(.tab)
             let id = focusedIdentifier ?? "nil"
-            if id == order.first { break }
+            if id == order.first { return order }
             order.append(id)
         }
+        Issue.record("Tab did not wrap to the typed line: \(order)")
         return order
     }
 
@@ -772,6 +825,7 @@ struct AXItem: CustomStringConvertible {
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
     var inner = PickerRig.date(2026, 12, 11, 15, 0)
     var context = DatePickerContext.fixed(now: PickerRig.now, calendar: PickerRig.calendar)
+    @ObservationIgnored var announcements: [String] = []
     var marks: Set<Date> = [PickerRig.date(2026, 12, 7)]
     var showsRange = true
     var rangeOpen = false
@@ -779,6 +833,12 @@ struct AXItem: CustomStringConvertible {
     @ObservationIgnored var rangeMarkRequests: [DateInterval] = []
     var range: DateInterval?
     var frames: [String: CGRect] = [:]
+
+    var recordingContext: DatePickerContext {
+        var copy = context
+        copy.postAnnouncement = { [weak self] in self?.announcements.append($0) }
+        return copy
+    }
 }
 
 struct PickerHostView: View {
@@ -790,12 +850,15 @@ struct PickerHostView: View {
             DateField("Start", selection: $host.start, context: host.context, marks: { _ in marks })
                 .accessibilityIdentifier("field-start")
                 .reportFrame("start", host)
-            DateField("Day", selection: $host.day, mode: .date, context: host.context, marks: { _ in marks })
+            DateField("Day", selection: $host.day, mode: .date, context: host.recordingContext, marks: { _ in marks })
                 .accessibilityIdentifier("field-day")
                 .reportFrame("day", host)
-            DateField("Due date", selection: $host.due, context: host.context, marks: { _ in marks })
-                .accessibilityIdentifier("field-due")
-                .reportFrame("due", host)
+            DateField(
+                "Due date", selection: $host.due, timeZone: TimeZone(identifier: "America/Los_Angeles"),
+                context: host.context, marks: { _ in marks }
+            )
+            .accessibilityIdentifier("field-due")
+            .reportFrame("due", host)
             if host.showsRange {
                 Text("Range")
                     .padding(6)

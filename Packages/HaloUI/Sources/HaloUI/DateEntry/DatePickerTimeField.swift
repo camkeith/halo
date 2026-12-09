@@ -27,6 +27,7 @@ struct DatePickerTimeField: View {
                         .haloTextStyle(HaloTokens.Typography.callout)
                         .foregroundStyle(colors(HaloTokens.Color.ink2))
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(zoneName(short: false) ?? zone)
                 }
                 Spacer(minLength: 0)
             }
@@ -36,9 +37,11 @@ struct DatePickerTimeField: View {
         }
     }
 
-    private var zone: String? {
+    private var zone: String? { zoneName(short: true) }
+
+    private func zoneName(short: Bool) -> String? {
         guard let value = state.value else { return nil }
-        return DateEntryFormat.zoneName(state.timeZone, for: value, calendar: state.calendar, short: true)
+        return DateEntryFormat.zoneName(state.timeZone, for: value, calendar: state.calendar, short: short)
     }
 
     private var field: some View {

@@ -10,6 +10,10 @@ public struct DatePickerContext: Sendable {
     public var calendar: @Sendable () -> Calendar
     public var increaseContrast: @Sendable () -> Bool
     public var reduceMotion: @Sendable () -> Bool
+    /// Posts a local accessibility announcement. Hosted tests can observe the same delivery path.
+    public var postAnnouncement: @MainActor @Sendable (String) -> Void = {
+        AccessibilityNotification.Announcement($0).post()
+    }
 
     public init(
         now: @escaping @Sendable () -> Date, calendar: @escaping @Sendable () -> Calendar,
@@ -152,9 +156,11 @@ struct DatePickerPopoverRoot: View {
     @Bindable var box: DatePickerBox
     let close: @MainActor (DatePickerClose) -> Void
     let monthChanged: @MainActor () -> Void
+    let postAnnouncement: @MainActor (String) -> Void
 
     var body: some View {
-        DatePickerContent(state: $box.state, close: close, monthChanged: monthChanged)
+        DatePickerContent(
+            state: $box.state, close: close, monthChanged: monthChanged, postAnnouncement: postAnnouncement)
     }
 }
 
@@ -270,7 +276,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         previousResponder = window.firstResponder
         let controller = DatePickerHostingController(
             rootView: DatePickerPopoverRoot(
-                box: box, close: { [weak self] in self?.close($0) }, monthChanged: { [weak self] in self?.refresh() }))
+                box: box, close: { [weak self] in self?.close($0) }, monthChanged: { [weak self] in self?.refresh() },
+                postAnnouncement: config.pickerContext.postAnnouncement))
         controller.sizingOptions = []
         controller.cancel = { [weak self] in self?.close(.cancel) }
         let popover = NSPopover()
