@@ -1286,7 +1286,8 @@ struct NotchEnvironment: Equatable {
 
     private func gateContent(_ shape: NotchShapeState) -> HoverGate.Content {
         switch shape {
-        case .compactCapture, .compactNotice, .aware(notice: true): .compact
+        case .compactNotice: .compactNotice
+        case .compactCapture, .aware(notice: true): .compact
         case .notice: .expandedNotice
         case .rest, .aware, .dial, .capturingDial, .hub: .none
         }

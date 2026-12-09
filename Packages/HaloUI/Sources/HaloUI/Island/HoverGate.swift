@@ -32,9 +32,10 @@ public struct HoverGate: Sendable {
     /// What shows at the notch that the gate did not open.
     public enum Content: Sendable, Equatable {
         case none
-        /// Compact capture or notice wings: Aware becomes the compact hover acknowledgement, and only the
-        /// dwell or a click opens.
+        /// Compact capture wings or an unresolved notice preview at Aware; only a dwell or click opens.
         case compact
+        /// An already-visible compact notice acknowledges fresh entry immediately.
+        case compactNotice
         /// A notice that unfolded on its own (P0, P1): hover pauses its countdown but opens nothing over it.
         case expandedNotice
     }
@@ -111,7 +112,7 @@ public struct HoverGate: Sendable {
     public var armed: Bool { armedAt != nil }
 
     /// The compact hover acknowledgement: Aware over compact capture or notice wings (D10).
-    public var acknowledging: Bool { phase == .aware && content == .compact }
+    public var acknowledging: Bool { phase == .aware && (content == .compact || content == .compactNotice) }
 
     /// A notice's countdown pauses while an armed pointer is over the notch; a parked one does not pause it.
     public var pausesNoticeCountdown: Bool { armedAt != nil }
@@ -175,7 +176,8 @@ public struct HoverGate: Sendable {
             lastTopEdgeSample = nil
         }
 
-        if sample.region == .target || sample.region == .keepZone {
+        // The keep zone protects expanded controls, not a compact notice's hover affordance.
+        if sample.region == .target || (sample.region == .keepZone && content != .compactNotice) {
             leftKeepAt = nil
             topEdgeOutsideCount = 0
             lastTopEdgeSample = nil
@@ -265,7 +267,9 @@ public struct HoverGate: Sendable {
             guard let armed = armedAt, content != .expandedNotice, !blocked, !isSweep(at: time) else { break }
             let presence = (time - armed) * 1000
             let slow = speedEMA() < Island.gatePeekSpeedEmaPts
-            if (presence >= Island.gatePeekDwellMs && slow) || presence >= Island.gatePeekContinuousMs {
+            if content == .compactNotice || (presence >= Island.gatePeekDwellMs && slow)
+                || presence >= Island.gatePeekContinuousMs
+            {
                 phase = .aware
                 awareAt = time
                 trackRest(at: time)

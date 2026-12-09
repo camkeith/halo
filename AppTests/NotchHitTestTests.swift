@@ -272,6 +272,50 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    @Test func compactNoticeAcknowledgesEntryBeforeDwellAndReversesAfterExitGrace() throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        let housing = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.pointer.location = housing
+        rig.host.post(NoticeCatalog.l1(count: 1))
+        try #require(rig.notices.queue.visible?.form == .compact)
+        let base = try #require(rig.canvas.commits.last)
+        #expect(base.content.shape == .compactNotice(hovered: false))
+        #expect(base.content.trailing == .symbol("tray.and.arrow.down"))
+
+        // A notice posted under a parked pointer does not react until a new motion arrives.
+        clock.now += 0.2
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.canvas.commits.last?.content.shape == .compactNotice(hovered: false))
+        rig.pointer.send(.moved, to: housing)
+        let entered = try #require(rig.canvas.commits.last)
+        #expect(entered.content.shape == .compactNotice(hovered: true))
+        #expect(entered.content.trailing == .symbol("chevron.down"))
+        #expect(entered.target.w == base.target.w + 6)
+        #expect(entered.target.d == rig.metrics.t)
+        #expect(rig.notices.queue.visible?.form == .compact)
+        #expect(rig.notices.queue.visible?.deadline == nil)
+
+        clock.now += 0.02
+        let exited = clock.now
+        // Below the hull but still in its keep zone, so an expanded dial would not close here.
+        let below = rig.global(x: 0, y: rig.metrics.t + 5)
+        try #require(rig.host.hitTester?.region(at: below) == .keepZone)
+        rig.pointer.send(.moved, to: below)
+        #expect(rig.canvas.commits.last?.content.shape == .compactNotice(hovered: true))
+        #expect(rig.notices.queue.visible?.deadline != nil)
+
+        clock.now = exited + 0.099
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("chevron.down"))
+        clock.now = exited + 0.101
+        rig.host.hoverTick(at: clock.now)
+        #expect(rig.canvas.commits.last?.content.shape == .compactNotice(hovered: false))
+        #expect(rig.canvas.commits.last?.content.trailing == .symbol("tray.and.arrow.down"))
+        #expect(rig.canvas.commits.last?.target == base.target)
+        #expect(rig.notices.queue.visible?.form == .compact)
+    }
+
     @Test func compactNoticeStaysPausedThroughDwellExpansion() throws {
         let clock = MenuProbe()
         let rig = NotchRig(clock: { clock.now })
