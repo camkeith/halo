@@ -59,7 +59,8 @@ import Testing
         library.state.open(.item(.dictation, id))
         try #require(await eventually { dictations.state.detail?.id == id && collectionTable(in: window) == nil })
         try #require(library.state.path.last == .item(.dictation, id))
-        try #require(window.makeFirstResponder(window.contentView))
+        let detail = try #require(allViews(in: content).compactMap { $0 as? DictationDetailScrollView }.first)
+        try #require(window.makeFirstResponder(detail.textView))
         try #require(!toolbarSearchFieldIsEditing(window))
         let detailRequest = library.state.focusSearchRequest
         sendFind(to: window)
@@ -78,10 +79,11 @@ import Testing
     }
 
     private func sendFind(to window: NSWindow) {
+        // Exercise the view's shortcut, not AppKit's application-wide matching of synthetic menu equivalents.
         let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: "f", charactersIgnoringModifiers: "f",
             isARepeat: false, keyCode: 3)!
-        NSApp.sendEvent(event)
+        window.sendEvent(event)
     }
 }
