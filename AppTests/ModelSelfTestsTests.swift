@@ -39,12 +39,29 @@ import Testing
         private(set) var held = false
         private let stream: AsyncStream<Bool>
         private let continuation: AsyncStream<Bool>.Continuation
+        private var trackedIterator: AsyncStream<Bool>.Iterator?
+        private(set) var changeRequests = 0
 
         init() {
             (stream, continuation) = AsyncStream.makeStream(of: Bool.self)
         }
 
         var gate: QuietGate { QuietGate(isHeld: { [unowned self] in held }, heldChanges: stream) }
+
+        /// Each next request acknowledges that the listener handled the preceding event.
+        var trackedGate: QuietGate {
+            QuietGate(
+                isHeld: { [unowned self] in held },
+                heldChanges: AsyncStream(unfolding: { [weak self] in await self?.nextTrackedChange() }))
+        }
+
+        private func nextTrackedChange() async -> Bool? {
+            changeRequests += 1
+            var iterator = trackedIterator ?? stream.makeAsyncIterator()
+            let change = await iterator.next(isolation: MainActor.shared)
+            trackedIterator = iterator
+            return change
+        }
 
         func set(_ held: Bool) {
             self.held = held
@@ -97,9 +114,9 @@ import Testing
             }?.resume()
         }
 
-        func releaseFinish() {
+        func releaseFinish(holdNext: Bool = false) {
             state.withLock { state -> CheckedContinuation<Void, Never>? in
-                state.holdFinish = false
+                state.holdFinish = holdNext
                 defer { state.finishWaiter = nil }
                 return state.finishWaiter
             }?.resume()
@@ -204,9 +221,10 @@ import Testing
             ModelSelfTestStore(defaults: defaults, osBuild: osBuild, appBuild: "1")
         }
 
-        @discardableResult func start(osBuild: String = "25B78") -> ModelSelfTests {
+        @discardableResult func start(osBuild: String = "25B78", quietGate: QuietGate? = nil) -> ModelSelfTests {
             let model = ModelSelfTests(
-                installs: installs, service: service.service, store: makeStore(osBuild: osBuild), quiet: quiet.gate,
+                installs: installs, service: service.service, store: makeStore(osBuild: osBuild),
+                quiet: quietGate ?? quiet.gate,
                 tryIt: tryIt.gate, speechPin: { [unowned self] in pin },
                 makeSample: { [unowned self] in try sample.get() }, clock: clock)
             self.model = model
@@ -545,6 +563,41 @@ import Testing
         harness.quiet.set(false)
         #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
         #expect(harness.service.read { $0.finishes } == 2)
+    }
+
+    @Test("a gate held then released during finish still drops the result")
+    func heldThenReleasedDuringFinish() async throws {
+        let harness = Harness()
+        defer {
+            harness.service.releaseFinish()
+            harness.cleanUp()
+        }
+        harness.service.update { $0.holdFinish = true }
+        harness.start(quietGate: harness.quiet.trackedGate)
+        try #require(await eventually { harness.service.read { $0.finishWaiter != nil } })
+
+        harness.quiet.set(true)
+        try #require(await eventually { harness.quiet.changeRequests >= 2 })
+        harness.quiet.set(false)
+        try #require(await eventually { harness.quiet.changeRequests >= 3 })
+        #expect(!harness.quiet.held)
+        harness.service.releaseFinish(holdNext: true)
+
+        try #require(
+            await eventually {
+                harness.service.read { $0.finishes == 2 && $0.finishWaiter != nil }
+                    || harness.phase(Self.ultra)?.isPassed == true
+            })
+        if case .checking? = harness.phase(Self.ultra) {
+        } else {
+            Issue.record("the overlapped result must not be published")
+        }
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+        #expect(harness.service.read { $0.finishes } == 2)
+        #expect(harness.service.read { $0.cancels.isEmpty })
+
+        harness.service.releaseFinish()
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
     }
 
     @Test("no start while Try it is busy") func noStartWhileTryItBusy() async {
