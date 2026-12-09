@@ -443,8 +443,8 @@ public struct DatePickerState: Equatable, Sendable {
         let target = displayedMonth.shifted(by: months)
         let day = local.component(.day, from: focusedDay)
         let length = local.range(of: .day, in: .month, for: target.interval.start)?.count ?? 28
-        focusedDay =
-            local.date(byAdding: .day, value: min(day, length) - 1, to: target.interval.start) ?? target.interval.start
+        let shifted = local.date(byAdding: .day, value: min(day, length) - 1, to: target.interval.start)
+        focusedDay = shifted.map { local.startOfDay(for: $0) } ?? target.interval.start
         displayedMonth = target
     }
 

@@ -210,6 +210,20 @@ import Testing
         #expect(state.applyValue == .date(F.date(2027, 1, 31)))
     }
 
+    @Test func pagingFocusesTheGridCellWhenTheMonthStartsAfterMidnight() {
+        let calendar = F.calendar("Africa/Cairo")
+        let julySecond = F.utc("2014-07-01T22:00:00Z")
+        let augustSecond = F.utc("2014-08-01T21:00:00Z")
+        var state = DatePickerState(mode: .date, value: julySecond, now: julySecond, calendar: calendar)
+
+        state.page(by: 1)
+
+        #expect(state.focusedDay == augustSecond)
+        #expect(state.gridModel.isFocused(augustSecond))
+        #expect(state.select(day: state.focusedDay) == .apply)
+        #expect(state.applyValue == .date(augustSecond))
+    }
+
     @Test func todayKeyAndSpace() {
         var state = picker(.dateAndTime, F.date(2027, 3, 10, 9))
         #expect(state.goToToday() == .stay)
