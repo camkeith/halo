@@ -151,6 +151,80 @@ import Testing
         #expect(queued?.version(id: third.1)?.reply == nil)
     }
 
+    enum FollowUpAction: CaseIterable {
+        case finish, stop, sendNow, remove, stopAll
+
+        var sends: Bool { self != .remove && self != .stopAll }
+        var stops: Bool { self == .stop || self == .sendNow || self == .stopAll }
+    }
+
+    @Test(arguments: FollowUpAction.allCases)
+    func queuedFollowUpSendsAtMostOnceAfterTheCurrentReply(_ action: FollowUpAction) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "First question")
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let partial = "The deck [1], not [9]."
+        try #require(try await eventually { await runner.preview(in: chatID)?.text == partial })
+
+        let draft = AskDraftAttachment(data: Data("Planning notes".utf8), kind: "text")
+        let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
+        let scope = AskScope(shipped: [.dictations])
+        let first = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date, lookIn: scope,
+            attachments: [ref])
+        let second = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Another paragraph", sentAt: date, lookIn: scope)
+        try await runner.queueMessage(in: chatID, version: first, attachments: [draft], model: model)
+        try await runner.queueMessage(in: chatID, version: second, attachments: [], model: model)
+        #expect(await runner.queuedMessage(in: chatID)?.version.text == "Follow-up\n\nAnother paragraph")
+        #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().map(\.id) == [versionID])
+        #expect(try await fixture.store.blob(hash: draft.hash) == nil)
+        #expect(await service.requests.count == 1)
+
+        switch action {
+        case .finish: break
+        case .stop: await runner.stop(chatID: chatID)
+        case .sendNow: await runner.sendNow(in: chatID)
+        case .remove: await runner.removeQueuedMessage(in: chatID)
+        case .stopAll: await runner.stopAll()
+        }
+        await service.completeAll()
+        if action.sends {
+            try #require(try await eventually { await service.requests.count == 2 })
+        }
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        #expect(requests.count == (action.sends ? 2 : 1))
+        let firstRequest = try #require(requests.first)
+        #expect(await service.cancellations == (action.stops ? [firstRequest.id] : []))
+        let pending = await runner.queuedMessage(in: chatID)
+        #expect(pending?.version.id == (action == .stopAll ? first.id : nil))
+        let thread = try #require(try await fixture.store.conversation(id: chatID))
+        let original = try #require(thread.version(id: versionID)?.reply)
+        #expect(original.state == (action.stops ? .stopped : .done))
+        #expect(original.text == partial)
+        if action.sends {
+            #expect(thread.selectedPath().map(\.id) == [versionID, first.id])
+            let followUp = try #require(thread.version(id: first.id))
+            #expect(followUp.text == "Follow-up\n\nAnother paragraph")
+            #expect(followUp.attachments == [ref])
+            #expect(followUp.reply?.state == .done)
+            #expect(try await fixture.store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+        } else {
+            #expect(thread.selectedPath().map(\.id) == [versionID])
+            #expect(try await fixture.store.blob(hash: draft.hash) == nil)
+            if action == .stopAll {
+                let restored = await runner.removeQueuedMessage(in: chatID)
+                #expect(restored?.version.text == "Follow-up\n\nAnother paragraph")
+                #expect(restored?.attachments.map(\.hash) == [draft.hash])
+            }
+        }
+    }
+
     @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

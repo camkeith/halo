@@ -36,6 +36,13 @@ actor AskRunner {
         var sources: [AskSourceRecord] = []
     }
 
+    struct QueuedMessage: Sendable {
+        fileprivate let parentRequestID: UUID
+        fileprivate(set) var version: AskVersion
+        fileprivate(set) var attachments: [AskDraftAttachment]
+        let model: Model?
+    }
+
     private struct Run {
         let versionID: String
         let requestID = UUID()
@@ -44,6 +51,7 @@ actor AskRunner {
         var task: Task<Void, Never>?
         var stopping = false
         var finalizing = false
+        var suppressFollowUp = false
     }
 
     private let store: LocalStore
@@ -51,6 +59,7 @@ actor AskRunner {
     private let retriever: AskRetriever
     private var admission: AskAdmission<String>
     private var runs: [String: Run] = [:]
+    private var queuedMessages: [String: QueuedMessage] = [:]
     private var recovery: Task<Int, Error>?
 
     init(store: LocalStore, service: any AskStreamingService, tier: HardwareTier) {
@@ -88,6 +97,41 @@ actor AskRunner {
 
     func queuePosition(in chatID: String) -> Int? { admission.position(of: chatID) }
 
+    func queuedMessage(in chatID: String) -> QueuedMessage? { queuedMessages[chatID] }
+
+    /// A follow-up stays in memory until the current reply has been written to the library.
+    func queueMessage(
+        in chatID: String, version: AskVersion, attachments: [AskDraftAttachment], model: Model?
+    ) throws {
+        guard let run = runs[chatID], run.task != nil, !run.stopping, !run.finalizing else {
+            throw StoreError.invalidChat
+        }
+        let first = QueuedMessage(
+            parentRequestID: run.requestID, version: version, attachments: attachments, model: model)
+        var message = queuedMessages[chatID] ?? first
+        guard message.parentRequestID == run.requestID else { throw StoreError.invalidChat }
+        if queuedMessages[chatID] != nil {
+            message.version.text = [message.version.text, version.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            message.version.attachments += version.attachments
+            message.attachments += attachments
+        }
+        guard message.version.attachments.count <= AskAttachmentLimits.perMessage else {
+            throw StoreError.invalidAttachment
+        }
+        queuedMessages[chatID] = message
+    }
+
+    @discardableResult
+    func removeQueuedMessage(in chatID: String) -> QueuedMessage? {
+        queuedMessages.removeValue(forKey: chatID)
+    }
+
+    func sendNow(in chatID: String) async {
+        guard let message = queuedMessages[chatID], message.parentRequestID == runs[chatID]?.requestID
+        else { return }
+        await stop(chatID: chatID)
+    }
+
     func waitForReply(in chatID: String) async {
         await runs[chatID]?.task?.value
     }
@@ -104,6 +148,7 @@ actor AskRunner {
             _ = requestStop(chatID: id)
         }
         let running = admission.running
+        for id in running { runs[id]?.suppressFollowUp = true }
         let tasks = running.compactMap { runs[$0]?.task }
         let requests = running.compactMap { requestStop(chatID: $0) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
@@ -136,9 +181,16 @@ actor AskRunner {
     }
 
     private func execute(chatID: String, run: Run) async {
+        var followUp: QueuedMessage?
         defer {
+            let suppressFollowUp = runs[chatID]?.suppressFollowUp == true
             runs[chatID] = nil
             admission.finish(chatID)
+            if let followUp, !suppressFollowUp {
+                let versionID = followUp.version.id
+                runs[chatID] = Run(versionID: versionID, model: followUp.model, preview: Preview(versionID: versionID))
+                admission.enqueue(chatID)
+            }
             startAdmitted()
         }
         do {
@@ -146,13 +198,38 @@ actor AskRunner {
                 let version = thread.selectedPath().first(where: { $0.id == run.versionID })
             else { throw StoreError.invalidChat }
             let replyID = try await store.beginReply(versionID: run.versionID, at: .now)
-            await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID)
+            if await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID) {
+                followUp = try await saveQueuedMessage(in: chatID, after: run)
+            }
         } catch {
             log(AskLogLine.failed(.libraryUnavailable))
         }
     }
 
-    private func answer(chatID: String, run: Run, thread: AskThread, version: AskVersion, replyID: String) async {
+    private func saveQueuedMessage(in chatID: String, after run: Run) async throws -> QueuedMessage? {
+        guard runs[chatID]?.suppressFollowUp == false,
+            var message = queuedMessages[chatID], message.parentRequestID == run.requestID
+        else { return nil }
+        queuedMessages[chatID] = nil
+        message.version.sentAt = .now
+        // The stopped producer is cancelled, but a normal Stop still sends its follow-up.
+        let save = Task { [store, message] in
+            try await store.appendTurn(
+                conversationID: chatID, parentVersionID: run.versionID, version: message.version,
+                attachments: message.attachments)
+        }
+        do {
+            try await save.value
+        } catch {
+            queuedMessages[chatID] = message
+            throw error
+        }
+        return message
+    }
+
+    private func answer(
+        chatID: String, run: Run, thread: AskThread, version: AskVersion, replyID: String
+    ) async -> Bool {
         let clock = ContinuousClock()
         let started = clock.now
         var evidence = AskEvidenceRecord(kinds: [], passages: 0, items: 0)
@@ -243,8 +320,10 @@ actor AskRunner {
                     state: state, passages: evidence.passages, items: evidence.items,
                     firstTokenMilliseconds: firstToken, milliseconds: elapsed,
                     model: modelID == run.model?.id ? modelID : nil))
+            return true
         } catch {
             log(AskLogLine.failed(.libraryUnavailable))
+            return false
         }
     }
 
