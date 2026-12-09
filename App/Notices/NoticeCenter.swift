@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -17,6 +18,24 @@ import QuartzCore
 /// keeps the status item's 120 s notice line, runs the one-shot notice timer and the return-from-idle poll, shows
 /// the one-time tip, and is the only App poster of notice announcements besides `DictationsModel`'s retry.
 @MainActor final class NoticeCenter {
+    struct RetryResult {
+        let words: LastTranscript
+        var hallmark: NotchContentState.Hallmark? = nil
+
+        init(words: LastTranscript) {
+            self.words = words
+        }
+
+        init(committed record: DictationRecord, session: UUID) {
+            words = LastTranscript(
+                text: record.shownText, rawText: record.rawText, language: DictationsModel.language(record.language),
+                time: Date(), cancelled: false, sessionID: session)
+            hallmark = IslandLiveLink.hallmark(
+                engine: record.engine.flatMap(SpeechEngineID.init), milliseconds: record.decodeMilliseconds,
+                cleanupModel: record.cleanupModel)
+        }
+    }
+
     /// What a notice's action does (task 9.2). Live: `AppDelegate`; tests pass fakes.
     struct Effects {
         /// Privacy & Security at a pane; System Settings comes forward.
@@ -35,11 +54,11 @@ import QuartzCore
         var showHalo: @MainActor () -> Void = {}
         /// D10's in-place history retry of a dictation; the new last transcript on success, nil on failure. Never
         /// activates Halo.
-        var retry: @MainActor (UUID) async -> LastTranscript? = { _ in nil }
+        var retry: @MainActor (UUID) async -> RetryResult? = { _ in nil }
         /// Consult the controller directly: the renderer's capture and outcome feeds can lag.
         var canFinishRetry: @MainActor (UUID) -> Bool = { _ in false }
         /// True only when the retried words became the last transcript.
-        var adopt: @MainActor (LastTranscript) -> Bool = { _ in false }
+        var adopt: @MainActor (RetryResult) -> Bool = { _ in false }
         /// The frontmost app's name for D13's "Paste into <app>".
         var frontmostApp: @MainActor () -> String? = { nil }
     }
@@ -89,6 +108,7 @@ import QuartzCore
     private var latestSession: UUID?
     private var savedSession: UUID?
     private var failedSession: UUID?
+    private var retriesInFlight: Set<UUID> = []
     private var recoveredID: String?
     private var health: NoticeMapping.Health?
     private var readiness: [ModelSpec.ID: ModelReadiness] = [:]
@@ -296,15 +316,17 @@ import QuartzCore
     /// history pass can still keep its result but must not publish another notice.
     func retry(session: UUID) async {
         guard session == failedSession, session == latestSession, deps.effects.canFinishRetry(session) else { return }
-        let words = await deps.effects.retry(session)
+        guard retriesInFlight.insert(session).inserted else { return }
+        defer { retriesInFlight.remove(session) }
+        let result = await deps.effects.retry(session)
         guard session == failedSession, session == latestSession, deps.effects.canFinishRetry(session) else { return }
-        guard let words else {
+        guard let result else {
             var notice = NoticeCatalog.d10(retried: true)
             notice.sourceSessionID = session
             post(notice)
             return
         }
-        guard words.sessionID == session, deps.effects.adopt(words) else { return }
+        guard result.words.sessionID == session, deps.effects.adopt(result) else { return }
         failedSession = nil
         var notice = NoticeCatalog.d13(app: deps.effects.frontmostApp() ?? "the current app")
         notice.sourceSessionID = session

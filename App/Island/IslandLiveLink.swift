@@ -102,6 +102,7 @@ struct IslandFullScreenState {
     private var fullScreen = IslandFullScreenState()
     private var statusItemHidden = false
     private var hallmark: NotchContentState.Hallmark?
+    private var hallmarkSession: UUID?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var signalsTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
@@ -167,7 +168,9 @@ struct IslandFullScreenState {
             for await signal in controller.signals() {
                 guard let self else { return }
                 if case .settled(let session, let outcome, let milliseconds, let engine, let cleanup) = signal {
-                    self.hallmark = Self.hallmark(engine: engine, milliseconds: milliseconds, cleanupModel: cleanup)
+                    self.hallmarkSession = session
+                    self.hallmark = Self.hallmark(
+                        engine: engine, milliseconds: milliseconds, cleanupModel: cleanup ?? "rules")
                     self.sources.notices.dictationEnded(outcome, sessionID: session, context: self.noticeContext())
                 }
             }
@@ -222,6 +225,11 @@ struct IslandFullScreenState {
         push()
     }
 
+    func adoptRetryHallmark(_ result: NoticeCenter.RetryResult) {
+        hallmarkSession = result.words.sessionID
+        hallmark = result.hallmark
+    }
+
     private func push() {
         let controller = sources.controller
         let settings = sources.settings
@@ -273,7 +281,7 @@ struct IslandFullScreenState {
             openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)))
         snapshot.presentingChord = Self.chord(sources.shortcuts.menuKey(.hideWhilePresenting))
         snapshot.presentingHintShown = settings.presentingHintShown
-        snapshot.hallmark = hallmark
+        snapshot.hallmark = snapshot.lastTranscript?.sessionID == hallmarkSession ? hallmark : nil
         snapshot.noticeContext = noticeContext()
         host.update(snapshot)
         armSilence(state: snapshot.state, microphone: microphone)
@@ -482,11 +490,11 @@ struct IslandFullScreenState {
         var parts = ["on this Mac", engine.displayName]
         if let milliseconds { parts.append(TimerFormat.latency(Double(milliseconds) / 1_000)) }
         let text = parts.joined(separator: " \u{00B7} ")
+        guard let cleanupModel else { return NotchContentState.Hallmark(text: text, help: text) }
         let cleanup: String =
             switch cleanupModel {
             case ModelRegistry.s1MiniQ4KM.id: "cleaned up by \(ModelRegistry.s1MiniQ4KM.displayName)"
-            case .some(let other): "cleaned up by \(other)"
-            case nil: "cleaned up by rules"
+            default: "cleaned up by \(cleanupModel)"
             }
         return NotchContentState.Hallmark(text: text, help: "\(text) \u{00B7} \(cleanup)")
     }

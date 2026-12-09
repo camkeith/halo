@@ -180,6 +180,67 @@ import Testing
         #expect(rebuilt.state.detail?.shownText == "zebra quartz")
     }
 
+    @Test(arguments: [true, false]) func inPlaceRetryReturnsOnlyItsOwnCommit(firstPassWins: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await untranscribed(fixture.store)
+        let finishing = RetryGate()
+        let release = RetryGate()
+        let raw = "um send the report comma then book the room"
+        let speech = DictationTranscriber(
+            prewarm: { _, _ in }, begin: { _ in .appleSpeech }, append: { _, _ in },
+            finish: { _ in
+                await finishing.open()
+                await release.wait()
+                return historyTranscript(raw, engine: .appleSpeech)
+            }, cancel: { _ in })
+        let model = await makeModel(fixture.store, speech: speech, cleanup: rulesRetryCleanup())
+        let pending = Task { await model.retryInPlace(id: id) }
+        await finishing.wait()
+        do {
+            if firstPassWins {
+                let fields = DictationTextFields(
+                    rawText: "Other pass", engine: SpeechEngineID.ultra.rawValue, language: "en",
+                    audioMilliseconds: 1_000, decodeMilliseconds: 70)
+                let wrote = try await fixture.store.setDictationText(id: id, fields: fields, audioExpiresAt: nil)
+                #expect(wrote)
+            }
+        } catch {
+            await release.open()
+            _ = await pending.value
+            throw error
+        }
+        await release.open()
+        let result = await pending.value
+        let stored = try #require(try await fixture.store.dictation(id: id))
+        #expect(stored.state == .done)
+        #expect(stored.previousText == nil)
+        #expect(stored.hasAudio)
+        #expect(spoken.lines.isEmpty)
+        if firstPassWins {
+            #expect(result == nil)
+            #expect(stored.rawText == "Other pass")
+            #expect(stored.engine == SpeechEngineID.ultra.rawValue)
+            #expect(stored.decodeMilliseconds == 70)
+            #expect(model.state.detail?.shownText == "Other pass")
+        } else {
+            let committed = try #require(result)
+            #expect(committed == stored)
+            #expect(stored.rawText == raw)
+            #expect(stored.shownText != raw)
+            #expect(stored.engine == SpeechEngineID.appleSpeech.rawValue)
+            #expect(stored.decodeMilliseconds == 210)
+            #expect(stored.cleanupModel == "rules")
+            let session = try #require(UUID(uuidString: id))
+            let adoption = NoticeCenter.RetryResult(committed: committed, session: session)
+            #expect(adoption.words.sessionID == session)
+            #expect(adoption.words.text == stored.shownText)
+            #expect(adoption.words.rawText == raw)
+            #expect(adoption.hallmark?.text == "on this Mac · Apple Speech · 0.21 s")
+            #expect(adoption.hallmark?.help == "on this Mac · Apple Speech · 0.21 s · cleaned up by rules")
+        }
+    }
+
     /// A retry cleans the new words as dictation does (add-dictation-cleanup D11), so a dictation with fillers and
     /// spoken punctuation shows Undo AI Edit and a fineness line below 100%.
     @Test func aRetryCleansTheNewWords() async throws {

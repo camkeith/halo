@@ -800,7 +800,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effects.showHalo = { controller.setHideState(.shown) }
         effects.retry = { [weak self] session in await self?.retryInPlace(session) }
         effects.canFinishRetry = { controller.canFinishRetry(sessionID: $0) }
-        effects.adopt = { controller.adoptRetriedTranscript($0) }
+        effects.adopt = { [weak self] result in
+            guard controller.adoptRetriedTranscript(result.words) else { return false }
+            self?.island?.adoptRetryHallmark(result)
+            return true
+        }
         effects.frontmostApp = {
             guard let app = NSWorkspace.shared.frontmostApplication,
                 app.processIdentifier != ProcessInfo.processInfo.processIdentifier
@@ -823,13 +827,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// D10's in-place Retry: the history pass on the failed dictation, without activating Halo; the retried words
     /// as the last transcript on success.
-    private func retryInPlace(_ session: UUID) async -> LastTranscript? {
+    private func retryInPlace(_ session: UUID) async -> NoticeCenter.RetryResult? {
         guard let dictations, let record = await dictations.retryInPlace(id: DictationHistory.key(session)) else {
             return nil
         }
-        return LastTranscript(
-            text: record.shownText, rawText: record.rawText, language: DictationsModel.language(record.language),
-            time: Date(), cancelled: false, sessionID: session)
+        return NoticeCenter.RetryResult(committed: record, session: session)
     }
 
     /// B5's Try again: asks the speech service to start and load its models again.

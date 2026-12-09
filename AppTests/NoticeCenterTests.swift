@@ -37,11 +37,11 @@ import Testing
             effects.showHalo = { [self] in calls.append("showHalo") }
             effects.retry = { [self] _ in
                 calls.append("retry")
-                return retryResult
+                return retryResult.map { NoticeCenter.RetryResult(words: $0) }
             }
             effects.canFinishRetry = { _ in true }
             effects.adopt = { [self] in
-                adopted = $0
+                adopted = $0.words
                 return true
             }
             effects.frontmostApp = { "Mail" }
@@ -237,10 +237,42 @@ import Testing
             }
         }
 
-        func run() async -> LastTranscript? {
-            if case .success(let words) = completion { return words }
-            return await withCheckedContinuation { continuation = $0 }
+        func run() async -> NoticeCenter.RetryResult? {
+            let words: LastTranscript?
+            if case .success(let ready) = completion {
+                words = ready
+            } else {
+                words = await withCheckedContinuation { continuation = $0 }
+            }
+            return words.map { NoticeCenter.RetryResult(words: $0) }
         }
+    }
+
+    @Test func aSecondRetryForTheSameSessionDoesNotStartWhileTheFirstIsHeld() async {
+        let held = HeldRetry()
+        let log = EffectLog()
+        var effects = log.effects
+        effects.retry = { _ in
+            log.calls.append("retry")
+            guard log.calls.count == 1 else { return nil }
+            return await held.run()
+        }
+        let rig = NotchRig(effects: effects)
+        rig.notices.dictationEnded(
+            .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
+        rig.notices.close()
+        let pending = Task { await rig.notices.retry(session: Self.session) }
+        #expect(await eventually { held.continuation != nil })
+        await rig.notices.retry(session: Self.session)
+        #expect(log.calls == ["retry"])
+        #expect(rig.notices.queue.visible == nil)
+
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: Self.session)
+        held.finish(words)
+        await pending.value
+        #expect(log.adopted == words)
+        #expect(rig.notices.queue.visible?.notice.row == .d13)
     }
 
     @Test(arguments: [true, false]) func retryDoesNotPostWhenTheControllerRefusesCompletion(succeeds: Bool) async {

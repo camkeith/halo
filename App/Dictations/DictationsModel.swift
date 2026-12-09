@@ -384,8 +384,13 @@ extension LocalStore: DictationsStore {}
     /// The notice's in-place Retry (improve-notch-island D10, D16): the same history pass with Automatic routing,
     /// silent here because `NoticeCenter` announces its result. The stored dictation on success, nil on failure.
     func retryInPlace(id: String) async -> DictationRecord? {
-        await runTranscription(id: id, engine: nil, announces: false)
-        guard transcriptions[id] == nil, let store, let record = try? await store.dictation(id: id),
+        guard let fields = await runTranscription(id: id, engine: nil, announces: false),
+            transcriptions[id] == nil, let store, let record = try? await store.dictation(id: id),
+            transcriptions[id] == nil, record.state == .done, !record.aiEditUndone,
+            record.rawText == fields.rawText, record.cleanedText == (fields.cleanedText ?? fields.rawText),
+            record.engine == fields.engine, record.language == fields.language,
+            record.decodeMilliseconds == fields.decodeMilliseconds, record.cleanupModel == fields.cleanupModel,
+            record.cleanupMilliseconds == fields.cleanupMilliseconds,
             !record.shownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
         return record
@@ -509,17 +514,20 @@ extension LocalStore: DictationsStore {}
         detailFineness = fineness
     }
 
-    private func runTranscription(id: String, engine: SpeechEngineID?, announces: Bool = true) async {
+    @discardableResult
+    private func runTranscription(id: String, engine: SpeechEngineID?, announces: Bool = true) async
+        -> DictationTextFields?
+    {
         func announce(_ text: String) { if announces { environment.announce(text) } }
         // Marked running before the first await, so a second request for this item is refused at once.
-        guard let store, !isRunning(id) else { return }
+        guard let store, !isRunning(id) else { return nil }
         let previous = transcriptions[id]
         transcriptions[id] = .running
         guard let found = try? await store.dictation(id: id), let recordingID = found.recordingID, found.hasAudio,
             !found.audioUnreadable
         else {
             transcriptions[id] = previous
-            return
+            return nil
         }
         let failedName = engine?.displayName ?? found.engine.flatMap(SpeechEngineID.init)?.displayName ?? "Halo"
         announce(DictationsCopy.transcribing)
@@ -536,7 +544,7 @@ extension LocalStore: DictationsStore {}
             transcriptions[id] = .failed(engine: failedName)
             announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
-            return
+            return nil
         }
         let fields = await DictationRetryCleanup.fields(transcript, bundleID: found.bundleID, cleanup: cleanup)
         do {
@@ -546,19 +554,24 @@ extension LocalStore: DictationsStore {}
             } else {
                 // False when launch recovery stored text first; that transcript stands and the row is re-read.
                 let audioExpiresAt = DictationHistory.windows(settings, start: found.createdAt).audioExpiresAt
-                _ = try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
+                guard try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt) else {
+                    transcriptions[id] = nil
+                    await refresh(id: id)
+                    return nil
+                }
             }
         } catch {
             HaloLog.app.notice("history retry failed reason=\(DictationHistory.reason(error), privacy: .public)")
             transcriptions[id] = .failed(engine: failedName)
             announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
-            return
+            return nil
         }
         transcriptions[id] = nil
         announce(DictationsCopy.transcribed)
         await history?.post(.changed(id: id))
         await refresh(id: id)
+        return fields
     }
 
     /// Swaps the current and previous transcripts in the store. False when there was nothing to swap.
