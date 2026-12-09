@@ -119,6 +119,8 @@ struct IslandFullScreenState {
         var copyRow: @MainActor (String) -> Void = { _ in }
         /// Cached model-store facts, not a model load or transfer request.
         var readiness: @MainActor () -> [ModelSpec.ID: ModelReadiness] = { [:] }
+        /// Consulted only after a transcription failure, never on key-down or during capture.
+        var hasRetryAudio: @MainActor (UUID) async -> Bool = { _ in false }
     }
 
     struct FullScreenSource {
@@ -141,6 +143,7 @@ struct IslandFullScreenState {
     private var hallmarkSession: UUID?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var signalsTask: Task<Void, Never>?
+    private var failureNoticeTask: Task<Void, Never>?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
     private var downloadingIDs: Set<ModelSpec.ID> = []
@@ -212,8 +215,14 @@ struct IslandFullScreenState {
                         engine: engine, milliseconds: milliseconds, cleanupModel: cleanup ?? "rules")
                     let speech: NoticeMapping.Speech =
                         if case .failed(.noSpeechEngine) = outcome { self.noticeSpeech() } else { .serviceFailed }
-                    self.sources.notices.dictationEnded(
-                        outcome, sessionID: session, context: self.noticeContext(speech: speech))
+                    self.failureNoticeTask?.cancel()
+                    self.failureNoticeTask = nil
+                    let context = self.noticeContext(speech: speech)
+                    if case .failed(.transcriptionFailed) = outcome {
+                        self.checkFailureAudio(session: session, context: context)
+                    } else {
+                        self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
+                    }
                 }
             }
         }
@@ -241,6 +250,8 @@ struct IslandFullScreenState {
 
     /// The hotkey path (D11): facts already in memory only, then the renderer's first frame.
     private func hotkey() {
+        failureNoticeTask?.cancel()
+        failureNoticeTask = nil
         let controller = sources.controller
         let microphoneReady = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         surface = currentSurface()
@@ -251,6 +262,19 @@ struct IslandFullScreenState {
 
     private var speechReady: Bool {
         sources.speech()?.engine(for: sources.settings.language) != nil
+    }
+
+    // Keep the settled stream and the hotkey path independent of the journal read.
+    private func checkFailureAudio(session: UUID, context: NoticeMapping.Context) {
+        let read = sources.hasRetryAudio
+        failureNoticeTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            var context = context
+            context.audioKept = await read(session)
+            // A capture, a newer outcome, or committed deletion can supersede this read.
+            guard let self, !Task.isCancelled, sources.controller.canFinishRetry(sessionID: session) else { return }
+            sources.notices.dictationEnded(.failed(.transcriptionFailed), sessionID: session, context: context)
+        }
     }
 
     // MARK: Observation
@@ -352,7 +376,7 @@ struct IslandFullScreenState {
         let microphone = sources.settings.microphoneName ?? InputDevice.current()?.name
         return NoticeMapping.Context(
             saved: keeps, microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-            device: microphone ?? "The microphone", speech: speech, audioKept: keeps)
+            device: microphone ?? "The microphone", speech: speech)
     }
 
     private func noticeSpeech() -> NoticeMapping.Speech {

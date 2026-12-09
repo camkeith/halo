@@ -717,7 +717,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 perform: { action in tools.perform(action) }, notices: notices,
                 openRow: { [weak self] id in self?.openDictations(selecting: id) },
                 copyRow: { [weak self] id in Task { await self?.dictations?.copy(id: id) } },
-                readiness: { [weak self] in self?.resourceCoordinator?.readiness ?? [:] }))
+                readiness: { [weak self] in self?.resourceCoordinator?.readiness ?? [:] },
+                hasRetryAudio: { [weak self] session in await self?.history?.hasRetryAudio(session: session) ?? false }
+            ))
         self.island = island
         tools.host = island.host
         let recent = RecentDictationsCache(lastSession: { controller.lastTranscript?.sessionID })

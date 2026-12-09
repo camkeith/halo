@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloPlatform
 import HaloUI
 import Testing
@@ -360,6 +361,59 @@ import Testing
         try #require(await eventually { fixture.notices.queue.visible?.notice.row == .h1 })
     }
 
+    enum RetryAudio: CaseIterable, Sendable {
+        case missing, unreadable, readable
+    }
+
+    @Test(arguments: RetryAudio.allCases)
+    func transcriptionFailureOffersRetryOnlyForCommittedReadableAudio(audio: RetryAudio) async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let journal = DictationHistoryTests.StoreDouble(library.store, failAppend: audio == .missing) { id in
+            guard audio == .unreadable else { return }
+            let record = try await library.store.dictation(id: DictationHistory.key(id))
+            let recording = try #require(record?.recordingID)
+            try Data().write(to: library.root.appending(path: "Audio/\(recording).haloaudio"))
+        }
+        await history.attach(journal)
+        let effects = NoticeCenterTests.EffectLog()
+        let fixture = BarFixture(
+            history: history.sink, speech: ScriptedSpeech([.failure(.invalidAudio)]).transcriber,
+            effects: effects.effects)
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(), keeps: { history.isKeeping },
+            hasRetryAudio: { await history.hasRetryAudio(session: $0) }, read: { .normalWindow })
+        defer {
+            fixture.dictation.cancelFromMenu()
+            link.host.setScreenSuppressed(true)
+        }
+        link.start()
+        fixture.dictation.startFromMenu()
+        fixture.dictation.stop()
+
+        try #require(await eventually { fixture.notices.queue.visible?.notice.sourceSessionID != nil })
+        let notice = try #require(fixture.notices.queue.visible?.notice)
+        let session = try #require(notice.sourceSessionID)
+        await history.flush()
+        let record = try await library.store.dictation(id: DictationHistory.key(session))
+        if audio == .missing {
+            #expect(record == nil)
+        } else {
+            #expect(record?.state == .untranscribed)
+            #expect(record?.hasAudio == true)
+            let recording = try #require(record?.recordingID)
+            let samples = try? await library.store.readSamples(recordingID: recording)
+            #expect((samples?.isEmpty == false) == (audio == .readable))
+        }
+        #expect(notice.row == (audio == .readable ? .d10 : .d11))
+        #expect(notice.action?.effect == (audio == .readable ? .retryTranscription : nil))
+        if audio != .readable {
+            await fixture.notices.retry(session: session)
+            #expect(effects.calls.isEmpty)
+        }
+    }
+
     private final class FullScreenReads {
         private(set) var pending: [CheckedContinuation<IslandFullScreenFact, Never>] = []
         private var finished = false
@@ -391,7 +445,11 @@ import Testing
         var visibilityAtPresentingAnnouncement: Bool?
         var sizeAtPresentingAnnouncement: CGSize?
 
-        init(noticeClock: TestClock? = nil, displays: BarDisplays? = nil) {
+        init(
+            noticeClock: TestClock? = nil, displays: BarDisplays? = nil,
+            history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
+            effects: NoticeCenter.Effects = .init()
+        ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
             let accessibility = LiveAccessibilityClient()
@@ -405,20 +463,22 @@ import Testing
                     settings: DictationSettings(defaults: defaults, globe: { .doNothing }),
                     capture: OnboardingModelTests.FakeCapture(), microphoneAccess: { .granted },
                     inputs: { InputEnvironment(defaultInput: nil, devices: [], lidClosed: false) },
-                    transcriber: DictationTranscriber(
-                        prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
-                        finish: { _ in historyTranscript("Synthetic words") }, cancel: { _ in }),
+                    transcriber: speech
+                        ?? DictationTranscriber(
+                            prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
+                            finish: { _ in historyTranscript("Synthetic words") }, cancel: { _ in }),
                     cleaner: .passThrough, cleanupSettings: CleanupSettings(defaults: defaults), lowPower: { false },
                     inserter: inserter, accessibility: accessibility, scope: { .notGranted }, trusted: { _ in false },
                     frontmost: { nil }, isActive: { false }, voiceOverRunning: { false },
                     announcer: DictationAnnouncer(
                         post: { _ in }, playTone: {}, isVoiceOverEnabled: { false }, isHeadphones: { false },
-                        setting: { .headphonesElseTone }, clock: clock), clock: clock))
+                        setting: { .headphonesElseTone }, clock: clock), clock: clock, history: history))
             let announcement = PresentationAnnouncement()
             var deps = NoticeCenter.Dependencies()
             deps.defaults = defaults
             deps.announce = { value in announcement.record(value.text) }
             deps.idleSeconds = { 0 }
+            deps.effects = effects
             if let noticeClock {
                 let start = noticeClock.now
                 deps.clock = {
@@ -451,15 +511,18 @@ import Testing
         }
 
         func liveLink(
-            workspace: NotificationCenter, read: @escaping @MainActor () async -> IslandFullScreenFact
+            workspace: NotificationCenter, keeps: @escaping @MainActor () -> Bool = { false },
+            hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
+            read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
             settings.showHaloIn = HaloSurfacePreference.floatingBar.rawValue
             return IslandLiveLink(
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil,
-                    speech: { nil }, keepsDictations: { false }, shortcuts: .fixed(), perform: { _ in },
-                    notices: notices), fullScreenSource: .init(workspace: workspace, read: read))
+                    speech: { nil }, keepsDictations: keeps, shortcuts: .fixed(), perform: { _ in },
+                    notices: notices, hasRetryAudio: hasRetryAudio),
+                fullScreenSource: .init(workspace: workspace, read: read))
         }
 
         private var visibleBar: FloatingBarPanel? {

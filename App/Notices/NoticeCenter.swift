@@ -139,7 +139,7 @@ import QuartzCore
     func dictationEnded(_ outcome: DictationOutcome, sessionID: UUID, context: NoticeMapping.Context) {
         latestSession = sessionID
         savedSession = context.saved ? sessionID : nil
-        failedSession = outcome == .failed(.transcriptionFailed) ? sessionID : nil
+        failedSession = outcome == .failed(.transcriptionFailed) && context.audioKept ? sessionID : nil
         queue.retireDictationActions(except: sessionID, at: deps.clock())
         guard var notice = NoticeMapping.notice(for: outcome, context: context) else {
             changed()
