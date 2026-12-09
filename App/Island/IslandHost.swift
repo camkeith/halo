@@ -1,7 +1,7 @@
 import AppKit
 import HaloCore
 import HaloPlatform
-import HaloUI
+@_spi(NotchDiagnostics) import HaloUI
 import QuartzCore
 import os
 
@@ -399,7 +399,9 @@ struct NotchEnvironment: Equatable {
         writingTask?.cancel()
         writingTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(150))
-            guard let self, !Task.isCancelled, self.machine.capture == .writing else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.writingTask = nil
+            guard self.machine.capture == .writing else { return }
             self.stepWing(.finalizing)
             self.render()
         }
@@ -411,7 +413,9 @@ struct NotchEnvironment: Equatable {
         let delay = HaloTokens.Motion.turn + HaloTokens.Motion.hold
         readyTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled, self.machine.capture == .ready else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.readyTask = nil
+            guard self.machine.capture == .ready else { return }
             self.machine.handle(.holdFinished)
             self.stepWing(.idle)
             // T1 unfolds from the landing wings, once ever (D16).
@@ -425,8 +429,9 @@ struct NotchEnvironment: Equatable {
         focusTask?.cancel()
         focusTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
-            guard !Task.isCancelled else { return }
-            self?.focusReadDeadlineReached()
+            guard let self, !Task.isCancelled else { return }
+            self.focusTask = nil
+            self.focusReadDeadlineReached()
         }
     }
 
@@ -708,6 +713,20 @@ struct NotchEnvironment: Equatable {
     #if DEBUG
         private var held = false
 
+        /// Observes the renderer's resources, not the policy table's expected state.
+        var restCost: (eventMonitors: Int, displayLinkRunning: Bool, scheduledTimers: Int) {
+            let timers = [
+                readyTask, writingTask, gateTask, settleTask, hoverTask, elapsedTask, focusTask,
+                copyTask, aiEditTask, downloadTask,
+            ].compactMap { $0 }.filter { !$0.isCancelled }
+            let view = (canvas as? LiveNotchCanvas)?.panel.content.host
+            return (
+                hitTester?.eventMonitorCount ?? 0,
+                view.map { NotchWingMark.hasRunningDisplayLink(in: $0) } ?? false,
+                timers.count + deps.notices.scheduledTimerCount
+            )
+        }
+
         /// `-HaloNotchFixture <state>` (task 8.7): commits one state and ignores every later input.
         func hold(_ content: NotchContentState) {
             let metrics = content.metrics
@@ -843,6 +862,7 @@ struct NotchEnvironment: Equatable {
         copyTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard let self, !Task.isCancelled else { return }
+            self.copyTask = nil
             self.copiedAt = nil
             self.render()
         }
@@ -855,6 +875,7 @@ struct NotchEnvironment: Equatable {
         aiEditTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Self.aiEditConfirmationLife))
             guard let self, !Task.isCancelled else { return }
+            self.aiEditTask = nil
             self.aiEditConfirmation = nil
             self.render()
         }
@@ -1000,6 +1021,12 @@ struct NotchEnvironment: Equatable {
 
     /// Retracts to the housing and orders the panel out when it settles; at rest only the sensor stays.
     private func retractToRest(_ canvas: NotchCanvas, metrics: NotchMetrics, now: TimeInterval, cause: Cause) {
+        // The closed body has no click gate or download figure to refresh.
+        gateTask?.cancel()
+        gateTask = nil
+        downloadTask?.cancel()
+        downloadTask = nil
+        downloadFigure = nil
         guard let from = committed else {
             canvas.sensorActive = environment.sensorOn
             return
@@ -1026,6 +1053,7 @@ struct NotchEnvironment: Equatable {
         settleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, self.committed == nil else { return }
+            self.settleTask = nil
             canvas.orderOut()
             canvas.sensorActive = self.environment.sensorOn
         }
@@ -1054,6 +1082,7 @@ struct NotchEnvironment: Equatable {
         settleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
+            self.settleTask = nil
             self.canvas?.settle()
             self.hitTester?.retest()
         }
@@ -1071,6 +1100,7 @@ struct NotchEnvironment: Equatable {
             clickGate.swappedAt = now
         }
         gateTask?.cancel()
+        gateTask = nil
         let opens = [
             clickGate.openStarted.map { $0 + BodyClickGate.openDelay },
             clickGate.swappedAt.map { $0 + BodyClickGate.swapDelay },
@@ -1078,7 +1108,9 @@ struct NotchEnvironment: Equatable {
         guard let at = opens.max() else { return }
         gateTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(at - now + 0.001))
-            guard let self, !Task.isCancelled, let content = self.committedContent else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.gateTask = nil
+            guard let content = self.committedContent else { return }
             self.canvas?.acceptsBodyClicks = self.clickGate.accepts(at: self.deps.clock(), reveal: self.reveal(content))
             self.hitTester?.retest()
         }

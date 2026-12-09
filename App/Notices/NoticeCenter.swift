@@ -70,6 +70,9 @@ import QuartzCore
     private var deps: Dependencies
     private var noticeTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
+    #if DEBUG
+        var scheduledTimerCount: Int { [noticeTask, idleTask].compactMap { $0 }.count }
+    #endif
     private var barNotice: HaloNotice?
     /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
     private var latestSession: UUID?

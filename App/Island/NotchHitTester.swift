@@ -85,6 +85,10 @@ struct NotchPointer: Equatable {
     /// Whether the event monitors run (only while a shape shows).
     var monitorsInstalled: Bool { !tokens.isEmpty }
 
+    #if DEBUG
+        var eventMonitorCount: Int { tokens.count }
+    #endif
+
     /// The shape now targeted, in shape-local coordinates (nil at rest), with its covered bands. Installs or removes
     /// the monitors and re-tests the still pointer.
     func setShape(_ shape: NotchShape?, bands: [CGRect], metrics: NotchMetrics) {

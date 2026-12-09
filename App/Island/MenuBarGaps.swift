@@ -52,6 +52,9 @@ import HaloUI
     private(set) var right: CGFloat?
     private var refreshTask: Task<Void, Never>?
     private var periodicTask: Task<Void, Never>?
+    #if DEBUG
+        var hasPeriodicTimer: Bool { periodicTask != nil }
+    #endif
     private var metrics: NotchMetrics?
     /// The cached gaps changed (nil is unknown).
     var onChange: (@MainActor (CGFloat?, CGFloat?) -> Void)?

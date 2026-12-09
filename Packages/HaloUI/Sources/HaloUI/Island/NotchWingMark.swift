@@ -1,5 +1,9 @@
 import SwiftUI
 
+#if DEBUG
+    import AppKit
+#endif
+
 /// The leading wing's live mark (improve-notch-island D11): the floating bar's thick hourglass and its
 /// renditions, over the island's 45 percent ghost on black. A seam with `LiveMarkView`'s call shape plus
 /// `ghostOpacity`, because `onboarding-live-mark` had not merged when this change started; after that merge the
@@ -8,6 +12,13 @@ import SwiftUI
 /// Reduce Motion (the system setting or the model's flag) draws the bar's glyph stills with their 120 ms
 /// crossfade. The ribbon is drawn at 18 pt; another `ribbonHeight` scales the same drawing.
 public struct NotchWingMark: View {
+    #if DEBUG
+        @_spi(NotchDiagnostics) public static func hasRunningDisplayLink(in view: NSView) -> Bool {
+            if let mark = view as? HourglassMarkView { return mark.hasRunningDisplayLink }
+            return view.subviews.contains { hasRunningDisplayLink(in: $0) }
+        }
+    #endif
+
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
     private let ribbonHeight: CGFloat

@@ -127,7 +127,7 @@ Conventions for every task:
 
 ## 16. Rest cost and signposts (agent-runnable)
 
-- [ ] 16.1 Add `AppTests/NotchRestCostTests.swift` (D23, spec "Nothing at rest"): start the renderer with fixture metrics and no dictation; after it settles it reports (through Debug-only counters on `IslandHost`) zero installed event monitors, no running display link, no scheduled timers, and the panel ordered out with only the sensor present; after a dial open and close it returns to the same state; while a compact wing shows, the 5 s gap timer exists, and it is gone at rest. Settling waits through `TimingBudget`, never a fixed sleep. Verify: `make generate && make build` exits 0 (suite runs at 19.3; add it to that grep).
+- [x] 16.1 Add `AppTests/NotchRestCostTests.swift` (D23, spec "Nothing at rest"): start the renderer with fixture metrics and no dictation; after it settles it reports (through Debug-only counters on `IslandHost`) zero installed event monitors, no running display link, no scheduled timers, and the panel ordered out with only the sensor present; after a dial open and close it returns to the same state; while a compact wing shows, the 5 s gap timer exists, and it is gone at rest. Settling waits through `TimingBudget`, never a fixed sleep. Verify: `make generate && make build` exits 0 (suite runs at 19.3; add it to that grep).
 - [ ] 16.2 Add a signpost test to `NotchFirstFrameTests`: the renderer emits `notchFirstFrame` on a hotkey, `notchOpen` on a click open and `notchHubOpen` on a Recent click, through an injected signposter. Verify: `make build` exits 0 (suite runs at 19.3).
 
 ## 17. On-device verification (this Mac; R17 §7.3)

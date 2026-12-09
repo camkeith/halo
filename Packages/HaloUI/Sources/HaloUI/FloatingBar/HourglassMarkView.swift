@@ -43,6 +43,9 @@ final class HourglassMarkView: NSView {
     private let streakMask = CAShapeLayer()
     private let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
     nonisolated(unsafe) private var link: CADisplayLink?
+    #if DEBUG
+        var hasRunningDisplayLink: Bool { link?.isPaused == false }
+    #endif
     private var colorsAreGold = true
     /// Kept when the view leaves its window, so the streak can resume without another model update.
     private var streakWanted = false
