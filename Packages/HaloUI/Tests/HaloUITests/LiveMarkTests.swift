@@ -185,6 +185,36 @@ import Testing
         #expect((view.turn.animationKeys() ?? []).filter { $0 == "turn" }.count == 1)
     }
 
+    @Test func rerenderingThePlateResultDoesNotTurnAgain() throws {
+        var state = OnboardingViewState(
+            currentStep: .tryIt, numberedSteps: [.tryIt], typingListName: "Accessibility", appName: "Halo")
+        state.tryPhase = .result(text: "Hello", hallmark: "h", caption: nil)
+        state.level = -24
+        let actions = OnboardingActions()
+        let hosting = NSHostingView(
+            rootView: PlateView(state: state, actions: actions))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 640), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        let mark = try #require(find(HourglassMarkView.self, in: hosting))
+        // Keep the animation from expiring while SwiftUI applies the new inputs.
+        mark.turn.speed = 0
+        let turn = try #require(mark.turn.animation(forKey: "turn"))
+        #expect(mark.level?() == -24)
+
+        state.level = -18
+        hosting.rootView = PlateView(state: state, actions: actions)
+        hosting.layoutSubtreeIfNeeded()
+        let updated = try #require(find(HourglassMarkView.self, in: hosting))
+        #expect(updated.level?() == -18, "The representable received the new input")
+        #expect(updated === mark)
+        #expect(updated.turn.animation(forKey: "turn") === turn)
+    }
+
     // MARK: Plate alignment (task 2.4)
 
     @Test func liveRibbonCoversTheGlossyRibbon() throws {
