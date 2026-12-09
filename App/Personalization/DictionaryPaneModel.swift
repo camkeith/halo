@@ -1,0 +1,336 @@
+import Foundation
+import HaloCore
+import HaloData
+import HaloModels
+import HaloPlatform
+import HaloUI
+import Observation
+
+/// The Settings › Dictionary pane over the library (add-personalization D15, D16): maps entries, aliases and
+/// candidates into `DictionarySettingsViewState` with their `TermFold.key` search keys, writes every edit as one
+/// change set through `PersonalizationStore.edit`, and registers each committed set with the window's undo manager.
+/// Nothing here logs a word: failures log through the store's `PersonalizationLogLine` builders.
+@MainActor @Observable final class DictionaryPaneModel {
+    struct Environment {
+        /// The store once the library is open; nil while it is locked or not open yet.
+        var store: @MainActor () -> PersonalizationStore?
+        var commonWords: SpellCheckerCommonWords
+        var language: @MainActor () -> DictationLanguage
+        /// The word-boosting model's state, from the model store and the speech service.
+        var boosting: @MainActor () -> DictionarySettingsViewState.Boosting
+        var downloadBoosting: @MainActor () -> Void
+        /// Stops the boosting model's download.
+        var cancelBoosting: @MainActor () -> Void = {}
+        /// The import file the user chose (an open panel on the Settings window), or nil.
+        var chooseFile: @MainActor () async -> URL?
+        var now: @MainActor () -> Date = { Date() }
+    }
+
+    @ObservationIgnored private let environment: Environment
+    /// The Settings window's undo manager.
+    @ObservationIgnored var undoManager: UndoManager?
+
+    private(set) var records = PersonalizationStore.DictionaryRows(entries: [], aliases: [], candidates: [])
+    /// Entry id to the manual alias that is a common word (D5).
+    private var commonAliases: [String: String] = [:]
+    var filter: DictionarySettingsViewState.Filter = .all
+    var search = ""
+    /// The entry an Add or edit duplicated.
+    private(set) var duplicate: DictionaryEntryRecord?
+    private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
+    private(set) var importRefusal: String?
+    private(set) var failure: String?
+    /// The last Undo's work, so a test can wait for it.
+    @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
+
+    init(environment: Environment) {
+        self.environment = environment
+    }
+
+    var state: DictionarySettingsViewState {
+        let aliases = Dictionary(grouping: records.aliases, by: \.entryID)
+        let rows = records.entries.map { entry in
+            Self.row(entry, aliases: aliases[entry.id] ?? [], commonAlias: commonAliases[entry.id])
+        }
+        let suggestions = records.candidates.filter { !$0.dismissed }.map { candidate in
+            DictionarySettingsViewState.Suggestion(
+                id: candidate.id, wrong: candidate.wrongText, right: candidate.rightText, count: candidate.count,
+                searchKeys: [TermFold.key(candidate.wrongText), TermFold.key(candidate.rightText)])
+        }
+        return DictionarySettingsViewState(
+            rows: rows, suggestions: suggestions, filter: filter, search: search, searchKey: TermFold.key(search),
+            boosting: environment.boosting(), boostingBytes: ModelRegistry.parakeetCtc110m.totalBytes,
+            duplicate: duplicate.flatMap { entry in rows.first { $0.id == entry.id } },
+            pendingImport: pendingImport?.summary, importRefusal: importRefusal, failure: failure,
+            now: environment.now(), locked: environment.store() == nil)
+    }
+
+    var actions: DictionarySettingsActions {
+        DictionarySettingsActions(
+            add: { [weak self] word, aliases in await self?.add(word, aliases: aliases) ?? false },
+            edit: { [weak self] id, word, aliases in await self?.edit(id, word: word, aliases: aliases) ?? false },
+            setStarred: { [weak self] id, starred in Task { await self?.setStarred(id, starred) } },
+            remove: { [weak self] ids in Task { await self?.remove(ids) } },
+            setFilter: { [weak self] in self?.filter = $0 },
+            setSearch: { [weak self] in self?.search = $0 },
+            clearDuplicate: { [weak self] in self?.duplicate = nil },
+            chooseImport: { [weak self] in Task { await self?.chooseImport() } },
+            confirmImport: { [weak self] in Task { await self?.confirmImport() } },
+            cancelImport: { [weak self] in self?.cancelImport() },
+            clearLearned: { [weak self] in Task { await self?.clearLearned() } },
+            deleteAll: { [weak self] in Task { await self?.deleteAll() } },
+            addSuggestion: { [weak self] id in Task { await self?.addSuggestion(id) } },
+            dismissSuggestion: { [weak self] id in Task { await self?.dismissSuggestion(id) } },
+            downloadBoosting: { [weak self] in self?.environment.downloadBoosting() },
+            cancelBoosting: { [weak self] in self?.environment.cancelBoosting() },
+            dismissFailure: { [weak self] in self?.failure = nil })
+    }
+
+    // MARK: Reading
+
+    /// Reads the library again (the window became key, or an edit committed).
+    func reload() async {
+        guard let store = environment.store() else {
+            records = PersonalizationStore.DictionaryRows(entries: [], aliases: [], candidates: [])
+            return
+        }
+        do {
+            let rows = try await store.dictionaryRows()
+            commonAliases = commonAliases(rows)
+            records = rows
+        } catch {
+            // The store logged the code; the pane keeps what it showed.
+        }
+    }
+
+    /// The manual aliases whose every word is common, per entry (D5).
+    private func commonAliases(_ rows: PersonalizationStore.DictionaryRows) -> [String: String] {
+        let manual = rows.aliases.filter { $0.source == .manual }
+        let words = manual.map { SnapPass.lookupWords($0.text) }
+        var answers = CommonWords()
+        let all = Array(words.reduce(into: Set<String>()) { $0.formUnion($1) })
+        var start = 0
+        while start < all.count {
+            let end = min(all.count, start + SpellCheckerCommonWords.lookupLimit)
+            answers = answers.merging(
+                environment.commonWords.answers(for: all[start..<end], language: environment.language()))
+            start = end
+        }
+        var result: [String: String] = [:]
+        for (alias, words) in zip(manual, words) where !words.isEmpty && result[alias.entryID] == nil {
+            if words.allSatisfy(answers.isCommon) { result[alias.entryID] = alias.text }
+        }
+        return result
+    }
+
+    static func row(
+        _ entry: DictionaryEntryRecord, aliases: [DictionaryAliasRecord], commonAlias: String?
+    ) -> DictionarySettingsViewState.Row {
+        let learnedAliases = aliases.filter { $0.learnedVia != nil }.sorted { $0.lastSeenAt > $1.lastSeenAt }
+        var learned: DictionarySettingsViewState.Learned?
+        if let newest = learnedAliases.first {
+            learned = .init(date: newest.lastSeenAt, path: newest.learnedVia.map(Self.path))
+        } else if entry.source == .learned {
+            learned = .init(date: entry.createdAt, path: nil)
+        }
+        let source: DictionarySettingsViewState.Source =
+            switch entry.source {
+            case .manual: .manual
+            case .learned: .learned
+            case .imported: .imported
+            }
+        return DictionarySettingsViewState.Row(
+            id: entry.id, word: entry.term, aliases: aliases.map(\.text), starred: entry.starred, source: source,
+            learned: learned, uses: entry.hitCount, addedAt: entry.createdAt,
+            searchKeys: [entry.key] + aliases.map(\.key), commonAlias: commonAlias)
+    }
+
+    private static func path(_ via: LearnedVia) -> DictionarySettingsViewState.LearnedPath {
+        switch via {
+        case .correction: .correction
+        case .field: .field
+        case .teach: .teach
+        }
+    }
+
+    // MARK: Writing
+
+    func add(_ word: String, aliases: [String]) async -> Bool {
+        duplicate = nil
+        return await write("added-word") { try await $0.addWord(term: word, aliases: aliases) }
+    }
+
+    func edit(_ id: String, word: String, aliases: [String]) async -> Bool {
+        duplicate = nil
+        return await write("edited-word") { try await $0.editWord(id: id, term: word, aliases: aliases) }
+    }
+
+    func setStarred(_ id: String, _ starred: Bool) async {
+        await write("starred-word") { try await $0.setStarred(id: id, starred: starred) }
+    }
+
+    func remove(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        await write("removed-word") { try await $0.removeWords(ids: ids) }
+    }
+
+    func clearLearned() async {
+        await write("cleared-learned-words") { try await $0.clearLearned() }
+    }
+
+    func deleteAll() async {
+        await write("deleted-all-words") { try await $0.deleteAllWords() }
+    }
+
+    func addSuggestion(_ id: String) async {
+        await write("learned-words") { try await $0.addCandidateAsWord(id: id) }
+    }
+
+    /// Dismiss is not an edit (D12): the candidate stays, marked, so it is never counted again.
+    func dismissSuggestion(_ id: String) async {
+        await write(nil) { store in
+            try await store.dismissCandidate(id: id)
+            return nil
+        }
+    }
+
+    // MARK: Import
+
+    func chooseImport() async {
+        guard let url = await environment.chooseFile() else { return }
+        importFile(at: url)
+    }
+
+    /// Reads a chosen file, refusing one over the size limit before reading it (D15).
+    func importFile(at url: URL) {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= VocabularyImport.maximumBytes else {
+            importRefusal = ImportResult.Refusal.tooLarge.message(for: .dictionary)
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else {
+            importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
+            return
+        }
+        importData(data)
+    }
+
+    func importData(_ data: Data) {
+        let result = VocabularyImport.parse(
+            data: data, kind: .dictionary, existing: Set(records.entries.map(\.key)))
+        if let refusal = result.refusal {
+            importRefusal = refusal.message(for: .dictionary)
+            return
+        }
+        pendingImport = (Self.summary(result, kind: .words), result.rows)
+    }
+
+    func confirmImport() async {
+        guard let pending = pendingImport else { return }
+        pendingImport = nil
+        let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+        let wrote = await write("imported-words") { try await $0.importWords(pending.rows) }
+        if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+    }
+
+    func cancelImport() {
+        pendingImport = nil
+        importRefusal = nil
+    }
+
+    static func summary(_ result: ImportResult, kind: ImportSummary.Kind) -> ImportSummary {
+        ImportSummary(
+            kind: kind, adding: result.rows.count, duplicates: result.skipped[.duplicate] ?? 0,
+            tooLong: result.skipped[.tooLong] ?? 0, empty: result.skipped[.empty] ?? 0, overLimit: result.overLimit)
+    }
+
+    // MARK: Undo
+
+    /// The journal's Undo of one change set (Edit › Undo in the Settings window).
+    func undo(_ changeSetID: String) {
+        undoWork = Task {
+            if let store = environment.store() {
+                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+            } else {
+                failure = Self.lockedFailure
+            }
+            await reload()
+        }
+    }
+
+    /// Runs one write; a committed change set is registered for Undo under `messageKey` and the rows are read again.
+    /// A duplicate selects the existing entry; any other failure is said in words.
+    @discardableResult private func write(
+        _ messageKey: String?, _ body: @escaping @Sendable (LocalStore) async throws -> String?
+    ) async -> Bool {
+        guard let store = environment.store() else {
+            failure = Self.lockedFailure
+            return false
+        }
+        do {
+            let id = try await store.edit(body)
+            if let id, let messageKey {
+                PaneUndo.register(undoManager, messageKey: messageKey) { [weak self] in self?.undo(id) }
+            }
+            await reload()
+            return true
+        } catch StoreError.duplicate(let existing) {
+            let key = TermFold.key(existing)
+            duplicate = records.entries.first { $0.key == key }
+            if duplicate == nil {
+                await reload()
+                duplicate = records.entries.first { $0.key == key }
+            }
+            return false
+        } catch StoreError.invalidText {
+            failure = Self.tooLongFailure
+            return false
+        } catch {
+            failure = Self.writeFailure
+            return false
+        }
+    }
+
+    static let lockedFailure = "Your library isn't open, so Halo can't change your dictionary right now."
+    static let tooLongFailure = "A word needs a letter or digit and can be up to 60 characters."
+    static let writeFailure = "Halo couldn't save that change. Your dictionary is as it was."
+    static let undoFailure = "Halo couldn't undo that change. Your dictionary is as it was."
+
+    // MARK: Boosting
+
+    /// The footer's reason for a failed download.
+    static func downloadFailure(_ failure: ModelStoreFailure) -> DictionarySettingsViewState.DownloadFailure {
+        switch failure {
+        case .download: .network
+        case .insufficientSpace: .space
+        case .fileSystem: .fileSystem
+        case .integrity: .integrity
+        }
+    }
+
+    /// The footer's state from the model store's readiness and the speech service's boosting state.
+    static func boosting(
+        readiness: ModelReadiness?, service: SpeechEngineState?
+    ) -> DictionarySettingsViewState.Boosting {
+        switch readiness {
+        case .downloading(let completed, let total):
+            let percent = total > 0 ? Int(Double(completed) / Double(total) * 100) : 0
+            return .downloading(percent: min(max(percent, 0), 99))
+        case .queued:
+            return .downloading(percent: 0)
+        case .verifying:
+            return .checking
+        case .failed(let failure):
+            return .downloadFailed(Self.downloadFailure(failure))
+        // A paused download keeps its bytes; Download resumes it (add-llm-service D12).
+        case .missing, .paused, nil:
+            return .missing
+        case .ready:
+            switch service {
+            case .ready: return .ready
+            case .failed: return .serviceFailed
+            case .loading, .notInstalled, nil: return .starting
+            }
+        }
+    }
+}
