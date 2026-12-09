@@ -140,6 +140,85 @@ import Testing
         await reopened.close()
     }
 
+    @Test func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let file = fixture.support.appending(path: "follow-up.txt")
+        let bytes = Data("Synthetic follow-up notes".utf8)
+        try bytes.write(to: file)
+        let attachments = fixture.root.appending(path: "Attachments", directoryHint: .isDirectory)
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = HeldService()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner, chooseFiles: { _ in [file] }, resolveModel: { HeldService.model })
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func field() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        try await waitForAsk { field() != nil }
+        let composer = try #require(field())
+        try #require(window.makeFirstResponder(composer))
+        func send(_ text: String) {
+            composer.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            composer.keyDown(with: Key.returnKey.event(in: window))
+        }
+        send("What did we promise Dev?")
+        try await waitForStore { await service.isHeld }
+        await service.emit("Accepted partial")
+        try await waitForAsk { session.preview?.text == "Accepted partial" && composer.string.isEmpty }
+        let chatID = try #require(session.transcript?.thread.id)
+        let parent = try #require(session.preview?.versionID)
+
+        await session.attachFiles(in: window)
+        let ref = try #require(session.draftFiles.first?.file.reference)
+        send("Which deck was it?")
+        try await waitForStore { await runner.queuedMessage(in: chatID)?.version.text == "Which deck was it?" }
+        let first = try #require(await runner.queuedMessage(in: chatID))
+        try await waitForAsk { composer.string.isEmpty && session.draftFiles.isEmpty && !session.isSending }
+        send("When is it due?")
+        let combined = "Which deck was it?\n\nWhen is it due?"
+        try await waitForStore { await runner.queuedMessage(in: chatID)?.version.text == combined }
+        let queued = try #require(await runner.queuedMessage(in: chatID))
+        #expect(queued.version.id == first.version.id)
+        #expect(queued.version.attachments == [ref])
+        #expect(queued.attachments.map(\.hash) == [ref.blobHash])
+        #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().map(\.id) == [parent])
+        #expect(try await fixture.store.blob(hash: ref.blobHash) == nil)
+        #expect(!FileManager.default.fileExists(atPath: attachments.path))
+        #expect(await service.isHeld)
+        #expect(await service.requestCount == 1)
+        #expect(await service.cancellations.isEmpty)
+
+        await service.finish("A finished reply")
+        try await waitForAsk {
+            session.transcript?.thread.selectedPath().last?.id == queued.version.id
+                && session.transcript?.thread.selectedPath().last?.reply?.state == .done
+        }
+        await runner.waitForReply(in: chatID)
+        #expect(await runner.queuedMessage(in: chatID) == nil)
+        #expect(await service.requestCount == 2)
+        #expect(window.firstResponder === composer)
+        #expect(composer.string.isEmpty)
+        let reopened = try await fixture.reopened()
+        let saved = try #require(try await reopened.conversation(id: chatID))
+        #expect(saved.turns.count == 2)
+        #expect(saved.selectedPath().map(\.id) == [parent, queued.version.id])
+        #expect(saved.turns.first { $0.id == queued.version.turnID }?.parentVersionID == parent)
+        #expect(saved.selectedPath().last?.text == combined)
+        #expect(saved.selectedPath().last?.attachments == [ref])
+        #expect(try await reopened.blobData(hash: ref.blobHash) == bytes)
+        await reopened.close()
+    }
+
     @Test(arguments: [false, true])
     func heldReplyShowsEvidenceThenStreamsAndReopensWithItsCitation(purge: Bool) async throws {
         let fixture = try await TemporaryStore()
@@ -409,6 +488,7 @@ import Testing
         private var handler: (@Sendable (LLMStreamEvent) -> Void)?
         private var final: String?
         private let ignoresCancellation: Bool
+        private(set) var requestCount = 0
         private(set) var cancellations: [UUID] = []
         var isHeld: Bool { handler != nil && final == nil }
 
@@ -417,6 +497,7 @@ import Testing
         func streamAsk(_ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
             async throws -> LLMResult
         {
+            requestCount += 1
             role = generation.role
             request = generation
             handler = onEvent

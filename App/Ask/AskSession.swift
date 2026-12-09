@@ -327,6 +327,10 @@ import Observation
     func canSendFollowUp(in chatID: String) -> Bool { followUpParent(in: chatID) != nil }
 
     func sendFollowUp(in chatID: String) async {
+        if let active = preview, transcript?.thread.id == chatID {
+            await queueFollowUp(in: chatID, after: active.versionID)
+            return
+        }
         guard let parent = followUpParent(in: chatID) else { return }
         let read = chatRead
         let text = draft
@@ -354,6 +358,33 @@ import Observation
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
         } catch {
             notice = "Ask can’t open your library right now."
+        }
+    }
+
+    private func queueFollowUp(in chatID: String, after versionID: String) async {
+        guard canSend, !isChangingVersion, edit == nil, !isRevealingSearch,
+            let parent = transcript?.thread.selectedPath().last, parent.id == versionID,
+            parent.reply?.state.isFinal != true
+        else { return }
+        let text = draft
+        let files = draftFiles.map(\.file)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
+            attachments: files.map(\.reference))
+        let model = modelForNextReply()
+        notice = nil
+        isSending = true
+        defer { isSending = false }
+        do {
+            try await runner.queueMessage(
+                in: chatID, version: version, attachments: files.map(\.draft), model: model,
+                afterVersionID: versionID)
+            if draft == text { draft = "" }
+            draftFiles.removeAll()
+        } catch StoreError.invalidAttachment {
+            notice = "Add up to \(AskAttachmentLimits.perMessage) files to the queued message."
+        } catch {
+            notice = "Couldn’t queue that message. Your draft is still here."
         }
     }
 

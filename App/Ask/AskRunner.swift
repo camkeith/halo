@@ -144,9 +144,12 @@ actor AskRunner {
 
     /// A follow-up stays in memory until the current reply has been written to the library.
     func queueMessage(
-        in chatID: String, version: AskVersion, attachments: [AskDraftAttachment], model: Model?
+        in chatID: String, version: AskVersion, attachments: [AskDraftAttachment], model: Model?,
+        afterVersionID: String? = nil
     ) throws {
-        guard let run = runs[chatID], run.task != nil, !run.stopping, !run.finalizing else {
+        guard let run = runs[chatID], run.task != nil, !run.stopping, !run.finalizing,
+            afterVersionID == nil || run.versionID == afterVersionID
+        else {
             throw StoreError.invalidChat
         }
         let first = QueuedMessage(
