@@ -1,5 +1,6 @@
 """Run named release fixture suites and require a pass for every mapped case."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,6 @@ import sys
 import tempfile
 import unittest
 from typing import cast
-from xml.etree import ElementTree
 
 
 HOSTED_PEER_CASES = (
@@ -17,6 +17,13 @@ HOSTED_PEER_CASES = (
     "SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
     "LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
 )
+BOOL_ARMS = {"true", "false"}
+PACKAGE_ONLY_CASES = {
+    'PeerSigningPolicyTests/rejectsMalformedTeam(_:)': {'""', '"ABC123"', '"ABCDEFGHIJK"', '"abcdef1234"',
+                                                      '"ABCD1234"!"', '"ABCD1234ÉZ"'},
+    'PeerSigningPolicyTests/rejectsWrongIdentifierWithOtherIdentityHeldFixed(peer:)': {'"app"', '"speech"', '"llm"'},
+    'PeerSigningPolicyTests/pinsDeveloperIDApplicationChainTeamAndExactPeerIdentifiers()': set(),
+}
 
 
 SUITES = {
@@ -28,6 +35,8 @@ SUITES = {
         "test_release_fixtures.FixtureGateTests.test_complete_passing_suite",
         "test_release_fixtures.HostedPeerGateTests.test_package_success_cannot_substitute_for_a_hosted_peer_run",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_result_requires_each_case_to_pass",
+        "test_release_fixtures.HostedPeerGateTests.test_hosted_receipt_binds_commit_and_result",
+        "test_release_fixtures.HostedPeerGateTests.test_package_result_requires_each_argument",
     ),
     "distribution-graph": (
         "test_release_fixtures.DistributionGraphTests.test_distribution_archives_only_the_shipping_app",
@@ -190,17 +199,51 @@ def cases(suite):
 
 def run_peers():
     with tempfile.TemporaryDirectory(prefix="halo-peer-results-") as folder:
-        xml = Path(folder).resolve() / "peers.xml"
+        stream = Path(folder).resolve() / "peers.jsonl"
         selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"]
                             if case.startswith("HaloCoreTests."))
         subprocess.run(["swift", "test", "--jobs", "6", "--package-path", "Packages/HaloCore",
-                        "--filter", selected, "--xunit-output", str(xml)], check=True)
-        report = ElementTree.parse(xml.with_name("peers-swift-testing.xml"))
-        return {
-            f"{case.attrib['classname']}/{case.attrib['name']}": "skipped" if case.find("skipped") is not None
-            else "failed" if case.find("failure") is not None or case.find("error") is not None else "passed"
-            for case in report.iter("testcase")
-        }
+                        "--filter", selected, "--event-stream-output-path", str(stream)], check=True)
+        with stream.open(encoding="utf-8") as records:
+            return package_peer_statuses(map(json.loads, records))
+
+
+def expected_arms(identifier):
+    if identifier in PACKAGE_ONLY_CASES:
+        return PACKAGE_ONLY_CASES[identifier]
+    return BOOL_ARMS if identifier.endswith("(checkOnClient:)") else set()
+
+
+def complete_arms(actual, expected):
+    return len(actual) == len(expected) and set(actual) == expected
+
+
+def package_peer_statuses(records):
+    observed = {}
+    for record in records:
+        if record["version"] != 0:
+            raise ValueError("unsupported Swift Testing event stream version")
+        if record["kind"] != "event":
+            continue
+        event = record["payload"]
+        key = "/".join(event.get("testID", "").split("/")[:2])
+        if key not in SUITES["peers"] or not key.startswith("HaloCoreTests."):
+            continue
+        entry = observed.setdefault(key, {"ends": [], "arms": [], "problem": False})
+        kind = event["kind"]
+        if kind == "testEnded":
+            entry["ends"].append([message.get("symbol") for message in event["messages"]])
+        elif kind == "testCaseEnded":
+            entry["arms"].append(event["_testCase"]["displayName"])
+        elif kind in ("issueRecorded", "testSkipped", "testCaseSkipped"):
+            entry["problem"] = True
+    # Swift Testing v0 has no pass message at the argument level. Require exact
+    # argument completions, one parent pass, no issue or skip, and a successful exit.
+    return {
+        key: "passed" if not entry["problem"] and entry["ends"] == [["pass"]]
+        and complete_arms(entry["arms"], expected_arms(key.removeprefix("HaloCoreTests."))) else "failed"
+        for key, entry in observed.items()
+    }
 
 
 def hosted_peer_statuses(report):
@@ -218,8 +261,12 @@ def hosted_peer_statuses(report):
                     identifier = case.get("nodeIdentifier")
                     if identifier in HOSTED_PEER_CASES and case.get("nodeType") == "Test Case":
                         key = f"HaloAppTests.{identifier}"
-                        if key not in statuses or statuses[key] == "passed":
-                            statuses[key] = "passed" if passed(case) else "failed"
+                        children = case.get("children", [])
+                        arms = [child["name"].removeprefix("checkOnClient: ") for child in children
+                                if child.get("nodeType") == "Arguments"]
+                        valid = (key not in statuses and passed(case) and len(arms) == len(children)
+                                 and complete_arms(arms, expected_arms(identifier)))
+                        statuses[key] = "passed" if valid else "failed"
     return statuses
 
 
@@ -234,10 +281,8 @@ def main(suite):
                   file=sys.stderr)
             return 1
         try:
-            report = subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", "tests",
-                                              "--path", hosted_result], text=True)
-            statuses = {**hosted_peer_statuses(json.loads(report)), **run_peers()}
-        except (OSError, subprocess.CalledProcessError, ElementTree.ParseError, json.JSONDecodeError) as error:
+            statuses = {**verify_hosted(Path(hosted_result)), **run_peers()}
+        except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
             print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())
@@ -257,7 +302,61 @@ def main(suite):
     return 0
 
 
+def clean_source():
+    if subprocess.check_output(["git", "status", "--porcelain"], text=True):
+        raise ValueError("hosted peer evidence requires a clean source checkout")
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+
+def hosted_report(result):
+    return subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", "tests",
+                                    "--path", str(result)], text=True)
+
+
+def hosted_binding(info, report):
+    # Bind the unique result root recorded by Xcode as well as the parsed outcomes.
+    return hashlib.sha256(info + b"\0" + report.encode()).hexdigest()
+
+
+def hosted_receipt_path(result):
+    return result.with_suffix(".peer-receipt.json")
+
+
+def run_hosted(result, command):
+    receipt = hosted_receipt_path(result)
+    commit = clean_source()
+    receipt.unlink(missing_ok=True)
+    info = result / "Info.plist"
+    previous = info.read_bytes() if info.exists() else None
+    subprocess.run(command, check=True)
+    current = info.read_bytes()
+    if previous == current:
+        raise ValueError("hosted peer command did not produce a fresh result")
+    report = hosted_report(result)
+    if clean_source() != commit:
+        raise ValueError("source changed during the hosted peer run")
+    receipt.write_text(json.dumps({"commit": commit, "result_sha256": hosted_binding(current, report)}) + "\n")
+
+
+def verify_hosted(result):
+    receipt = json.loads(hosted_receipt_path(result).read_text())
+    if receipt["commit"] != clean_source():
+        raise ValueError("hosted peer result is not for the current commit")
+    report = hosted_report(result)
+    if receipt["result_sha256"] != hosted_binding((result / "Info.plist").read_bytes(), report):
+        raise ValueError("hosted peer result does not match its receipt")
+    return hosted_peer_statuses(json.loads(report))
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 3 and sys.argv[1] == "run-hosted-peers":
+        try:
+            run_hosted(Path(sys.argv[2]), sys.argv[3:])
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.returncode)
+        except (OSError, ValueError) as error:
+            sys.exit(f"release-fixtures: hosted peer run failed: {error}")
+        sys.exit(0)
     if len(sys.argv) != 2 or not sys.argv[1]:
         sys.exit("usage: make release-fixtures SUITE=<suite>")
     sys.exit(main(sys.argv[1]))

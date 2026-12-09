@@ -204,10 +204,58 @@ class HostedPeerGateTests(unittest.TestCase):
             self.assertEqual(release_fixtures.main("peers"), 1)
         self.assertIn("PEER_HOSTED_XCRESULT", stderr.getvalue())
 
+    def test_hosted_receipt_binds_commit_and_result(self):
+        commit = "a" * 40
+        with tempfile.TemporaryDirectory() as folder:
+            result = Path(folder) / "Test.xcresult"
+            result.mkdir()
+            info = result / "Info.plist"
+            info.write_bytes(b"result one")
+            receipt = result.with_suffix(".peer-receipt.json")
+            receipt.write_text(json.dumps({"commit": commit, "result_sha256": "0" * 64}))
+            with patch.object(release_fixtures, "clean_source", return_value="b" * 40), \
+                 patch.dict(os.environ, {"PEER_HOSTED_XCRESULT": str(result)}), \
+                 patch.object(release_fixtures.subprocess, "check_output", return_value='{"testNodes": []}'), \
+                 patch.object(release_fixtures, "run_peers") as package, \
+                 redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(release_fixtures.main("peers"), 1)
+                package.assert_not_called()
+            self.assertIn("hosted peer result is not for the current commit", stderr.getvalue())
+            report = '{"testNodes": []}'
+            with patch.object(release_fixtures, "clean_source", return_value=commit), \
+                 patch.object(release_fixtures, "hosted_report", return_value=report), \
+                 patch.object(release_fixtures.subprocess, "run") as hosted:
+                command = ["hosted-test", "test"]
+                with self.assertRaisesRegex(ValueError, "did not produce a fresh result"):
+                    release_fixtures.run_hosted(result, command)
+                self.assertFalse(receipt.exists())
+                hosted.side_effect = lambda *args, **kwargs: info.write_bytes(b"result two")
+                release_fixtures.run_hosted(result, command)
+                self.assertEqual(release_fixtures.verify_hosted(result), {})
+                info.write_bytes(b"result one")
+                with self.assertRaisesRegex(ValueError, "does not match its receipt"):
+                    release_fixtures.verify_hosted(result)
+
+    def test_package_result_requires_each_argument(self):
+        identifier = "HaloCoreTests.PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)"
+        test_id = identifier + "/PeerSigningPolicyTests.swift:9:6"
+
+        def event(kind, **payload):
+            return {"kind": "event", "version": 0, "payload": {"kind": kind, "testID": test_id, **payload}}
+
+        arms = [event("testCaseEnded", _testCase={"displayName": value}) for value in ("true", "false")]
+        end = event("testEnded", messages=[{"symbol": "pass"}])
+        self.assertEqual(release_fixtures.package_peer_statuses([*arms, end]), {identifier: "passed"})
+        for invalid in (arms[:1], arms[:1] * 2, [*arms, event("issueRecorded")], [*arms, end]):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(release_fixtures.package_peer_statuses([*invalid, end]), {identifier: "failed"})
+
     def test_hosted_result_requires_each_case_to_pass(self):
         identifiers = release_fixtures.HOSTED_PEER_CASES
         cases: list[dict[str, Any]] = [
-            {"nodeType": "Test Case", "nodeIdentifier": case, "result": "Passed"} for case in identifiers
+            {"nodeType": "Test Case", "nodeIdentifier": case, "result": "Passed", "children": [
+                {"nodeType": "Arguments", "name": value, "result": "Passed"} for value in ("true", "false")
+            ] if "checkOnClient:" in case else []} for case in identifiers
         ]
         bundle = {"name": "HaloAppTests", "nodeType": "Unit test bundle", "children": [{"children": cases}]}
         report = {"testNodes": [{"children": [bundle]}]}
@@ -218,8 +266,16 @@ class HostedPeerGateTests(unittest.TestCase):
             return suite_problems("peers", {**package_results, **release_fixtures.hosted_peer_statuses(report)})
 
         self.assertEqual(problems(), [])
-        cases[0]["children"] = [{"result": "Skipped"}]
+        arms = cases[0]["children"]
+        for invalid in ([], arms[:1], arms[:1] * 2, [arms[0], {**arms[1], "result": "Skipped"}],
+                        [arms[0], {**arms[1], "result": "Failed"}]):
+            with self.subTest(invalid=invalid):
+                cases[0]["children"] = invalid
+                self.assertEqual(problems(), [f"HaloAppTests.{identifiers[0]}: failed"])
+        cases[0]["children"] = arms
+        cases.append(cases[0].copy())
         self.assertEqual(problems(), [f"HaloAppTests.{identifiers[0]}: failed"])
+        cases.pop()
         cases.pop(0)
         self.assertEqual(problems(), [f"HaloAppTests.{identifiers[0]}: missing"])
         bundle["name"] = "HaloCoreTests"
