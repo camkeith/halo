@@ -901,15 +901,30 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
     }
 
+    /// The application queue can target the host when AppKit considers it and its transient child key.
+    static func clickInside(_ window: NSWindow, at point: NSPoint) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try mouseEvent(type, at: point, in: window, eventNumber: 1))
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
     func postMouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) async throws {
-        let event = try #require(
+        NSApp.postEvent(try Self.mouseEvent(type, at: point, in: window, eventNumber: eventNumber), atStart: false)
+        if type == .leftMouseUp { eventNumber += 1 }
+        try await Task.sleep(for: .milliseconds(60))
+    }
+
+    private static func mouseEvent(
+        _ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, eventNumber: Int
+    ) throws -> NSEvent {
+        try #require(
             NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1,
                 pressure: type == .leftMouseUp ? 0 : 1))
-        NSApp.postEvent(event, atStart: false)
-        if type == .leftMouseUp { eventNumber += 1 }
-        try await Task.sleep(for: .milliseconds(60))
+
     }
 
     func pickerDayPoint(_ label: String) throws -> NSPoint {
@@ -995,7 +1010,7 @@ import Testing
 }
 
 /// Fail at the unmet prerequisite rather than sending the next event to the wrong control.
-@MainActor private func requirePickerCondition(
+@MainActor func requirePickerCondition(
     _ expectation: String = "picker condition", sourceLocation: SourceLocation = #_sourceLocation,
     _ condition: () -> Bool
 ) async throws {

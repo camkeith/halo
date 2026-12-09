@@ -84,53 +84,65 @@ import Testing
         try await PickerRig.activate(window)
         let table = try #require(collectionTable(in: window))
         let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
+        let last7Days = DateInterval(start: PickerRig.date(2026, 12, 1), end: PickerRig.date(2026, 12, 8))
+        let last30Days = DateInterval(start: PickerRig.date(2026, 11, 8), end: PickerRig.date(2026, 12, 8))
 
         for key in [Key.escape, .returnKey] {
             try #require(window.makeFirstResponder(table))
             let previous = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
-            let picker = try await openCustomLensRange(in: window, label: "All time")
+            let picker = try await openCustomLensRange(in: window, model: model, label: "All time")
             if case .escape = key {
                 for character in "Dec 2 to 4" { NSApp.sendEvent(Key.character(String(character)).event(in: picker)) }
-                try await waitUntil {
-                    self.pickerItems(in: picker).contains { $0.label == "Apply Dec 2 to 4" }
+                try await requirePickerCondition("the edited range preview") {
+                    AXItem.picker(in: picker).contains {
+                        $0.id == DatePickerIdentifier.apply && $0.label == "Apply Dec 2 to 4"
+                    }
                 }
             }
             NSApp.sendEvent(key.event(in: picker))
-            try await waitUntil { window.isKeyWindow && !picker.isVisible }
             let label: String
             if case .escape = key {
+                try await requirePickerCondition("the picker to close without applying") {
+                    window.isKeyWindow && !picker.isVisible && !model.state.isRangePickerOpen
+                }
                 #expect(model.state.effectiveLens.range == nil)
+                #expect(model.state.lens.rangePreset == nil)
                 label = "All time"
             } else {
-                #expect(model.state.lens.rangePreset == .last7Days)
-                #expect(
-                    model.state.effectiveLens.range
-                        == DateInterval(
-                            start: PickerRig.date(2026, 12, 1), end: PickerRig.date(2026, 12, 8)))
+                try await requirePickerCondition("Return to commit the exact default range") {
+                    window.isKeyWindow && !picker.isVisible && !model.state.isRangePickerOpen
+                        && model.state.lens.rangePreset == .last7Days && model.state.effectiveLens.range == last7Days
+                }
                 label = "Last 7 days"
             }
-            try await waitUntil { self.lensRangeButton(in: window, titled: label) != nil }
+            try await requirePickerCondition("the range menu to read \(label)") {
+                self.lensRangeButton(in: window, titled: label) != nil
+            }
             try expectLensRangeFocus(
                 in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: previous)
         }
 
         try #require(window.makeFirstResponder(table))
         let previous = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
-        let picker = try await openCustomLensRange(in: window, label: "Last 7 days")
-        let chip = try #require(pickerItems(in: picker).first { $0.id == "date-picker-chip-last-30-days" })
-        let point = picker.convertPoint(fromScreen: NSPoint(x: chip.frame.midX, y: chip.frame.midY))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: picker.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.postEvent(event, atStart: false)
-            try await Task.sleep(for: .milliseconds(60))
+        let picker = try await openCustomLensRange(in: window, model: model, label: "Last 7 days")
+        let chipID = "date-picker-chip-last-30-days"
+        try await requirePickerCondition("a visible Last 30 days chip") {
+            AXItem.picker(in: picker).contains { $0.id == chipID && !$0.frame.isEmpty }
         }
-        try await waitUntil { window.isKeyWindow && !picker.isVisible && model.state.lens.rangePreset == .last30Days }
+        let chip = try #require(AXItem.picker(in: picker).first { $0.id == chipID && !$0.frame.isEmpty })
+        let point = picker.convertPoint(fromScreen: NSPoint(x: chip.frame.midX, y: chip.frame.midY))
+        try await PickerRig.clickInside(picker, at: point)
+        try await requirePickerCondition("the chip click to close the picker") {
+            !picker.isVisible && !model.state.isRangePickerOpen
+        }
+        try await requirePickerCondition("one chip click to commit the exact Last 30 days range") {
+            window.isKeyWindow && model.state.lens.rangePreset == .last30Days
+                && model.state.effectiveLens.range == last30Days
+        }
         let label = "Last 30 days"
-        try await waitUntil { self.lensRangeButton(in: window, titled: label) != nil }
+        try await requirePickerCondition("the range menu to read \(label)") {
+            self.lensRangeButton(in: window, titled: label) != nil
+        }
         try expectLensRangeFocus(in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: previous)
 
         let range = try #require(lensRangeButton(in: window, titled: label))
@@ -149,16 +161,29 @@ import Testing
         }
     }
 
-    private func openCustomLensRange(in window: NSWindow, label: String) async throws -> NSWindow {
+    private func openCustomLensRange(in window: NSWindow, model: LibraryWindowModel, label: String) async throws
+        -> NSWindow
+    {
         let range = try #require(lensRangeButton(in: window, titled: label))
         let anchor = window.convertToScreen(range.convert(range.bounds, to: nil))
-        trackLensRangeMenu(range, choosing: "Custom…")
-        try await waitUntil { NSApp.keyWindow.map(PickerRig.isPicker) == true }
-        let picker = try #require(NSApp.keyWindow)
-        try #require(PickerRig.isPicker(picker))
-        try await waitUntil { editedField(picker) != nil }
-        let focus = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
-        #expect(focus.accessibilityIdentifier() == DatePickerIdentifier.typedLine)
+        let checkedBeforeOpening = try #require(
+            trackLensRangeMenu(range, choosing: "Custom…"), "range menu did not track")
+        try #require(checkedBeforeOpening == [label])
+        try await requirePickerCondition("Custom… to request presentation") { model.state.isRangePickerOpen }
+        func keyPicker() -> NSWindow? {
+            window.childWindows?.first { $0.isVisible && $0.isKeyWindow && PickerRig.isPicker($0) }
+        }
+        // AppKit can report both the library and its transient child as key; inspect the host's child directly.
+        try await requirePickerCondition("Custom… to open a key picker") { keyPicker() != nil }
+        let picker = try #require(keyPicker())
+        try await requirePickerCondition("the range picker's typed line to own focus") {
+            guard picker.isKeyWindow, let field = editedField(picker) else { return false }
+            let editedFrame = picker.convertToScreen(field.convert(field.bounds, to: nil))
+            let editedCenter = NSPoint(x: editedFrame.midX, y: editedFrame.midY)
+            return AXItem.picker(in: picker).contains {
+                $0.id == DatePickerIdentifier.typedLine && $0.frame.contains(editedCenter)
+            }
+        }
         #expect(picker.frame.minX < anchor.midX && anchor.midX < picker.frame.maxX)
         #expect(min(abs(picker.frame.maxY - anchor.minY), abs(picker.frame.minY - anchor.maxY)) < 24)
         return picker
@@ -188,11 +213,13 @@ import Testing
         }
         defer { NotificationCenter.default.removeObserver(tracking) }
         range.performClick(nil)
+
         return selection.markedTitles
     }
 
     @MainActor private final class MenuSelection {
         var markedTitles: [String]?
+
     }
 
     private func lensRangeButton(in window: NSWindow, titled title: String) -> NSPopUpButton? {
@@ -206,10 +233,6 @@ import Testing
     private struct MainActorMenu: @unchecked Sendable {
         let value: NSMenu
         init(_ value: NSMenu) { self.value = value }
-    }
-
-    private func pickerItems(in window: NSWindow) -> [AXItem] {
-        window.contentView.map { AXItem.tree($0) } ?? []
     }
 
     @Test func modeNotInSectionIsDisabled() {
