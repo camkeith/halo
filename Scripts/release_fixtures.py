@@ -179,6 +179,7 @@ SUITES = {
         "test_release_feed.FeedTests.test_rejects_reusing_an_existing_tag_at_a_new_build",
         "test_release_feed.FeedTests.test_rejects_nonimmutable_candidate_url",
         "test_release_feed.FeedTests.test_first_candidate_requires_explicit_absence_and_fixture_mode",
+        "test_release_feed.FeedTests.test_pinned_sparkle_verifies_exact_fixture_feed_and_enclosure",
     ),
     "published": (
         "test_release_fixtures.PublishedTests.test_exact_readback_passes_without_writes",
