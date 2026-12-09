@@ -118,13 +118,14 @@ import Testing
 
 /// A key as the window receives it.
 enum Key {
-    case down, returnKey, escape, commandDelete
+    case down, returnKey, commandReturn, escape, commandDelete
 
     @MainActor func event(in window: NSWindow) -> NSEvent {
         let (characters, code, modifiers): (String, UInt16, NSEvent.ModifierFlags) =
             switch self {
             case .down: ("\u{F701}", 125, [.numericPad, .function])
             case .returnKey: ("\r", 36, [])
+            case .commandReturn: ("\r", 36, .command)
             case .escape: ("\u{1B}", 53, [])
             case .commandDelete: ("\u{7F}", 51, .command)
             }

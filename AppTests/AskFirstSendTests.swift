@@ -207,7 +207,8 @@ import Testing
         await reopened.close()
     }
 
-    @Test func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites() async throws {
+    @Test(arguments: [false, true])
+    func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites(sendNow: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let file = fixture.support.appending(path: "follow-up.txt")
@@ -265,6 +266,17 @@ import Testing
         #expect(await service.requestCount == 1)
         #expect(await service.cancellations.isEmpty)
 
+        if sendNow {
+            // Command-Return sends the queued message, not the newer text left in the field.
+            let newDraft = "Keep this for later"
+            composer.insertText(newDraft, replacementRange: NSRange(location: NSNotFound, length: 0))
+            composer.keyDown(with: Key.commandReturn.event(in: window))
+            let sentWhileHeld = try await askIsReady {
+                session.transcript?.thread.selectedPath().last?.id == queued.version.id
+            }
+            #expect(sentWhileHeld, "Command-Return must send the queue without waiting for the first answer")
+            #expect(composer.string == newDraft)
+        }
         await service.finish("A finished reply")
         try await waitForAsk {
             session.transcript?.thread.selectedPath().last?.id == queued.version.id
@@ -274,7 +286,7 @@ import Testing
         #expect(await runner.queuedMessage(in: chatID) == nil)
         #expect(await service.requestCount == 2)
         #expect(window.firstResponder === composer)
-        #expect(composer.string.isEmpty)
+        #expect(composer.string == (sendNow ? "Keep this for later" : ""))
         let reopened = try await fixture.reopened()
         let saved = try #require(try await reopened.conversation(id: chatID))
         #expect(saved.turns.count == 2)
@@ -282,6 +294,11 @@ import Testing
         #expect(saved.turns.first { $0.id == queued.version.turnID }?.parentVersionID == parent)
         #expect(saved.selectedPath().last?.text == combined)
         #expect(saved.selectedPath().last?.attachments == [ref])
+        if sendNow {
+            #expect(saved.selectedPath().first?.reply?.state == .stopped)
+            #expect(saved.selectedPath().first?.reply?.text == "Accepted partial")
+            #expect(await service.cancellations.count == 1)
+        }
         #expect(try await reopened.blobData(hash: ref.blobHash) == bytes)
         await reopened.close()
     }

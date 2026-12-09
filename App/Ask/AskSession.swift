@@ -164,6 +164,13 @@ import Observation
         await runner.stop(chatID: chatID)
     }
 
+    func sendQueuedMessageNow(in chatID: String) async {
+        guard !isSending, !isChangingVersion, !isRevealingSearch, edit == nil,
+            transcript?.thread.id == chatID
+        else { return }
+        await runner.sendNow(in: chatID)
+    }
+
     func updateScope(_ id: String) {
         Self.toggleScope(id, in: &scope)
     }

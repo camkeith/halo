@@ -142,7 +142,7 @@ struct AskOwnerView: View {
             dictationKey: library.state.dictationKeyName, showsThreadDraft: true,
             canSendInThread: id.map { session.canSendFollowUp(in: $0) && library.state.askSearchVersionID == nil }
                 ?? false,
-            send: send
+            sendNow: { sendQueuedMessageNow(in: id) }, send: send
         )
         .task(id: session.composerFocusRequest) {
             await Task.yield()
@@ -163,6 +163,16 @@ struct AskOwnerView: View {
                     open(id)
                 }
             }
+        }
+    }
+
+    private func sendQueuedMessageNow(in id: String?) {
+        guard let id else { return }
+        Task {
+            guard library.state.destination == .section(.ask), chatID == id,
+                library.state.askSearchVersionID == nil
+            else { return }
+            await session.sendQueuedMessageNow(in: id)
         }
     }
 
@@ -205,6 +215,7 @@ struct AskSessionComposer: View {
     var placeholder: String?
     var escape: @MainActor () -> Void = {}
     var openInHalo: (@MainActor () -> Void)?
+    var sendNow: @MainActor () -> Void = {}
     let send: @MainActor () -> Void
 
     var body: some View {
@@ -230,7 +241,7 @@ struct AskSessionComposer: View {
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance),
             actions: AskComposerActions(
-                returnPressed: send, send: send,
+                returnPressed: send, sendNow: sendNow, send: send,
                 stop: {
                     guard let activeChat else { return }
                     Task { await session.stopReply(in: activeChat) }
