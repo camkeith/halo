@@ -52,8 +52,67 @@ import Testing
             })
     }
 
+    @Test(arguments: [CalendarAccessState.denied, .writeOnly])
+    func recoveryButtonOpensCalendarsSettingsWithoutRequestingAccess(_ access: CalendarAccessState) async throws {
+        _ = NSApplication.shared
+        let database = FakeCalendarDatabase()
+        database.add(CalendarModelHarness.event("review", day: 9, hour: 11))
+        let backend = FakeCalendarBackend(database: database)
+        let service = CalendarService(
+            store: CalendarStore(backend: backend), center: NotificationCenter(), workspaceCenter: NotificationCenter())
+        let week = CalendarModelHarness.week
+        let model = CalendarModel(service: service, period: CalendarPeriod(view: .week, interval: week))
+        let defaults = try #require(UserDefaults(suiteName: "CalendarAccessTests.\(UUID())"))
+        let workspace = FakeCalendarWorkspace()
+        let library = LibraryWindowModel(store: nil, defaults: defaults)
+        let section = CalendarSection(
+            model: model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)),
+            router: CalendarDefaultRouter(workspace: workspace, library: library),
+            datePicker: SystemCalendarDatePickerProvider())
+        let ownerView = LibraryOwnerViews.make(library: library, dictations: nil, calendar: section)
+        let host = NSHostingView(rootView: try #require(ownerView(.section(.calendar))))
+        host.frame = NSRect(x: 0, y: 0, width: 1000, height: 600)
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
+        try #require(await eventually { model.occurrences[CalendarModelHarness.key("review")] != nil })
+        #expect(button(titled: "Open System Settings", in: host) == nil)
+
+        database.setAuthorization(access)
+        await service.checkAccess()
+        #expect(await eventually { model.occurrences.isEmpty })
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return button(titled: "Open System Settings", in: host) != nil
+            }, "Calendar needs a recovery action after losing full access.")
+        try #require(button(titled: "Open System Settings", in: host)).performClick(nil)
+        try #require(await eventually { !workspace.opened.isEmpty })
+        #expect(
+            workspace.opened.map(\.absoluteString) == [
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+            ])
+        #expect(backend.counters.withLock { $0.accessRequests } == 0)
+        #expect(model.period.interval == week)
+        #expect(showMyCalendar(in: host) == nil)
+
+        database.setAuthorization(.restricted)
+        await service.checkAccess()
+        #expect(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return button(titled: "Open System Settings", in: host) == nil
+            })
+        #expect(showMyCalendar(in: host) == nil)
+    }
+
     private func showMyCalendar(in view: NSView) -> NSButton? {
-        if let button = view as? NSButton, button.title == "Show My Calendar" { return button }
-        return view.subviews.lazy.compactMap { showMyCalendar(in: $0) }.first
+        button(titled: "Show My Calendar", in: view)
+    }
+
+    private func button(titled title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        return view.subviews.lazy.compactMap { button(titled: title, in: $0) }.first
     }
 }

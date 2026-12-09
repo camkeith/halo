@@ -76,6 +76,7 @@
         func availability(_ action: CalendarAction) -> CalendarActionAvailability {
             switch action {
             case .openInCalendar: .shown(help: "Opens the Calendar app")
+            case .openCalendarAccessSettings: .shown(help: "Opens Privacy & Security › Calendars")
             case .join: .shown(help: "Opens the call in your browser")
             case .openURL: .shown(help: "Opens in your browser")
             case .copyLink: .shown(help: "Copies the link")

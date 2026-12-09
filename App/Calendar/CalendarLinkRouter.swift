@@ -6,6 +6,8 @@ import HaloCore
 nonisolated enum CalendarAction: Hashable, Sendable {
     /// Opens the Calendar app (reply, invite, attachments and anything else EventKit cannot do).
     case openInCalendar
+    /// Opens the Calendars permissions pane in System Settings.
+    case openCalendarAccessSettings
     /// Opens the call link with its registered app or the browser.
     case join(URL)
     /// Opens an event's URL or a link in its notes.
@@ -88,6 +90,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
         case .openInCalendar:
             workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) == nil
                 ? .hidden : .shown(help: "Opens the Calendar app")
+        case .openCalendarAccessSettings:
+            .shown(help: "Opens Privacy & Security › Calendars")
         case .join(let url):
             CallLinkHost.provider(for: url) == nil
                 ? .hidden : opener(for: url).map { .shown(help: "Opens the call \($0)") } ?? .hidden
@@ -111,6 +115,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             if let app = workspace.applicationURL(bundleIdentifier: Self.calendarBundleID) {
                 workspace.openApplication(at: app)
             }
+        case .openCalendarAccessSettings:
+            workspace.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")!)
         case .join(let url), .openURL(let url):
             workspace.open(url)
         case .copyLink(let url):

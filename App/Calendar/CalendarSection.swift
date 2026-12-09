@@ -127,6 +127,10 @@ import SwiftUI
         model.service.access == .notDetermined && !dismissedAccessPrompt
     }
 
+    var offersCalendarAccessRecovery: Bool {
+        model.service.access == .denied || model.service.access == .writeOnly
+    }
+
     func dismissCalendarAccessPrompt() {
         dismissedAccessPrompt = true
     }
@@ -383,9 +387,7 @@ struct CalendarSectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             CalendarSectionHeader(section: section)
-            if section.showsCalendarAccessPrompt {
-                accessPrompt
-            }
+            accessBanner
             content
         }
         .onAppear { section.setVisible(true) }
@@ -393,17 +395,51 @@ struct CalendarSectionView: View {
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
     }
 
-    private var accessPrompt: some View {
+    @ViewBuilder private var accessBanner: some View {
+        switch section.model.service.access {
+        case .notDetermined where section.showsCalendarAccessPrompt:
+            banner("See your calendar here. Halo shows your events next to your dictations.") {
+                CalendarBannerButton(title: "Show My Calendar", enabled: !section.requestingCalendarAccess) {
+                    Task { await section.requestCalendarAccess() }
+                }
+                .fixedSize()
+                Button("Not Now") { section.dismissCalendarAccessPrompt() }
+                    .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                    .disabled(section.requestingCalendarAccess)
+            }
+        case .denied:
+            banner("Halo can't see your calendar.", warning: true) { recoveryButton }
+        case .writeOnly:
+            banner("Halo needs Full Access to show your events.") { recoveryButton }
+        case .restricted:
+            banner("Calendar access is turned off on this Mac by its administrator.") {}
+        case .notDetermined, .fullAccess:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var recoveryButton: some View {
+        if case .shown(let help) = section.router.availability(.openCalendarAccessSettings) {
+            CalendarBannerButton(title: "Open System Settings", help: help) {
+                Task { @MainActor in
+                    guard section.offersCalendarAccessRecovery else { return }
+                    await section.router.perform(.openCalendarAccessSettings)
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func banner<Actions: View>(
+        _ message: String, warning: Bool = false, @ViewBuilder actions: () -> Actions
+    ) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
-            Text("See your calendar here. Halo shows your events next to your dictations.")
+            if warning { StatusGlyph(.attention) }
+            Text(message)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink.color)
             Spacer(minLength: HaloTokens.Spacing.sm)
-            CalendarAccessRequestButton(section: section)
-                .fixedSize()
-            Button("Not Now") { section.dismissCalendarAccessPrompt() }
-                .buttonStyle(HaloButtonStyle(.plain, size: .small))
-                .disabled(section.requestingCalendarAccess)
+            actions()
         }
         .padding(.horizontal, HaloTokens.Spacing.lg)
         .padding(.vertical, HaloTokens.Spacing.sm)
@@ -440,31 +476,32 @@ struct CalendarSectionView: View {
     }
 }
 
-private struct CalendarAccessRequestButton: NSViewRepresentable {
-    let section: CalendarSection
+private struct CalendarBannerButton: NSViewRepresentable {
+    let title: String
+    var enabled = true
+    var help: String? = nil
+    let action: () -> Void
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(
-            title: "Show My Calendar", target: context.coordinator, action: #selector(Coordinator.press))
+        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
         button.controlSize = .small
         return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
-        context.coordinator.section = section
-        button.isEnabled = !section.requestingCalendarAccess
+        context.coordinator.action = action
+        button.title = title
+        button.isEnabled = enabled
+        button.toolTip = help
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(section: section) }
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
 
     final class Coordinator: NSObject {
-        weak var section: CalendarSection?
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
 
-        init(section: CalendarSection) { self.section = section }
-
-        @objc func press() {
-            Task { [weak section] in await section?.requestCalendarAccess() }
-        }
+        @objc func press() { action() }
     }
 }
 
