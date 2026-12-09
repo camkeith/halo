@@ -184,16 +184,21 @@ import Testing
         #expect(model.scrollAnchor.minute == 14 * 60)
     }
 
-    @Test func todayIsAlwaysEnabledAndGoesToTodayOrScrollsToAnHourBeforeNow() {
-        let harness = CalendarSectionHarness()
+    @Test func todayIsAlwaysEnabledAndGoesToTodayOrScrollsToAnHourBeforeNow() async throws {
+        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("review", day: 9, hour: 14)])
+        try #require(await harness.model.drawn(["review"]))
         let section = harness.section
         let model = harness.model.model
-        // On today's period (now is Wednesday at 11:00): the hours scroll to 10:00, nothing is selected.
+        // On today's period (now is Wednesday at 11:00): scroll to 10:00 and dismiss the selected event.
+        let selection = CalendarObjectKey.event(CalendarModelHarness.key("review"))
+        model.selection = selection
+        model.openPopover = selection
         let before = section.scrollRequest.id
         section.today()
         #expect(section.scrollRequest == CalendarScrollRequest(minute: 10 * 60, id: before + 1))
         #expect(model.period.interval == CalendarModelHarness.week)
         #expect(model.selection == nil)
+        #expect(model.openPopover == nil)
         // Away from it: Today goes to today's period.
         section.show(.week, containing: FakeCalendar.date(23))
         #expect(!model.period.interval.contains(section.now))

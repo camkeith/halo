@@ -194,7 +194,11 @@ import SwiftUI
     func today() {
         if !model.period.interval.contains(now) { goToToday() }
         let view = model.period.view
-        if view == .day || view == .week { scrollNearNow() }
+        if view == .day || view == .week {
+            model.openPopover = nil
+            model.selection = nil
+            scrollNearNow()
+        }
     }
 
     private func scrollNearNow() {
