@@ -530,13 +530,13 @@ import Testing
             microphone: .denied, hotkeyMissing: true, typingOff: true, listenerFailed: true)
         let clear = NoticeMapping.Health(
             microphone: .granted, hotkeyMissing: false, typingOff: false, listenerFailed: false)
-        #expect(NoticeMapping.health(from: nil, to: broken, needsAttention: false).posts.isEmpty)
-        let posted = NoticeMapping.health(from: nil, to: broken, needsAttention: true).posts.map(\.row)
+        #expect(NoticeMapping.health(from: nil, to: nil) == NoticeMapping.Diff())
+        let posted = NoticeMapping.health(from: nil, to: broken).posts.map(\.row)
         #expect(posted == [.h1, .h2, .h3, .h4])
-        #expect(NoticeMapping.health(from: clear, to: broken, needsAttention: true).posts.map(\.row) == posted)
+        #expect(NoticeMapping.health(from: clear, to: broken).posts.map(\.row) == posted)
         // A problem already reported does not post again.
-        #expect(NoticeMapping.health(from: broken, to: broken, needsAttention: true).posts.isEmpty)
-        let resolved = NoticeMapping.health(from: broken, to: clear, needsAttention: true).resolved
+        #expect(NoticeMapping.health(from: broken, to: broken).posts.isEmpty)
+        let resolved = NoticeMapping.health(from: broken, to: clear).resolved
         #expect(resolved == ["health.microphone", "health.fn", "health.typing", "health.reopen"])
 
         let rig = NotchRig()
@@ -547,6 +547,70 @@ import Testing
         #expect(attention.host.queue.statusFigure(at: CACurrentMediaTime())?.tier == .p2)
         attention.notices.health(clear, needsAttention: true)
         #expect(attention.host.queue.statusFigure(at: CACurrentMediaTime()) == nil)
+    }
+
+    @Test(arguments: [NoticeCatalog.h1(), NoticeCatalog.h2(), NoticeCatalog.h3(), NoticeCatalog.h4()])
+    func unchangedHealthBecomesEligibleWhenSetupCompletes(notice: HaloNotice) throws {
+        let clock = TestClock()
+        let start = clock.now
+        let now: @MainActor () -> TimeInterval = {
+            let parts = start.duration(to: clock.now).components
+            return 10 + Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        }
+        let defaults = NotchRig.scratchDefaults()
+        let progress = OnboardingProgress(defaults: defaults)
+        var announcements: [HaloNotice.Announcement] = []
+        let center = NoticeCenter(
+            .init(
+                clock: now, announce: { announcements.append($0) }, idleSeconds: { 0 },
+                sleep: { try await clock.sleep(for: $0) }, defaults: defaults))
+        let clear = NoticeMapping.Health(
+            microphone: .granted, hotkeyMissing: false, typingOff: false, listenerFailed: false)
+        let broken = NoticeMapping.Health(
+            microphone: notice.row == .h1 ? .denied : .granted, hotkeyMissing: notice.row == .h2,
+            typingOff: notice.row == .h3, listenerFailed: notice.row == .h4)
+        defer { center.resolve(key: notice.key) }
+
+        center.health(broken, needsAttention: progress.completed)
+        #expect(center.queue.statusFigure(at: now()) == nil)
+        #expect(announcements.isEmpty)
+
+        center.hotkeyDown()
+        progress.completed = true
+        center.health(broken, needsAttention: progress.completed)
+        #expect(center.queue.statusFigure(at: now()) == notice)
+        #expect(center.queue.visible == nil)
+        var rest = center.queue.conditions
+        rest.dictationActive = false
+        center.apply(rest)
+        clock.advance(by: .milliseconds(1_499))
+        center.apply(rest)
+        #expect(center.queue.visible == nil)
+        #expect(announcements.isEmpty)
+        clock.advance(by: .milliseconds(1))
+        center.apply(rest)
+        let shown = try #require(center.queue.visible)
+        #expect(shown.notice == notice)
+        #expect(shown.form == .compact)
+        clock.advance(by: .milliseconds(500))
+        center.health(broken, needsAttention: true)
+        #expect(center.queue.visible?.deadline == shown.deadline)
+        #expect(announcements == [notice.announce])
+
+        center.health(clear, needsAttention: true)
+        #expect(center.queue.visible == nil)
+        #expect(center.queue.statusFigure(at: now()) == nil)
+
+        rest.attentionNotices = false
+        center.apply(rest)
+        center.health(broken, needsAttention: true)
+        #expect(center.queue.visible == nil)
+        #expect(center.queue.menuLine(at: now()) == notice)
+        #expect(center.queue.statusFigure(at: now()) == notice)
+        progress.completed = false
+        center.health(broken, needsAttention: progress.completed)
+        #expect(center.queue.menuLine(at: now()) == nil)
+        #expect(center.queue.statusFigure(at: now()) == nil)
     }
 
     @Test func readinessPostsM2ToM6() {

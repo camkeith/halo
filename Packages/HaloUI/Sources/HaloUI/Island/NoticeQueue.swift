@@ -293,6 +293,7 @@ public struct NoticeQueue: Sendable {
         pending.removeAll { keys.contains($0.notice.key) }
         awaitingReturn.removeAll { keys.contains($0.notice.key) }
         for key in keys { countedP2[key] = nil }
+        if let menu, keys.contains(menu.notice.key) { self.menu = nil }
         if let visible, keys.contains(visible.notice.key) { self.visible = nil }
     }
 

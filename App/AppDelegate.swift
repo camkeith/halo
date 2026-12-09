@@ -445,6 +445,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         onboardingWindowController = nil
         onboardingModel = nil
         updateStatusItem()
+        // Onboarding progress is stored in UserDefaults, not tracked by the health observation.
+        pushNoticeHealth()
         showMainWindow()
     }
 
@@ -599,12 +601,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func rerunSetup() {
         if let onboardingModel {
             onboardingModel.restartAtWelcome()
+            pushNoticeHealth()
             onboardingWindowController?.show()
             return
         }
         progress.completed = false
         progress.skipped = []
         progress.step = .welcome
+        pushNoticeHealth()
         guard let healthMonitor, let onboardingInstalls, let speechClient, let dictation else { return }
         makeOnboarding(
             monitor: healthMonitor, installs: onboardingInstalls, speech: speechClient, dictation: dictation

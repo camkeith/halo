@@ -110,7 +110,7 @@ import QuartzCore
     private var failedSession: UUID?
     private var retriesInFlight: Set<UUID> = []
     private var recoveredID: String?
-    private var health: NoticeMapping.Health?
+    private var eligibleHealth: NoticeMapping.Health?
     private var readiness: [ModelSpec.ID: ModelReadiness] = [:]
     /// Models seen downloading this session: only their ready posts M2 or M6.
     private var downloaded: Set<ModelSpec.ID> = []
@@ -155,10 +155,11 @@ import QuartzCore
         post(NoticeCatalog.t1(chord: chord), redraw: redraw, surface: .notch)
     }
 
-    /// H1 to H4 for problems new since the last report (every problem at launch), only while `needsAttention`.
+    /// H1 to H4 for newly eligible problems, including unchanged problems after setup completes.
     func health(_ new: NoticeMapping.Health, needsAttention: Bool) {
-        let diff = NoticeMapping.health(from: health, to: new, needsAttention: needsAttention)
-        health = new
+        let eligible = needsAttention ? new : nil
+        let diff = NoticeMapping.health(from: eligibleHealth, to: eligible)
+        eligibleHealth = eligible
         apply(diff)
     }
 

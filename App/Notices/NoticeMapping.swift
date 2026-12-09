@@ -111,20 +111,19 @@ enum NoticeMapping {
         var resolved: [String] = []
     }
 
-    /// H1 to H4 for problems that are new since `old` (every problem at launch), only while "Halo Needs Attention"
-    /// would show; a problem that cleared resolves its key.
-    static func health(from old: Health?, to new: Health, needsAttention: Bool) -> Diff {
+    /// Diff the reports eligible for "Halo Needs Attention". Nil means no health notices are eligible.
+    static func health(from old: Health?, to new: Health?) -> Diff {
         var diff = Diff()
-        let rows: [(Bool, Bool?, HaloNotice)] = [
-            (new.microphone != .granted, old.map { $0.microphone != .granted }, NoticeCatalog.h1()),
-            (new.hotkeyMissing, old?.hotkeyMissing, NoticeCatalog.h2()),
-            (new.typingOff, old?.typingOff, NoticeCatalog.h3()),
-            (new.listenerFailed, old?.listenerFailed, NoticeCatalog.h4()),
+        let rows: [(Bool?, Bool?, HaloNotice)] = [
+            (new.map { $0.microphone != .granted }, old.map { $0.microphone != .granted }, NoticeCatalog.h1()),
+            (new?.hotkeyMissing, old?.hotkeyMissing, NoticeCatalog.h2()),
+            (new?.typingOff, old?.typingOff, NoticeCatalog.h3()),
+            (new?.listenerFailed, old?.listenerFailed, NoticeCatalog.h4()),
         ]
         for (now, before, notice) in rows {
-            if now, before != true, needsAttention {
+            if now == true, before != true {
                 diff.posts.append(notice)
-            } else if !now, before == true {
+            } else if now != true, before == true {
                 diff.resolved.append(notice.key)
             }
         }
