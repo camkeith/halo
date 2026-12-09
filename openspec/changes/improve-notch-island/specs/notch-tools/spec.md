@@ -70,6 +70,14 @@ With history on, Undo AI Edit SHALL be in More and the status menu, not in a slo
 ### Requirement: The More menu
 More SHALL open a menu anchored under it without activating Halo, holding Language, Clean Up Dictation, Paste and Copy as Spoken and Undo AI Edit (when they apply), Listening Mode, Show Halo In, the two Show … in the Notch toggles, Hide While Presenting, Hide Halo (For 1 Hour, Until Halo Relaunches), Open Dictations, Open Halo and Settings…, with the Settings strings and checkmarks. Language and Cleanup SHALL apply from the next dictation.
 
+#### Scenario: A dictation finishes during an edit
+- **WHEN** an Undo or Redo AI Edit launched from More completes after another dictation has become current
+- **THEN** the dial does not show the previous dictation's edit confirmation
+
+#### Scenario: A dictation finishes while More is open
+- **WHEN** a new dictation replaces the last one before the user selects Paste or Copy as Spoken or Undo AI Edit in the already open More menu
+- **THEN** the old menu row does not paste, copy or edit either dictation
+
 #### Scenario: Switch language from the notch
 - **WHEN** the user chooses another language under Language ▸ in More
 - **THEN** the next dictation uses that language and the Settings language picker shows it

@@ -193,7 +193,7 @@ struct NotchEnvironment: Equatable {
     private var copiedAt: TimeInterval?
     private var copyTask: Task<Void, Never>?
     /// Undo or Redo AI Edit ran: the meta row confirms it until `until` (date clock, D13).
-    private var aiEditConfirmation: (undone: Bool, until: TimeInterval)?
+    private var aiEditConfirmation: (session: UUID, undone: Bool, until: TimeInterval)?
     private var aiEditTask: Task<Void, Never>?
     /// The shelf's rows from `RecentDictationsCache`, newest first (D15); read from memory only.
     private(set) var shelfRows: [NotchShelfRow] = []
@@ -1003,8 +1003,8 @@ struct NotchEnvironment: Equatable {
     }
 
     /// Undo or Redo AI Edit ran (D13): the dial's meta row says what Paste and Copy now use, for 4 s.
-    func confirmAIEdit(undone: Bool) {
-        aiEditConfirmation = (undone, deps.date().timeIntervalSinceReferenceDate + Self.aiEditConfirmationLife)
+    func confirmAIEdit(session: UUID, undone: Bool) {
+        aiEditConfirmation = (session, undone, deps.date().timeIntervalSinceReferenceDate + Self.aiEditConfirmationLife)
         aiEditTask?.cancel()
         aiEditTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(Self.aiEditConfirmationLife))
@@ -1021,6 +1021,7 @@ struct NotchEnvironment: Equatable {
     /// The meta row's confirmation while it lasts, else nil.
     var aiEditMeta: NotchContentState.Meta? {
         guard let confirmation = aiEditConfirmation,
+            snapshot.lastTranscript?.sessionID == confirmation.session,
             deps.date().timeIntervalSinceReferenceDate < confirmation.until
         else { return nil }
         return .aiEdit(undone: confirmation.undone)

@@ -67,7 +67,7 @@ import HaloUI
         case .openDictations: deps.openDictations(lastID)
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
-        case .toggleAIEdit: Task { await toggleAIEdit() }
+        case .toggleAIEdit: undoAIEditFromShortcut()
         case .toggleRecent, .closeNotice, .notice, .showPendingNotice, .showNoticeFigure: break
         }
     }
@@ -75,25 +75,51 @@ import HaloUI
     /// Undo or Redo AI Edit on the last dictation (D13): the store's flag, then `LastTranscript` follows the shown
     /// text (in `DictationsModel`), then the dial's meta row confirms for 4 s.
     func toggleAIEdit() async {
-        guard let session = deps.lastTranscript()?.sessionID,
-            let undone = await deps.toggleAIEdit(DictationHistory.key(session))
+        guard let session = editableSession else { return }
+        await toggleAIEdit(session: session, wasUndone: lastAIEditUndone)
+    }
+
+    private func toggleAIEdit(session: UUID, wasUndone: Bool) async {
+        guard editableSession == session, lastAIEditUndone == wasUndone else { return }
+        guard let undone = await deps.toggleAIEdit(DictationHistory.key(session)),
+            pasteableTranscript?.sessionID == session, deps.historyOn()
         else { return }
         noteAIEdit(session, undone: undone)
-        host?.confirmAIEdit(undone: undone)
+        host?.confirmAIEdit(session: session, undone: undone)
+    }
+
+    /// The dial's eligibility must describe the same session as the controller's live words.
+    private var pasteableTranscript: LastTranscript? {
+        guard let last = deps.lastTranscript(), let session = last.sessionID,
+            host?.snapshot.lastTranscript?.sessionID == session, host?.lastDictationInput?.mayBePasted == true
+        else { return nil }
+        return last
+    }
+
+    private var spokenSession: UUID? {
+        guard let last = pasteableTranscript, last.rawText != last.text else { return nil }
+        return last.sessionID
+    }
+
+    private var editableSession: UUID? {
+        guard deps.historyOn(), let last = pasteableTranscript,
+            last.rawText != last.text || lastAIEditUndone
+        else { return nil }
+        return last.sessionID
     }
 
     /// Undo or Redo AI Edit can act now (D13): history is on and the last dictation may be pasted, with cleaned words
     /// that differ or an edit already undone. More shows the row and the shortcut acts only then.
-    var aiEditAvailable: Bool {
-        let last = host?.lastDictationInput
-        guard deps.historyOn(), last?.mayBePasted == true else { return false }
-        return last?.cleanedDiffers == true || lastAIEditUndone
-    }
+    var aiEditAvailable: Bool { editableSession != nil }
 
     /// The Undo AI Edit shortcut (D20): the More and status menu row's action, when that row would show.
     func undoAIEditFromShortcut() {
-        guard aiEditAvailable else { return }
-        Task { await toggleAIEdit() }
+        guard let session = editableSession else { return }
+        requestAIEdit(session: session, wasUndone: lastAIEditUndone)
+    }
+
+    private func requestAIEdit(session: UUID, wasUndone: Bool) {
+        Task { [weak self] in await self?.toggleAIEdit(session: session, wasUndone: wasUndone) }
     }
 
     /// The last transcript's AI edit changed, here or in Dictations.
@@ -140,21 +166,24 @@ import HaloUI
         let menu = NSMenu(title: "More")
         menu.autoenablesItems = false
         let settings = deps.settings
-        // The dial's own reading of the last dictation (D14): a password-field or deleted one offers nothing.
-        let last = host?.lastDictationInput
-        let pasteable = last?.mayBePasted == true
-        let changed = last?.cleanedDiffers == true
-        let undone = lastAIEditUndone
-
         menu.addItem(submenu(DictationSettingsViewState.languageTitle, languageMenu()))
         menu.addItem(item(Self.cleanUpTitle, on: deps.cleanup.enabled) { [deps] in deps.cleanup.enabled.toggle() })
-        if pasteable, changed {
-            menu.addItem(item(DialCatalog.menuTitle(.pasteSpoken)!) { [deps] in deps.actions.pasteLastAsSpoken() })
-            menu.addItem(item("Copy Last Transcript as Spoken") { [deps] in deps.actions.copyLastAsSpoken() })
+        if let session = spokenSession {
+            menu.addItem(
+                item(DialCatalog.menuTitle(.pasteSpoken)!) { [weak self] in
+                    guard let self, spokenSession == session else { return }
+                    perform(.pasteLastAsSpoken)
+                })
+            menu.addItem(
+                item("Copy Last Transcript as Spoken") { [weak self] in
+                    guard let self, spokenSession == session else { return }
+                    perform(.copyLastAsSpoken)
+                })
         }
-        if aiEditAvailable {
+        if let session = editableSession {
+            let undone = lastAIEditUndone
             let title = DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: undone)!
-            let edit = item(title) { [weak self] in Task { await self?.toggleAIEdit() } }
+            let edit = item(title) { [weak self] in self?.requestAIEdit(session: session, wasUndone: undone) }
             edit.toolTip = DialCatalog.aiEditConfirmation(undone: !undone)
             menu.addItem(edit)
         }
@@ -246,7 +275,10 @@ import HaloUI
     private func appendStatusMenu(to menu: NSMenu) {
         guard let status = deps.statusMenu() else { return }
         let carried = Set(menu.items.map(\.title))
-        let rest = status.items.filter { !$0.isHidden && !$0.isSeparatorItem && !carried.contains($0.title) }
+        let rest = status.items.filter {
+            !$0.isHidden && !$0.isSeparatorItem && !carried.contains($0.title)
+                && !StatusItemController.Menu.isMoreTranscriptRow($0)
+        }
         guard !rest.isEmpty else { return }
         menu.addItem(.separator())
         for row in rest {

@@ -326,6 +326,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return primary.union(extra ?? .option)
         }
 
+        /// More owns these rows and must not inherit the status menu's unbound callbacks.
+        static func isMoreTranscriptRow(_ item: NSMenuItem) -> Bool {
+            switch item.action {
+            case #selector(pasteLastAsSpoken), #selector(copyLastAsSpoken), #selector(toggleAIEdit): true
+            default: false
+            }
+        }
+
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
             switch menuItem {
             case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil

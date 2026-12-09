@@ -93,6 +93,88 @@ import Testing
         _ = model
     }
 
+    @Test func openMoreMenuCannotPasteCopyOrEditASupersedingDictation() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let opening = try await dictate(fixture.store)
+        let replacement = try await dictate(fixture.store)
+        let rig = rig(session: opening)
+        let model = await model(fixture.store, rig)
+        let toggle = rig.toggle
+        var editRequests: [String] = []
+        rig.toggle = { id in
+            editRequests.append(id)
+            return await toggle(id)
+        }
+        let menu = rig.tools.moreMenu()
+        let paste = "Paste Last Transcript as Spoken"
+        let copy = "Copy Last Transcript as Spoken"
+        let undo = "Undo AI Edit"
+
+        rig.choose(paste, in: menu)
+        rig.choose(copy, in: menu)
+        #expect(rig.calls == ["pasteLastAsSpoken", "copyLastAsSpoken"])
+        #expect(rig.inserted == [Self.raw])
+        rig.calls.removeAll()
+        rig.inserted.removeAll()
+
+        // The controller can publish new words before the dial refreshes its snapshot.
+        rig.last = LastTranscript(
+            text: "New words.", rawText: "um new words", language: .en, time: Date(), cancelled: false,
+            sessionID: replacement)
+        rig.choose(paste, in: menu)
+        rig.choose(copy, in: menu)
+        rig.choose(undo, in: menu)
+        #expect(rig.calls.isEmpty)
+        #expect(rig.inserted.isEmpty)
+
+        // A newly opened menu still works, and only its request may reach history.
+        rig.sync()
+        rig.choose(undo, in: rig.tools.moreMenu())
+        #expect(await eventually { rig.rig.host.aiEditMeta == .aiEdit(undone: true) })
+        #expect(editRequests == [DictationHistory.key(replacement)])
+        #expect(try await fixture.store.dictation(id: DictationHistory.key(opening))?.aiEditUndone == false)
+        #expect(try await fixture.store.dictation(id: DictationHistory.key(replacement))?.aiEditUndone == true)
+        rig.last = nil
+        rig.sync()
+        #expect(rig.rig.host.aiEditMeta == nil)
+        _ = model
+    }
+
+    @Test func tuckedStatusMenuDoesNotRestoreIneligibleTranscriptRows() {
+        let rig = rig(session: UUID())
+        let statusTools = NotchMenuParityTests.FakeTools()
+        let status = NotchMenuParityTests.menu(.init(transcript: rig.last), tools: statusTools)
+        rig.statusItemHidden = true
+        rig.statusMenu = status.menu
+        rig.rig.update { $0.lastOutcome = .failed(.notInserted(.secureField, appName: "Safari")) }
+
+        let menu = rig.tools.moreMenu()
+        #expect(menu.item(withTitle: "Paste Last Transcript as Spoken") == nil)
+        #expect(menu.item(withTitle: "Copy Last Transcript as Spoken") == nil)
+        #expect(menu.item(withTitle: "Undo AI Edit") == nil)
+        #expect(menu.item(withTitle: "Quit Halo") != nil)
+    }
+
+    @Test func undoDoesNotConfirmOverASupersedingDictation() async {
+        let opening = UUID()
+        let replacement = UUID()
+        let rig = rig(session: opening)
+        rig.toggle = { [unowned rig] id in
+            #expect(id == DictationHistory.key(opening))
+            await Task.yield()
+            rig.last = LastTranscript(
+                text: "New words.", language: .en, time: Date(), cancelled: false, sessionID: replacement)
+            rig.sync()
+            return true
+        }
+
+        await rig.tools.toggleAIEdit()
+
+        #expect(rig.rig.host.aiEditMeta == nil)
+        #expect(rig.tools.aiEdit == nil)
+    }
+
     @Test func slotFourPastesTheRawWordsWithoutTouchingTheStore() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
