@@ -23,6 +23,8 @@ extension LLMServiceClient: AskStreamingService {
 
 /// The app owns the runs; opening or closing a view does not own or cancel their tasks.
 actor AskRunner {
+    typealias AppendTurn = @Sendable (String, String, AskVersion, [AskDraftAttachment]) async throws -> Void
+
     struct Model: Sendable {
         let id: ModelSpec.ID
         let contextTokens: Int
@@ -37,7 +39,7 @@ actor AskRunner {
     }
 
     struct QueuedMessage: Sendable {
-        fileprivate let parentRequestID: UUID
+        fileprivate var parentRequestID: UUID
         fileprivate(set) var version: AskVersion
         fileprivate(set) var attachments: [AskDraftAttachment]
         let model: Model?
@@ -50,6 +52,7 @@ actor AskRunner {
         var preview: Preview
         var task: Task<Void, Never>?
         var producer: Task<Void, Never>?
+        var followUpSave: Task<Void, Error>?
         var stopping = false
         var finalizing = false
         var suppressFollowUp = false
@@ -58,17 +61,25 @@ actor AskRunner {
     private let store: LocalStore
     private let service: any AskStreamingService
     private let retriever: AskRetriever
+    private let appendTurn: AppendTurn
     private var admission: AskAdmission<String>
     private var runs: [String: Run] = [:]
     private var observers: [String: [UUID: AsyncStream<Preview?>.Continuation]] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
     private var recovery: Task<Int, Error>?
+    private var stoppingAll = 0
+    private var admissionEpoch = UUID()
 
-    init(store: LocalStore, service: any AskStreamingService, tier: HardwareTier) {
+    init(store: LocalStore, service: any AskStreamingService, tier: HardwareTier, appendTurn: AppendTurn? = nil) {
         self.store = store
         self.service = service
         retriever = AskRetriever(store: store, tier: tier)
         admission = AskAdmission(tier: tier)
+        self.appendTurn =
+            appendTurn ?? { chat, parent, version, attachments in
+                try await store.appendTurn(
+                    conversationID: chat, parentVersionID: parent, version: version, attachments: attachments)
+            }
     }
 
     /// Recover old partial replies once, before accepting any new live work.
@@ -88,8 +99,10 @@ actor AskRunner {
 
     /// Starts work for a version the caller has already saved. A chat can have only one run at a time.
     func enqueue(chatID: String, versionID: String, model: Model?) async throws {
+        guard stoppingAll == 0 else { throw StoreError.invalidChat }
+        let epoch = admissionEpoch
         try await start()
-        guard runs[chatID] == nil else { throw StoreError.invalidChat }
+        guard stoppingAll == 0, admissionEpoch == epoch, runs[chatID] == nil else { throw StoreError.invalidChat }
         runs[chatID] = Run(versionID: versionID, model: model, preview: Preview(versionID: versionID))
         admission.enqueue(chatID)
         startAdmitted()
@@ -131,7 +144,8 @@ actor AskRunner {
         let first = QueuedMessage(
             parentRequestID: run.requestID, version: version, attachments: attachments, model: model)
         var message = queuedMessages[chatID] ?? first
-        guard message.parentRequestID == run.requestID else { throw StoreError.invalidChat }
+        // A retained draft stays unsent until the owner explicitly queues it again.
+        message.parentRequestID = run.requestID
         if queuedMessages[chatID] != nil {
             message.version.text = [message.version.text, version.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
             message.version.attachments += version.attachments
@@ -166,11 +180,17 @@ actor AskRunner {
 
     /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.
     func stopAll() async {
+        stoppingAll += 1
+        admissionEpoch = UUID()
+        defer { stoppingAll -= 1 }
         for id in admission.queued {
             requestStop(chatID: id)
         }
         let running = admission.running
-        for id in running { runs[id]?.suppressFollowUp = true }
+        for id in running {
+            runs[id]?.suppressFollowUp = true
+            runs[id]?.followUpSave?.cancel()
+        }
         let tasks = running.compactMap { runs[$0]?.task }
         for id in running { requestStop(chatID: id) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
@@ -231,18 +251,24 @@ actor AskRunner {
 
     private func saveQueuedMessage(in chatID: String, after run: Run) async throws -> QueuedMessage? {
         guard runs[chatID]?.suppressFollowUp == false,
-            var message = queuedMessages[chatID], message.parentRequestID == run.requestID
+            let message = queuedMessages[chatID], message.parentRequestID == run.requestID
         else { return nil }
         queuedMessages[chatID] = nil
-        message.version.sentAt = .now
         // The stopped producer is cancelled, but a normal Stop still sends its follow-up.
-        let save = Task { [store, message] in
-            try await store.appendTurn(
-                conversationID: chatID, parentVersionID: run.versionID, version: message.version,
-                attachments: message.attachments)
+        // Stop All can cancel this save until the store commits. A committed question is no longer a draft.
+        let save = Task { [appendTurn] in
+            try Task.checkCancellation()
+            var version = message.version
+            version.sentAt = .now
+            try await appendTurn(chatID, run.versionID, version, message.attachments)
         }
+        runs[chatID]?.followUpSave = save
+        defer { runs[chatID]?.followUpSave = nil }
         do {
             try await save.value
+        } catch is CancellationError {
+            queuedMessages[chatID] = message
+            return nil
         } catch {
             queuedMessages[chatID] = message
             throw error

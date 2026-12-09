@@ -260,6 +260,113 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func stopAllDuringFollowUpSaveKeepsExactlyOneCopy(committed: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chatID, versionID) = try await savedQuestion(in: store, text: "First question")
+        let (otherChat, otherVersion) = try await savedQuestion(in: store, text: "Waiting question")
+        let service = Service(hold: true)
+        let gate = AppendGate()
+        let runner = AskRunner(store: store, service: service, tier: .essentials) { chat, parent, version, drafts in
+            if !committed { await gate.hold() }
+            try await store.appendTurn(
+                conversationID: chat, parentVersionID: parent, version: version, attachments: drafts)
+            if committed { await gate.hold() }
+        }
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: model)
+        try #require(try await eventually { await service.requests.count == 1 })
+        let draft = AskDraftAttachment(data: Data("Planning notes".utf8), kind: "text")
+        let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
+        let followUp = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date,
+            lookIn: .init(shipped: [.dictations]), attachments: [ref])
+        try await runner.queueMessage(in: chatID, version: followUp, attachments: [draft], model: model)
+        await service.completeAll()
+        let saveHeld = try await eventually { await gate.isHeld }
+        guard saveHeld else {
+            await gate.release()
+            Issue.record("Follow-up append never reached the gate")
+            return
+        }
+        let stop = Task {
+            await runner.stopAll()
+            await service.markStopReturned()
+        }
+        let clearedAdmission = try await eventually { await runner.queuePosition(in: otherChat) == nil }
+        #expect(clearedAdmission)
+        #expect(await !service.stopReturned)
+        await #expect(throws: StoreError.invalidChat) {
+            try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: model)
+        }
+        await gate.release()
+        await stop.value
+        await runner.waitForReply(in: otherChat)
+
+        let path = try await store.conversation(id: chatID)?.selectedPath()
+        let pending = await runner.queuedMessage(in: chatID)
+        #expect(path?.map(\.id) == (committed ? [versionID, followUp.id] : [versionID]))
+        #expect(path?.first?.reply?.state == .done)
+        #expect(path?.last?.attachments == (committed ? [ref] : []))
+        #expect((try await store.blob(hash: draft.hash) != nil) == committed)
+        #expect(pending?.version.id == (committed ? nil : followUp.id))
+        #expect(pending?.version.text == (committed ? nil : followUp.text))
+        #expect(pending?.attachments.map(\.hash) == (committed ? nil : [draft.hash]))
+        #expect(await service.requests.count == 1)
+        #expect(try await store.conversation(id: otherChat)?.version(id: otherVersion)?.reply == nil)
+        if committed {
+            #expect(path?.last?.reply == nil)
+            #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+            return
+        }
+
+        // A fresh run leaves the draft available for an explicit Return.
+        await service.holdReplies()
+        let next = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "New question", sentAt: date, lookIn: followUp.lookIn)
+        try await store.appendTurn(conversationID: chatID, parentVersionID: versionID, version: next, attachments: [])
+        try await runner.enqueue(chatID: chatID, versionID: next.id, model: model)
+        let nextReady = try await eventually { await service.requests.count == 2 }
+        #expect(nextReady)
+        #expect(await runner.queuedMessage(in: chatID)?.version.id == followUp.id)
+        let addition = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Another paragraph", sentAt: date, lookIn: followUp.lookIn)
+        do {
+            try await runner.queueMessage(in: chatID, version: addition, attachments: [], model: model)
+        } catch {
+            Issue.record("An explicit Return could not adopt the restored follow-up: \(error)")
+        }
+        #expect(await runner.queuedMessage(in: chatID)?.version.text == "Follow-up\n\nAnother paragraph")
+        await service.completeAll()
+        #expect(
+            try await eventually {
+                let path = try? await store.conversation(id: chatID)?.selectedPath()
+                return path?.map(\.id) == [versionID, next.id, followUp.id] && path?.last?.reply?.state == .done
+            })
+        #expect(await service.requests.count == 3)
+        #expect(await runner.queuedMessage(in: chatID) == nil)
+        #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+    }
+
+    private actor AppendGate {
+        private var opened = false
+        private var continuation: CheckedContinuation<Void, Never>?
+        var isHeld: Bool { continuation != nil }
+
+        func hold() async {
+            guard !opened else { return }
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        func release() {
+            opened = true
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
     @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -336,6 +443,7 @@ import Testing
 
         func emitLateText() { emitLate?() }
         func markStopReturned() { stopReturned = true }
+        func holdReplies() { hold = true }
 
         func completeAll() {
             hold = false
