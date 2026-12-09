@@ -156,10 +156,12 @@ public struct DateResolver: Sendable {
 
     private static let ordinalSuffixes: Set<String> = ["st", "nd", "rd", "th"]
     private static let connectors: Set<Token> = [.symbol(","), .symbol("@"), .word("at"), .word("on")]
-    private static let rangeSeparators: Set<Token> = [.word("to"), .word("through"), .word("thru"), .symbol("-")]
+    private static let rangeSeparators: Set<Token> = [
+        .word("to"), .word("through"), .word("thru"), .symbol("-"), .symbol("\u{2013}"),
+    ]
 
     /// Keep ordinal suffixes and periods attached to their tokens so only the matching grammar consumes them.
-    /// An en dash is equivalent to "-".
+    /// Preserve en dashes for range parsing without accepting them inside numeric dates.
     static func tokens(_ text: String, acceptsLocalizedDigits: Bool = false) -> [Token] {
         let characters = Array(text.lowercased())
         var tokens: [Token] = []
@@ -215,7 +217,7 @@ public struct DateResolver: Sendable {
                 }
                 tokens.append(.word(word))
             } else {
-                tokens.append(.symbol(character == "\u{2013}" ? "-" : character))
+                tokens.append(.symbol(character))
                 index += 1
             }
         }

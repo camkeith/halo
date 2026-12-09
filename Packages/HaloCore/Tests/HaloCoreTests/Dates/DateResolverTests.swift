@@ -142,7 +142,10 @@ import Testing
         #expect(upcoming("13/9") == nil)
     }
 
-    @Test(arguments: ["2026/12/09", "2026.12.09", "2026.12.09.", "2026-12-9", "2027-1-09", "2027-1-9"])
+    @Test(arguments: [
+        "2026/12/09", "2026.12.09", "2026.12.09.", "2026-12-9", "2027-1-09", "2027-1-9",
+        "2026\u{2013}12\u{2013}09", "2026-12\u{2013}09", "2026\u{2013}12-09",
+    ])
     func yearFirstNumericDatesRequireISO(_ phrase: String) {
         let british = DateResolver(calendar: DateFixture.calendar(locale: "en_GB"))
         for resolver in [us, british] {
