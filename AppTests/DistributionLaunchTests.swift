@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import Halo
@@ -25,5 +26,72 @@ import Testing
 
         #expect(launch.run())
         #expect(startupCalls == 1)
+    }
+}
+
+@Suite @MainActor struct ShippingLocationTests {
+    enum Denial: CaseIterable {
+        case privateContainer, modelContainer, keychainLocked
+    }
+
+    enum KeychainFailure: Error {
+        case locked
+    }
+
+    private let libraryRoot = URL(filePath: "/fixture/private/HaloData.noindex", directoryHint: .isDirectory)
+    private let modelRoot = URL(filePath: "/fixture/model-group/Models", directoryHint: .isDirectory)
+
+    @Test(arguments: Denial.allCases) func deniesStartupBeforeComposition(_ denial: Denial) {
+        var lookups: [Denial] = []
+        let launch = AppLaunch.distribution {
+            AppLaunch.prepareShipping(
+                access: .init(
+                    libraryRoot: {
+                        lookups.append(.privateContainer)
+                        return denial == .privateContainer ? nil : libraryRoot
+                    },
+                    modelRoot: {
+                        lookups.append(.modelContainer)
+                        return denial == .modelContainer ? nil : modelRoot
+                    },
+                    checkLibraryKeyAccess: {
+                        lookups.append(.keychainLocked)
+                        throw KeychainFailure.locked
+                    }
+                )
+            ) { _ in
+                Issue.record("Denied protected access must not construct interim roots or writers")
+                return .ready { Issue.record("Denied protected access must not start writers") }
+            }
+        }
+
+        #expect(!launch.run())
+        switch denial {
+        case .privateContainer: #expect(lookups == [.privateContainer])
+        case .modelContainer: #expect(lookups == [.privateContainer, .modelContainer])
+        case .keychainLocked: #expect(lookups == [.privateContainer, .modelContainer, .keychainLocked])
+        }
+    }
+
+    @Test func passesOnlyTheResolvedRootsAfterKeyAccessSucceeds() {
+        var keyAccessChecked = false
+        var didStart = false
+        let launch = AppLaunch.distribution {
+            AppLaunch.prepareShipping(
+                access: .init(
+                    libraryRoot: { libraryRoot },
+                    modelRoot: { modelRoot },
+                    checkLibraryKeyAccess: { keyAccessChecked = true }
+                )
+            ) { storage in
+                #expect(keyAccessChecked)
+                #expect(storage.libraryRoot == libraryRoot)
+                #expect(storage.modelRoot == modelRoot)
+                return .ready { didStart = true }
+            }
+        }
+
+        #expect(launch.run())
+        #expect(didStart)
     }
 }
