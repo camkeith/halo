@@ -74,6 +74,50 @@ import os
         #expect(throws: StoreError.invalidAttachment) { try AttachmentFile.read(from: cut, fileKey: key) }
     }
 
+    @Test func refusesOversizedFrameMetadataEvenWhenTheCiphertextAuthenticates() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let plain = Data([1, 2, 3])
+        let key = SymmetricKey(size: .bits256)
+        let url = directory.appending(path: "frame.haloatt")
+        try AttachmentFile.write(from: .data(plain), to: url, fileID: UUID(), fileKey: key)
+        #expect(try AttachmentFile.read(from: url, fileKey: key) == plain)
+
+        var encrypted = try Data(contentsOf: url)
+        // Change only the advertised maximum, leaving the small authenticated payload intact.
+        encrypted.replaceSubrange(32..<36, with: [0xff, 0xff, 0xff, 0xff])
+        try encrypted.write(to: url)
+        #expect(throws: StoreError.invalidAttachment) { try AttachmentFile.read(from: url, fileKey: key) }
+    }
+
+    @Test(arguments: [-1, 1])
+    func blobReadRefusesAnAuthenticatedFileWithTheWrongStoredSize(delta: Int) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let plain = Data([1, 2, 3])
+        let draft = AskDraftAttachment(data: plain, kind: "other")
+        let neighbor = AskDraftAttachment(data: Data([4, 5]), kind: "other")
+        let when = Date(timeIntervalSince1970: 1_796_000_000)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "compare", sentAt: when,
+            lookIn: AskScope(shipped: [.dictations]),
+            attachments: [
+                AskAttachmentRef(blobHash: draft.hash, name: "first.bin"),
+                AskAttachmentRef(blobHash: neighbor.hash, name: "second.bin"),
+            ])
+        try await store.createConversation(firstVersion: version, attachments: [draft, neighbor], at: when)
+        #expect(try await store.blobData(hash: draft.hash) == plain)
+
+        try await store.write { db in
+            try db.execute(
+                sql: "UPDATE ask_blob SET byte_count = ? WHERE hash = ?", arguments: [plain.count + delta, draft.hash])
+        }
+        await #expect(throws: StoreError.invalidAttachment) { try await store.blobData(hash: draft.hash) }
+        #expect(try await store.blobData(hash: neighbor.hash) == Data([4, 5]))
+    }
+
     @Test func theStoredFileIsNamedByARandomIDNeverTheHash() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

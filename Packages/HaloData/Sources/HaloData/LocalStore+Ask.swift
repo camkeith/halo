@@ -383,17 +383,19 @@ extension LocalStore {
             guard let audioKey = self.audioKey else { throw StoreError.notOpen }
             let row = try await self.read { db in
                 try Row.fetchOne(
-                    db, sql: "SELECT file_id, wrapped_file_key FROM ask_blob WHERE hash = ?", arguments: [hash]
-                ).map { row -> (String, Data) in (row["file_id"], row["wrapped_file_key"]) }
+                    db, sql: "SELECT file_id, wrapped_file_key, byte_count FROM ask_blob WHERE hash = ?",
+                    arguments: [hash]
+                ).map { row -> (String, Data, Int) in (row["file_id"], row["wrapped_file_key"], row["byte_count"]) }
             }
-            guard let (fileID, wrapped) = row, let uuid = UUID(uuidString: fileID),
+            guard let (fileID, wrapped, byteCount) = row, let uuid = UUID(uuidString: fileID),
                 uuid.uuidString.lowercased() == fileID
             else { throw StoreError.invalidAttachment }
             var fileKey = try self.unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
             let bytes = try AskAttachmentCleanup.withDirectory(at: self.root) { directory in
                 try AttachmentFile.read(
-                    name: "\(fileID).haloatt", in: directory, fileKey: SymmetricKey(data: fileKey), expectedID: uuid)
+                    name: "\(fileID).haloatt", in: directory, fileKey: SymmetricKey(data: fileKey), expectedID: uuid,
+                    expectedCount: byteCount)
             }
             guard let bytes else { throw StoreError.invalidAttachment }
             return bytes

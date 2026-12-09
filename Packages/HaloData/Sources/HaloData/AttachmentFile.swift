@@ -36,7 +36,7 @@ enum AttachmentFile {
         from source: Source, name: String, in directory: Int32, fileID: UUID, fileKey: SymmetricKey,
         completeProtection: Bool = false, frameBytes: Int = defaultFrameBytes
     ) throws -> (count: Int, hash: String) {
-        precondition(frameBytes > 0)
+        precondition((1...defaultFrameBytes).contains(frameBytes))
         let input: (FileHandle, Int)?
         switch source {
         case .data(let data):
@@ -102,7 +102,11 @@ enum AttachmentFile {
         try read(name: url.path, in: AT_FDCWD, fileKey: fileKey)
     }
 
-    static func read(name: String, in directory: Int32, fileKey: SymmetricKey, expectedID: UUID? = nil) throws -> Data {
+    static func read(
+        name: String, in directory: Int32, fileKey: SymmetricKey, expectedID: UUID? = nil, expectedCount: Int? = nil
+    ) throws -> Data {
+        let limit = expectedCount ?? Int(AskAttachmentLimits.maxFileBytes)
+        guard (0...Int(AskAttachmentLimits.maxFileBytes)).contains(limit) else { throw StoreError.invalidAttachment }
         let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw StoreError.invalidAttachment }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -115,6 +119,7 @@ enum AttachmentFile {
         guard expectedID == nil || fileID == expectedID else { throw StoreError.invalidAttachment }
         let prefix = head.subdata(in: 28..<32)
         let frameBytes = Int(readUInt32(head, at: 32))
+        guard (1...defaultFrameBytes).contains(frameBytes) else { throw StoreError.invalidAttachment }
         var plain = Data()
         var index: UInt32 = 0
         while true {
@@ -123,10 +128,13 @@ enum AttachmentFile {
             else { throw StoreError.invalidAttachment }
             let count = Int(readUInt32(frameHead, at: 4))
             let flag = frameHead[frameHead.startIndex + 8]
-            guard count <= frameBytes, flag <= 1, let payload = try? handle.read(upToCount: count + tagLength),
+            let isFinal = flag == 1
+            guard flag <= 1, count <= frameBytes, count <= limit - plain.count,
+                isFinal || count == frameBytes,
+                !isFinal || expectedCount == nil || count == limit - plain.count,
+                let payload = try? handle.read(upToCount: count + tagLength),
                 payload.count == count + tagLength
             else { throw StoreError.invalidAttachment }
-            let isFinal = flag == 1
             do {
                 let box = try AES.GCM.SealedBox(
                     nonce: try AES.GCM.Nonce(data: nonce(prefix: prefix, index: index)),
@@ -140,7 +148,12 @@ enum AttachmentFile {
             index += 1
             if isFinal { break }
         }
-        let rest = try? handle.read(upToCount: 1)
+        let rest: Data?
+        do {
+            rest = try handle.read(upToCount: 1)
+        } catch {
+            throw StoreError.invalidAttachment
+        }
         guard rest?.isEmpty ?? true else { throw StoreError.invalidAttachment }
         return plain
     }
