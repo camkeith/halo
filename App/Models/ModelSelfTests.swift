@@ -568,10 +568,12 @@ struct SelfTestService: Sendable {
         let sample: [Float]
         do {
             sample = try await makeSample()
-        } catch {
+        } catch SelfTestSampleError.noVoice {
             if let stop = interrupted(token) { return stop }
             log("sample=unavailable")
             return .finished(.passed(milliseconds: nil, engine: engine), persist: false)
+        } catch {
+            return interrupted(token) ?? .slow
         }
         if let stop = interrupted(token) { return stop }
         let sessionID = UUID()
@@ -705,7 +707,7 @@ struct SelfTestService: Sendable {
         return .failed(.finished(.failed(.cleanupFailed), detail: "reason=\(outcome.reason.rawValue)"))
     }
 
-    /// Queues S1-mini again after 5 s, doubling to at most 5 minutes; Check Again is not needed (D4).
+    /// Queues a check again after 5 s, doubling to at most 5 minutes; Check Again is not needed.
     private func retryWhenSlow(_ id: String) {
         let attempt = slowAttempts[id, default: 0]
         slowAttempts[id] = attempt + 1

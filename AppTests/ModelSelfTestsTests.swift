@@ -313,16 +313,33 @@ import Testing
         #expect(harness.makeStore().records[other] == nil)
     }
 
-    @Test("no English voice passes without a time", arguments: [SelfTestSampleError.noVoice, .timedOut])
-    func noVoicePassesWithoutATime(_ error: SelfTestSampleError) async {
+    @Test("no English voice passes without a time") func noVoicePassesWithoutATime() async {
         let harness = Harness()
         defer { harness.cleanUp() }
-        harness.sample = .failure(error)
+        harness.sample = .failure(.noVoice)
         harness.start()
         #expect(await eventually { harness.phase(Self.ultra) == Self.passed(nil, .ultra) })
         #expect(harness.begins == 0)
         // Nothing ran through the model, so the next launch tries again.
         #expect(harness.makeStore().records[Self.ultra] == nil)
+    }
+
+    @Test("a synthesis error checks again", arguments: [SelfTestSampleError.timedOut, .empty])
+    func synthesisErrorChecksAgain(_ error: SelfTestSampleError) async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let usableSample = harness.sample
+        harness.sample = .failure(error)
+        harness.start()
+        try #require(await eventually { harness.phase(Self.ultra) == .queued && harness.clock.sleepers == 1 })
+        #expect(harness.begins == 0)
+        #expect(harness.makeStore().records[Self.ultra] == nil)
+
+        harness.sample = usableSample
+        harness.clock.advance(by: .seconds(5))
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+        #expect(harness.begins == 1)
+        #expect(harness.makeStore().records[Self.ultra]?.outcome == .passed(milliseconds: 71, engine: .ultra))
     }
 
     // MARK: Triggers (D6)
