@@ -70,13 +70,22 @@ import Testing
         let window = MainWindowController.makeWindow(state: state)
         let identifier = "library-accessibility-\(name)-\(UUID().uuidString)"
         window.setAccessibilityIdentifier(identifier)
-        window.orderFront(nil)
-        try await Task.sleep(for: .milliseconds(800))
-        // The first read connects the client and builds the tree; the second reads it filled in.
-        _ = AXTree.read(windowIdentifier: identifier)
-        try await Task.sleep(for: .milliseconds(500))
-        let elements = AXTree.read(windowIdentifier: identifier)
-        return (window, elements)
+        // Ordering the fixture front without activating Halo can leave AXWindows empty.
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        do {
+            try await Task.sleep(for: .milliseconds(800))
+            try #require(window.isKeyWindow, "accessibility fixture window was not key")
+            // The first read connects the client and builds the tree; the second reads it filled in.
+            _ = AXTree.read(windowIdentifier: identifier)
+            try await Task.sleep(for: .milliseconds(500))
+            let elements = AXTree.read(windowIdentifier: identifier)
+            try #require(!elements.isEmpty, "fixture window missing from AX")
+            return (window, elements)
+        } catch {
+            window.close()
+            throw error
+        }
     }
 
     private func assertButtonsHaveTitles(_ elements: [AXNode]) {
