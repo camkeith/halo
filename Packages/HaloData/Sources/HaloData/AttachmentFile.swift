@@ -29,6 +29,13 @@ enum AttachmentFile {
     static func write(
         from source: Source, to url: URL, fileID: UUID, fileKey: SymmetricKey, frameBytes: Int = defaultFrameBytes
     ) throws -> (count: Int, hash: String) {
+        try write(from: source, name: url.path, in: AT_FDCWD, fileID: fileID, fileKey: fileKey, frameBytes: frameBytes)
+    }
+
+    static func write(
+        from source: Source, name: String, in directory: Int32, fileID: UUID, fileKey: SymmetricKey,
+        completeProtection: Bool = false, frameBytes: Int = defaultFrameBytes
+    ) throws -> (count: Int, hash: String) {
         precondition(frameBytes > 0)
         let input: (FileHandle, Int)?
         switch source {
@@ -48,13 +55,21 @@ enum AttachmentFile {
         }
         defer { try? input?.0.close() }
         let prefix = try randomBytes(4)
-        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        let fd = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw StoreError.fileSystem }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var complete = false
         defer {
+            if !complete {
+                var opened = stat()
+                var entry = stat()
+                if fstat(fd, &opened) == 0, fstatat(directory, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
+                    entry.st_dev == opened.st_dev, entry.st_ino == opened.st_ino
+                {
+                    _ = unlinkat(directory, name, 0)
+                }
+            }
             try? handle.close()
-            if !complete { _ = unlink(url.path) }
         }
         do {
             try handle.write(contentsOf: header(fileID: fileID, noncePrefix: prefix, frameBytes: frameBytes))
@@ -70,6 +85,7 @@ enum AttachmentFile {
                 hasher.update(data: chunk)
                 index += 1
             }
+            if completeProtection { try setCompleteProtection(fd) }
             try handle.synchronize()
             _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
             complete = true
@@ -83,15 +99,20 @@ enum AttachmentFile {
 
     /// The whole plain content, read frame by frame into one buffer.
     static func read(from url: URL, fileKey: SymmetricKey) throws -> Data {
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw StoreError.invalidAttachment
-        }
+        try read(name: url.path, in: AT_FDCWD, fileKey: fileKey)
+    }
+
+    static func read(name: String, in directory: Int32, fileKey: SymmetricKey, expectedID: UUID? = nil) throws -> Data {
+        let fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw StoreError.invalidAttachment }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
-        guard let head = readHeader(from: handle) else { throw StoreError.invalidAttachment }
+        var entry = stat()
+        guard fstat(fd, &entry) == 0, entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1,
+            let head = readHeader(from: handle)
+        else { throw StoreError.invalidAttachment }
         let fileID = uuid(from: head.subdata(in: 12..<28))
+        guard expectedID == nil || fileID == expectedID else { throw StoreError.invalidAttachment }
         let prefix = head.subdata(in: 28..<32)
         let frameBytes = Int(readUInt32(head, at: 32))
         var plain = Data()
@@ -122,6 +143,11 @@ enum AttachmentFile {
         let rest = try? handle.read(upToCount: 1)
         guard rest?.isEmpty ?? true else { throw StoreError.invalidAttachment }
         return plain
+    }
+
+    static func setCompleteProtection(_ fd: Int32) throws {
+        // Apple's APFS reference maps PROTECTION_CLASS_A (1) to FileProtectionType.complete.
+        guard fcntl(fd, F_SETPROTECTIONCLASS, Int32(1)) == 0 else { throw StoreError.fileSystem }
     }
 
     /// The wrapped key may already be gone. Match the Ask format and the UUID embedded by the writer.

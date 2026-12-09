@@ -1,13 +1,20 @@
 import Darwin
 import Foundation
 
-/// Cleanup only acts through an open Attachments directory, never through a redirected path.
+/// Access the library's Attachments entry relative to an open store root.
 enum AskAttachmentCleanup {
-    static func withDirectory<T>(at root: URL, _ body: (Int32) throws -> T) throws -> T? {
+    static func withDirectory<T>(
+        at root: URL, create: Bool = false, completeProtection: Bool = false, _ body: (Int32) throws -> T
+    ) throws -> T? {
         let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
         let rootFD = open(root.path, flags)
         guard rootFD >= 0 else { throw StoreError.fileSystem }
         defer { _ = close(rootFD) }
+        var created = false
+        if create {
+            created = mkdirat(rootFD, AskStore.directoryName, 0o700) == 0
+            guard created || errno == EEXIST else { throw StoreError.fileSystem }
+        }
         let directory = openat(rootFD, AskStore.directoryName, flags)
         guard directory >= 0 else {
             // No attachment directory, or the entry is not a real directory. Leave it alone.
@@ -15,6 +22,10 @@ enum AskAttachmentCleanup {
             throw StoreError.fileSystem
         }
         defer { _ = close(directory) }
+        if created {
+            guard fchmod(directory, 0o700) == 0 else { throw StoreError.fileSystem }
+        }
+        if create && completeProtection { try AttachmentFile.setCompleteProtection(directory) }
         return try body(directory)
     }
 

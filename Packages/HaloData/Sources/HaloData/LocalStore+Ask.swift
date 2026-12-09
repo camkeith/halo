@@ -379,11 +379,17 @@ extension LocalStore {
                     db, sql: "SELECT file_id, wrapped_file_key FROM ask_blob WHERE hash = ?", arguments: [hash]
                 ).map { row -> (String, Data) in (row["file_id"], row["wrapped_file_key"]) }
             }
-            guard let (fileID, wrapped) = row else { throw StoreError.invalidAttachment }
+            guard let (fileID, wrapped) = row, let uuid = UUID(uuidString: fileID),
+                uuid.uuidString.lowercased() == fileID
+            else { throw StoreError.invalidAttachment }
             var fileKey = try self.unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            return try AttachmentFile.read(
-                from: try self.fileURL(AskStore.relativePath(fileID: fileID)), fileKey: SymmetricKey(data: fileKey))
+            let bytes = try AskAttachmentCleanup.withDirectory(at: self.root) { directory in
+                try AttachmentFile.read(
+                    name: "\(fileID).haloatt", in: directory, fileKey: SymmetricKey(data: fileKey), expectedID: uuid)
+            }
+            guard let bytes else { throw StoreError.invalidAttachment }
+            return bytes
         }
     }
 
@@ -618,9 +624,9 @@ extension LocalStore {
                 try AskStore.insertLinks(db, versionID: version.id, refs: version.attachments)
                 return duplicates
             }
-            for path in duplicates { try? removeRelative(path) }
+            try? removePurgedAskAttachments(duplicates)
         } catch {
-            for blob in pending { try? removeRelative(blob.relativePath) }
+            try? removePurgedAskAttachments(pending.map(\.relativePath))
             throw error
         }
     }
@@ -650,7 +656,6 @@ extension LocalStore {
                 let fileID = UUID()
                 let name = fileID.uuidString.lowercased()
                 let relative = AskStore.relativePath(fileID: name)
-                let url = try attachmentsFile(relative)
                 var keyData = try randomBytes(32)
                 defer { keyData.resetBytes(in: 0..<keyData.count) }
                 let source: AttachmentFile.Source =
@@ -659,43 +664,27 @@ extension LocalStore {
                     case .file(let url): .file(url, expectedCount: draft.byteCount)
                     }
                 let wrapped = try wrap(fileKey: keyData, audioKey: audioKey)
-                let written = try AttachmentFile.write(
-                    from: source, to: url, fileID: fileID, fileKey: SymmetricKey(data: keyData))
+                let written = try AskAttachmentCleanup.withDirectory(
+                    at: root, create: true, completeProtection: Self.canApplyClassAOnDirectory
+                ) { directory in
+                    try AttachmentFile.write(
+                        from: source, name: "\(name).haloatt", in: directory, fileID: fileID,
+                        fileKey: SymmetricKey(data: keyData), completeProtection: Self.canApplyClassA)
+                }
+                guard let written else { throw StoreError.fileSystem }
                 pending.append(.init(draft: draft, fileID: name, wrappedKey: wrapped, relativePath: relative))
                 guard written.count == draft.byteCount, written.hash == draft.hash else {
                     throw StoreError.invalidAttachment
                 }
-                try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
             }
         } catch {
-            for blob in pending { try? removeRelative(blob.relativePath) }
+            try? removePurgedAskAttachments(pending.map(\.relativePath))
             throw error
         }
         return pending
     }
 
-    /// The URL for a new attachment file. `Attachments/` is made on first use: mode 0700, Class A where the root
-    /// supports it, and backed up with the database (synthesis D15).
-    private func attachmentsFile(_ relative: String) throws -> URL {
-        let directory = root.appending(path: AskStore.directoryName, directoryHint: .isDirectory)
-        if !fileManager.fileExists(atPath: directory.path) {
-            let previous = umask(0o077)
-            defer { _ = umask(previous) }
-            var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
-            if Self.canApplyClassAOnDirectory { attributes[.protectionKey] = FileProtectionType.complete }
-            do {
-                try fileManager.createDirectory(
-                    at: directory, withIntermediateDirectories: true, attributes: attributes)
-            } catch {
-                throw StoreError.fileSystem
-            }
-            try setMode(0o700, at: directory)
-            try protect(directory, complete: Self.canApplyClassAOnDirectory, excludeBackup: false)
-        }
-        return try fileURL(relative)
-    }
-
-    /// Called after committing the row deletions and truncating the WAL. Detach only files in the real directory.
+    /// Detach only Ask-owned files in the real directory. Purge callers commit row deletions and truncate the WAL first.
     func removePurgedAskAttachments(_ paths: [String]) throws {
         guard !paths.isEmpty else { return }
         let prefix = AskStore.directoryName + "/"

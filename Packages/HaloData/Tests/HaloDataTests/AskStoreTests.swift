@@ -242,6 +242,66 @@ import Testing
         await reopened.close()
     }
 
+    @Test func sendRefusesARedirectedAttachmentDirectoryAndCanRetry() async throws {
+        try await withAskStore { store, fixture in
+            let outside = fixture.support.appending(path: "outside")
+            let directory = fixture.root.appending(path: "Attachments")
+            let sentinel = try writeFixtureSentinel(in: outside)
+            let bytes = try Data(contentsOf: sentinel)
+            try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: outside)
+            let draft = askDraft("draft bytes")
+            let thread = AskThread.start(
+                text: "read this", attachments: [askRef(draft, "draft.txt")], lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+
+            await #expect(throws: StoreError.fileSystem) {
+                try await store.createConversation(firstVersion: version, attachments: [draft], at: askEpoch)
+            }
+            #expect(try await askCount(store, "ask_conversation") == 0)
+            #expect(try await askCount(store, "ask_blob") == 0)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path) == [sentinel.lastPathComponent])
+            #expect(try Data(contentsOf: sentinel) == bytes)
+
+            try FileManager.default.removeItem(at: directory)
+            try await store.createConversation(firstVersion: version, attachments: [draft], at: askEpoch)
+            #expect(try await store.blobData(hash: draft.hash) == Data("draft bytes".utf8))
+            #expect(attachmentFiles(fixture).count == 1)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func readRefusesARedirectedAttachment(redirectDirectory: Bool) async throws {
+        try await withAskStore { store, fixture in
+            let directory = fixture.root.appending(path: "Attachments")
+            let outside = fixture.support.appending(path: "outside")
+            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+            let draft = askDraft("saved bytes")
+            try await askChat(store, text: "read this", drafts: [(draft, "saved.txt")])
+            let leaf = try #require(attachmentFiles(fixture).first)
+            let original = redirectDirectory ? directory : directory.appending(path: leaf)
+            let destination = outside.appending(path: original.lastPathComponent)
+            try FileManager.default.moveItem(at: original, to: destination)
+            let storedFile = redirectDirectory ? destination.appending(path: leaf) : destination
+            let ciphertext = try Data(contentsOf: storedFile)
+            try FileManager.default.createSymbolicLink(at: original, withDestinationURL: destination)
+
+            await #expect(throws: StoreError.invalidAttachment) { try await store.blobData(hash: draft.hash) }
+            #expect(try Data(contentsOf: storedFile) == ciphertext)
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: original.path) == destination.path)
+
+            try FileManager.default.removeItem(at: original)
+            try FileManager.default.moveItem(at: destination, to: original)
+            #expect(try await store.blobData(hash: draft.hash) == Data("saved bytes".utf8))
+        }
+    }
+
+    private func writeFixtureSentinel(in directory: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let sentinel = directory.appending(path: "sentinel.txt")
+        try Data("outside bytes".utf8).write(to: sentinel)
+        return sentinel
+    }
+
     private func writeOrphan(in directory: URL) throws -> URL {
         let id = UUID()
         let url = directory.appending(path: "\(id.uuidString.lowercased()).haloatt")

@@ -76,6 +76,8 @@ Rules (pure in `AskThread`, enforced again in the store):
 7. The model context for a reply is the selected path from the first turn to the edited or new turn (R2.4 seam), with each version's own attachments.
 8. Branch into New Chat (More, R2.3) copies the selected path through that reply into a new conversation: new turns, versions, replies and sources with the same text, links to the same blobs (no byte copy). Its title comes from its first message, as for any new chat (D14). It is one journaled change, undone by moving the new chat to Trash.
 
+2026-12-09 (desk review follow-up): Send creates each new encrypted file with no replacement relative to a no-follow `Attachments/` directory descriptor. Read opens the saved UUID leaf relative to the same kind of descriptor and requires a regular file with a matching authenticated UUID. A refused Send commits no version or blob, and failed-send cleanup uses the same ownership check as the startup sweep. The file format and migration are unchanged.
+
 The brief's tests map to `AskStoreTests` (task group 3): edit removes one of two files, resend, switch back shows both files and the first answer; edit adds a file, switch back does not show it; Trash then Undo restores all versions with their attachments; purging the chat leaves a blob that another chat references.
 
 ### D4. LLM seam 1: streaming events (recorded seam)
