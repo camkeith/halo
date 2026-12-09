@@ -365,6 +365,70 @@ import Testing
         #expect(!rig.host.pinned)
     }
 
+    @Test func aBlockerReleasesPinnedKeysBeforeTheNoticeFrame() throws {
+        let hotkeys = RecordingSessionKeys()
+        let registrar = SessionKeyRegistrar(hotkeys, pauseChord: nil)
+        let capturing = MachineSnapshot(active: ActiveSession(id: 1, mode: .toggle), keyHeld: false)
+        let arrowsAndReturn: Set<SessionHotkey> = [.dialLeft, .dialRight, .dialUp, .dialDown, .dialReturn]
+        var pinned = false
+        var actions: [DialAction] = []
+        func desired() -> Set<SessionKey> {
+            SessionKeys.desired(for: capturing, keySpace: false, key: .fn, chordHeld: false, dialPinned: pinned)
+        }
+        registrar.apply(desired())
+        let rig = NotchRig(
+            dialPinned: {
+                pinned = $0
+                registrar.apply(desired())
+            }, perform: { actions.append($0) })
+        func press(_ hotkey: SessionHotkey) throws -> SessionKeyRoute {
+            let key = try #require(registrar.key(for: hotkey))
+            let route = SessionKeys.route(key, dialPinned: pinned)
+            if case .dial(let key) = route { rig.host.dialKey(key) }
+            return route
+        }
+
+        rig.update { $0.state = .listening(.toggle, sessionID: UUID()) }
+        rig.host.showControls()
+        try #require(rig.host.committed == .capturingDial)
+        #expect(hotkeys.registered == arrowsAndReturn.union([.escape]))
+
+        // Use the hotkey-tagged notice without dismissing the dial through the host's own hotkey path.
+        var machine = IslandMachine()
+        let blocked = machine.handle(.hotkey(modelCold: false, microphoneReady: false, appName: nil))
+        let blocker = try #require(blocked.notice)
+        var keysAtNoticeCommit: Set<SessionHotkey>?
+        rig.canvas.afterCommit = {
+            keysAtNoticeCommit = hotkeys.registered
+        }
+        rig.host.post(blocker)
+        rig.canvas.afterCommit = nil
+        try #require(rig.canvas.commits.last?.content.body == .notice(blocker))
+        #expect(keysAtNoticeCommit == [.escape])
+        #expect(hotkeys.registered == [.escape])
+        #expect(registrar.key(for: .dialReturn) == nil)
+        #expect(!rig.host.pinned)
+        #expect(SessionKeys.route(.escape, dialPinned: pinned) == .cancel)
+
+        rig.host.perform(.closeNotice)
+        #expect(hotkeys.registered == [.escape])
+        #expect(rig.host.committed == .compactCapture(hovered: false))
+        rig.host.showControls()
+        #expect(hotkeys.registered == arrowsAndReturn.union([.escape]))
+        #expect(try press(.dialReturn) == .dial(.activate))
+        #expect(actions == [.insertNow])
+        #expect(try press(.escape) == .dial(.close))
+        #expect(hotkeys.registered == [.escape])
+        #expect(try press(.escape) == .cancel)
+    }
+
+    private final class RecordingSessionKeys: HotkeyRegistering {
+        private(set) var registered: Set<SessionHotkey> = []
+
+        func register(_ key: SessionHotkey) -> Bool { registered.insert(key).inserted }
+        func unregister(_ key: SessionHotkey) { registered.remove(key) }
+    }
+
     // MARK: Microphone (task 10.4)
 
     @Test func pickingADeviceWritesThePickersValue() {

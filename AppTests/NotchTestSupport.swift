@@ -109,6 +109,7 @@ import Testing
         download: @escaping @MainActor () -> StatusFigure? = { nil },
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
+        dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },
         perform: @escaping @MainActor (DialAction) -> Void = { _ in }
     ) {
         let canvas = canvas
@@ -131,6 +132,7 @@ import Testing
         deps.flush = flush
         deps.clock = clock
         deps.popUpMenuOnScreen = popUpMenuOnScreen
+        deps.dialPinned = dialPinned
         deps.perform = perform
         deps.download = download
         if let gaps { deps.gapsPeriodic = { gaps.setPeriodic($0) } }

@@ -843,13 +843,8 @@ struct NotchEnvironment: Equatable {
     /// A pinned dial's key from the session hot keys or the listen-only key tap: the arrows move the focus ring,
     /// Return runs the focused control, Esc and any other key close the dial.
     func dialKey(_ key: DialKey) {
-        guard hover.pinned, hover.phase == .open || hover.phase == .hub else { return }
+        guard pinned, case .dial(let dial)? = committedContent?.body else { return }
         let now = deps.clock()
-        guard case .dial(let dial)? = committedContent?.body else {
-            if key == .close { hover.dismiss(at: now) }
-            render(cause: .state)
-            return
-        }
         var focus = pinnedFocus ?? PinnedFocus(slots: dial.slots)
         switch key {
         case .left: focus.move(.left, slots: dial.slots, shelfRows: dial.shelf.count)
@@ -885,15 +880,18 @@ struct NotchEnvironment: Equatable {
         render(cause: .state)
     }
 
-    /// Hands the pinned state to the controller when it changes. A dial that cannot draw (presenting, hidden,
-    /// another surface) is closed first, so its keys never stay registered.
-    private func syncPinned() {
-        if hover.pinned, !environment.notchShowsCapture { hover.dismiss(at: deps.clock()) }
+    /// Release the dial's keys before it disappears or a notice takes its place. Dismissing the notice does not
+    /// reopen the dial or reclaim the keys without fresh intent.
+    private func syncPinned(at time: TimeInterval) {
+        let displaced = hover.pinned && (!environment.notchShowsCapture || notchNotice != nil)
+        if displaced { hover.dismiss(at: time) }
         let now = hover.pinned && (hover.phase == .open || hover.phase == .hub)
         if !now { pinnedFocus = nil }
-        guard now != pinned else { return }
-        pinned = now
-        deps.dialPinned(now)
+        if now != pinned {
+            pinned = now
+            deps.dialPinned(now)
+        }
+        if displaced { syncConditions() }
     }
 
     // MARK: Dial actions
@@ -998,10 +996,10 @@ struct NotchEnvironment: Equatable {
             if held && !snapshot.locked { return }
             held = false
         #endif
-        syncPinned()
         let now = deps.clock()
         defer { scheduleHover(at: now) }
         syncConditions()
+        syncPinned(at: now)
         let env = environment
         deps.bar?.setPresentation(env.bar)
         deps.status?.setPresentingBadge(env.presenting)

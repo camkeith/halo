@@ -135,6 +135,11 @@ While the dial is pinned, Halo SHALL register Esc, the four arrows and Return as
 - **WHEN** the pinned dial closes
 - **THEN** no arrow or Return hot key is registered, and Esc is registered only if a dictation is in progress
 
+#### Scenario: A notice replaces the pinned dial
+- **WHEN** a notice replaces a pinned dial or hub
+- **THEN** Halo releases the dial's keys before drawing the notice, keeping Esc only if the dictation still needs it
+- **AND** dismissing the notice does not reopen or repin the dial
+
 ### Requirement: Esc while pinned
 While the dial is pinned, Esc SHALL close the dial and SHALL NOT cancel a dictation; with the dial closed, Esc SHALL keep cancelling a dictation.
 
