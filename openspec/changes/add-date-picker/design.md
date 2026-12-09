@@ -387,7 +387,7 @@ Readings D6, D7, K1, K2, K9 and K10 leave open, decided while building the prese
 
 The unmodified renderer at `de2e88139be914a24bfbea6d94b5b1b14ecb4515` wrote 392 PNGs (196 light/dark pairs) and ended with `snapshot done` and no `key=false` entries. The sorted `snapshot wrote` lines are in `build/snapshots-baseline.txt`; each filename and size was checked against its PNG. The light and dark `library-shipping-lens-custom` images are both 2100x1360 and show the full picker and arrow inside the existing capture. This fixture does not exercise a picker extending beyond its host window.
 
-The outer `make snapshots` invocation timed out while waiting for the app. The app subsequently finished the capture; the lock was unavailable for a clean rerun. Keep 9.1 unchecked until the full Verify command exits successfully.
+The outer `make snapshots` invocation timed out while waiting for the app, but the renderer finished. On 2026-12-09 the PM accepted the retained log and PNGs as the historical baseline and directed that the pre-change build not be recreated. The accepted receipt has SHA-256 `0493861b578d94bd23ea13910ec7b4d017e30c9783636a70169b32e0e8b4a483`. The retained log in `build/date-picker-44-prior/snapshots.log` yields that exact sorted receipt; all 392 PNG headers in its `pngs/` directory match the recorded dimensions, including 35 library pairs and no `date-picker-*` entries. This closes 9.1 only; it does not verify a fresh current-tip comparison for 9.4.
 
 ### Complete registry comparison (task 9.4)
 
