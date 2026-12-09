@@ -10,7 +10,7 @@ These are future Apply and acceptance tasks, not evidence from proposal validati
 
 ## 2. Path capability and planners
 
-- [ ] 2.1 Implement descriptor root, exclusive staging, non-materializing inspection and portable name allocator in `App/Vault/`. Verify: hosted `VaultPathPolicyTests` covers nested safe paths, symlinks, hard links, special files, root replacement, control directories, collisions and outside sentinels. Select an ancestor containing protected storage and unavailable placeholders; assert zero protected payload reads, writes or download requests and refusal of protected output/staging.
+- [x] 2.1 Implement descriptor root, exclusive staging, non-materializing inspection and portable name allocator in `App/Vault/`. Verify: hosted `VaultPathPolicyTests` covers nested safe paths, symlinks, hard links, special files, root replacement, control directories, collisions and outside sentinels. Select an ancestor containing protected storage and unavailable placeholders; assert zero protected payload reads, writes or download requests and refusal of protected output/staging.
 - [ ] 2.2 Add the source planner and occurrence-based `HaloNotes` rewrite API. Verify: hosted `VaultImportPlanTests` and package `HaloNotes: VaultLinkRewriteTests` cover shortest-path/explicit ties, two path-qualified Plan targets in one body, Markdown/wiki/YAML punctuation and escaping, anchor/label/code, exact untouched bytes and target IDs, CRLF/BOM, YAML type clashes, Apple Notes attachments and unsafe/over-budget inputs.
 
 ## 3. Journal, Sources and recovery

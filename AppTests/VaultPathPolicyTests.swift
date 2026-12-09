@@ -117,6 +117,27 @@ import Testing
         }
     }
 
+    @Test func createsNestedOutputOnlyInPrivateStaging() throws {
+        try fixture { base in
+            let protected = try directory("Library", in: base)
+            let sentinel = protected.appending(path: "Sentinel.md")
+            try write("private", to: sentinel)
+            let root = try VaultRoot(picked: base, protecting: [protected])
+            let stage = try root.makeStaging()
+            try stage.root.makeDirectory("Projects")
+            try stage.root.makeDirectory("Projects/2026")
+            try stage.root.withNewFile("Projects/2026/Plan.md") { _ in }
+            #expect(try stage.root.inspect("Projects/2026").st_mode & 0o777 == 0o700)
+            #expect(try stage.root.inspect("Projects/2026/Plan.md").st_size == 0)
+            #expect(throws: VaultPathError.self) { try stage.root.makeDirectory("Projects/2026") }
+            #expect(throws: VaultPathError.invalidPath) { try stage.root.makeDirectory("Projects/.git") }
+            #expect(throws: VaultPathError.invalidPath) { try root.makeDirectory("Library/Output") }
+            #expect(throws: VaultPathError.protectedStorage) { try root.makeStaging(in: "Library") }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: protected.path) == ["Sentinel.md"])
+            #expect(try String(contentsOf: sentinel, encoding: .utf8) == "private")
+        }
+    }
+
     @Test func portableNamesShareCollisionSpaceAndMapReservedTitles() {
         var allocator = VaultNameAllocator()
         let firstID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
@@ -148,9 +169,11 @@ import Testing
     }
 
     private func fixture(_ run: (URL) throws -> Void) throws {
-        let temporary = try URL(
-            filePath: #require(ProcessInfo.processInfo.environment["TMPDIR"]), directoryHint: .isDirectory
-        ).resolvingSymlinksInPath().standardizedFileURL
+        let path = try #require(ProcessInfo.processInfo.environment["TMPDIR"])
+        // Foundation can preserve the macOS /var alias, which O_NOFOLLOW_ANY rejects.
+        let resolved = try #require(realpath(path, nil))
+        defer { free(resolved) }
+        let temporary = URL(filePath: String(cString: resolved), directoryHint: .isDirectory)
         let base = try directory(UUID().uuidString, in: temporary)
         defer { try? FileManager.default.removeItem(at: base) }
         try run(base)

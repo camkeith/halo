@@ -79,14 +79,8 @@ nonisolated final class VaultRoot {
     func makeStaging(in parentPath: String? = nil) throws -> (name: String, root: VaultRoot) {
         try Self.withoutMaterializing {
             let parent = try parentPath.map { try walk(VaultPathPolicy.components($0)) } ?? directory
-            try validateAncestry(of: parent)
             let name = ".halo-vault-stage-\(UUID().uuidString.lowercased())"
-            guard mkdirat(parent.fd, name, 0o700) == 0 else { throw VaultPathError.io }
-            let opened = try openChildDirectory(name, in: parent)
-            let info = try Self.status(opened)
-            guard info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
-                throw VaultPathError.unsupportedObject
-            }
+            let opened = try createPrivateDirectory(name, in: parent)
             return (
                 name,
                 try VaultRoot(
@@ -95,11 +89,18 @@ nonisolated final class VaultRoot {
         }
     }
 
+    /// Create a new portable folder in staging. The parent must already exist.
+    func makeDirectory(_ path: String) throws {
+        try requirePortableStagingPath(path)
+        try Self.withoutMaterializing {
+            let (parent, name) = try parentAndName(path)
+            _ = try createPrivateDirectory(name, in: parent)
+        }
+    }
+
     /// A write capability is available only for a staging root, and only for a new portable file.
     func withNewFile<T>(_ path: String, _ body: (Int32) throws -> T) throws -> T {
-        guard staging, try VaultPathPolicy.components(path).allSatisfy(VaultNameAllocator.isPortable) else {
-            throw VaultPathError.invalidPath
-        }
+        try requirePortableStagingPath(path)
         return try Self.withoutMaterializing {
             let (parent, name) = try parentAndName(path)
             try validateAncestry(of: parent)
@@ -109,6 +110,23 @@ nonisolated final class VaultRoot {
             try validateAncestry(of: parent)
             return try withExtendedLifetime(file) { try body(file.fd) }
         }
+    }
+
+    private func requirePortableStagingPath(_ path: String) throws {
+        guard staging, try VaultPathPolicy.components(path).allSatisfy(VaultNameAllocator.isPortable) else {
+            throw VaultPathError.invalidPath
+        }
+    }
+
+    private func createPrivateDirectory(_ name: String, in parent: Descriptor) throws -> Descriptor {
+        try validateAncestry(of: parent)
+        guard mkdirat(parent.fd, name, 0o700) == 0 else { throw VaultPathError.io }
+        let opened = try openChildDirectory(name, in: parent)
+        let info = try Self.status(opened)
+        guard info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
+            throw VaultPathError.unsupportedObject
+        }
+        return opened
     }
 
     private func parentAndName(_ path: String) throws -> (Descriptor, String) {
