@@ -35,6 +35,42 @@ import Testing
         SettingsInputs.makeState(inputs, locale: locale)
     }
 
+    // MARK: Personalization (add-personalization D16)
+
+    @Test func learningSwitchesReachTheState() {
+        let defaults = UserDefaults(suiteName: "halo.settings.learning.\(UUID().uuidString)")!
+        let personalization = PersonalizationSettings(defaults: defaults)
+        #expect(Self.state(Self.inputs()).learn)
+        personalization.learn = false
+        personalization.screenNames = false
+        let inputs = SettingsInputs(
+            settings: SettingsFixtures.settings(), personalization: personalization,
+            report: OnboardingFixtures.granted, environment: SettingsFixtures.environment)
+        let state = Self.state(inputs)
+        #expect(!state.learn)
+        #expect(!state.screenNames)
+        #expect(state.languages.isEmpty == false)
+    }
+
+    @Test func modelsAndAboutListTheBoostingModel() {
+        let choice = DownloadChoice(
+            progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.boost.\(UUID())")!),
+            memoryBytes: 48 * HardwareModelTiers.gibibyte)
+        let models = ModelsPaneBuilder.state(
+            settings: SettingsFixtures.settings(), speech: nil, coordinator: nil, chip: "Apple M4 Max",
+            memoryBytes: 48 * HardwareModelTiers.gibibyte, freeBytes: 100_000_000_000, choice: choice)
+        let row = models.speechRows.first { $0.id == ModelRegistry.parakeetCtc110m.id }
+        #expect(row?.name == "Word boosting (Parakeet CTC 110M)")
+        #expect(row?.showsCheckbox == true)
+        #expect(row?.checked == false)
+        #expect(models.recommendationLine == "Recommended for this Mac.")
+
+        let about = AboutPaneBuilder.state(version: "0.1.0", build: "1")
+        let credit = about.models.first { $0.id == ModelRegistry.parakeetCtc110m.id }
+        #expect(credit?.name == "Parakeet CTC 110M")
+        #expect(credit?.detail.hasPrefix("CC-BY-4.0. Parakeet CTC 110M by NVIDIA") == true)
+    }
+
     // MARK: Status copy
 
     @Test func nothingToReport() {
@@ -381,7 +417,8 @@ import Testing
         let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
         history.store = FakeHistoryCounts()
         await AppDelegate.resetSettings(
-            dictation: settings, cleanup: cleanup, alwaysOn: AlwaysOnSettings(defaults: defaults), history: history)
+            dictation: settings, cleanup: cleanup, personalization: PersonalizationSettings(defaults: defaults),
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history)
 
         // A fresh read of the stored values, so the test sees what the next launch would.
         let stored = CleanupSettings(defaults: defaults)
@@ -397,11 +434,17 @@ import Testing
         #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
     }
 
-    @Test func resetSettingsRestoresTheHistoryDefaults() async {
+    @Test func resetSettingsRestoresTheHistoryDefaults() async throws {
         let name = "halo.settings.reset.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: name) }
         let defaults = UserDefaults(suiteName: name)!
         let dictation = DictationSettings(defaults: defaults, globe: { .doNothing })
+        let personalization = PersonalizationSettings(defaults: defaults)
+        personalization.learn = false
+        personalization.screenNames = false
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        _ = try await library.store.addWord(term: "Siobhan")
         let alwaysOn = AlwaysOnSettings(defaults: defaults)
         let history = DictationHistorySettings(defaults: defaults)
         history.keep = .forever
@@ -413,8 +456,14 @@ import Testing
         let model = HistorySettingsModel(settings: history)
         model.store = counts
         await AppDelegate.resetSettings(
-            dictation: dictation, cleanup: CleanupSettings(defaults: defaults), alwaysOn: alwaysOn, history: model)
+            dictation: dictation, cleanup: CleanupSettings(defaults: defaults), personalization: personalization,
+            alwaysOn: alwaysOn, history: model)
         #expect(model.state.confirmation == nil)
+        // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
+        #expect(personalization.learn)
+        #expect(personalization.screenNames)
+        #expect(PersonalizationSettings(defaults: defaults).learn)
+        #expect(try await library.store.dictionaryEntries().map(\.term) == ["Siobhan"])
         #expect(history.keep == .thirtyDays)
         #expect(history.audio == .sameAsDictations)
         #expect(history.showFineness)

@@ -8,6 +8,8 @@ public struct CleanedTranscript: Sendable, Equatable {
     public var transcript: String
     /// The cleaned text, after the casing and spacing pass.
     public var text: String
+    /// The rule route's text of the same input (`text` itself unless the model's text was used).
+    public var ruleText: String
     public var route: CleanupRoute
     public var reason: CleanupReason
     public var trip: CleanupGuardTrip?
@@ -17,11 +19,13 @@ public struct CleanedTranscript: Sendable, Equatable {
     public var milliseconds: Int?
 
     public init(
-        transcript: String, text: String, route: CleanupRoute, reason: CleanupReason, trip: CleanupGuardTrip?,
+        transcript: String, text: String, ruleText: String? = nil, route: CleanupRoute, reason: CleanupReason,
+        trip: CleanupGuardTrip?,
         modelID: String?, milliseconds: Int?
     ) {
         self.transcript = transcript
         self.text = text
+        self.ruleText = ruleText ?? text
         self.route = route
         self.reason = reason
         self.trip = trip

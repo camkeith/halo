@@ -20,7 +20,11 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
-            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            dictionary: DictionarySettingsViewState = dictionaryState,
+            snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
+            editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
+            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -32,16 +36,26 @@
                 appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
                 state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+            let dictionaryView = DictionarySettingsView(
+                state: dictionary, actions: DictionarySettingsActions(), opening: opening)
+            let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
-            let models = ModelsSettingsView(state: modelsState, actions: ModelsSettingsActions())
+            let models = ModelsSettingsView(
+                state: models
+                    ?? modelsState(
+                        chip: LanguageModelFixtures.chip(language?.memoryBytes),
+                        memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
+                actions: ModelsSettingsActions(), languageModels: language?.input)
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
+                .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
+                .init(label: "Snippets", symbol: "text.badge.plus", view: AnyView(snippetsView)),
                 .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
@@ -49,19 +63,33 @@
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
             ])
             if startsAtBottom { scrollToEnd(window) }
+            if let offset { scroll(window, to: offset) }
             return window
         }
 
-        /// Scrolls the form to its end once SwiftUI has measured every row (the snapshot settles for 1.5 s), because
-        /// a grouped form's estimated row heights stop a bottom scroll anchor short of the last footer.
-        private static func scrollToEnd(_ window: NSWindow) {
+        /// Scrolls the form so `offset` points of its content sit above the visible area.
+        private static func scroll(_ window: NSWindow, to offset: CGFloat) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let content = window.contentView, let scroll = firstScrollView(in: content) else { return }
+                let clip = scroll.contentView
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + offset))
+                scroll.reflectScrolledClipView(clip)
+            }
+        }
+
+        /// Scrolls the form to its end, or `down` points from its top, once SwiftUI has measured every row (the
+        /// snapshot settles for 1.5 s), because a grouped form's estimated row heights stop a bottom scroll anchor
+        /// short of the last footer.
+        private static func scrollToEnd(_ window: NSWindow, down: CGFloat? = nil) {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
                 guard let content = window.contentView, let scroll = firstScrollView(in: content),
                     let document = scroll.documentView
                 else { return }
                 let clip = scroll.contentView
-                let y = document.frame.height - clip.bounds.height + scroll.contentInsets.bottom
+                let end = document.frame.height - clip.bounds.height + scroll.contentInsets.bottom
+                let y = down.map { min($0 - scroll.contentInsets.top, end) } ?? end
                 clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(y, clip.bounds.minY)))
                 scroll.reflectScrolledClipView(clip)
             }
@@ -80,11 +108,14 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
-        static func alwaysOnWindow() -> NSWindow { paneWindow(2) }
-        static func modelsWindow() -> NSWindow { paneWindow(3) }
-        static func privacyWindow() -> NSWindow { paneWindow(4) }
-        static func advancedWindow() -> NSWindow { paneWindow(5) }
-        static func aboutWindow() -> NSWindow { paneWindow(6) }
+        static func dictionaryWindow() -> NSWindow { paneWindow(2) }
+        static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
+        static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
+            paneWindow(5, language: language, scrollTo: offset)
+        }
+        static func privacyWindow() -> NSWindow { paneWindow(6) }
+        static func advancedWindow() -> NSWindow { paneWindow(7) }
+        static func aboutWindow() -> NSWindow { paneWindow(8) }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
@@ -92,24 +123,75 @@
             state.history = PrivacySettingsViewState.History(
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
-            return paneWindow(4, privacy: state)
+            return paneWindow(6, privacy: state)
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
-            paneWindow(5, advanced: AdvancedSettingsViewState(showFineness: false))
+            paneWindow(7, advanced: AdvancedSettingsViewState(showFineness: false))
         }
 
         private static func paneWindow(
             _ index: Int, privacy: PrivacySettingsViewState? = nil,
-            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState()
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            dictionary: DictionarySettingsViewState = dictionaryState,
+            snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
+            editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
+            down: CGFloat? = nil, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
         ) -> NSWindow {
-            let window = SettingsFixtures.window(dictation, privacy: privacy, advanced: advanced)
+            let window = SettingsFixtures.window(
+                dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
+                opening: opening, editor: editor, models: models, language: language, scrollTo: offset)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
+            if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
             return window
         }
 
+        // MARK: Personalization windows (add-personalization D19)
+
+        /// Dictionary with `state`, or opening its new row or a confirmation.
+        static func dictionaryWindow(
+            _ state: DictionarySettingsViewState, opening: DictionarySettingsView.Opening? = nil
+        ) -> NSWindow {
+            paneWindow(2, dictionary: state, opening: opening)
+        }
+
+        /// The full dictionary with the boosting footer in `boosting`.
+        static func dictionaryWindow(boosting: DictionarySettingsViewState.Boosting) -> NSWindow {
+            var state = dictionaryState
+            state.boosting = boosting
+            return dictionaryWindow(state)
+        }
+
+        static func snippetsWindow(
+            _ state: SnippetsSettingsViewState = snippetsState, editor: SnippetEditorState? = nil
+        ) -> NSWindow {
+            paneWindow(3, snippets: state, editor: editor)
+        }
+
+        /// Models scrolled to the word-boosting row at the end of Speech, missing or installed.
+        static func modelsBoostingWindow(installed: Bool) -> NSWindow {
+            let state = ModelsSettingsViewState.make(
+                modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
+            return paneWindow(5, models: state, down: installed ? 380 : 300)
+        }
+
+        static func privacyBottomWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
+        static func aboutBottomWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+
         static var modelsState: ModelsSettingsViewState {
+            ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
+        }
+
+        /// The Models pane on a Mac with `memoryBytes` (add-llm-service D16), the word-boosting model not downloaded.
+        static func modelsState(chip: String, memoryBytes: UInt64) -> ModelsSettingsViewState {
+            ModelsSettingsViewState.make(
+                modelsInput(boosting: boostingModel(phase: .missing), chip: chip, memoryBytes: memoryBytes))
+        }
+
+        private static func modelsInput(
+            boosting: ModelsSettingsInput.Model, chip: String = "Apple M4 Max", memoryBytes: UInt64 = 51_539_607_552
+        ) -> ModelsSettingsInput {
             func model(
                 _ spec: ModelSpec, kind: ModelsSettingsInput.Kind, role: String, required: String?, inUse: Bool,
                 phase: ModelsSettingsInput.Phase, checked: Bool = true
@@ -119,22 +201,190 @@
                     revision: spec.revision, hallmark: LedgerRow.hallmark(for: spec), requiredReason: required,
                     inUse: inUse, phase: phase, checked: checked)
             }
-            return ModelsSettingsViewState.make(
-                ModelsSettingsInput(
-                    chip: "Apple M4 Max", memoryBytes: 51_539_607_552, freeBytes: 120_400_000_000,
-                    choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
-                    routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
-                    models: [
-                        model(
-                            ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
-                            required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
-                        model(
-                            ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
-                            inUse: false, phase: .missing, checked: false),
-                        model(
-                            ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
-                            required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
-                    ]))
+            return ModelsSettingsInput(
+                chip: chip, memoryBytes: memoryBytes, freeBytes: 120_400_000_000,
+                choice: .automatic, pinApplied: false, languageName: "English", languageIsEnglish: true,
+                routedName: "Parakeet Ultra", appleLanguageNames: ["English", "French", "German"],
+                models: [
+                    model(
+                        ModelRegistry.parakeetUltra, kind: .speech, role: "Dictation",
+                        required: "Halo needs Parakeet Ultra to dictate.", inUse: true, phase: .ready),
+                    model(
+                        ModelRegistry.parakeetV2, kind: .speech, role: "English fallback", required: nil,
+                        inUse: false, phase: .missing, checked: false),
+                    model(
+                        ModelRegistry.s1MiniQ4KM, kind: .cleanup, role: "Cleanup",
+                        required: "Halo keeps S1-mini for cleanup.", inUse: false, phase: .ready),
+                    boosting,
+                ])
+        }
+
+        /// The word-boosting model's row as Settings › Models builds it (add-personalization D16).
+        static func boostingModel(phase: ModelsSettingsInput.Phase) -> ModelsSettingsInput.Model {
+            let spec = ModelRegistry.parakeetCtc110m
+            return ModelsSettingsInput.Model(
+                id: spec.id, name: ModelsSettingsViewState.boostingName, kind: .speech,
+                role: ModelsSettingsViewState.boostingRole, bytes: spec.totalBytes, revision: spec.revision,
+                hallmark: LedgerRow.hallmark(for: spec), requiredReason: nil, inUse: false, phase: phase,
+                checked: false)
+        }
+
+        // MARK: Dictionary and snippets
+
+        /// A fixed day, so the Learned filter's dates never move.
+        static let personalNow = Date(timeIntervalSince1970: 1_796_040_000)
+
+        private static func dictionaryRow(
+            _ id: String, _ word: String, aliases: [String] = [], starred: Bool = false,
+            source: DictionarySettingsViewState.Source = .manual, learned: DictionarySettingsViewState.Learned? = nil,
+            uses: Int, commonAlias: String? = nil
+        ) -> DictionarySettingsViewState.Row {
+            DictionarySettingsViewState.Row(
+                id: id, word: word, aliases: aliases, starred: starred, source: source, learned: learned, uses: uses,
+                addedAt: personalNow.addingTimeInterval(-Double(uses) * 86_400),
+                searchKeys: ([word] + aliases).map { TermFold.key($0) }, commonAlias: commonAlias)
+        }
+
+        /// The first rows of the dictionary: every source and path, a starred row.
+        private static var dictionaryRows: [DictionarySettingsViewState.Row] {
+            [
+                dictionaryRow("1", "Siobhan Gallagher", aliases: ["Shivon Gallagher"], starred: true, uses: 31),
+                dictionaryRow("2", "pgvector", aliases: ["PG vector"], uses: 24),
+                dictionaryRow("3", "Kubernetes", source: .imported, uses: 18),
+                dictionaryRow(
+                    "4", "Joaquín", source: .learned,
+                    learned: .init(date: personalNow.addingTimeInterval(-86_400), path: .field), uses: 6),
+                dictionaryRow("5", "Calendly", source: .imported, uses: 5),
+                dictionaryRow(
+                    "6", "Mairéad", aliases: ["Marid"], source: .learned,
+                    learned: .init(date: personalNow.addingTimeInterval(-3_600), path: .correction), uses: 3),
+                dictionaryRow("7", "Okonkwo", uses: 2),
+                dictionaryRow(
+                    "8", "Tailscale", source: .learned,
+                    learned: .init(date: personalNow.addingTimeInterval(-7_200), path: .teach), uses: 0),
+            ]
+        }
+
+        /// Imported team names and terms that fill the dictionary to 40 entries.
+        private static let importedWords = [
+            "Anaïs Moreau", "Bjørn Halvorsen", "Ciarán Byrne", "Dagný Jónsdóttir", "Eoghan Walsh", "Folasade Adeyemi",
+            "Grafana", "Hyun-woo Park", "Ifeoma Okafor", "Jiří Novák", "Kafka", "Lachlan McKenzie", "Mīra Ozola",
+            "Nguyễn Thảo", "OAuth", "Pádraig Ó Sé", "Qdrant", "Rangi Parata", "Saoirse Kavanagh", "Terraform",
+            "Úna Breathnach", "Vercel", "Wojciech Zieliński", "Xiomara Ruiz", "Yusuf Demir", "Zoë Lindqvist",
+            "Figma", "Linear", "Postgres", "Redis", "SwiftUI", "WebAssembly",
+        ]
+
+        /// A dictionary of 40 entries with every source, a starred row and boosting ready.
+        static var dictionaryState: DictionarySettingsViewState {
+            let imported = importedWords.enumerated().map { index, word in
+                dictionaryRow("i\(index)", word, source: index.isMultiple(of: 3) ? .manual : .imported, uses: index % 9)
+            }
+            return DictionarySettingsViewState(rows: dictionaryRows + imported, boosting: .ready, now: personalNow)
+        }
+
+        /// The Learned filter: two suggestions, then the learned entries, newest first.
+        static var dictionaryLearnedState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.filter = .learned
+            state.suggestions = [
+                .init(id: "s1", wrong: "Nev", right: "Niamh", searchKeys: [TermFold.key("Niamh")]),
+                .init(id: "s2", wrong: "Eefa", right: "Aoife", count: 2),
+            ]
+            return state
+        }
+
+        /// No entry yet, one suggestion from a first sighting: All points to Learned.
+        static var dictionarySuggestionsOnlyState: DictionarySettingsViewState {
+            DictionarySettingsViewState(
+                suggestions: [.init(id: "s1", wrong: "Nev", right: "Niamh")], boosting: .ready, now: personalNow)
+        }
+
+        /// The search "sio": Siobhan by her name.
+        static var dictionarySearchState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.search = "sio"
+            state.searchKey = TermFold.key("sio")
+            return state
+        }
+
+        /// The new row "PG Vector" next to "pgvector": the duplicate message, and the entry selected.
+        static var dictionaryDuplicateState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.duplicate = state.rows.first { $0.word == "pgvector" }
+            return state
+        }
+
+        /// A manual alias that is a common word, with its note.
+        static var dictionaryCommonAliasState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.rows.insert(
+                dictionaryRow("sql", "SQL", aliases: ["sequel"], uses: 40, commonAlias: "sequel"), at: 0)
+            return state
+        }
+
+        /// An import waiting for its confirmation: the counts of a 216-row file.
+        static var dictionaryImportState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.pendingImport = ImportSummary(kind: .words, adding: 212, duplicates: 3, tooLong: 1)
+            return state
+        }
+
+        /// A file of 1,500 rows: the first 1,000 read, 500 left out.
+        static var dictionaryImportOverLimitState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.pendingImport = ImportSummary(kind: .words, adding: 988, duplicates: 12, overLimit: 500)
+            return state
+        }
+
+        static var dictionaryImportRefusedState: DictionarySettingsViewState {
+            var state = dictionaryState
+            state.importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
+            return state
+        }
+
+        /// The sheet editing a snippet with a variable, its preview on the fixed day.
+        static var snippetEditor: SnippetEditorState {
+            snippetEditor(id: "4", trigger: "booked", expansion: "Booked for {date} at {time}. Reply here: {clipboard}")
+        }
+
+        /// A new snippet whose trigger another snippet uses.
+        static var snippetDuplicateEditor: SnippetEditorState {
+            snippetEditor(id: nil, trigger: "My Address", expansion: "1 Harbour Street")
+        }
+
+        /// A new snippet one character over the limit.
+        static var snippetTooLongEditor: SnippetEditorState {
+            let paragraph = "Thanks for reaching out. Our office hours are Monday to Friday, nine to five. "
+            let text = String(String(repeating: paragraph, count: 60).prefix(SnippetEditorState.maximumExpansion + 1))
+            return snippetEditor(id: nil, trigger: "office hours", expansion: text)
+        }
+
+        private static func snippetEditor(id: String?, trigger: String, expansion: String) -> SnippetEditorState {
+            let now = personalNow
+            return SnippetEditorState(
+                id: id, trigger: trigger, expansion: expansion,
+                takenKeys: Set(snippetsState.rows.filter { $0.id != id }.map { SnippetFold.key($0.trigger) }),
+                triggerKey: SnippetFold.key,
+                preview: { SnippetsPaneModel.preview($0, date: now, locale: Locale(identifier: "en_US")) })
+        }
+
+        static var snippetsState: SnippetsSettingsViewState {
+            func row(_ id: String, _ trigger: String, _ expansion: String, uses: Int) -> SnippetsSettingsViewState.Row {
+                SnippetsSettingsViewState.Row(
+                    id: id, trigger: trigger, expansion: expansion, uses: uses,
+                    searchKeys: [SnippetFold.key(trigger), SnippetFold.key(expansion)])
+            }
+            return SnippetsSettingsViewState(rows: [
+                row("1", "calendar link", "https://calendly.com/halo-demo/30-minutes", uses: 42),
+                row("2", "my address", "1 Harbour Street\nApartment 4\nDublin D02 X285", uses: 17),
+                row("3", "sign off", "Thanks,\nAlex", uses: 9),
+                row("4", "booked", "Booked for {date} at {time}.", uses: 3),
+                // Wider than the column: it ends at a word, with the whole text on hover.
+                row(
+                    "5", "follow up",
+                    "Thanks for your time today. I'll send the notes and the action items we agreed on by the end "
+                        + "of the week.", uses: 1),
+            ])
         }
 
         static var privacyState: PrivacySettingsViewState {
@@ -151,6 +401,14 @@
             .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
             .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+        ])
+
+        /// The defaults with a Teach Halo chord recorded (add-personalization D13).
+        static let teachShortcuts = ShortcutLookup.fixed(menuKeys: [
+            .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
+            .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
+            .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+            .teachHalo: MenuKeyEquivalent(keyEquivalent: "t", modifierMask: [.control, .option]),
         ])
 
         static let customShortcuts = ShortcutLookup.fixed(menuKeys: [
@@ -324,5 +582,303 @@
                     RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
                         .strokeBorder(HaloTokens.Color.rule.color, lineWidth: 1))
         }
+    }
+
+    /// Language model fixtures for Settings › Models (add-llm-service D16): the facts pass through the real mapping
+    /// (`LanguageModelFacts.input`, then `LanguageModelsViewState.make`), with the offer injected on for the gated
+    /// views. Two fixture-only catalog builds (`Qwen3-8B-4bit`, `Qwen3.5-2B-MLX-4bit`) fill the stacked states;
+    /// their revisions are placeholders and they never ship.
+    @MainActor
+    enum LanguageModelFixtures {
+        typealias Facts = LanguageModelFacts
+
+        static let mac48: UInt64 = 51_539_607_552
+        static let mac16: UInt64 = 17_179_869_184
+        static let mac8: UInt64 = 8_589_934_592
+        /// 48 GB: min(40,201,000,000, 40 GiB) - 2 GiB, shown "38.1 GB" (D5).
+        static let budget48: Int64 = 38_053_516_352
+        /// 16 GB: min(working set, 8 GiB) - 2 GiB.
+        static let budget16: Int64 = 6_442_450_944
+        static let labDate = Date(timeIntervalSince1970: 1_796_515_200)
+        static let now = Date(timeIntervalSince1970: 1_796_601_600)
+
+        static let small = ModelRegistry.qwen35_4B
+        static let mid = ModelRegistry.qwen35_9B
+        static let large = ModelRegistry.qwen36_35BA3B
+        static let eight = build("mlx-community/Qwen3-8B-4bit", bytes: 4_610_000_000)
+        static let two = build("mlx-community/Qwen3.5-2B-MLX-4bit", bytes: 1_230_000_000)
+
+        static func chip(_ memory: UInt64?) -> String {
+            switch memory {
+            case mac8?: "Apple M2"
+            case mac16?: "Apple M4"
+            default: "Apple M4 Max"
+            }
+        }
+
+        private static func build(_ repo: String, bytes: Int64) -> ModelSpec {
+            ModelSpec(
+                id: repo, repo: repo, revision: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+                files: [
+                    ModelFile(
+                        path: "model.safetensors", size: bytes,
+                        sha256: "9c2e4f6a8b0d1e3f5a7c9e1b3d5f7a9c2e4f6a8b0d1e3f5a7c9e1b3d5f7a9c2e")
+                ],
+                license: "Apache-2.0", attribution: "Fixture.")
+        }
+
+        private static func entry(
+            _ spec: ModelSpec, text: Int64, decode: Int64, moe: Bool = false, ask: Int, f1: Double
+        ) -> CatalogEntry {
+            func result(_ job: GateJob, _ score: Score) -> LabResult {
+                LabResult(
+                    job: job, promptVersion: 1, gateVersion: 1, chip: "Apple M4 Max", runDate: labDate,
+                    build: "Debug SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s", passed: true,
+                    deviceProbe: score, referenceSet: score, referenceSetID: "reference-1", speed: nil)
+            }
+            return CatalogEntry(
+                base: spec.name, displayName: spec.displayName, spec: spec, license: spec.license, openSource: true,
+                modelType: moe ? "qwen3_5_moe" : "qwen3_5",
+                geometry: ModelGeometry(
+                    textWeightBytes: text, decodeBytesPerToken: decode, kvBytesPerToken: 36_864,
+                    fixedStateBytes: 50_000_000, maxContext: 262_144),
+                results: [
+                    result(.ask, Score(passed: ask, total: 11)),
+                    result(.notes, Score(passed: 5, total: 6, f1: f1)),
+                ])
+        }
+
+        static let catalog = ModelCatalog(
+            sequence: 1, generatedAt: labDate, promptVersion: 1, gateVersion: 1,
+            selectionRule: "Fixture.",
+            entries: [
+                entry(small, text: 2_370_000_000, decode: 3_030_000_000, ask: 8, f1: 0.78),
+                entry(mid, text: 5_000_000_000, decode: 5_950_000_000, ask: 9, f1: 0.83),
+                entry(large, text: 19_000_000_000, decode: 1_640_000_000, moe: true, ask: 10, f1: 0.91),
+                entry(eight, text: 4_300_000_000, decode: 4_610_000_000, ask: 7, f1: 0.74),
+                entry(two, text: 1_000_000_000, decode: 1_230_000_000, ask: 7, f1: 0.70),
+            ])
+
+        private static func ready(_ spec: ModelSpec) -> ModelReadiness {
+            .ready(URL(filePath: "/fixture/\(spec.name)"))
+        }
+
+        private static let passed = QuickCheckResult(passed: true, stages: ["B": 1, "B0": 1, "C": 1])
+
+        private static func measured(_ spec: ModelSpec, decode: Double, prefill: Double) -> SpeedMeasurement {
+            SpeedMeasurement(
+                modelID: spec.id, chip: "Apple M4 Max", memoryGB: 48, onCharger: true, lowPower: false,
+                loadSeconds: 9, loadBytesPerSecond: 2_100_000_000, prefillTokPerSec: prefill, decodeTokPerSec: decode,
+                spreadPercent: 2, peakBytes: 22_000_000_000, date: labDate)
+        }
+
+        private static func base(memory: UInt64, budget: Int64?, offer: Bool, specs: [ModelSpec]) -> Facts {
+            var facts = Facts()
+            facts.offerEnabled = offer
+            facts.specs = specs
+            facts.memoryBytes = memory
+            facts.budgetBytes = budget
+            facts.chip = LanguageModelCoordinator.chipProfile(chip(memory))
+            facts.now = now
+            for spec in specs { facts.readiness[spec.id] = .missing }
+            facts.tierDefaultID = HardwareModelTiers.recommend(memoryBytes: memory).assistantModelID
+            return facts
+        }
+
+        /// The Release state today: the budget line and one installed row, offer off.
+        static var offerOff: Facts {
+            var facts = base(memory: mac48, budget: budget48, offer: false, specs: ModelRegistry.languageModels)
+            facts.readiness[large.id] = ready(large)
+            facts.selectedID = large.id
+            facts.mainID = large.id
+            facts.quickChecks[large.id] = passed
+            facts.speeds[large.id] = measured(large, decode: 104, prefill: 1_480)
+            return facts
+        }
+
+        /// 48 GB, offer on, three installed rows, the tier default as the main model on disk, Best collapsed.
+        static var installed: Facts {
+            var facts = offerOff
+            facts.offerEnabled = true
+            facts.catalog = catalog
+            facts.readiness[small.id] = ready(small)
+            facts.readiness[mid.id] = ready(mid)
+            facts.quickChecks[small.id] = passed
+            facts.quickChecks[mid.id] = passed
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id, small.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            facts.ownerLoadRate = 2_100_000_000
+            return facts
+        }
+
+        /// Queued, downloading, paused, checking the SHA-256 and checking that it runs.
+        static var downloading: Facts {
+            var facts = base(
+                memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels + [eight, two])
+            facts.catalog = catalog
+            facts.readiness[large.id] = ready(large)
+            facts.selectedID = large.id
+            facts.mainID = large.id
+            facts.runningCheck = .quick(large.id)
+            facts.backgroundLoadRate = 2_100_000_000
+            facts.readiness[small.id] = .downloading(completedBytes: 1_300_000_000, totalBytes: small.totalBytes)
+            facts.readiness[mid.id] = .queued(position: 0)
+            facts.readiness[eight.id] = .paused(completedBytes: 1_300_000_000, totalBytes: eight.totalBytes)
+            facts.readiness[two.id] = .verifying
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// 48 GB, offer on, no language model yet: the pick as a checkbox row.
+        static var none: Facts {
+            var facts = base(memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels)
+            facts.catalog = catalog
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id, small.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// 16 GB: Best on disk but not the main model, with an alternative and See All.
+        static var sixteen: Facts {
+            var facts = base(memory: mac16, budget: budget16, offer: true, specs: [small, two, mid, eight, large])
+            facts.catalog = catalog
+            facts.readiness[small.id] = ready(small)
+            facts.readiness[two.id] = ready(two)
+            facts.quickChecks[small.id] = passed
+            facts.quickChecks[two.id] = passed
+            facts.selectedID = two.id
+            facts.mainID = two.id
+            facts.pick = MainModelPick(
+                best: small.id, alternatives: [two.id], moreCount: 1, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// 8 GB with 3 GB free: the live sentence and no Best.
+        static var eightGB: Facts {
+            var facts = base(memory: mac8, budget: nil, offer: true, specs: ModelRegistry.languageModels)
+            facts.catalog = catalog
+            facts.freeMemoryBytes = 3_000_000_000
+            facts.readiness[small.id] = ready(small)
+            facts.quickChecks[small.id] = passed
+            facts.selectedID = small.id
+            facts.mainID = small.id
+            return facts
+        }
+
+        /// Stacked: unloaded to free memory, a failed quick check, a queued switch, an unavailable assigned model and
+        /// a failed download.
+        static var states: Facts {
+            var facts = base(
+                memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels + [eight, two])
+            facts.catalog = catalog
+            facts.status = LLMServiceStatus(
+                memoryBytes: mac48, workingSetBytes: 40_201_000_000, freeBytes: 3_900_000_000,
+                lastExit: .memoryPressure)
+            facts.readiness[large.id] = ready(large)
+            facts.readiness[mid.id] = ready(mid)
+            facts.readiness[eight.id] = ready(eight)
+            facts.readiness[two.id] = .failed(.integrity(.checksumMismatch(path: "model.safetensors")))
+            facts.installedOnDisk = [two.id]
+            facts.readiness[small.id] = .failed(.download(description: "offline"))
+            facts.stagedBytes[small.id] = 1_300_000_000
+            facts.quickChecks[large.id] = passed
+            facts.quickChecks[eight.id] = passed
+            facts.quickChecks[mid.id] = QuickCheckResult(
+                passed: false, failure: "it answered with extra text", stages: ["B": 1, "B0": 1, "C": 0])
+            facts.selectedID = two.id
+            facts.mainID = large.id
+            facts.queuedSwitch = LanguageModelCoordinator.QueuedSwitch(
+                modelID: eight.id, neededBytes: 6_400_000_000, freeBytes: 3_900_000_000)
+            facts.speeds[large.id] = measured(large, decode: 104, prefill: 1_480)
+            return facts
+        }
+
+        /// A download refused for disk and the main model's speed check (review finding: states no other fixture
+        /// renders).
+        static var checks: Facts {
+            var facts = base(memory: mac48, budget: budget48, offer: true, specs: ModelRegistry.languageModels)
+            facts.catalog = catalog
+            facts.readiness[large.id] = ready(large)
+            facts.selectedID = large.id
+            facts.mainID = large.id
+            facts.quickChecks[large.id] = passed
+            facts.runningCheck = .speed(large.id)
+            facts.backgroundLoadRate = 2_100_000_000
+            facts.diskRefusals[mid.id] = LanguageModelCoordinator.DiskRefusal(
+                neededBytes: mid.totalBytes, freeBytes: 2_400_000_000)
+            facts.pick = MainModelPick(
+                best: large.id, alternatives: [mid.id], moreCount: 0, slowerThanTarget: false, ties: [])
+            return facts
+        }
+
+        /// The main model after the service restarted for a reason other than memory pressure.
+        static var restarted: Facts {
+            var facts = offerOff
+            facts.status = LLMServiceStatus(
+                memoryBytes: mac48, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000, lastExit: .crash)
+            return facts
+        }
+
+        // MARK: Windows
+
+        /// A window at `size` holding content that is a popover, a sheet or a confirmation in the live pane.
+        static func contentWindow(_ view: some View, size: CGSize, title: String) -> NSWindow {
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            window.title = title
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.contentViewController = NSHostingController(rootView: view)
+            window.setContentSize(size)
+            return window
+        }
+
+        /// The Use as Main Model... popover's content: the 9B with the 35B-A3B in memory and a measured load rate.
+        static func switchWindow() -> NSWindow {
+            var facts = installed
+            facts.status = LLMServiceStatus(
+                memoryBytes: mac48, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000,
+                residency: [LLMResidency(modelID: large.id, slot: .main, state: .resident(bytes: 21_900_000_000))])
+            let state = LanguageModelsViewState.make(facts.input)
+            guard let popover = state.rows.first(where: { $0.id == mid.id })?.popover else { return NSWindow() }
+            let view = SwitchConfirmView(popover: popover, cancel: {}, confirm: {})
+            let height = NSHostingView(rootView: view).fittingSize.height
+            return contentWindow(
+                view.frame(maxWidth: CGFloat.infinity, maxHeight: CGFloat.infinity, alignment: Alignment.topLeading)
+                    .background(HaloTokens.Color.surface.color, ignoresSafeAreaEdges: Edge.Set.all),
+                size: CGSize(width: SwitchConfirmView.width, height: height + 28), title: "Use as Main Model")
+        }
+
+        /// The See All sheet's content on the 16 GB Mac.
+        static func catalogWindow() -> NSWindow {
+            var facts = sixteen
+            facts.specs = [small, mid, large, eight, two]
+            let state = LanguageModelsViewState.make(facts.input)
+            let view = CatalogListView(
+                rows: state.catalogRows, labLine: state.best?.labLine, download: { _ in }, done: {})
+            return contentWindow(view, size: CatalogListView.size, title: LanguageModelsViewState.catalogTitle)
+        }
+
+        /// Remove... on the main model, as the pane's confirmation presents it (an alert).
+        static func removeWindow() -> NSWindow {
+            var facts = installed
+            facts.specs = ModelRegistry.languageModels
+            let state = LanguageModelsViewState.make(facts.input)
+            let confirm = state.rows.first { $0.id == large.id }?.confirmRemove
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = confirm?.title ?? ""
+            alert.informativeText = confirm?.message ?? ""
+            alert.addButton(withTitle: confirm?.confirm ?? "Remove").hasDestructiveAction = true
+            alert.addButton(withTitle: LanguageModelsViewState.cancelTitle)
+            alert.layout()
+            alerts.append(alert)
+            return alert.window
+        }
+
+        /// Keeps each alert alive while the snapshot run holds its window.
+        private static var alerts: [NSAlert] = []
     }
 #endif

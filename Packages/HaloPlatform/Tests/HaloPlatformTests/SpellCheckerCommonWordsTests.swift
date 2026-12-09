@@ -1,0 +1,88 @@
+import HaloCore
+import Testing
+
+@testable import HaloPlatform
+
+@Suite @MainActor struct SpellCheckerCommonWordsTests {
+    /// A fake spell checker that knows a few words and counts its lookups.
+    @MainActor private final class FakeSpeller {
+        var lookups: [(word: String, language: String)] = []
+        let known: Set<String>
+        let languages: [String]
+
+        init(known: Set<String> = ["the", "gate"], languages: [String] = ["en", "de"]) {
+            self.known = known
+            self.languages = languages
+        }
+
+        var lookup: SpellLookup {
+            SpellLookup(
+                languages: { [languages] in languages },
+                isCorrect: { [self] word, language in
+                    lookups.append((word, language))
+                    return known.contains(word)
+                })
+        }
+    }
+
+    @Test func theLiveSpellCheckerAnswers() {
+        let words = SpellCheckerCommonWords()
+        let answers = words.answers(for: ["the", "sentry", "gate", "Siobhan", "pgvector"], language: .en)
+        #expect(answers.isCommon("the"))
+        #expect(answers.isCommon("sentry"))
+        #expect(answers.isCommon("gate"))
+        #expect(!answers.isCommon("Siobhan"))
+        #expect(!answers.isCommon("pgvector"))
+    }
+
+    @Test func theSecondCallHitsTheMemo() {
+        let speller = FakeSpeller()
+        let words = SpellCheckerCommonWords(lookup: speller.lookup)
+        let first = words.answers(for: ["the", "Siobhan"], language: .en)
+        #expect(speller.lookups.count == 2)
+        let second = words.answers(for: ["siobhan", "THE"], language: .en)
+        #expect(speller.lookups.count == 2)
+        #expect(first == second)
+        #expect(!second.isCommon("Siobhan"))
+        #expect(second.isCommon("the"))
+    }
+
+    @Test func eachCallMakesAtMost64Lookups() {
+        let speller = FakeSpeller()
+        let words = SpellCheckerCommonWords(lookup: speller.lookup)
+        let unknown = (0..<100).map { "zq\($0)x" }
+        let answers = words.answers(for: unknown, language: .en)
+        #expect(speller.lookups.count == 64)
+        #expect(answers.notCommon.count == 64)
+        #expect(unknown.filter(answers.isCommon).count == 36)
+        // The next call looks up the rest.
+        _ = words.answers(for: unknown, language: .en)
+        #expect(speller.lookups.count == 100)
+    }
+
+    @Test func aLanguageWithoutASpellCheckerUsesEnglish() {
+        let speller = FakeSpeller(languages: ["en_US", "de"])
+        let words = SpellCheckerCommonWords(lookup: speller.lookup)
+        _ = words.answers(for: ["gate"], language: .bg)
+        _ = words.answers(for: ["tor"], language: .de)
+        #expect(speller.lookups.map(\.language) == ["en_US", "de"])
+    }
+
+    @Test func memoIsPerLanguage() {
+        let speller = FakeSpeller()
+        let words = SpellCheckerCommonWords(lookup: speller.lookup)
+        _ = words.answers(for: ["gate"], language: .en)
+        _ = words.answers(for: ["gate"], language: .de)
+        #expect(speller.lookups.count == 2)
+    }
+
+    @Test func answersCrossIntoADetachedSnap() async {
+        let words = SpellCheckerCommonWords()
+        let answers = words.answers(for: ["Siobhann", "Siobhan"], language: .en)
+        let glossary = Glossary(entries: [GlossaryEntry(canonical: "Siobhan")])
+        let result = await Task.detached {
+            SnapPass.apply("send it to Siobhann", glossary: glossary, commonWords: answers)
+        }.value
+        #expect(result.text == "send it to Siobhan")
+    }
+}

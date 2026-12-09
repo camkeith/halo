@@ -88,14 +88,14 @@ actor AppleSpeechSession: TranscriptionSession {
         }
     }
 
-    func finish() async throws -> (text: String, mode: TranscriptionMode) {
+    func finish() async throws -> (text: String, mode: TranscriptionMode, boost: BoostOutcome?) {
         // Flush what the converter still holds (resampling keeps a tail).
         if let tail = convert(nil) { input.yield(AnalyzerInput(buffer: tail)) }
         input.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         let texts = try await results.value
         let text = texts.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
-        return (text, .batch)
+        return (text, .batch, nil)
     }
 
     func cancel() async {

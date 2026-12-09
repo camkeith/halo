@@ -10,7 +10,12 @@ import Testing
     private let v2Digest = "9457a8e945f6aecdc1bbce63439b3e8f74905b96d312eeb06ab6b43b87ddfe90"
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
-    private let identifiers = ["v1", "v2", "v3", "v4-library-views"]
+    private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
+    private let identifiers = ["v1", "v2", "v3", "v4-library-views", "v5-personalization"]
+    private let personalizationTables = [
+        "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
+        "dictation_replacement",
+    ]
 
     @Test func v1TextMatchesThePin() throws {
         let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v1.sql")
@@ -41,6 +46,65 @@ import Testing
         #expect(hash == v4Digest)
         let text = try #require(String(data: data, encoding: .utf8))
         #expect(text.hasPrefix("-- add-library-views: folders, tags\n"))
+    }
+
+    @Test func v5TextMatchesThePin() throws {
+        let url = repoRoot().appending(
+            path: "Packages/HaloData/Sources/HaloData/Migrations/v5-personalization.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v5Digest)
+    }
+
+    @Test func aV4DictationMigratesToV5WithEmptyPersonalization() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.dropLast()))
+        let id = try await old.insertDictation(
+            rawText: "before personalization", cleanedText: "Before personalization.", bundleID: nil,
+            createdAt: Date())
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let tables = personalizationTables
+        let (corrected, counts) = try await store.withDatabase { db -> (String?, [Int]) in
+            let corrected = try String.fetchOne(
+                db, sql: "SELECT corrected_text FROM dictation WHERE id = ?", arguments: [id])
+            let counts = try tables.map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? -1 }
+            return (corrected, counts)
+        }
+        #expect(corrected == nil)
+        #expect(counts == Array(repeating: 0, count: tables.count))
+        // The rebuilt index still finds text stored before the migration.
+        #expect(try await store.search(.dictation, query: "personalization") == [id])
+    }
+
+    @Test func anEmptyKeyFailsItsCheck() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        await #expect(throws: DatabaseError.self) {
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictionary_entry (id, term, folded, source, created_at)
+                        VALUES ('a', 'Siobhan', '', 'manual', '2026-12-06T00:00:00.000Z')
+                        """)
+            }
+        }
+        await #expect(throws: DatabaseError.self) {
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO snippet (id, trigger_phrase, folded, expansion, created_at, updated_at)
+                        VALUES ('b', '!!', '', 'text', '2026-12-06T00:00:00.000Z', '2026-12-06T00:00:00.000Z')
+                        """)
+            }
+        }
     }
 
     @Test func aV2DictationMigratesToV3AsDone() async throws {

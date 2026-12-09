@@ -38,16 +38,22 @@ report literalColors "$(COLORS="$COLORS" find App Packages/HaloUI/Sources -name 
 report releaseEntitlements "$(grep -nF 'com.apple.security.cs.disable-library-validation' App/Halo.entitlements \
     | sed 's|^|App/Halo.entitlements:|')"
 
-# 5. Only HaloML depends on ML packages: no other manifest names them, project.yml declares no
-#    remote package, and no Swift file outside Packages/HaloML imports them. The vendored llama.cpp
-#    (add-dictation-cleanup D6) is named only by HaloML's manifest and its own, and only HaloSpeechEngine
-#    and its tests import CLlama.
+# 5. Only HaloML depends on ML packages: no other manifest names them (mlx-swift, mlx-swift-lm,
+#    FluidAudio, swift-transformers, swift-jinja), project.yml declares no remote package, and no Swift
+#    file outside Packages/HaloML imports them. The language model modules (MLXLLM, MLXLMCommon,
+#    Tokenizers, Jinja) stay inside HaloLLMEngine and its tests (add-llm-service D2). The vendored
+#    llama.cpp (add-dictation-cleanup D6) is named only by HaloML's manifest and its own, and only
+#    HaloSpeechEngine and its tests import CLlama.
 ML_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(MLX[A-Za-z]*|FluidAudio)([.[:space:]]|$)'
+LM_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(MLXLLM|MLXLMCommon|Tokenizers|Jinja)([.[:space:]]|$)'
 LLAMA_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?CLlama([.[:space:]]|$)'
 report mlConfinement "$(
-    grep -HniE 'mlx-swift|ml-explore|FluidAudio' Packages/*/Package.swift | grep -v '^Packages/HaloML/Package.swift:'
+    grep -HniE 'mlx-swift|ml-explore|FluidAudio|swift-transformers|swift-jinja' Packages/*/Package.swift \
+        | grep -v '^Packages/HaloML/Package.swift:'
     awk '/^[^[:space:]#]/ { p = ($0 ~ /^packages:/) } p && /^[[:space:]]+(url|github):/ { print FILENAME ":" FNR ":" }' project.yml
     grep -rnE --include='*.swift' --exclude-dir=.build "$ML_IMPORTS" App Services AppTests Packages | grep -v '^Packages/HaloML/'
+    grep -rnE --include='*.swift' --exclude-dir=.build "$LM_IMPORTS" App Services AppTests Packages \
+        | grep -vE '^Packages/HaloML/(Sources/HaloLLMEngine|Tests/HaloLLMEngineTests)/'
     find Packages -name Package.swift \
         ! -path '*/.build/*' \
         ! -path 'Packages/HaloML/Package.swift' \
@@ -58,9 +64,10 @@ report mlConfinement "$(
 )"
 
 # 6. Only the app downloads models (add-model-store design.md D1, D10): no manifest but HaloModels names
-#    swift-huggingface, no Swift file outside Packages/HaloModels imports a HuggingFace module, and no
-#    service imports HaloModels.
-HUB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HuggingFace[A-Za-z]*([.[:space:]]|$)'
+#    swift-huggingface, no Swift file outside Packages/HaloModels imports a HuggingFace module or
+#    swift-transformers' Hub (linked into HaloLLM.xpc through Tokenizers, never called there; add-llm-service
+#    D2), and no service imports HaloModels.
+HUB_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?(HuggingFace[A-Za-z]*|Hub)([.[:space:]]|$)'
 MODELS_IMPORTS='^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?HaloModels([.[:space:]]|$)'
 report hubConfinement "$(
     grep -HniE 'swift-huggingface' Packages/*/Package.swift | grep -v '^Packages/HaloModels/Package.swift:'
