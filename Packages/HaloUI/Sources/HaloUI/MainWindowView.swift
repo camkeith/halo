@@ -36,7 +36,7 @@ public struct MainWindowView: View {
                     max: HaloTokens.Layout.sidebarMax
                 )
         } detail: {
-            NavigationStack(path: $state.path) {
+            NavigationStack(path: stackPath) {
                 LibraryDetailRoot(
                     state: $state, actions: actions, ownerView: ownerView, searchPresented: searchPresented,
                     canOpen: canOpen
@@ -74,6 +74,17 @@ public struct MainWindowView: View {
         .environment(\.libraryLens, state.lens)
         // The hosting controller makes this the window's minimum size (design.md R17).
         .frame(minWidth: HaloTokens.Layout.mainWindowWidthMin, minHeight: HaloTokens.Layout.mainWindowHeightMin)
+    }
+
+    /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it.
+    private var stackPath: Binding<[LibraryRoute]> {
+        Binding(
+            get: { ownsAsk ? [] : state.path },
+            set: { if !ownsAsk { state.path = $0 } })
+    }
+
+    private var ownsAsk: Bool {
+        state.destination == .section(.ask) && state.ownedSections.contains(.ask)
     }
 
     /// A dictation always has the built-in item view; any other kind opens only when its owner supplies one (D3).
@@ -253,6 +264,8 @@ private struct LibraryDetailRoot: View {
         } else if state.isSearching {
             // A query over a library that could not be read: why, with Try Again (D20).
             collection
+        } else if let owned, state.section == .ask {
+            owned
         } else if let owned, state.mode == .timeline || !hasCollection {
             ownedTimeline(owned)
         } else if state.destination == .section(.trash) {

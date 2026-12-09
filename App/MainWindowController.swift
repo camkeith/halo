@@ -17,14 +17,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private let dictations: DictationsModel?
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
-    init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
+    init(model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil) {
         self.model = model
         self.dictations = dictations
         if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(),
-                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations)))
+                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, ask: ask)))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")

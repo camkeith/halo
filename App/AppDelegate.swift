@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
     private(set) var askRunner: AskRunner?
+    private var askSession: AskSession?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -134,7 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let llmClient = LLMServiceClient.embedded()
         if let localStore {
             let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
-            askRunner = AskRunner(store: localStore, service: llmClient, tier: tier)
+            let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
+            askRunner = runner
+            askSession = AskSession(store: localStore, runner: runner)
         }
         let llm = LanguageModelCoordinator(
             client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
@@ -852,7 +855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
         let controller =
-            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations)
+            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations, ask: askSession)
         mainWindowController = controller
         controller.show()
         NSApp.activate()

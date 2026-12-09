@@ -68,14 +68,14 @@ public struct AskLandingView<Composer: View>: View {
     private let shortcut: AskLandingShortcut?
     private let fillStarter: (String) -> Void
     private let openChat: (String) -> Void
-    private let showAll: () -> Void
+    private let showAll: (() -> Void)?
     private let composer: Composer
 
     public init(
         state: AskLandingState, appearance: AskAppearance, leaving: Bool = false,
         format: AskTimeFormat = AskTimeFormat(), now: Date = .now,
         shortcut: AskLandingShortcut? = nil, fillStarter: @escaping (String) -> Void,
-        openChat: @escaping (String) -> Void, showAll: @escaping () -> Void,
+        openChat: @escaping (String) -> Void, showAll: (() -> Void)?,
         @ViewBuilder composer: () -> Composer
     ) {
         self.state = state
@@ -146,8 +146,10 @@ public struct AskLandingView<Composer: View>: View {
                 ForEach(chats) { chat in
                     AskChatRow(chat: chat, format: format, now: now, open: openChat)
                 }
-                Button("Show All", action: showAll)
-                    .buttonStyle(HaloButtonStyle(.plain))
+                if let showAll {
+                    Button("Show All", action: showAll)
+                        .buttonStyle(HaloButtonStyle(.plain))
+                }
             }
         }
     }

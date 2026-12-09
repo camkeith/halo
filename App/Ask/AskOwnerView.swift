@@ -1,0 +1,135 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloUI
+import SwiftUI
+
+/// The library route changes the surface behind the composer, not the composer's identity.
+struct AskOwnerView: View {
+    @Bindable var session: AskSession
+    let library: LibraryWindowModel
+    @State private var field = AskComposerFieldHandle()
+    @State private var composerHeight: CGFloat = 0
+    @State private var landingFrame: CGRect = .zero
+
+    private var chatID: String? {
+        guard case .item(.chat, let id)? = library.state.path.last else { return nil }
+        return id
+    }
+
+    var body: some View {
+        let appearance = AskAppearance.system
+        let id = chatID
+        GeometryReader { column in
+            let width = min(
+                HaloTokens.Layout.readingMeasure, max(0, column.size.width - 2 * HaloTokens.Layout.contentInset))
+            ZStack(alignment: .top) {
+                landing(appearance)
+                    .allowsHitTesting(id == nil)
+                    .accessibilityHidden(id != nil)
+                if let id {
+                    AskThreadSurface(
+                        rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }
+                            .map { AskViewInputs.rows($0, appearance: appearance) } ?? [],
+                        appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field)
+                }
+                composer(appearance)
+                    .frame(width: width)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { composerHeight = $0 }
+                    .position(
+                        x: column.size.width / 2,
+                        y: id == nil
+                            ? landingFrame.minY + composerHeight / 2
+                            : column.size.height - HaloTokens.Layout.contentInset - composerHeight / 2)
+            }
+            .coordinateSpace(.named("askColumn"))
+        }
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .task(id: id) {
+            if let id {
+                await session.showChat(id)
+            } else {
+                await session.refreshRecent()
+            }
+        }
+        .toolbar {
+            if id != nil {
+                ToolbarItem(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.left") { library.state.back() }
+                }
+            }
+        }
+    }
+
+    private func landing(_ appearance: AskAppearance) -> some View {
+        let state = AskLandingState(
+            kinds: [.dictations], hasLibraryItems: !library.state.snapshot.dictations.isEmpty,
+            dictationKey: library.state.dictationKeyName, starters: [],
+            chats: session.recent.map { .init(id: $0.id, title: $0.title, updatedAt: $0.updatedAt) })
+        return AskLandingView(
+            state: state, appearance: appearance, leaving: chatID != nil,
+            fillStarter: { question in
+                session.draft = question
+                field.focus()
+            }, openChat: open, showAll: nil,
+            composer: {
+                Color.clear.frame(height: composerHeight)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("askColumn")) }) { landingFrame = $0 }
+            })
+    }
+
+    private func composer(_ appearance: AskAppearance) -> some View {
+        let scope = session.scope
+        return AskComposerView(
+            text: $session.draft,
+            state: AskComposerState(
+                placeholder: scope.placeholder(short: false), shortPlaceholder: scope.placeholder(short: true),
+                notice: session.notice.map { .init(text: $0) }, lookIn: AskViewInputs.lookIn(scope),
+                model: .init(label: "Search only", family: "Search only", tooltip: "Search only", items: []),
+                canSend: chatID == nil && session.canSend,
+                micTooltip: "Dictate (hold \(library.state.dictationKeyName))",
+                appearance: appearance),
+            actions: AskComposerActions(
+                returnPressed: send, send: send,
+                toggleLookIn: { id in
+                    session.updateScope(id)
+                    return AskViewInputs.lookIn(session.scope).menu
+                }), isLongPaste: { _ in false }, fieldHandle: field
+        )
+
+        .task {
+            await Task.yield()
+            if !Task.isCancelled { field.focus() }
+        }
+    }
+
+    private func send() {
+        guard chatID == nil else { return }
+        Task {
+            await session.sendFirst { id in
+                guard library.state.destination == .section(.ask), chatID == nil else { return }
+                open(id)
+            }
+        }
+    }
+
+    private func open(_ id: String) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { library.state.open(.item(.chat, id)) }
+    }
+}
+
+private struct AskThreadSurface: NSViewRepresentable {
+    let rows: [AskThreadRow]
+    let appearance: AskAppearance
+    let inset: CGFloat
+    let field: AskComposerFieldHandle
+
+    func makeNSView(context: Context) -> AskThreadView { AskThreadView(frame: .zero) }
+
+    func updateNSView(_ view: AskThreadView, context: Context) {
+        view.setComposerInset(inset, field: field)
+        view.update(rows: rows, appearance: appearance)
+    }
+}

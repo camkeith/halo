@@ -214,6 +214,14 @@ private struct VersionReplyView: View {
                             }
                     }
                 }
+                if reply.result == .searchOnly {
+                    ForEach(reply.sources, id: \.sourceID) { source in
+                        if !source.excerpt.isEmpty {
+                            Text("\(source.id). \(source.excerpt)")
+                                .haloTextStyle(HaloTokens.Typography.body)
+                        }
+                    }
+                }
             }
             HStack(spacing: 4) {
                 AskRowActionStrip(
