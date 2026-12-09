@@ -60,11 +60,20 @@ import Testing
         var start = ContinuousClock.now
     }
 
+    @MainActor final class AnimationClock {
+        let start = CACurrentMediaTime()
+        var offset: TimeInterval = 0
+        var now: TimeInterval { start + offset }
+    }
+
     private let metrics = NotchMetrics.thisMac
     /// Two display frames at 120 Hz.
     private static let twoFrames = Duration.microseconds(16_667)
 
-    private func makeHost(_ canvas: ContentCanvas, stall: @escaping @MainActor () -> Void) -> IslandHost {
+    private func makeHost(
+        _ canvas: ContentCanvas, clock: @escaping @MainActor () -> TimeInterval = { CACurrentMediaTime() },
+        stall: @escaping @MainActor () -> Void
+    ) -> IslandHost {
         let pointer = NotchTestPointer()
         pointer.location = CGPoint(x: metrics.cx + 500, y: metrics.top - 400)
         var center = NoticeCenter.Dependencies()
@@ -74,6 +83,7 @@ import Testing
             makeCanvas: { _, _ in canvas }, bar: nil, status: nil, notices: NoticeCenter(center))
         deps.pointer = pointer.provider
         deps.monitors = pointer.monitors
+        deps.clock = clock
         deps.popUpMenuOnScreen = { false }
         deps.flush = {
             CATransaction.flush()
@@ -165,6 +175,51 @@ import Testing
             #expect(canvas.lastTarget == NotchLayout.target(.rest, metrics: metrics))
         }
         try await waitUntil(timeout: timingBudget(.seconds(2))) { !canvas.isShown && canvas.sensorActive }
+    }
+
+    @Test func closingMidOpenToCaptureKeepsTheFadeLeadAndSpringMomentum() async throws {
+        let canvas = ContentCanvas(metrics: metrics)
+        let clock = AnimationClock()
+        let host = makeHost(canvas, clock: { clock.now }, stall: {})
+        var snapshot = host.snapshot
+        snapshot.state = .listening(.toggle, sessionID: UUID())
+        host.update(snapshot)
+
+        let housing = CGPoint(x: metrics.cx, y: metrics.top - metrics.h / 2)
+        host.pointer(.leftDown, NotchPointer(location: housing, buttons: 1))
+        let open = try #require(canvas.lastContent)
+        try #require(open.shape == .capturingDial)
+        let hull = canvas.content.hull.hull
+        let opening = try #require(hull.animation(forKey: "path") as? CAKeyframeAnimation)
+        let openingPaths = try #require(opening.values as? [CGPath])
+        let path = try #require(hull.path)
+
+        clock.offset = 2.0 / 120
+        let outside = CGPoint(x: metrics.cx + 500, y: metrics.top - 400)
+        host.pointer(.leftDown, NotchPointer(location: outside, buttons: 1))
+
+        #expect(canvas.lastContent?.body == open.body, "the capturing controls must fade, not vanish")
+        #expect(canvas.lastContent?.contentShown == false)
+        #expect(hull.path == path, "only the outgoing body changes before the retract lead elapses")
+        #expect(!canvas.acceptsBodyClicks)
+        #expect(canvas.ignoresMouseEvents)
+
+        // At the end of the lead the opening hull is still expanding. Sample the installed CA paths
+        // at that reversal and compare their one-frame displacement, allowing for pixel snapping.
+        let reversalFrame = 7
+        clock.offset = Double(reversalFrame) / 120
+        let compact = NotchLayout.target(.compactCapture(hovered: false), metrics: metrics)
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.lastTarget == compact }
+        let closing = try #require(hull.animation(forKey: "path") as? CAKeyframeAnimation)
+        let closingPaths = try #require(closing.values as? [CGPath])
+        try #require(openingPaths.count > reversalFrame && closingPaths.count > 1)
+        let before = openingPaths[reversalFrame].boundingBoxOfPath.width
+        let prior = openingPaths[reversalFrame - 1].boundingBoxOfPath.width
+        let after = closingPaths[1].boundingBoxOfPath.width
+        #expect(closingPaths[0] == openingPaths[reversalFrame], "the retract must start at the in-flight path")
+        #expect(after > before, "the first retract frame must keep the opening momentum")
+        #expect(abs((before - prior) - (after - before)) <= 3)
+        #expect(closingPaths.last == hull.path)
     }
 
     @Test(arguments: [false, true]) func anExpandedBodyStartsTransparentAndThenDraws(

@@ -176,7 +176,8 @@ struct NotchEnvironment: Equatable {
     private var gateTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     /// Outgoing words may be retained only for this visual transition, never after invalidation.
-    private var fadingToRest = false
+    private enum BodyFade { case rest, compact }
+    private var bodyFade: BodyFade?
     private var hoverTask: Task<Void, Never>?
     private var hoverWake: TimeInterval?
     private var elapsedTask: Task<Void, Never>?
@@ -219,7 +220,7 @@ struct NotchEnvironment: Equatable {
     func update(_ next: Snapshot) {
         let old = snapshot
         snapshot = next
-        if fadingToRest,
+        if bodyFade != nil,
             (old.settings.showLastDictation && !next.settings.showLastDictation)
                 || (old.settings.showRecentDictations && !next.settings.showRecentDictations)
                 || (old.historyOn && !next.historyOn)
@@ -237,7 +238,7 @@ struct NotchEnvironment: Equatable {
             hideAll()
         }
         if next.metrics != old.metrics, let metrics = next.metrics {
-            if fadingToRest { hideAll() }
+            if bodyFade != nil { hideAll() }
             captureHovered = false
             canvas?.update(metrics: metrics)
             Self.logMetrics(metrics)
@@ -920,6 +921,7 @@ struct NotchEnvironment: Equatable {
 
     /// A dial control was chosen.
     func perform(_ action: DialAction) {
+        guard bodyFade == nil else { return }
         let now = deps.clock()
         switch action {
         case .closeNotice:
@@ -1012,14 +1014,14 @@ struct NotchEnvironment: Equatable {
     /// The recent dictations cache refreshed (D15). Drawn only when the hub shows; nothing is read here.
     func setShelf(_ rows: [NotchShelfRow]) {
         guard rows != shelfRows else { return }
-        if fadingToRest { hideAll() }
+        if bodyFade != nil { hideAll() }
         shelfRows = rows
         render()
     }
 
     /// The user deleted the last dictation (D14): its words and Paste, Copy and Paste as Spoken leave the dial.
     func lastDictationDeleted(_ session: UUID) {
-        if fadingToRest { hideAll() }
+        if bodyFade != nil { hideAll() }
         deletedSession = session
         if snapshot.lastTranscript?.sessionID == session {
             snapshot.lastTranscript = nil
@@ -1078,10 +1080,11 @@ struct NotchEnvironment: Equatable {
         let canvas = self.canvas ?? makeCanvas(metrics)
         canvas.sensorActive = env.sensorOn && committed == nil
         let shape = shapeState(env: env)
-        if fadingToRest, cause == .hotkey || !env.notchShowsCapture {
+        if bodyFade != nil, cause == .hotkey || !env.notchShowsCapture {
             // A new capture or privacy boundary must not inherit a closing body.
             hideAll()
         }
+        if bodyFade == .compact, !shape.isExpanded { return }
         switch shape {
         case .compactCapture: break
         default: captureHovered = false
@@ -1095,10 +1098,17 @@ struct NotchEnvironment: Equatable {
             retractToRest(canvas, metrics: metrics, now: now, cause: cause)
             return
         }
+        if !shape.isExpanded, cause != .hotkey, env.notchShowsCapture,
+            let outgoing = committedContent, outgoing.shape.isExpanded
+        {
+            retractToCompact(canvas, from: outgoing, to: shape, now: now, cause: cause)
+            return
+        }
         var content = contentState(shape: shape, metrics: metrics, now: now)
         content.animatesBodyEntrance = shape.isExpanded
         guard shape != committed || content != committedContent else { return }
         let from = committed
+        // A compact destination is logical during the fade, but its content and hit path are not installed yet.
         let shapeChanged = from != shape || committedContent?.metrics != metrics
         let target = NotchLayout.target(shape, metrics: metrics)
         let spring = shapeChanged ? springFor(from: from ?? .rest, to: shape, cause: cause) : nil
@@ -1109,7 +1119,7 @@ struct NotchEnvironment: Equatable {
         updateClickGate(from: from, to: shape, content: content, now: now)
         if shapeChanged {
             settleTask?.cancel()
-            fadingToRest = false
+            bodyFade = nil
         }
         canvas.sensorActive = false
         canvas.commit(content, target: target, spring: spring, at: now)
@@ -1170,10 +1180,17 @@ struct NotchEnvironment: Equatable {
     private func makeCanvas(_ metrics: NotchMetrics) -> NotchCanvas {
         let actions = NotchContentActions(
             perform: { [weak self] action in MainActor.assumeIsolated { self?.perform(action) } },
-            openRow: { [weak self] id in MainActor.assumeIsolated { self?.deps.openRow(id) } },
+            openRow: { [weak self] id in
+                MainActor.assumeIsolated {
+                    guard let self, self.bodyFade == nil else { return }
+                    self.deps.openRow(id)
+                }
+            },
             copyRow: { [weak self] id in
                 MainActor.assumeIsolated {
-                    guard let self, self.shelfRows.contains(where: { $0.id == id }) else { return }
+                    guard let self, self.bodyFade == nil, self.shelfRows.contains(where: { $0.id == id }) else {
+                        return
+                    }
                     self.deps.copyRow(id)
                 }
             },
@@ -1214,7 +1231,7 @@ struct NotchEnvironment: Equatable {
         settleTask?.cancel()
         let rest = NotchLayout.target(.rest, metrics: metrics)
         let fadeBody = from.isExpanded && cause != .hotkey && environment.notchShowsCapture
-        fadingToRest = fadeBody
+        bodyFade = fadeBody ? .rest : nil
         // Ordinary close lets the outgoing fade run for 40 ms before retargeting the hull (D9).
         let lead: TimeInterval = fadeBody ? (snapshot.reduceMotion ? HaloTokens.Motion.reduceMotionFade : 0.04) : 0
         var leaving = outgoing ?? NotchContentState(metrics: metrics, shape: from)
@@ -1243,16 +1260,63 @@ struct NotchEnvironment: Equatable {
             if !fadeBody || spring != nil { try? await Task.sleep(for: .seconds(delay)) }
             guard let self, !Task.isCancelled, self.committed == nil else { return }
             self.settleTask = nil
-            self.fadingToRest = false
+            self.bodyFade = nil
             canvas.orderOut()
             canvas.sensorActive = self.environment.sensorOn
         }
     }
 
+    /// End input now, keep the outgoing controls mounted for their fade, and retarget the still-moving hull
+    /// after the lead. Re-read the compact destination rather than replaying stale capture or notice state.
+    private func retractToCompact(
+        _ canvas: NotchCanvas, from outgoing: NotchContentState, to shape: NotchShapeState,
+        now: TimeInterval, cause: Cause
+    ) {
+        let metrics = outgoing.metrics
+        gateTask?.cancel()
+        gateTask = nil
+        settleTask?.cancel()
+        clickGate = BodyClickGate()
+        clickGate.closeAt = now
+        canvas.acceptsBodyClicks = false
+        hitTester?.setShape(nil, bands: [], metrics: metrics)
+        hover.shapeChanged(to: gateContent(shape), byPointer: cause == .pointer, at: now)
+        committed = shape
+        committedContent = nil
+        bodyFade = .compact
+        deps.gapsPeriodic(false)
+
+        var leaving = outgoing
+        leaving.reduceMotion = snapshot.reduceMotion
+        leaving.accessibilityValue = ""
+        leaving.contentShown = false
+        canvas.commit(leaving, target: NotchLayout.target(outgoing.shape, metrics: metrics), spring: nil, at: now)
+
+        let start = ContinuousClock.now
+        let fade = leaving.reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.contentOut
+        settleTask = Task { @MainActor [weak self] in
+            if !leaving.reduceMotion {
+                try? await Task.sleep(until: start + .milliseconds(40), clock: .continuous)
+                guard let self, !Task.isCancelled else { return }
+                let next = self.shapeState(env: self.environment)
+                let spring = self.springFor(from: outgoing.shape, to: next, cause: cause)
+                canvas.commit(
+                    leaving, target: NotchLayout.target(next, metrics: metrics), spring: spring,
+                    at: self.deps.clock())
+            }
+            try? await Task.sleep(until: start + .seconds(fade), clock: .continuous)
+            guard let self, !Task.isCancelled else { return }
+            self.settleTask = nil
+            self.bodyFade = nil
+            self.render()
+        }
+        recheckNoticeHover()
+    }
+
     private func hideAll() {
         stopDownloadSampling()
         captureHovered = false
-        fadingToRest = false
+        bodyFade = nil
         settleTask?.cancel()
         settleTask = nil
         deps.gapsPeriodic(false)
