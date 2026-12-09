@@ -23,8 +23,8 @@ import Testing
         /// Never ordered in; AppKit builds the content's layer tree only in a window.
         private var window: NSWindow?
 
-        init(metrics: NotchMetrics) {
-            content = NotchPanelContent(metrics: metrics, level: { -12 }, actions: NotchContentActions())
+        init(metrics: NotchMetrics, level: Double = -12) {
+            content = NotchPanelContent(metrics: metrics, level: { level }, actions: NotchContentActions())
             window = CARenderedView.offscreenWindow(for: content)
         }
 
@@ -351,6 +351,45 @@ import Testing
             let sample = try bodyBrightness()
             return sample.controls == 0 && sample.meta == 0
         }
+    }
+
+    @Test func coldCaptureDrawsFromTheWaistBeforeListeningFillsFromTheBottom() throws {
+        // A 40 percent listening fill reaches the bottom band but not the waist.
+        let canvas = ContentCanvas(metrics: metrics, level: -36)
+        let markX = canvas.content.bounds.midX - metrics.n / 2 - 6 - 9
+        let markY = metrics.h / 2
+        func ink(in bitmap: CARenderedView.Bitmap, rows: Range<Int>) -> UInt8 {
+            let scale = Int(bitmap.scale)
+            let x = Int(markX * bitmap.scale)
+            let y = Int(markY * bitmap.scale)
+            return rows.reduce(0) { peak, row in
+                ((x - 8 * scale)..<(x + 8 * scale)).reduce(peak) {
+                    max($0, bitmap.red(x: $1, y: y + row))
+                }
+            }
+        }
+
+        let clock = AnimationClock()
+        let host = makeHost(canvas, clock: { clock.now }, stall: {})
+        host.hotkey(modelCold: true, microphoneReady: true, appName: "Notes")
+        let warmStart = clock.start
+        let warming = try CARenderedView.render(canvas.content, time: warmStart + 0.07)
+        let warmed = try CARenderedView.render(canvas.content, time: warmStart + 0.25)
+        let waist = -2..<2
+        let top = -17 ..< -13
+        let bottom = 13..<17
+        #expect(ink(in: warming, rows: waist) > ink(in: warming, rows: bottom))
+        #expect(ink(in: warming, rows: waist) > ink(in: warming, rows: top))
+        #expect(ink(in: warmed, rows: bottom) > ink(in: warming, rows: bottom))
+        #expect(ink(in: warmed, rows: top) > ink(in: warming, rows: top))
+
+        var snapshot = host.snapshot
+        snapshot.state = .listening(.toggle, sessionID: UUID())
+        host.update(snapshot)
+        let listening = try CARenderedView.render(canvas.content)
+        #expect(ink(in: listening, rows: bottom) > ink(in: listening, rows: waist))
+        #expect(ink(in: listening, rows: waist) < ink(in: warming, rows: waist))
+        #expect(ink(in: listening, rows: top) == ink(in: warming, rows: top))
     }
 
     @Test func fromAnOpenDialTheCaptureShapeAndWarmingMarkShareTheFirstFrame() throws {

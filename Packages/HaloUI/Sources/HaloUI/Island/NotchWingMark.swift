@@ -23,18 +23,20 @@ public struct NotchWingMark: View {
     private let level: @MainActor () -> Double
     private let ribbonHeight: CGFloat
     private let ghostOpacity: CGFloat
+    private let warmingSince: TimeInterval?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     public init(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, ribbonHeight: CGFloat = 18,
-        ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity
+        ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity, warmingSince: TimeInterval? = nil
     ) {
         self.model = model
         self.level = level
         self.ribbonHeight = ribbonHeight
         self.ghostOpacity = ghostOpacity
+        self.warmingSince = warmingSince
     }
 
     /// The bar's 18 pt ribbon sits in a 28 pt well; the wing keeps that proportion.
@@ -45,7 +47,7 @@ public struct NotchWingMark: View {
             if reduceMotion || model.reduceMotion {
                 ReducedMotionMark(kind: model.kind, dark: colorScheme == .dark)
             } else {
-                HourglassMark(model: model, level: level, ghostOpacity: ghostOpacity)
+                HourglassMark(model: model, level: level, ghostOpacity: ghostOpacity, warmingSince: warmingSince)
                     .frame(width: 28, height: 28)
             }
         }

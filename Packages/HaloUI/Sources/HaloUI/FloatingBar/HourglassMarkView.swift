@@ -20,6 +20,7 @@ final class HourglassMarkView: NSView {
     /// The ghost layer's current model opacity, for tests.
     var ghostLayerOpacity: Float { ghost.opacity }
     private var kind: FloatingBarKind?
+    private var warmingSince: TimeInterval?
     /// True while finalizing is still showing the listening ribbon, before the streak.
     private var holdingFill = false
     /// The ribbon height to keep during that hold.
@@ -65,7 +66,7 @@ final class HourglassMarkView: NSView {
         layoutLayers()
         if holdingFill {
             setFill(heldFill)
-        } else if case .listening = kind {
+        } else if case .listening = kind, warmingSince == nil {
             setFillFromLevel()
         }
     }
@@ -94,7 +95,7 @@ final class HourglassMarkView: NSView {
         applyColors(gold: colorsAreGold)
     }
 
-    func apply(_ model: FloatingBarModel) {
+    func apply(_ model: FloatingBarModel, warmingSince: TimeInterval? = nil) {
         if host.bounds.isEmpty { layoutLayers() }
         let previous = kind
         let wasHolding = holdingFill
@@ -106,7 +107,14 @@ final class HourglassMarkView: NSView {
         }
         holdingFill = hold
         kind = model.kind
-        guard previous != model.kind else {
+        let warmingChanged = self.warmingSince != warmingSince
+        self.warmingSince = warmingSince
+        if warmingChanged, warmingSince == nil {
+            levelMask.removeAnimation(forKey: "drawOn")
+            // A pause or release during warmup must not freeze the expanded warmup mask.
+            setFill(model.fill)
+        }
+        guard previous != model.kind || warmingChanged else {
             if case .listening = model.kind, hold != wasHolding {
                 if hold {
                     stopLink()
@@ -123,7 +131,11 @@ final class HourglassMarkView: NSView {
         }
         switch model.kind {
         case .listening:
-            showListening()
+            if let warmingSince {
+                showWarming(since: warmingSince)
+            } else {
+                showListening()
+            }
         case .writing where model.showStreak:
             showWriting()
         case .writing:
@@ -141,7 +153,7 @@ final class HourglassMarkView: NSView {
 
     // MARK: States
 
-    private func showListening() {
+    private func showGoldRibbon() {
         streakWanted = false
         stopStreak()
         resetTurn()
@@ -155,6 +167,28 @@ final class HourglassMarkView: NSView {
         ink.opacity = 0
         goldWindow.isHidden = false
         CATransaction.commit()
+    }
+
+    private func showWarming(since start: TimeInterval) {
+        stopLink()
+        sampledFill = nil
+        showGoldRibbon()
+        // Grow the gold mask symmetrically from a visible waist on the first frame, without a meter link.
+        let side = HourglassSamples.canvas
+        setFill(1)
+        let draw = CABasicAnimation(keyPath: "bounds")
+        draw.fromValue = CGRect(x: 0, y: 0, width: side, height: 3)
+        draw.toValue = levelMask.bounds
+        draw.beginTime = levelMask.convertTime(start, from: nil)
+        draw.duration = HaloTokens.Motion.drawOn
+        // Hold the final frame until Listening takes over; it removes this animation before metering.
+        draw.fillMode = .both
+        draw.isRemovedOnCompletion = false
+        levelMask.add(draw, forKey: "drawOn")
+    }
+
+    private func showListening() {
+        showGoldRibbon()
         if holdingFill {
             stopLink()
             setFill(heldFill)
@@ -472,7 +506,7 @@ final class HourglassMarkView: NSView {
     /// The link keeps the view alive until `invalidate`. A link created before the view has a window
     /// is replaced once the view is on a display, so the callback follows that display.
     private func restoreMotion() {
-        if case .listening = kind, !holdingFill {
+        if case .listening = kind, warmingSince == nil, !holdingFill {
             stopLink()
             startLink()
         }
@@ -480,7 +514,7 @@ final class HourglassMarkView: NSView {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        guard case .listening = kind, !holdingFill else {
+        guard case .listening = kind, warmingSince == nil, !holdingFill else {
             stopLink()
             return
         }

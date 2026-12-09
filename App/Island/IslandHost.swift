@@ -1512,10 +1512,12 @@ struct NotchEnvironment: Equatable {
             }
         case .compactCapture(let hovered):
             state.leading = .live(wing)
+            state.warmingSince = machine.capture == .warming ? elapsedStartedAt : nil
             state.trailing = captureReading()
             state.trailingLifted = hovered
         case .dial, .capturingDial, .hub:
             state.leading = wingsOut ? .live(wing) : .still(badge: nil)
+            state.warmingSince = wingsOut && machine.capture == .warming ? elapsedStartedAt : nil
             state.trailing = wingsOut ? captureReading() : nil
             state.body = .dial(dial(shape: shape))
         case .rest, .aware, .notice, .compactNotice:

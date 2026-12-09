@@ -252,19 +252,20 @@ struct HourglassMark: NSViewRepresentable {
     var model: FloatingBarModel
     var level: @MainActor () -> Double
     var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity
+    var warmingSince: TimeInterval? = nil
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
         view.level = level
         view.ghostOpacity = ghostOpacity
-        view.apply(model)
+        view.apply(model, warmingSince: warmingSince)
         return view
     }
 
     func updateNSView(_ view: HourglassMarkView, context: Context) {
         view.level = level
         view.ghostOpacity = ghostOpacity
-        view.apply(model)
+        view.apply(model, warmingSince: warmingSince)
     }
 }
 

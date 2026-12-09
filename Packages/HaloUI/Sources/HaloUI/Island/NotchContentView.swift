@@ -87,6 +87,8 @@ public struct NotchContentState: Sendable, Equatable {
     /// The shape this content belongs to; the body column is its width.
     public var shape: NotchShapeState
     public var leading: Leading?
+    /// Monotonic start of the waist draw-on, present only while capture is warming.
+    public var warmingSince: TimeInterval?
     public var trailing: Trailing?
     /// Compact capture under the pointer: the reading lifts from ink-2 to ink (D10).
     public var trailingLifted: Bool
@@ -269,7 +271,8 @@ public struct NotchContentView: View {
                 switch leading {
                 case .live(let model):
                     NotchWingMark(
-                        model: model, level: level, ribbonHeight: 18, ghostOpacity: HaloTokens.Island.ghostOpacity
+                        model: model, level: level, ribbonHeight: 18, ghostOpacity: HaloTokens.Island.ghostOpacity,
+                        warmingSince: state.warmingSince
                     )
                     .overlay(alignment: .bottomTrailing) {
                         // S5: the pause badge on the mark's corner, in ink-2 (never gold).
