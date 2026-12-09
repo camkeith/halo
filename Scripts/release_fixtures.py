@@ -28,6 +28,7 @@ SUITES = {
         "test_release_fixtures.DistributionPinTests.test_staged_sparkle_assets_match_reviewed_hashes_and_licenses",
     ),
     "lane-policy": (
+        "test_release_fixtures.BuiltLaneTests.test_stale_product_is_rejected_before_layout_inspection",
         "test_release_fixtures.LanePolicyTests.test_three_clean_lanes",
         "test_release_fixtures.LanePolicyTests.test_distribution_rejects_xctest_environment_path",
         "test_release_fixtures.LanePolicyTests.test_development_retains_xctest_environment_path",

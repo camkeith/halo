@@ -516,10 +516,36 @@ class OfflinePreflightTests(unittest.TestCase):
 
 
 class BuiltLaneTests(unittest.TestCase):
+    def test_stale_product_is_rejected_before_layout_inspection(self):
+        import os
+        from unittest.mock import patch
+        from release_lanes import HALO_BUNDLES
+
+        (ROOT / "build").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "build") as temporary:
+            app = Path(temporary) / "Halo.app"
+            paths = {}
+            for name, (location, _) in HALO_BUNDLES.items():
+                executable = app / location / "Contents/MacOS" / name
+                executable.parent.mkdir(parents=True)
+                executable.touch()
+                os.utime(executable, (200, 200))
+                paths[name] = executable
+            os.utime(paths["HaloSpeech"], (100, 100))
+            with patch("release_lanes.tool_output", return_value="150\n"), \
+                 patch("release_lanes.inspect_lane", return_value=LanePolicyTests().fixture("Release")) as inspect:
+                with self.assertRaisesRegex(AssertionError, "HaloSpeech.*predates.*build inputs"):
+                    self.check_lane("Release", app)
+                inspect.assert_not_called()
+                os.utime(paths["HaloSpeech"], (200, 200))
+                self.check_lane("Release", app)
+                inspect.assert_called_once_with(app)
+
     def check_lane(self, lane, path):
-        from release_lanes import inspect_lane, lane_problems
+        from release_lanes import inspect_lane, lane_freshness_problems, lane_problems
 
         self.assertTrue(path.is_dir(), f"missing {lane} fixture: {path}")
+        self.assertEqual(lane_freshness_problems(ROOT, path), [])
         self.assertEqual(lane_problems(lane, *inspect_lane(path)), [])
         print(f"ok {lane}: inspected {path.relative_to(ROOT)}", flush=True)
 
