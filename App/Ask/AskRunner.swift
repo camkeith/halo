@@ -49,6 +49,7 @@ actor AskRunner {
         let model: Model?
         var preview: Preview
         var task: Task<Void, Never>?
+        var producer: Task<Void, Never>?
         var stopping = false
         var finalizing = false
         var suppressFollowUp = false
@@ -158,39 +159,39 @@ actor AskRunner {
     }
 
     func stop(chatID: String) async {
-        if let requestID = requestStop(chatID: chatID) {
-            await service.cancel(requestID: requestID)
-        }
+        let task = runs[chatID]?.task
+        requestStop(chatID: chatID)
+        await task?.value
     }
 
     /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.
     func stopAll() async {
         for id in admission.queued {
-            _ = requestStop(chatID: id)
+            requestStop(chatID: id)
         }
         let running = admission.running
         for id in running { runs[id]?.suppressFollowUp = true }
         let tasks = running.compactMap { runs[$0]?.task }
-        let requests = running.compactMap { requestStop(chatID: $0) }
+        for id in running { requestStop(chatID: id) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
-        for requestID in requests {
-            await service.cancel(requestID: requestID)
-        }
         for task in tasks {
             await task.value
         }
     }
 
-    private func requestStop(chatID: String) -> UUID? {
-        guard let run = runs[chatID], !run.stopping, !run.finalizing else { return nil }
+    private func requestStop(chatID: String) {
+        guard let run = runs[chatID], !run.stopping, !run.finalizing else { return }
         guard let task = run.task else {
             admission.cancel(chatID)
             runs[chatID] = nil
-            return nil
+            publishPreview(in: chatID)
+            return
         }
         runs[chatID]?.stopping = true
+        run.producer?.cancel()
         task.cancel()
-        return run.requestID
+        // Cancellation is one-way on XPC. Never let service liveness gate a local terminal write.
+        Task { [service, requestID = run.requestID] in await service.cancel(requestID: requestID) }
     }
 
     private func startAdmitted() {
@@ -368,10 +369,26 @@ actor AskRunner {
         }
     }
 
+    private enum StreamMessage: Sendable {
+        case event(LLMStreamEvent)
+        case result(LLMResult)
+    }
+
     private func stream(_ request: LLMRequest, chatID: String, replyID: String) async throws -> LLMResult {
-        let (events, sink) = AsyncStream<LLMStreamEvent>.makeStream()
-        let service = self.service
-        async let result = Self.generate(service: service, request: request, sink: sink)
+        let (events, sink) = AsyncThrowingStream<StreamMessage, Error>.makeStream()
+        // A structured child must be joined even when its RPC doesn't respond to task cancellation.
+        // This producer owns no runner state; closing the local stream retires its only output route.
+        let producer = Task { [service] in
+            do {
+                try Task.checkCancellation()
+                let result = try await service.streamAsk(request) { sink.yield(.event($0)) }
+                sink.yield(.result(result))
+                sink.finish()
+            } catch {
+                sink.finish(throwing: error)
+            }
+        }
+        runs[chatID]?.producer = producer
         let flush = Task {
             var persisted = ""
             while !Task.isCancelled {
@@ -388,25 +405,29 @@ actor AskRunner {
                 }
             }
         }
-        for await event in events where event.requestID == request.id && runs[chatID]?.stopping == false {
-            switch event.kind {
-            case .phase(let phase): runs[chatID]?.preview.phase = phase
-            case .text(let delta): runs[chatID]?.preview.text += delta
-            case .replaceText(let text): runs[chatID]?.preview.text = text
-            }
-            publishPreview(in: chatID)
+        defer {
+            sink.finish()
+            producer.cancel()
+            flush.cancel()
+            runs[chatID]?.producer = nil
         }
-        flush.cancel()
-        await flush.value
-        return try await result
-    }
-
-    private static func generate(
-        service: any AskStreamingService, request: LLMRequest, sink: AsyncStream<LLMStreamEvent>.Continuation
-    ) async throws -> LLMResult {
-        defer { sink.finish() }
-        try Task.checkCancellation()
-        return try await service.streamAsk(request) { sink.yield($0) }
+        for try await message in events {
+            try Task.checkCancellation()
+            switch message {
+            case .event(let event) where event.requestID == request.id:
+                switch event.kind {
+                case .phase(let phase): runs[chatID]?.preview.phase = phase
+                case .text(let delta): runs[chatID]?.preview.text += delta
+                case .replaceText(let text): runs[chatID]?.preview.text = text
+                }
+                publishPreview(in: chatID)
+            case .event:
+                break
+            case .result(let result):
+                return result
+            }
+        }
+        throw CancellationError()
     }
 
     private func chunks(for version: AskVersion) async throws -> [AskPrompt.AttachmentChunk] {

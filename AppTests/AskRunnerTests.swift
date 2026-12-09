@@ -84,6 +84,41 @@ import Testing
         #expect(reply.text == "The deck [1], not [9].")
     }
 
+    @Test(arguments: [false, true])
+    func stoppedReplySettlesBeforeServiceReturns(all: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "First question")
+        let service = Service(hold: true, finalText: "Late terminal text", withholdCancellation: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let partial = "The deck [1], not [9]."
+        try #require(try await eventually { await runner.preview(in: chatID)?.text == partial })
+        let requestID = try #require(await service.requests.first?.id)
+
+        let stop = Task {
+            if all { await runner.stopAll() } else { await runner.stop(chatID: chatID) }
+            await service.markStopReturned()
+        }
+        let cancellationSent = try await eventually { await service.cancellations == [requestID] }
+        await service.emitLateText()
+        let settledBeforeServiceReturned = try await eventually {
+            let reply = try? await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
+            return reply?.state == .stopped && reply?.text == partial
+        }
+        let returnedBeforeService = await service.stopReturned
+        await service.completeAll()
+        await stop.value
+        await runner.waitForReply(in: chatID)
+        #expect(cancellationSent)
+        #expect(settledBeforeServiceReturned)
+        #expect(returnedBeforeService)
+        #expect(await service.cancellations == [requestID])
+        let reply = try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
+        #expect(reply?.state == .stopped)
+        #expect(reply?.text == partial)
+    }
+
     @Test func twoChatsStreamAndTheThirdStartsWhenOneFinishes() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -264,11 +299,16 @@ import Testing
         private(set) var cancellations: [UUID] = []
         private var hold: Bool
         private let finalText: String
+        private let withholdCancellation: Bool
         private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        private var cancelWaiters: [CheckedContinuation<Void, Never>] = []
+        private var emitLate: (@Sendable () -> Void)?
+        private(set) var stopReturned = false
 
-        init(hold: Bool = false, finalText: String = "The deck [1], not [9].") {
+        init(hold: Bool = false, finalText: String = "The deck [1], not [9].", withholdCancellation: Bool = false) {
             self.hold = hold
             self.finalText = finalText
+            self.withholdCancellation = withholdCancellation
         }
 
         func streamAsk(
@@ -277,6 +317,9 @@ import Testing
             requests.append(generation)
             onEvent(.init(requestID: generation.id, sequence: 0, kind: .text("The first draft")))
             onEvent(.init(requestID: generation.id, sequence: 1, kind: .replaceText("The deck [1], not [9].")))
+            if withholdCancellation {
+                emitLate = { onEvent(.init(requestID: generation.id, sequence: 2, kind: .replaceText("Late event"))) }
+            }
             if hold {
                 await withCheckedContinuation { waiters[generation.id] = $0 }
             }
@@ -285,13 +328,22 @@ import Testing
 
         func cancel(requestID: UUID) async {
             cancellations.append(requestID)
+            if withholdCancellation, hold {
+                await withCheckedContinuation { cancelWaiters.append($0) }
+            }
             waiters.removeValue(forKey: requestID)?.resume()
         }
 
+        func emitLateText() { emitLate?() }
+        func markStopReturned() { stopReturned = true }
+
         func completeAll() {
             hold = false
+            emitLate = nil
             for waiter in waiters.values { waiter.resume() }
             waiters.removeAll()
+            for waiter in cancelWaiters { waiter.resume() }
+            cancelWaiters.removeAll()
         }
     }
 }

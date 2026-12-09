@@ -81,17 +81,23 @@ struct AskOwnerView: View {
     private func composer(_ appearance: AskAppearance) -> some View {
         let scope = session.scope
         let model = session.modelID ?? "Search only"
+        let activeChat = session.transcript?.thread.id == chatID && session.preview != nil ? chatID : nil
         return AskComposerView(
             text: $session.draft,
             state: AskComposerState(
                 placeholder: scope.placeholder(short: false), shortPlaceholder: scope.placeholder(short: true),
                 notice: session.notice.map { .init(text: $0) }, lookIn: AskViewInputs.lookIn(scope),
                 model: .init(label: model, family: model, tooltip: model, items: []),
+                sendSlot: activeChat == nil ? .send : .stop,
                 canSend: chatID == nil && session.canSend,
                 micTooltip: "Dictate (hold \(library.state.dictationKeyName))",
                 appearance: appearance),
             actions: AskComposerActions(
                 returnPressed: send, send: send,
+                stop: {
+                    guard let activeChat else { return }
+                    Task { await session.stopReply(in: activeChat) }
+                },
                 toggleLookIn: { id in
                     session.updateScope(id)
                     return AskViewInputs.lookIn(session.scope).menu

@@ -32,6 +32,10 @@ import Observation
 
     var canSend: Bool { !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    func stopReply(in chatID: String) async {
+        await runner.stop(chatID: chatID)
+    }
+
     func updateScope(_ id: String) {
         if id == "everything" {
             scope.everything()

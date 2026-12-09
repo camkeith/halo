@@ -183,13 +183,75 @@ import Testing
         }
     }
 
+    @Test func composerStopKeepsAcceptedTextWhileTheServiceIsStillHeld() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = HeldService(ignoresCancellation: true)
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, resolveModel: { HeldService.model })
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func field() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        try await waitForAsk { field() != nil }
+        let composer = try #require(field())
+        composer.insertText("What did we promise Dev?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForStore { await service.isHeld }
+        await service.emit("Accepted partial")
+        try await waitForAsk { session.preview?.text == "Accepted partial" }
+        func stopButton() -> (any NSAccessibilityProtocol)? {
+            content.layoutSubtreeIfNeeded()
+            var queue: [Any] = [content]
+            var visited = Set<ObjectIdentifier>()
+            while let next = queue.popLast() {
+                guard let element = next as? any NSAccessibilityProtocol else { continue }
+                guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
+                if element.accessibilityLabel() == "Stop reply" { return element }
+                queue.append(contentsOf: element.accessibilityChildren() ?? [])
+                if let view = element as? NSView { queue.append(contentsOf: view.subviews) }
+            }
+            return nil
+        }
+        try await waitForAsk { stopButton() != nil }
+        let stop = try #require(stopButton())
+        #expect(stop.accessibilityPerformPress())
+        let settled = try await askIsReady {
+            session.transcript?.thread.selectedPath().first?.reply?.state == .stopped
+        }
+        #expect(settled)
+        #expect(await service.isHeld)
+        let id = try #require(session.transcript?.thread.id)
+        let requestID = try #require(await service.request?.id)
+        #expect(await service.cancellations == [requestID])
+        await service.emit("Late text")
+        await service.finish("Late terminal")
+        await runner.waitForReply(in: id)
+        let reply = try await fixture.store.conversation(id: id)?.selectedPath().first?.reply
+        #expect(reply?.state == .stopped)
+        #expect(reply?.text == "Accepted partial")
+    }
+
     private actor HeldService: AskStreamingService {
         static let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         var role: ModelRole?
         private(set) var request: LLMRequest?
         private var handler: (@Sendable (LLMStreamEvent) -> Void)?
         private var final: String?
+        private let ignoresCancellation: Bool
+        private(set) var cancellations: [UUID] = []
         var isHeld: Bool { handler != nil && final == nil }
+
+        init(ignoresCancellation: Bool = false) { self.ignoresCancellation = ignoresCancellation }
 
         func streamAsk(_ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
             async throws -> LLMResult
@@ -209,7 +271,10 @@ import Testing
         }
 
         func finish(_ text: String) { final = text }
-        func cancel(requestID: UUID) async { final = "" }
+        func cancel(requestID: UUID) async {
+            cancellations.append(requestID)
+            if !ignoresCancellation { final = "" }
+        }
     }
 
     private func waitForStore(
