@@ -668,12 +668,7 @@ struct NotchEnvironment: Equatable {
     private func inExpandedBand(_ point: CGPoint) -> Bool {
         guard let metrics = snapshot.metrics, let local = hitTester?.local(point) else { return false }
         guard local.y <= metrics.t, abs(local.x) > metrics.n / 2 else { return false }
-        if case .dial(let dial)? = committedContent?.body, dial.statusFigure != nil, local.x > 0,
-            local.x < metrics.n / 2 + 40
-        {
-            return false
-        }
-        return true
+        return committedContent?.statusFigureButtonFrame?.contains(local) != true
     }
 
     /// The slot under the pointer, from the panel's tracking (never a SwiftUI hover handler, D10).

@@ -135,6 +135,16 @@ public struct NotchContentState: Sendable, Equatable {
     /// The panel the content fills (D5).
     public var panelSize: CGSize { IslandPanelSpec.panelSize(metrics: metrics) }
 
+    /// The enabled notice button in shape coordinates (x from the axis, y down from the top).
+    /// A download percentage has no button and does not reserve a hit target in the band.
+    public var statusFigureButtonFrame: CGRect? {
+        guard case .dial(let dial) = body, case .notice? = dial.statusFigure else { return nil }
+        let side: CGFloat = 16
+        return CGRect(x: trailingWingX, y: (metrics.h - side) / 2, width: side, height: side)
+    }
+
+    var trailingWingX: CGFloat { metrics.n / 2 + Self.wingGap }
+
     /// The body column's leading x in panel coordinates and its width (the shape's wall-to-wall less two 12 pt
     /// insets): 296 for the dial, more for a wide notice.
     public var column: (x: CGFloat, width: CGFloat) {
@@ -257,11 +267,21 @@ public struct NotchContentView: View {
     }
 
     @ViewBuilder private var trailingWing: some View {
-        let x = center + metrics.n / 2 + NotchContentState.wingGap
+        let x = center + state.trailingWingX
         if case .dial(let dial) = state.body, let figure = dial.statusFigure {
-            statusFigure(figure)
-                .frame(height: metrics.h)
-                .offset(x: x, y: 0)
+            if let text = figure.figure {
+                Text(text)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize()
+                    .help(figure.label)
+                    .accessibilityLabel(figure.label)
+                    .frame(height: metrics.h)
+                    .offset(x: x)
+            } else if let frame = state.statusFigureButtonFrame {
+                statusFigureButton(figure, size: frame.size)
+                    .offset(x: center + frame.minX, y: frame.minY)
+            }
         } else if let trailing = state.trailing {
             ZStack(alignment: .leading) { reading(trailing) }
                 .frame(height: metrics.h)
@@ -306,27 +326,17 @@ public struct NotchContentView: View {
         return nil
     }
 
-    private func statusFigure(_ figure: StatusFigure) -> some View {
+    private func statusFigureButton(_ figure: StatusFigure, size: CGSize) -> some View {
         Button {
             actions.perform(.showPendingNotice)
         } label: {
-            Group {
-                if let text = figure.figure {
-                    Text(text)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .fixedSize()
-                } else {
-                    Image(systemName: figure.symbol)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(statusTint(figure).color)
-                        .frame(width: 16, height: 16)
-                }
-            }
-            .contentShape(Rectangle())
+            Image(systemName: figure.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(statusTint(figure).color)
+                .frame(width: size.width, height: size.height)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(figure.figure != nil)
         .help(figure.label)
         .accessibilityLabel(figure.label)
     }

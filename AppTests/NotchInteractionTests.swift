@@ -64,6 +64,43 @@ import Testing
         #expect(notice.row == .d1)
     }
 
+    @Test(arguments: [CGPoint(x: 14, y: 0), CGPoint(x: 23, y: 0), CGPoint(x: 14, y: 9)])
+    func onlyTheNoticeGlyphKeepsTheBandClickForTheButton(offset: CGPoint) throws {
+        let tools = NotchToolsRig(rig: NotchRig(clock: { 10 }))
+        let rig = tools.rig
+        let notice = NoticeCatalog.h3()
+        rig.update { $0.settings.attentionNotices = false }
+        rig.host.post(notice)
+        #expect(try #require(tools.openDial()).statusFigure == .notice(notice))
+
+        // The 16 pt glyph starts 6 pt from the housing and is centered vertically in the wing.
+        let point = rig.global(x: rig.metrics.n / 2 + offset.x, y: rig.metrics.h / 2 + offset.y)
+        try #require(rig.host.hitTester?.contains(point) == true)
+        rig.pointer.send(.leftDown, to: point)
+        if offset == CGPoint(x: 14, y: 0) {
+            try #require(tools.dial != nil, "mouse down on the glyph must leave the button available")
+            // The SwiftUI button dispatches on mouse up, not from the monitor.
+            rig.host.perform(.showPendingNotice)
+            #expect(rig.canvas.commits.last?.content.body == .notice(notice))
+        } else {
+            #expect(tools.dial == nil, "clicks just outside the glyph must dismiss the dial")
+            #expect(rig.host.queue.visible == nil)
+        }
+    }
+
+    @Test func aReadOnlyPercentageDoesNotInterceptABandClick() throws {
+        let progress = StatusFigure.download(modelName: "Parakeet Ultra", percent: 62)
+        let tools = NotchToolsRig(rig: NotchRig(download: { progress }, clock: { 10 }))
+        let rig = tools.rig
+        #expect(try #require(tools.openDial()).statusFigure == progress)
+
+        let point = rig.global(x: rig.metrics.n / 2 + 14, y: rig.metrics.h / 2)
+        try #require(rig.host.hitTester?.contains(point) == true)
+        rig.pointer.send(.leftDown, to: point)
+        #expect(tools.dial == nil)
+        #expect(rig.host.queue.visible == nil)
+    }
+
     @Test func aSwitchedOffAttentionNoticeReplacesTheDialOnRequest() throws {
         let rig = NotchToolsRig(rig: NotchRig(clock: { 10 }))
         let notice = NoticeCatalog.h3()
