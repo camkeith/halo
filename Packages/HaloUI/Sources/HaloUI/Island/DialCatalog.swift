@@ -402,6 +402,14 @@ public enum StatusFigure: Sendable, Equatable {
         }
     }
 
+    /// The figure opens a notice, not the notice's effect.
+    public var action: DialAction {
+        switch self {
+        case .notice(let notice): .showNoticeFigure(notice)
+        case .download(let name, let percent): .showNoticeFigure(NoticeCatalog.b4(modelName: name, percent: percent))
+        }
+    }
+
     /// An unresolved P2 first, then an unseen P1 (the queue keeps only those within 120 s), then a download.
     public static func pick(pending: [HaloNotice], download: (modelName: String, percent: Int)?) -> StatusFigure? {
         if let p2 = pending.first(where: { $0.tier == .p2 }) { return .notice(p2) }

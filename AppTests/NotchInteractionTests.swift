@@ -88,17 +88,35 @@ import Testing
         }
     }
 
-    @Test func aReadOnlyPercentageDoesNotInterceptABandClick() throws {
+    @Test(arguments: [true, false])
+    func theDownloadPercentageOpensB4OnlyInsideItsButton(onFigure: Bool) throws {
+        final class Calls { var modelEffects: [String] = [] }
+        let calls = Calls()
+        var effects = NoticeCenter.Effects()
+        effects.openModels = { calls.modelEffects.append("openModels") }
+        effects.downloadModel = { _ in calls.modelEffects.append("downloadModel") }
         let progress = StatusFigure.download(modelName: "Parakeet Ultra", percent: 62)
-        let tools = NotchToolsRig(rig: NotchRig(download: { progress }, clock: { 10 }))
+        let tools = NotchToolsRig(rig: NotchRig(effects: effects, download: { progress }, clock: { 10 }))
         let rig = tools.rig
         #expect(try #require(tools.openDial()).statusFigure == progress)
+        #expect(progress.figure == "62%")
 
-        let point = rig.global(x: rig.metrics.n / 2 + 14, y: rig.metrics.h / 2)
+        let content = try #require(rig.canvas.commits.last?.content)
+        let frame = try #require(content.statusFigureButtonFrame, "the percentage must have a button in the band")
+        let point = rig.global(x: onFigure ? frame.midX : frame.maxX + 1, y: frame.midY)
         try #require(rig.host.hitTester?.contains(point) == true)
         rig.pointer.send(.leftDown, to: point)
-        #expect(tools.dial == nil)
-        #expect(rig.host.queue.visible == nil)
+        if onFigure {
+            try #require(tools.dial != nil, "mouse down on the percentage must leave the button available")
+            let notice = NoticeCatalog.b4(modelName: "Parakeet Ultra", percent: 62)
+            try #require(rig.canvas.actions).perform(progress.action)
+            #expect(rig.canvas.commits.last?.content.body == .notice(notice))
+            #expect(rig.host.queue.visible?.notice == notice)
+        } else {
+            #expect(tools.dial == nil, "clicking just outside the percentage must dismiss the dial")
+            #expect(rig.host.queue.visible == nil)
+        }
+        #expect(calls.modelEffects.isEmpty, "showing B4 must not open Settings or install a model")
     }
 
     @Test func aSwitchedOffAttentionNoticeReplacesTheDialOnRequest() throws {

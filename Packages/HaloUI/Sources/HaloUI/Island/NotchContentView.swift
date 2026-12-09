@@ -141,12 +141,19 @@ public struct NotchContentState: Sendable, Equatable {
     /// The panel the content fills (D5).
     public var panelSize: CGSize { IslandPanelSpec.panelSize(metrics: metrics) }
 
-    /// The enabled notice button in shape coordinates (x from the axis, y down from the top).
-    /// A download percentage has no button and does not reserve a hit target in the band.
+    /// The rendered status figure button in shape coordinates (x from the axis, y down from the top).
     public var statusFigureButtonFrame: CGRect? {
-        guard case .dial(let dial) = body, case .notice? = dial.statusFigure else { return nil }
-        let side: CGFloat = 16
-        return CGRect(x: trailingWingX, y: (metrics.h - side) / 2, width: side, height: side)
+        guard contentShown, case .dial(let dial) = body, let figure = dial.statusFigure else { return nil }
+        let size: CGSize
+        if let text = figure.figure {
+            let type = HaloTokens.Typography.monoMeta
+            let font = HaloFonts.ctFont(for: type) as NSFont
+            let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+            size = CGSize(width: width, height: type.lineHeight)
+        } else {
+            size = CGSize(width: 16, height: 16)
+        }
+        return CGRect(x: trailingWingX, y: (metrics.h - size.height) / 2, width: size.width, height: size.height)
     }
 
     var trailingWingX: CGFloat { metrics.n / 2 + Self.wingGap }
@@ -288,16 +295,7 @@ public struct NotchContentView: View {
     @ViewBuilder private var trailingWing: some View {
         let x = center + state.trailingWingX
         if state.contentShown, case .dial(let dial) = state.body, let figure = dial.statusFigure {
-            if let text = figure.figure {
-                Text(text)
-                    .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
-                    .fixedSize()
-                    .help(figure.label)
-                    .accessibilityLabel(figure.label)
-                    .frame(height: metrics.h)
-                    .offset(x: x)
-            } else if let frame = state.statusFigureButtonFrame {
+            if let frame = state.statusFigureButtonFrame {
                 statusFigureButton(figure, size: frame.size)
                     .offset(x: center + frame.minX, y: frame.minY)
             }
@@ -347,13 +345,21 @@ public struct NotchContentView: View {
 
     private func statusFigureButton(_ figure: StatusFigure, size: CGSize) -> some View {
         Button {
-            if case .notice(let notice) = figure { actions.perform(.showNoticeFigure(notice)) }
+            actions.perform(figure.action)
         } label: {
-            Image(systemName: figure.symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(statusTint(figure).color)
-                .frame(width: size.width, height: size.height)
-                .contentShape(Rectangle())
+            Group {
+                if let text = figure.figure {
+                    Text(text)
+                        .haloTextStyle(HaloTokens.Typography.monoMeta)
+                        .fixedSize()
+                } else {
+                    Image(systemName: figure.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                }
+            }
+            .foregroundStyle(statusTint(figure).color)
+            .frame(width: size.width, height: size.height, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(figure.label)

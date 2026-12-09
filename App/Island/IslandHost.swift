@@ -947,8 +947,17 @@ struct NotchEnvironment: Equatable {
         case .showPendingNotice:
             deps.notices.showStatusFigure()
         case .showNoticeFigure(let notice):
-            guard queue.statusFigure(at: now) == notice else { return }
-            deps.notices.showStatusFigure()
+            if notice.row == .b4 {
+                guard environment.notchShowsCapture, !queue.conditions.dictationActive,
+                    let content = committedContent, content.contentShown,
+                    case .dial(let dial) = content.body, case .download? = dial.statusFigure,
+                    dial.statusFigure?.action == action
+                else { return }
+                deps.notices.post(notice, surface: .notch)
+            } else {
+                guard queue.statusFigure(at: now) == notice else { return }
+                deps.notices.showStatusFigure()
+            }
         case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
             guard lastDictationInput?.mayBePasted == true else { return }
             deps.perform(action)
