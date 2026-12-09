@@ -11,14 +11,24 @@ import Testing
     let delegate: ServiceListenerDelegate
     let listener: NSXPCListener
     let client: LLMServiceClient
+    private let cleanup = Recorder<Bool>()
+    private let responders = Recorder<LLMServiceResponder>()
 
     init() async throws {
         harness = try await Harness()
         let manager = harness.manager
         let gate = harness.gate
         let ping = PingResponder(kind: .llm, version: "1", build: "1")
+        let cleanup = cleanup
+        let responders = responders
         delegate = ServiceListenerDelegate(
-            makeResponder: { LLMServiceResponder(ping: ping, manager: manager, gate: gate) },
+            makeResponder: {
+                let responder = LLMServiceResponder(ping: ping, manager: manager, gate: gate) {
+                    cleanup.append(true)
+                }
+                responders.append(responder)
+                return responder
+            },
             makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
         listener = NSXPCListener.anonymous()
         listener.delegate = delegate
@@ -113,13 +123,16 @@ import Testing
         await withCheckedContinuation { continuation in
             otherProxy.ping { _ in continuation.resume() }
         }
+        try #require(responders.all.count == 2)
+        #expect(cleanup.all.isEmpty)
         unrelated.invalidate()
-        // Teardown has no wire reply. Observe the hold across the asynchronous invalidation callback.
-        try await Task.sleep(for: .milliseconds(250))
+        let cleanup = cleanup
+        await eventually("unrelated responder did not finish guard cleanup") { cleanup.all.count == 1 }
         #expect(await gate.isHeld, "an unrelated disconnect released the owner's guard")
 
         owner.invalidate()
-        await eventually("closing the owner did not release its guard") { !(await gate.isHeld) }
+        await eventually("owner did not finish guard cleanup") { cleanup.all.count == 2 }
+        #expect(!(await gate.isHeld), "closing the owner did not release its guard")
     }
 
     @Test func refusedPeerCannotReleaseTheGuard() async throws {
@@ -131,8 +144,17 @@ import Testing
         let manager = harness.manager
         let ping = PingResponder(kind: .llm, version: "1", build: "1")
         let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let refusedCleanup = Recorder<Bool>()
+        // Retain the responder so deinit cannot stand in for the listener's invalidation callback.
+        let refusedResponders = Recorder<LLMServiceResponder>()
         let rejectingDelegate = ServiceListenerDelegate(
-            makeResponder: { LLMServiceResponder(ping: ping, manager: manager, gate: gate) },
+            makeResponder: {
+                let responder = LLMServiceResponder(ping: ping, manager: manager, gate: gate) {
+                    refusedCleanup.append(true)
+                }
+                refusedResponders.append(responder)
+                return responder
+            },
             peerSigning: policy, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
         let rejectingListener = NSXPCListener.anonymous()
         rejectingListener.delegate = rejectingDelegate
@@ -142,9 +164,12 @@ import Testing
             withExtendedLifetime(rejectingDelegate) {}
         }
 
-        let refused = ServiceClient(kind: .llm, endpoint: rejectingListener.endpoint)
-        await #expect(throws: ServiceClientError.self) { try await refused.ping() }
-        #expect(await gate.isHeld)
+        await #expect(throws: ServiceClientError.self) {
+            try await ServiceClient(kind: .llm, endpoint: rejectingListener.endpoint).ping()
+        }
+        await eventually("refused responder did not finish guard cleanup") { refusedCleanup.all.count == 1 }
+        #expect(refusedResponders.all.count == 1)
+        #expect(await gate.isHeld, "refused peer cleanup released the owner's guard")
         await client.setGuard(held: false)
         await eventually { !(await gate.isHeld) }
     }

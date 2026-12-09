@@ -52,15 +52,23 @@ import Testing
         #expect(await gate.isHeld)
     }
 
-    @Test func replacementHoldSurvivesOldOwnerTeardownAndIgnoresItsOwnStaleRelease() async {
+    @Test func replacementHoldSurvivesOldOwnerTeardown() async {
         let old = UUID()
         let replacement = UUID()
         await gate.setGuard(held: true, sequence: 100, session: old)
         await gate.setGuard(held: true, sequence: 2, session: replacement)
         await gate.connectionInvalidated(session: old)
-        await gate.setGuard(held: false, sequence: 1, session: replacement)
         #expect(gate.flag.isHeld)
         await gate.connectionInvalidated(session: replacement)
+        #expect(!gate.flag.isHeld)
+    }
+
+    @Test func replacementHoldIgnoresItsOwnStaleRelease() async {
+        let replacement = UUID()
+        await gate.setGuard(held: true, sequence: 2, session: replacement)
+        await gate.setGuard(held: false, sequence: 1, session: replacement)
+        #expect(gate.flag.isHeld)
+        await gate.setGuard(held: false, sequence: 3, session: replacement)
         #expect(!gate.flag.isHeld)
     }
 

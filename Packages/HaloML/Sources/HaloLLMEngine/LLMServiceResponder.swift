@@ -9,7 +9,14 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
     private let manager: ModelManager
     private let guardUpdates: AsyncStream<(held: Bool, sequence: UInt64)>.Continuation
 
-    public init(ping: PingResponder, manager: ModelManager, gate: GPUGate) {
+    public convenience init(ping: PingResponder, manager: ModelManager, gate: GPUGate) {
+        self.init(ping: ping, manager: manager, gate: gate, onGuardCleanup: {})
+    }
+
+    init(
+        ping: PingResponder, manager: ModelManager, gate: GPUGate,
+        onGuardCleanup: @escaping @Sendable () -> Void
+    ) {
         self.ping = ping
         self.manager = manager
         let (updates, continuation) = AsyncStream<(held: Bool, sequence: UInt64)>.makeStream()
@@ -20,6 +27,7 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
                 await gate.setGuard(held: held, sequence: sequence, session: session)
             }
             await gate.connectionInvalidated(session: session)
+            onGuardCleanup()
         }
     }
 
