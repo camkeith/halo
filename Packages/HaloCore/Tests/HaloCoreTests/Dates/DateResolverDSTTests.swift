@@ -35,6 +35,20 @@ import Testing
         #expect(afterFall?.date == DateFixture.utc("2027-11-08T05:00:00Z"))
     }
 
+    @Test func dayArithmeticUsesMidnightAfterADayThatStartedAtOneAM() {
+        let calendar = DateFixture.calendar("America/Sao_Paulo")
+        let resolver = DateResolver(calendar: calendar)
+        let now = DateFixture.utc("2018-11-04T15:00:00Z")
+        let start = DateFixture.utc("2018-11-04T03:00:00Z")
+        let next = DateFixture.utc("2018-11-05T02:00:00Z")
+        let today = DateInterval(start: start, end: next)
+        #expect(resolver.resolve("tomorrow", now: now, preference: .upcoming)?.date == next)
+        #expect(resolver.resolve("in 1 day", now: now, preference: .upcoming)?.date == next)
+        #expect(resolver.resolveRange("today", now: now, preference: .upcoming) == today)
+        #expect(DatePreset.tomorrow.day(now: now, calendar: calendar) == next)
+        #expect(DateRangePreset.today.interval(now: now, calendar: calendar) == today)
+    }
+
     @Test func nextSundayLandsOnTheStartOfThatDay() {
         let spring = resolver.resolve("next sunday", now: DateFixture.date(2027, 3, 10, 12), preference: .upcoming)
         #expect(spring?.date == DateFixture.utc("2027-03-14T05:00:00Z"))

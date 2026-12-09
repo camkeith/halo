@@ -149,10 +149,10 @@ public struct DatePickerState: Equatable, Sendable {
     ) {
         let mac = Calendar.gregorian(matching: calendar)
         let opening = DateDefaults.rangeOpening(current: range, now: now, calendar: mac)
-        let lastDay = mac.startOfDay(for: max(opening.start, opening.end.addingTimeInterval(-1)))
+        let lastDay = mac.startOfDay(for: opening.map { max($0.start, $0.end.addingTimeInterval(-1)) } ?? now)
         self.mode = .range
         self.value = nil
-        self.range = Self.dayRange(opening.start, lastDay, mac)
+        self.range = opening.flatMap { Self.dayRange($0.start, lastDay, mac) }
         self.initialValue = nil
         self.initialRange = range
         self.isOptional = false
@@ -229,6 +229,7 @@ public struct DatePickerState: Equatable, Sendable {
             guard let value else { return false }
             return localCalendar.startOfDay(for: value) == preset.day(now: now, calendar: localCalendar)
         case .range(let preset):
+            guard let range else { return false }
             return range == preset.interval(now: now, calendar: calendar)
         }
     }
@@ -238,7 +239,7 @@ public struct DatePickerState: Equatable, Sendable {
         let selection: DateInterval? =
             switch mode {
             case .range: range
-            case .date, .dateAndTime: value.map { Self.dayRange($0, $0, localCalendar) }
+            case .date, .dateAndTime: value.flatMap { Self.dayRange($0, $0, localCalendar) }
             }
         return MonthGridModel(
             grid: displayedMonth, today: today, selection: selection, selectionEnds: true, marks: marks,
@@ -340,23 +341,22 @@ public struct DatePickerState: Equatable, Sendable {
     @discardableResult
     public mutating func select(day: Date, extending: Bool = false) -> Outcome {
         let day = localCalendar.startOfDay(for: day)
-        clearTyped()
-        focusedDay = day
         switch mode {
         case .date, .dateAndTime:
+            clearTyped()
+            focusedDay = day
             value = keepingTime(on: day)
             dayChosen = true
             show(day)
             return mode == .date ? .apply : .stay
         case .range:
-            if extending || awaitingEnd, let anchor {
-                range = Self.dayRange(anchor, day, localCalendar)
-                awaitingEnd = false
-            } else {
-                anchor = day
-                range = Self.dayRange(day, day, localCalendar)
-                awaitingEnd = true
-            }
+            let start = extending || awaitingEnd ? anchor : nil
+            guard let interval = Self.dayRange(start ?? day, day, localCalendar) else { return .stay }
+            clearTyped()
+            focusedDay = day
+            range = interval
+            anchor = start ?? day
+            awaitingEnd = start == nil
             return .stay
         }
     }
@@ -370,11 +370,14 @@ public struct DatePickerState: Equatable, Sendable {
     /// Shift-arrows in range mode: move the focus and stretch the range from the anchor to it.
     public mutating func extend(_ move: CalendarGrid.Move) {
         guard mode == .range else { return self.move(move) }
-        clearTyped()
         let from = anchor ?? range.map { localCalendar.startOfDay(for: $0.start) } ?? focusedDay
+        let target = displayedMonth.move(move, from: focusedDay).focus
+        guard let interval = Self.dayRange(from, target, localCalendar) else { return }
+        clearTyped()
         anchor = from
-        self.move(move)
-        range = Self.dayRange(from, focusedDay, localCalendar)
+        focusedDay = target
+        show(target)
+        range = interval
         awaitingEnd = false
     }
 
@@ -402,19 +405,18 @@ public struct DatePickerState: Equatable, Sendable {
     /// `.date` and `.range`: apply at once. `.dateAndTime`: set the day, keep the time, show its month.
     @discardableResult
     public mutating func chooseChip(_ chip: Chip) -> Outcome {
-        clearTyped()
         switch chip {
         case .day(let preset):
-            guard mode != .range else { return .stay }
-            let day = preset.day(now: now, calendar: localCalendar)
+            guard mode != .range, let day = preset.day(now: now, calendar: localCalendar) else { return .stay }
+            clearTyped()
             value = keepingTime(on: day)
             dayChosen = true
             focusedDay = day
             show(day)
             return mode == .date ? .apply : .stay
         case .range(let preset):
-            guard mode == .range else { return .stay }
-            let interval = preset.interval(now: now, calendar: calendar)
+            guard mode == .range, let interval = preset.interval(now: now, calendar: calendar) else { return .stay }
+            clearTyped()
             range = interval
             anchor = interval.start
             awaitingEnd = false
@@ -426,18 +428,19 @@ public struct DatePickerState: Equatable, Sendable {
 
     public mutating func beginDrag(at day: Date) {
         guard mode == .range else { return }
-        clearTyped()
         let day = localCalendar.startOfDay(for: day)
+        guard let interval = Self.dayRange(day, day, localCalendar) else { return }
+        clearTyped()
         anchor = day
         focusedDay = day
-        range = Self.dayRange(day, day, localCalendar)
+        range = interval
         dragging = true
     }
 
     public mutating func drag(to day: Date) {
-        guard dragging, let anchor else { return }
+        guard dragging, let anchor, let interval = Self.dayRange(anchor, day, localCalendar) else { return }
         focusedDay = localCalendar.startOfDay(for: day)
-        range = Self.dayRange(anchor, focusedDay, localCalendar)
+        range = interval
     }
 
     public mutating func endDrag() {
@@ -630,12 +633,12 @@ public struct DatePickerState: Equatable, Sendable {
     }
 
     /// The day-aligned range between two days in either order, exclusive end.
-    private static func dayRange(_ first: Date, _ second: Date, _ calendar: Calendar) -> DateInterval {
+    private static func dayRange(_ first: Date, _ second: Date, _ calendar: Calendar) -> DateInterval? {
         let a = calendar.startOfDay(for: first)
         let b = calendar.startOfDay(for: second)
         let start = min(a, b)
         let last = max(a, b)
-        let end = calendar.date(byAdding: .day, value: 1, to: last) ?? last.addingTimeInterval(86_400)
+        guard let end = calendar.dateInterval(of: .day, for: last)?.end else { return nil }
         return DateInterval(start: start, end: end)
     }
 }

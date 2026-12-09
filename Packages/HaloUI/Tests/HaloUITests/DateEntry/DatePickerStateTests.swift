@@ -62,6 +62,20 @@ import Testing
         #expect(state.chips == DatePreset.allCases.map(DatePickerState.Chip.day))
     }
 
+    @Test func rangeEndsAtMidnightAfterADayThatStartedAtOneAM() {
+        var calendar = us
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        let now = F.utc("2018-11-04T15:00:00Z")
+        let start = F.utc("2018-11-04T03:00:00Z")
+        let next = F.utc("2018-11-05T02:00:00Z")
+        var state = DatePickerState(range: nil, now: now, calendar: calendar)
+        let expected = DatePickerState.Value.range(DateInterval(start: start, end: next))
+        #expect(state.select(day: now) == .stay)
+        #expect(state.applyValue == expected)
+        #expect(state.chooseChip(.range(.today)) == .apply)
+        #expect(state.applyValue == expected)
+    }
+
     @Test func rangeModeAppliesAChipAndStaysOnAClick() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
         #expect(state.select(day: F.date(2026, 12, 2)) == .stay)

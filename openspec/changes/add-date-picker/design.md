@@ -321,6 +321,10 @@ Not applied, with reason:
 
 (Filled in during apply: snapshot review findings and their fixes, the measured contrast pairs, first-time-user review results, and any departure from the decisions above with its reason.)
 
+### Calendar-day boundaries (desk review, 2026-12-08)
+
+Use the calendar's day interval for exclusive range ends and normalize calendar offsets to the destination's start of day. In São Paulo on November 4, 2018, the day began at 1 AM and adding one calendar day to that instant kept 1 AM on November 5; the actual end of November 4 was midnight. The resolver, shared presets and picker no longer substitute 24-hour offsets. Presets and the default range opening can return nil when the calendar cannot supply their dates; the picker does not replace an existing selection with a failed range calculation.
+
 ### Resolver choices (section 2, 2026-12-07)
 
 Readings D4 leaves open, decided here and pinned by tests:

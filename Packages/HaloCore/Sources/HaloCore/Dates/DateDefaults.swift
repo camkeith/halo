@@ -49,7 +49,7 @@ public enum DateDefaults {
     }
 
     /// The current range when there is one, else the last 7 days (today and the six days before).
-    public static func rangeOpening(current: DateInterval?, now: Date, calendar: Calendar) -> DateInterval {
+    public static func rangeOpening(current: DateInterval?, now: Date, calendar: Calendar) -> DateInterval? {
         current ?? DateRangePreset.last7Days.interval(now: now, calendar: calendar)
     }
 }

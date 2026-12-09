@@ -307,8 +307,8 @@ public struct DateResolver: Sendable {
         if tokens.count == 1, let word = Self.word(tokens[0]) {
             switch word {
             case "today": return .fixed(today)
-            case "tomorrow", "tmrw": return .fixed(adding(days: 1, to: today))
-            case "yesterday": return .fixed(adding(days: -1, to: today))
+            case "tomorrow", "tmrw": return adding(days: 1, to: today).map(DaySpec.fixed)
+            case "yesterday": return adding(days: -1, to: today).map(DaySpec.fixed)
             default: break
             }
             if let weekday = Self.weekdays[word] { return .weekday(weekday) }
@@ -316,7 +316,7 @@ public struct DateResolver: Sendable {
             return nil
         }
         if tokens.count == 2, let shift = Shift(tokens[0]) {
-            if let weekday = Self.weekday(tokens[1]) { return .fixed(day(weekday, shift, today: today)) }
+            if let weekday = Self.weekday(tokens[1]) { return day(weekday, shift, today: today).map(DaySpec.fixed) }
             guard shift != .this else { return nil }
             if let month = Self.month(tokens[1]) { return .month(month, year: nil, shift: shift) }
             if let unit = Self.periodUnit(tokens[1]) {
@@ -350,6 +350,7 @@ public struct DateResolver: Sendable {
         }
         guard let count, let unit, let (component, multiplier) = Self.dayUnits[unit] else { return nil }
         return calendar.date(byAdding: component, value: sign * count * multiplier, to: today)
+            .map { calendar.startOfDay(for: $0) }
     }
 
     /// `Dec 9`, `December 9th`, `9 Dec`, `Dec 9, 2027`, `9 Dec 2027`.
@@ -429,17 +430,17 @@ public struct DateResolver: Sendable {
     }
 
     /// `this`, `next` or `last` weekday: in the current week, the first after today, the first before today.
-    private func day(_ weekday: Int, _ shift: Shift, today: Date) -> Date {
+    private func day(_ weekday: Int, _ shift: Shift, today: Date) -> Date? {
         switch shift {
         case .this:
-            let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+            guard let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start else { return nil }
             return adding(days: (weekday - calendar.firstWeekday + 7) % 7, to: weekStart)
         case .next: return day(weekday, from: today, forward: true, strictly: true)
         case .last: return day(weekday, from: today, forward: false, strictly: true)
         }
     }
 
-    private func day(_ weekday: Int, from reference: Date, forward: Bool, strictly: Bool) -> Date {
+    private func day(_ weekday: Int, from reference: Date, forward: Bool, strictly: Bool) -> Date? {
         calendar.nearest(weekday: weekday, from: reference, forward: forward, strictly: strictly)
     }
 
@@ -474,10 +475,8 @@ public struct DateResolver: Sendable {
             case (_, .recent): chosen = month <= currentMonth ? currentYear : currentYear - 1
             }
         }
-        guard let start = day(year: chosen, month: month, day: 1),
-            let end = calendar.date(byAdding: .month, value: 1, to: start)
-        else { return nil }
-        return DateInterval(start: start, end: end)
+        guard let start = day(year: chosen, month: month, day: 1) else { return nil }
+        return calendar.dateInterval(of: .month, for: start)
     }
 
     // MARK: Ranges
@@ -486,13 +485,14 @@ public struct DateResolver: Sendable {
         if case .month(let month, let year, let shift) = spec {
             return monthInterval(month, year: year, shift: shift, today: today, preference: preference)
         }
-        return start(of: spec, today: today, preference: preference).map(wholeDay)
+        return start(of: spec, today: today, preference: preference).flatMap(wholeDay)
     }
 
-    private func wholeDay(_ day: Date) -> DateInterval { DateInterval(start: day, end: adding(days: 1, to: day)) }
+    private func wholeDay(_ day: Date) -> DateInterval? { calendar.dateInterval(of: .day, for: day) }
 
-    private func days(_ first: Date, _ second: Date) -> DateInterval {
-        DateInterval(start: min(first, second), end: adding(days: 1, to: max(first, second)))
+    private func days(_ first: Date, _ second: Date) -> DateInterval? {
+        guard let end = wholeDay(max(first, second))?.end else { return nil }
+        return DateInterval(start: min(first, second), end: end)
     }
 
     private func periodInterval(_ unit: Calendar.Component, offset: Int, today: Date) -> DateInterval? {
@@ -512,16 +512,16 @@ public struct DateResolver: Sendable {
         guard tokens.count == 3, tokens[0] == .word("last") || tokens[0] == .word("past"),
             let count = Self.count(tokens[1]), count >= 1, let unit = Self.word(tokens[2])
         else { return nil }
-        let end = adding(days: 1, to: today)
+        guard let end = wholeDay(today)?.end else { return nil }
+        let start: Date?
         switch unit {
-        case "day", "days": return DateInterval(start: adding(days: 1 - count, to: today), end: end)
-        case "week", "weeks": return DateInterval(start: adding(days: 1 - 7 * count, to: today), end: end)
+        case "day", "days": start = adding(days: 1 - count, to: today)
+        case "week", "weeks": start = adding(days: 1 - 7 * count, to: today)
         case "month", "months":
-            return calendar.date(byAdding: .month, value: -count, to: today).map {
-                DateInterval(start: $0, end: end)
-            }
+            start = calendar.date(byAdding: .month, value: -count, to: today).map { calendar.startOfDay(for: $0) }
         default: return nil
         }
+        return start.map { DateInterval(start: $0, end: end) }
     }
 
     /// `X to Y` and its forms. A span whose ends name no year or week takes one by the preference; a floating
@@ -557,10 +557,10 @@ public struct DateResolver: Sendable {
         switch (first.isFloating, second.isFloating) {
         case (true, false):
             secondInterval = interval(of: second, today: today, preference: preference)
-            firstInterval = secondInterval.flatMap { floating(first, from: $0.start, forward: false) }.map(wholeDay)
+            firstInterval = secondInterval.flatMap { floating(first, from: $0.start, forward: false) }.flatMap(wholeDay)
         case (false, true):
             firstInterval = interval(of: first, today: today, preference: preference)
-            secondInterval = firstInterval.flatMap { floating(second, from: $0.start, forward: true) }.map(wholeDay)
+            secondInterval = firstInterval.flatMap { floating(second, from: $0.start, forward: true) }.flatMap(wholeDay)
         default:
             firstInterval = interval(of: first, today: today, preference: preference)
             secondInterval = interval(of: second, today: today, preference: preference)
@@ -623,9 +623,8 @@ public struct DateResolver: Sendable {
                 guard let start = day(year: candidate, month: first.month, day: first.day),
                     let end = day(year: wraps ? candidate + 1 : candidate, month: second.month, day: second.day)
                 else { continue }
-                let span = days(start, end)
-                let lastDay = adding(days: -1, to: span.end)
-                if preference == .upcoming ? lastDay >= today : span.start <= today { return span }
+                guard let span = days(start, end) else { return nil }
+                if preference == .upcoming ? span.end > today : span.start <= today { return span }
             }
             return nil
         }
@@ -635,10 +634,11 @@ public struct DateResolver: Sendable {
     /// today (recent).
     private func weekdaySpan(_ first: Int, _ second: Int, today: Date, preference: Preference) -> DateInterval? {
         let length = (second - first + 7) % 7
-        let latestStart = day(first, from: today, forward: false, strictly: false)
+        guard let latestStart = day(first, from: today, forward: false, strictly: false) else { return nil }
         for weeks in preference == .upcoming ? [-1, 0, 1] : [1, 0, -1] {
-            let start = adding(days: 7 * weeks, to: latestStart)
-            let end = adding(days: length, to: start)
+            guard let start = adding(days: 7 * weeks, to: latestStart),
+                let end = adding(days: length, to: start)
+            else { return nil }
             if preference == .upcoming ? end >= today : start <= today { return days(start, end) }
         }
         return nil
@@ -709,8 +709,8 @@ public struct DateResolver: Sendable {
         guard let todayAt = at(time, on: today) else { return nil }
         let date: Date?
         switch preference {
-        case .upcoming: date = todayAt > now ? todayAt : at(time, on: adding(days: 1, to: today))
-        case .recent: date = todayAt <= now ? todayAt : at(time, on: adding(days: -1, to: today))
+        case .upcoming: date = todayAt > now ? todayAt : adding(days: 1, to: today).flatMap { at(time, on: $0) }
+        case .recent: date = todayAt <= now ? todayAt : adding(days: -1, to: today).flatMap { at(time, on: $0) }
         }
         return date.map { ResolvedDate(date: $0, hasDay: false, hasTime: true) }
     }
@@ -726,7 +726,7 @@ public struct DateResolver: Sendable {
 
     private func at(_ time: TimeOfDay, on day: Date) -> Date? { calendar.date(time, on: day) }
 
-    private func adding(days: Int, to day: Date) -> Date { calendar.adding(days: days, to: day) }
+    private func adding(days: Int, to day: Date) -> Date? { calendar.adding(days: days, to: day) }
 
     /// The start of a valid Gregorian day, or nil for one that does not exist ("Feb 30").
     private func day(year: Int, month: Int, day: Int) -> Date? {
@@ -749,13 +749,13 @@ extension Calendar {
         return date(from: components)
     }
 
-    /// Calendar days, never seconds.
-    func adding(days: Int, to day: Date) -> Date {
-        date(byAdding: .day, value: days, to: day) ?? day.addingTimeInterval(Double(days) * 86_400)
+    /// A day can start after midnight; don't carry that hour over to the destination day.
+    func adding(days: Int, to day: Date) -> Date? {
+        date(byAdding: .day, value: days, to: day).map { startOfDay(for: $0) }
     }
 
     /// The nearest such weekday on or after (or on or before) `reference`; `strictly` skips `reference` itself.
-    func nearest(weekday: Int, from reference: Date, forward: Bool, strictly: Bool) -> Date {
+    func nearest(weekday: Int, from reference: Date, forward: Bool, strictly: Bool) -> Date? {
         let current = component(.weekday, from: reference)
         var distance = forward ? (weekday - current + 7) % 7 : (current - weekday + 7) % 7
         if strictly, distance == 0 { distance = 7 }

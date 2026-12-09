@@ -15,17 +15,17 @@ public enum DateRangePreset: CaseIterable, Hashable, Sendable {
         }
     }
 
-    public func interval(now: Date, calendar: Calendar) -> DateInterval {
+    public func interval(now: Date, calendar: Calendar) -> DateInterval? {
         let gregorian = Calendar.gregorian(matching: calendar)
-        let today = gregorian.startOfDay(for: now)
-        let tomorrow = gregorian.adding(days: 1, to: today)
-        let fallback = DateInterval(start: today, end: tomorrow)
         switch self {
-        case .today: return fallback
-        case .thisWeek: return gregorian.dateInterval(of: .weekOfYear, for: now) ?? fallback
-        case .last7Days: return DateInterval(start: gregorian.adding(days: -6, to: today), end: tomorrow)
-        case .thisMonth: return gregorian.dateInterval(of: .month, for: now) ?? fallback
-        case .last30Days: return DateInterval(start: gregorian.adding(days: -29, to: today), end: tomorrow)
+        case .today: return gregorian.dateInterval(of: .day, for: now)
+        case .thisWeek: return gregorian.dateInterval(of: .weekOfYear, for: now)
+        case .thisMonth: return gregorian.dateInterval(of: .month, for: now)
+        case .last7Days, .last30Days:
+            guard let today = gregorian.dateInterval(of: .day, for: now),
+                let start = gregorian.adding(days: self == .last7Days ? -6 : -29, to: today.start)
+            else { return nil }
+            return DateInterval(start: start, end: today.end)
         }
     }
 }
@@ -44,7 +44,7 @@ public enum DatePreset: CaseIterable, Hashable, Sendable {
     }
 
     /// The start of the preset's day. Next Monday is the first Monday after today (a week later on a Monday).
-    public func day(now: Date, calendar: Calendar) -> Date {
+    public func day(now: Date, calendar: Calendar) -> Date? {
         let gregorian = Calendar.gregorian(matching: calendar)
         let today = gregorian.startOfDay(for: now)
         switch self {
