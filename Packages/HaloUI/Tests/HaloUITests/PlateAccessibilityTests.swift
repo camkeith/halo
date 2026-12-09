@@ -7,7 +7,9 @@ import Testing
 /// The plate's live mark is one VoiceOver element labelled "Halo" with the state as its value, and the glossy
 /// still is hidden (onboarding-live-mark D11). Hosted for real, because a label applied the wrong way around the
 /// hidden mark views would be dropped without a compile error.
-@Suite @MainActor struct PlateAccessibilityTests {
+/// The tree walk temporarily sets AppKit's private process-wide `accessibilityEnabled` and
+/// `setAccessibilityEnhancedUserInterface:` flags and restores them synchronously before returning.
+@Suite(.serialized) @MainActor struct PlateAccessibilityTests {
     private func state(
         _ step: OnboardingStep, _ build: (inout OnboardingViewState) -> Void = { _ in }
     ) -> OnboardingViewState {
