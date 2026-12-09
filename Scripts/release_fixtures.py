@@ -104,6 +104,11 @@ SUITES = {
         "test_release_fixtures.LocationConfinementTests.test_unreadable_service_entitlements_fail_closed",
         "test_release_fixtures.LocationConfinementTests.test_xcodegen_product_alias_is_retained_for_lint",
     ),
+    "relocation": (
+        "HaloDataTests.ShippingRelocationTests/snapshotKeepsCommittedWALRowsWithoutChangingSource()",
+        "HaloDataTests.ShippingRelocationTests/interruptionCleansStageAndAllowsRetry()",
+        "HaloDataTests.ShippingRelocationTests/wrongKeyLeavesNoStagedDatabase()",
+    ),
     "peers": (
         "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",
         "HaloCoreTests.PeerSigningPolicyTests/pinsDeveloperIDApplicationChainTeamAndExactPeerIdentifiers()",
@@ -305,17 +310,26 @@ def cases(suite):
 
 
 def run_peers():
-    with tempfile.TemporaryDirectory(prefix="halo-peer-results-") as folder:
-        stream = Path(folder).resolve() / "peers.jsonl"
-        selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"]
-                            if case.startswith("HaloCoreTests."))
+    selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"]
+                        if case.startswith("HaloCoreTests."))
+    return package_peer_statuses(run_package_tests("HaloCore", selected))
+
+
+def run_relocation():
+    records = run_package_tests("HaloData", "ShippingRelocationTests")
+    return package_statuses(records, SUITES["relocation"], lambda _: set())
+
+
+def run_package_tests(package, selected):
+    with tempfile.TemporaryDirectory(prefix="halo-release-tests-") as folder:
+        stream = Path(folder).resolve() / "results.jsonl"
         # SwiftPM cannot nest its manifest sandbox inside the network fence.
         subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1) (allow default) (deny network*)",
                         "/usr/bin/swift", "test", "--disable-sandbox", "--disable-automatic-resolution", "--jobs", "6",
-                        "--package-path", "Packages/HaloCore",
-                        "--filter", selected, "--event-stream-output-path", str(stream)], check=True)
+                        "--package-path", f"Packages/{package}", "--filter", selected,
+                        "--event-stream-output-path", str(stream)], check=True)
         with stream.open(encoding="utf-8") as records:
-            return package_peer_statuses(map(json.loads, records))
+            return [json.loads(record) for record in records]
 
 
 def expected_arms(identifier):
@@ -329,6 +343,11 @@ def complete_arms(actual, expected):
 
 
 def package_peer_statuses(records):
+    return package_statuses(records, {key for key in SUITES["peers"] if key.startswith("HaloCoreTests.")},
+                            lambda key: expected_arms(key.removeprefix("HaloCoreTests.")))
+
+
+def package_statuses(records, required, arms_for):
     observed = {}
     for record in records:
         if record["version"] != 0:
@@ -337,7 +356,7 @@ def package_peer_statuses(records):
             continue
         event = record["payload"]
         key = "/".join(event.get("testID", "").split("/")[:2])
-        if key not in SUITES["peers"] or not key.startswith("HaloCoreTests."):
+        if key not in required:
             continue
         entry = observed.setdefault(key, {"ends": [], "arms": [], "problem": False})
         kind = event["kind"]
@@ -351,7 +370,7 @@ def package_peer_statuses(records):
     # argument completions, one parent pass, no issue or skip, and a successful exit.
     return {
         key: "passed" if not entry["problem"] and entry["ends"] == [["pass"]]
-        and complete_arms(entry["arms"], expected_arms(key.removeprefix("HaloCoreTests."))) else "failed"
+        and complete_arms(entry["arms"], arms_for(key)) else "failed"
         for key, entry in observed.items()
     }
 
@@ -395,6 +414,13 @@ def main(suite):
             statuses = {**verify_hosted(Path(hosted_result)), **run_peers()}
         except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
             print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
+            return 1
+        successful = all(status == "passed" for status in statuses.values())
+    elif suite == "relocation":
+        try:
+            statuses = run_relocation()
+        except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+            print(f"release-fixtures: relocation suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())
     else:
