@@ -135,6 +135,73 @@ import Testing
         }
     }
 
+    @Test func calendarSettingsOffersWorkingHoursAfterDictation() async throws {
+        let harness = CalendarSectionHarness {
+            $0.firstWeekday = 2
+            $0.hourHeight = 96
+        }
+        let section = harness.section
+        let grid = NSHostingView(rootView: CalendarSectionView(section: section))
+        grid.frame = NSRect(x: 0, y: 0, width: 896, height: 500)
+        var sources = Self.sources(FakeWorld())
+        sources.calendar = section
+        let controller = SettingsWindowController(sources: sources)
+        controller.show(tab: "Calendar")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(Array(tabs.tabViewItems.map(\.label).prefix(3)) == ["General", "Dictation", "Calendar"])
+        let pane = try #require(tabs.tabView.selectedTabViewItem?.viewController?.view)
+        try #require(
+            await eventually {
+                pane.layoutSubtreeIfNeeded()
+                grid.layoutSubtreeIfNeeded()
+                return self.descendants(NSDatePicker.self, in: pane).count == 2
+                    && self.descendants(DayStripScrollView.self, in: grid).first?.documentView?.bounds.width == 896
+            })
+        let pickers = descendants(NSDatePicker.self, in: pane)
+        let start = try #require(pickers.first { $0.accessibilityLabel() == "Day starts at" })
+        let end = try #require(pickers.first { $0.accessibilityLabel() == "Day ends at" })
+        #expect(start.dateValue.timeIntervalSinceReferenceDate == 8 * 3600)
+        #expect(end.dateValue.timeIntervalSinceReferenceDate == 18 * 3600)
+        let strip = try #require(descendants(DayStripScrollView.self, in: grid).first)
+        let document = try #require(strip.documentView as? NSHostingView<AnyView>)
+        let before = try #require(workingHoursSamples(in: document))
+        #expect(before[0] == before[2] && before[0] != before[1])
+
+        for (picker, hour) in [(start, 6), (end, 20)] {
+            picker.dateValue = Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)
+            #expect(picker.sendAction(picker.action, to: picker.target))
+        }
+        let saved = CalendarSettingsStore(defaults: harness.defaults).load()
+        #expect(saved.dayStart == 6 * 60)
+        #expect(saved.dayEnd == 20 * 60)
+        #expect(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                return self.workingHoursSamples(in: document) == [before[1], before[1], before[1]]
+            })
+        #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
+        #expect(strip.documentView === document)
+    }
+
+    private func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        (view as? T).map { [$0] } ?? view.subviews.flatMap { descendants(type, in: $0) }
+    }
+
+    private func workingHoursSamples(in document: NSHostingView<AnyView>) -> [NSColor]? {
+        let renderer = ImageRenderer(
+            content: document.rootView.frame(width: document.bounds.width, height: document.bounds.height)
+                .background(HaloTokens.Color.ground.color).environment(\.colorScheme, .light))
+        guard let image = renderer.cgImage else { return nil }
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        // Sample today's column between rules: 7:15, 10:15 and 19:15 in the 96-pt-per-hour grid.
+        let samples = [7, 10, 19].compactMap { hour in
+            bitmap.colorAt(x: Int(TimeGutterView.width) + 2 * 120 + 60, y: hour * 96 + 24)?.usingColorSpace(.sRGB)
+        }
+        return samples.count == 3 ? samples : nil
+    }
+
     /// The live window lists the same nine tabs in the same order as the fixtures.
     @Test func theLiveWindowHasTheNineTabs() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))

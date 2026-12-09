@@ -607,7 +607,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
-                lowPower: LowPowerState()))
+                lowPower: LowPowerState(),
+                calendar: makeCalendarSection()))
     }
 
     /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
@@ -833,7 +834,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Calendar section (add-calendar-views D2): EventKit behind the store, Halo's calendar settings, the
     /// interim minute clock, the default router (unrouted actions hidden) and the system date picker. Made with the
-    /// main window, so a launch into onboarding never touches EventKit.
+    /// main window or Settings, so a launch into onboarding never touches EventKit.
     private func makeCalendarSection() -> CalendarSection {
         if let calendarSection { return calendarSection }
         let section = Self.makeCalendarSection(
