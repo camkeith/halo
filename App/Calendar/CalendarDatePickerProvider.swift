@@ -1,5 +1,6 @@
 import AppKit
 import HaloUI
+import SwiftUI
 
 /// How Go to Date closed (add-date-picker D6's reasons, which the interim keeps so nothing changes at the swap).
 enum CalendarGoToDateResult: Equatable {
@@ -28,7 +29,7 @@ protocol CalendarDatePickerProvider: AnyObject {
         below anchor: NSView, day: Date, trigger: NSEvent?, onClose: @escaping (CalendarGoToDateResult) -> Void)
     /// Closes Go to Date as a cancel, when another calendar popover opens (D12's coordinator).
     func closeGoToDate()
-    func makeMiniMonth(onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth
+    func makeMiniMonth(calendar: Calendar, onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth
 }
 
 /// Shows Go to Date's content; the production presenter is a transient `NSPopover`, tests pass a fake.
@@ -149,7 +150,7 @@ final class SystemCalendarDatePickerProvider: CalendarDatePickerProvider {
         finish(.cancel, immediately: true)
     }
 
-    func makeMiniMonth(onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth {
+    func makeMiniMonth(calendar: Calendar, onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth {
         SystemMiniMonth(calendar: calendar, onGoTo: onGoTo)
     }
 
@@ -342,5 +343,55 @@ final class SystemMiniMonth: NSObject, CalendarMiniMonth {
         guard day != reported else { return }
         reported = day
         onGoTo(day)
+    }
+}
+
+/// Pin the system mini month in the sidebar; its band follows the visible columns, not the fetch range.
+struct CalendarMiniMonthView: View {
+    let section: CalendarSection
+
+    var body: some View {
+        let calendar = section.calendar
+        let days = section.visibleDays
+        let period =
+            days.isEmpty
+            ? section.model.period.interval : CalendarWeekGrid.interval(of: days, calendar: calendar)
+        MiniMonthControl(section: section, calendar: calendar, period: period)
+            .id(calendar)
+            .fixedSize()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, HaloTokens.Spacing.sm)
+    }
+}
+
+private struct MiniMonthControl: NSViewRepresentable {
+    let section: CalendarSection
+    let calendar: Calendar
+    let period: DateInterval
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            picker: section.datePicker.makeMiniMonth(calendar: calendar) { [weak section] day in
+                section?.goToDate(day)
+            })
+    }
+
+    func makeNSView(context: Context) -> NSView { context.coordinator.picker.view }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        // An unrelated redraw must not reset the month the user browsed to with the picker's arrows.
+        let coordinator = context.coordinator
+        guard coordinator.shownPeriod != period else { return }
+        coordinator.picker.show(period: period)
+        coordinator.shownPeriod = period
+    }
+
+    final class Coordinator {
+        let picker: any CalendarMiniMonth
+        var shownPeriod: DateInterval?
+
+        init(picker: any CalendarMiniMonth) {
+            self.picker = picker
+        }
     }
 }

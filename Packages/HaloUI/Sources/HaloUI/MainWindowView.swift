@@ -13,6 +13,7 @@ public struct MainWindowView: View {
     @Binding private var state: LibraryWindowState
     private let actions: LibraryActions
     private let sidebarAccessory: AnyView?
+    private let sidebarFooterAccessory: AnyView?
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     @State private var searchPresented = false
@@ -21,23 +22,26 @@ public struct MainWindowView: View {
 
     public init(
         state: Binding<LibraryWindowState>, actions: LibraryActions = .none,
-        sidebarAccessory: AnyView? = nil,
+        sidebarAccessory: AnyView? = nil, sidebarFooterAccessory: AnyView? = nil,
         ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
     ) {
         _state = state
         self.actions = actions
         self.sidebarAccessory = sidebarAccessory
+        self.sidebarFooterAccessory = sidebarFooterAccessory
         self.ownerView = ownerView
     }
 
     public var body: some View {
         NavigationSplitView {
-            LibrarySidebar(state: $state, actions: actions, accessory: sidebarAccessory)
-                .navigationSplitViewColumnWidth(
-                    min: HaloTokens.Layout.sidebarMin,
-                    ideal: HaloTokens.Layout.sidebarIdeal,
-                    max: HaloTokens.Layout.sidebarMax
-                )
+            LibrarySidebar(
+                state: $state, actions: actions, accessory: sidebarAccessory, footerAccessory: sidebarFooterAccessory
+            )
+            .navigationSplitViewColumnWidth(
+                min: HaloTokens.Layout.sidebarMin,
+                ideal: HaloTokens.Layout.sidebarIdeal,
+                max: HaloTokens.Layout.sidebarMax
+            )
         } detail: {
             NavigationStack(path: $state.path) {
                 LibraryDetailRoot(

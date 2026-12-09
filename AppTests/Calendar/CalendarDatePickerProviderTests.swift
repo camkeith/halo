@@ -169,7 +169,7 @@ import Testing
 
     @Test func miniMonthShowsTheVisiblePeriodAndReportsOneGoTo() throws {
         var reports: [Date] = []
-        let mini = try #require(provider.makeMiniMonth { reports.append($0) } as? SystemMiniMonth)
+        let mini = try #require(provider.makeMiniMonth(calendar: calendar) { reports.append($0) } as? SystemMiniMonth)
         #expect(mini.view === mini.picker)
         #expect(mini.picker.datePickerMode == .range)
         #expect(mini.picker.datePickerElements == .yearMonthDay)

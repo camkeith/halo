@@ -273,17 +273,19 @@ import SwiftUI
             guard let self else { return }
             switch result {
             case .go(let date):
-                let view = model.period.view
-                show(view, containing: date)
-                if view == .year {
-                    yearDateFocus = calendar.startOfDay(for: date)
-                } else {
-                    restoreTitleFocus()
-                }
+                goToDate(date)
+                if model.period.view != .year { restoreTitleFocus() }
             case .cancel: restoreTitleFocus()
             case .outside: break
             }
         }
+    }
+
+    /// Go to a civil day without changing the current view; Year focuses the day in place.
+    func goToDate(_ date: Date) {
+        let view = model.period.view
+        show(view, containing: date)
+        if view == .year { yearDateFocus = calendar.startOfDay(for: date) }
     }
 
     /// The now and next line (U5) is independent of the period. Wait for a successful read of today.

@@ -49,6 +49,77 @@ import Testing
         #expect(reopened.model.occurrences[key] == nil)
     }
 
+    @Test func miniMonthFollowsTheWeekStripAndKeepsYearOnDaySelection() async throws {
+        _ = NSApplication.shared
+        let harness = CalendarSectionHarness { $0.firstWeekday = 2 }
+        let section = harness.section
+        let library = LibraryWindowModel(store: nil, defaults: harness.defaults)
+        let controller = MainWindowController(model: library, calendar: section)
+        let content = try #require(controller.window.contentView)
+        content.layoutSubtreeIfNeeded()
+        #expect(descendant(NSDatePicker.self, in: content) == nil)
+
+        library.state.select(.section(.calendar))
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setWindowVisible(false) }
+        try #require(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return descendant(NSDatePicker.self, in: content) != nil
+            }, "The Calendar sidebar should mount its mini month.")
+        let picker = try #require(descendant(NSDatePicker.self, in: content))
+        let initialWeek = CalendarModelHarness.week
+        #expect(picker.datePickerMode == .range)
+        #expect(picker.dateValue == initialWeek.start)
+        #expect(picker.calendar?.firstWeekday == 2)
+        try #require(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return descendant(DayStripScrollView.self, in: content)?.configuration.columnWidth ?? 0 > 1
+            })
+        let strip = try #require(descendant(DayStripScrollView.self, in: content))
+        strip.move(byColumns: 1)
+        strip.finishSpring()
+        try #require(section.model.period.interval.start == FakeCalendar.date(8))
+        #expect(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return picker.dateValue == FakeCalendar.date(8)
+            })
+        #expect(
+            section.calendar.isDate(
+                picker.dateValue.addingTimeInterval(picker.timeInterval),
+                inSameDayAs: FakeCalendar.date(14)))
+
+        section.showView(.year)
+        let year = section.model.period
+        try #require(year.view == .year)
+        try #require(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return picker.dateValue == year.interval.start
+            })
+        let chosen = FakeCalendar.date(18, month: 1)
+        picker.dateValue = chosen
+        picker.timeInterval = 0
+        #expect(picker.sendAction(picker.action, to: picker.target))
+        #expect(section.model.period == year)
+        #expect(section.yearDateFocus == chosen)
+
+        library.state.select(.section(.home))
+        #expect(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return descendant(NSDatePicker.self, in: content) == nil
+            })
+    }
+
+    private func descendant<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let found = view as? T { return found }
+        return view.subviews.lazy.compactMap { descendant(type, in: $0) }.first
+    }
+
     private func makeSection(calendarID: String, defaults: UserDefaults) -> CalendarSection {
         let database = FakeCalendarDatabase(calendars: [FakeCalendar.calendar(calendarID, title: "Work")])
         let now = FakeCalendar.date(9, 11)

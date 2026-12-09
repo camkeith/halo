@@ -202,12 +202,19 @@ private struct MainWindowHost: View {
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     var body: some View {
-        MainWindowView(state: $model.state, actions: actions, sidebarAccessory: sidebarAccessory, ownerView: ownerView)
+        MainWindowView(
+            state: $model.state, actions: actions, sidebarAccessory: sidebarAccessory,
+            sidebarFooterAccessory: sidebarFooterAccessory, ownerView: ownerView)
     }
 
     private var sidebarAccessory: AnyView? {
         guard model.state.destination == .section(.calendar), let calendar else { return nil }
         return AnyView(CalendarListView(section: calendar, inSidebar: true))
+    }
+
+    private var sidebarFooterAccessory: AnyView? {
+        guard model.state.destination == .section(.calendar), let calendar else { return nil }
+        return AnyView(CalendarMiniMonthView(section: calendar))
     }
 }
 
