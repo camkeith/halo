@@ -142,4 +142,7 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
+# 14. Clock times follow the Mac's hour cycle (add-date-picker D15; renumber at merge).
+report clockTimes "$(grep -rnE --include='*.swift' '"[^"]*\bH{1,2}:mm(:ss)?[^"]*"' App Packages/HaloUI/Sources)"
+
 exit $failed
