@@ -359,6 +359,57 @@ class LocationConfinementTests(unittest.TestCase):
         self.assertIn("Speech: cannot inspect entitlements", result.stderr)
 
 
+class ReleaseStagePinsTests(unittest.TestCase):
+    def setUp(self):
+        build = ROOT / "build"
+        build.mkdir(exist_ok=True)
+        directory = tempfile.TemporaryDirectory(dir=build)
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.destination = self.root / "release-pins" / "input.zip"
+        self.url = "https://example.invalid/input.zip"
+        self.checksum = hashlib.sha256(b"reviewed bytes").hexdigest()
+
+    def test_downloads_then_reuses_a_verified_archive(self):
+        from release_stage_pins import stage_asset
+
+        calls = []
+
+        def download(url, path):
+            calls.append(url)
+            self.assertFalse(self.destination.exists())
+            path.write_bytes(b"reviewed bytes")
+
+        for _ in range(2):
+            stage_asset(self.url, self.destination, self.checksum, download=download)
+        self.assertEqual(calls, [self.url])
+        self.assertEqual(self.destination.read_bytes(), b"reviewed bytes")
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def test_refuses_a_corrupt_cached_archive_without_fetching(self):
+        from release_stage_pins import stage_asset
+
+        self.destination.parent.mkdir()
+        self.destination.write_bytes(b"tampered")
+
+        def download(url, path):
+            self.fail("must not replace an existing archive")
+
+        with self.assertRaisesRegex(ValueError, "corrupt staged input"):
+            stage_asset(self.url, self.destination, self.checksum, download=download)
+        self.assertEqual(self.destination.read_bytes(), b"tampered")
+
+    def test_discards_a_download_that_fails_verification(self):
+        from release_stage_pins import stage_asset
+
+        def download(url, path):
+            path.write_bytes(b"tampered")
+
+        with self.assertRaisesRegex(ValueError, "corrupt staged input"):
+            stage_asset(self.url, self.destination, self.checksum, download=download)
+        self.assertEqual(list(self.destination.parent.iterdir()), [])
+
+
 class OfflinePreflightTests(unittest.TestCase):
     def setUp(self):
         fixtures = ROOT / "build"

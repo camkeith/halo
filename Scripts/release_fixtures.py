@@ -59,6 +59,11 @@ SUITES = {
         "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
         "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
     ),
+    "stage-pins": (
+        "test_release_fixtures.ReleaseStagePinsTests.test_downloads_then_reuses_a_verified_archive",
+        "test_release_fixtures.ReleaseStagePinsTests.test_refuses_a_corrupt_cached_archive_without_fetching",
+        "test_release_fixtures.ReleaseStagePinsTests.test_discards_a_download_that_fails_verification",
+    ),
     "offline": (
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_must_match_pinned_archive",
         "test_release_fixtures.OfflinePreflightTests.test_extracted_cache_rejects_changed_execute_bits",

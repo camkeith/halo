@@ -32,7 +32,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data release-fixtures release-lane-archive release-preflight release-offline \
-	release-app-notary release-dmg release-verify
+	release-stage-pins release-app-notary release-dmg release-verify
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -125,6 +125,10 @@ test-core:
 # Headless release fixture suites, selected by name (add-release-pipeline task 1.0).
 release-fixtures:
 	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
+
+# Explicit network warmup, separate from the offline lane. Stages archives only.
+release-stage-pins:
+	$(PYTHON) -I -B Scripts/release_stage_pins.py
 
 # Offline preflight and layout fixture; never signs, launches or promotes an app.
 release-preflight release-offline:
