@@ -356,14 +356,8 @@ final class GatedMeetingStore: MeetingStore {
         try await base.markFinalFailed(id: id, stoppedMs: stoppedMs)
     }
 
-    func markFinalDone(id: String) async throws {
-        try await base.markFinalDone(id: id)
-    }
-
-    func replaceSegments(
-        meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int
-    ) async throws {
-        try await base.replaceSegments(meetingID: meetingID, track: track, with: segments, engine: engine, ms: ms)
+    func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws {
+        try await base.commitFinalTranscript(id: id, tracks: tracks)
     }
 
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String? {

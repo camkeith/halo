@@ -840,6 +840,44 @@ import Testing
         #expect(segments.allSatisfy { $0.pass == .final })
     }
 
+    @Test func aSecondTrackFailurePreservesBothLiveTracksUntilRetry() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { state in
+            state.live[.me] = [
+                1: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 800, text: "pineapple")]
+            ]
+            state.live[.others] = [
+                1: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 800, text: "lychee")]
+            ]
+            state.repass[.others] = .failure(
+                MeetingPassFailure(error: .engineFailed(description: "crashed"), stoppedMilliseconds: 1_000))
+        }
+        let id = try await startCall(rig)
+        let store = rig.temporary.store
+        await rig.tick(4)
+        try #require(await rig.until { (try? await store.meetingSegments(id: id).count) == 2 })
+        let live = try await store.meetingSegments(id: id)
+
+        await stopAndSettle(rig, id)
+        let failed = try #require(try await rig.meeting(id))
+        #expect(failed.state == .failed)
+        #expect(failed.finalStoppedMs == 1_000)
+        #expect(failed.finalEngine == nil)
+        #expect(try await store.meetingSegments(id: id) == live)
+        #expect(try await store.search(.meeting, query: "pineapple") == [id])
+        #expect(try await store.search(.meeting, query: "lychee") == [id])
+
+        rig.speech.script { $0.repass[.others] = nil }
+        await rig.coordinator.redoFinalTranscript(meetingID: id)
+        try #require(await rig.state(id, is: .done))
+        let final = try await store.meetingSegments(id: id)
+        #expect(Set(final.map(\.track)) == [.me, .others])
+        #expect(final.map(\.pass) == [.final, .final])
+        #expect(try await store.search(.meeting, query: "pineapple").isEmpty)
+        #expect(try await store.search(.meeting, query: "lychee").isEmpty)
+    }
+
     @Test func activityGoesRecordingProcessingIdle() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }

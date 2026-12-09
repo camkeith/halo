@@ -6,6 +6,48 @@ import Testing
 @testable import HaloData
 
 @Suite struct MeetingSegmentTests {
+    @Test func anOthersWriteFailureRollsBackTheWholeFinalTranscript() async throws {
+        try await withMeetingStore { store in
+            let now = Date()
+            let id = try await finishedMeeting(store, at: now, state: .processing, audioExpiresAt: now)
+            for track in MeetingTrack.allCases {
+                try await store.insertLiveSegments(
+                    meetingID: id, track: track,
+                    segments: [MeetingSegmentDraft(startMs: 0, endMs: 800, text: "pineapple")], onSpeakers: false)
+            }
+            let live = try await store.meetingSegments(id: id)
+            try await store.withWrite { db in
+                try db.execute(
+                    sql: """
+                        CREATE TRIGGER reject_final_others BEFORE INSERT ON transcript_segment
+                        WHEN new.track = 'others' AND new.pass = 'final'
+                        BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+                        """)
+            }
+            let result = MeetingTranscript(
+                segments: [LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 900, text: "blueberry")],
+                engine: .ultra, audioMilliseconds: 1_000, decodeMilliseconds: 100)
+            let tracks: [MeetingTrack: MeetingTranscript] = [.me: result, .others: result]
+            await #expect(throws: DatabaseError.self) { try await store.commitFinalTranscript(id: id, tracks: tracks) }
+            let record = try #require(try await store.meeting(id: id))
+            #expect(record.state == .processing)
+            #expect(record.finalEngine == nil)
+            #expect(record.recordings.count == 2)
+            #expect(try await store.meetingSegments(id: id) == live)
+            #expect(try await store.search(.meeting, query: "pineapple") == [id])
+            #expect(try await store.search(.meeting, query: "blueberry").isEmpty)
+
+            try await store.withWrite { db in try db.execute(sql: "DROP TRIGGER reject_final_others") }
+            try await store.commitFinalTranscript(id: id, tracks: tracks)
+            let done = try #require(try await store.meeting(id: id))
+            #expect(done.state == .done)
+            #expect(done.finalEngine == result.engine.rawValue)
+            #expect(done.recordings.isEmpty)
+            #expect(try await store.search(.meeting, query: "blueberry") == [id])
+            #expect(try await store.search(.meeting, query: "pineapple").isEmpty)
+        }
+    }
+
     @Test func theFinalPassReplacesLiveSegmentsInOneTransaction() async throws {
         try await withMeetingStore { store in
             let id = try await startMeeting(store)

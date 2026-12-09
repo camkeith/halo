@@ -177,15 +177,52 @@ extension LocalStore {
     }
 
     /// A final pass that stopped part way: state `failed` and where it stopped on the meeting timeline. Refused
-    /// (`invalidJournal`) while the meeting is journaling again (Resume won the race).
+    /// (`invalidJournal`) if the meeting is in Trash or journaling again (Resume won the race).
     public func markFinalFailed(id: String, stoppedMs: Int) async throws {
         try await updateMeeting(
             id: id,
             sql: """
                 UPDATE meeting SET state = 'failed', final_stopped_ms = ?
-                WHERE id = ? AND state NOT IN ('recording', 'paused')
+                WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
                 """,
             [stoppedMs, id])
+    }
+
+    /// Publishes all decoded tracks, metadata and `done` in one durable transaction. A track without kept audio
+    /// is left alone. Only after publication can Until transcribed retention remove audio.
+    public func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws {
+        let now = Date()
+        let stamp = StoreTime.string(from: now)
+        try await exclusive {
+            try Task.checkCancellation()
+            let due = try await self.durableWrite { db -> Bool in
+                try db.execute(
+                    sql: """
+                        UPDATE meeting SET state = 'done', final_stopped_ms = NULL
+                        WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
+                        """, arguments: [id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                for track in MeetingTrack.allCases {
+                    guard let transcript = tracks[track] else { continue }
+                    let drafts = transcript.segments.map {
+                        MeetingSegmentDraft(
+                            startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
+                    }
+                    try Self.replaceTrackSegments(
+                        db, meetingID: id, track: track, segments: drafts, engine: transcript.engine.rawValue,
+                        ms: transcript.decodeMilliseconds)
+                }
+                return try Self.audioDue(db, meetingID: id, at: stamp)
+            }
+            if due {
+                do {
+                    try await self.retainNow(at: now)
+                } catch {
+                    // The transcript is already committed. A later retention sweep can retry.
+                    HaloLog.store.notice("retention failed reason=meetingAudio")
+                }
+            }
+        }
     }
 
     /// The final pass for one track in one transaction: the track's `live` (and any earlier `final`) segments go,
@@ -196,28 +233,35 @@ extension LocalStore {
     ) async throws {
         try await exclusive {
             try await self.write { db in
-                let inPerson = try Self.inPerson(db, meetingID: meetingID)
-                let speakers = try Row.fetchAll(
-                    db,
-                    sql: """
-                        SELECT start_ms, end_ms FROM meeting_span
-                        WHERE meeting_id = ? AND reason = 'speakers' AND (track IS NULL OR track = ?)
-                        """,
-                    arguments: [meetingID, track.rawValue]
-                ).map { row -> (Int, Int) in (row["start_ms"], row["end_ms"]) }
-                try db.execute(
-                    sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
-                    arguments: [meetingID, track.rawValue])
-                for segment in segments {
-                    let onSpeakers = speakers.contains { $0.0 < segment.endMs && segment.startMs < $0.1 }
-                    let taint = MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
-                    try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
-                }
-                try db.execute(
-                    sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
-                    arguments: [engine, ms, meetingID])
+                try Self.replaceTrackSegments(
+                    db, meetingID: meetingID, track: track, segments: segments, engine: engine, ms: ms)
             }
         }
+    }
+
+    private static func replaceTrackSegments(
+        _ db: Database, meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], engine: String, ms: Int
+    ) throws {
+        let inPerson = try Self.inPerson(db, meetingID: meetingID)
+        let speakers = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT start_ms, end_ms FROM meeting_span
+                WHERE meeting_id = ? AND reason = 'speakers' AND (track IS NULL OR track = ?)
+                """,
+            arguments: [meetingID, track.rawValue]
+        ).map { row -> (Int, Int) in (row["start_ms"], row["end_ms"]) }
+        try db.execute(
+            sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
+            arguments: [meetingID, track.rawValue])
+        for segment in segments {
+            let onSpeakers = speakers.contains { $0.0 < segment.endMs && segment.startMs < $0.1 }
+            let taint = MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
+            try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+        }
+        try db.execute(
+            sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
+            arguments: [engine, ms, meetingID])
     }
 
     // MARK: Journaled fields

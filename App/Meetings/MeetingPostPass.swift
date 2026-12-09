@@ -5,8 +5,8 @@ import Observation
 
 /// The post-meeting batch pass (add-meeting-capture D11), one meeting at a time in the order queued: each track's
 /// kept audio goes to a `meetingRepass` session in 1 s pieces (with the Others track as the echo reference for the
-/// Me track's speaker spans, and the bleed-gate spans for VAD gating), and the final segments replace the track's
-/// live ones. A failure stores `failed` with where the pass stopped and keeps the live segments; Retry and Redo
+/// Me track's speaker spans, and the bleed-gate spans for VAD gating). Final segments replace live ones only after
+/// all tracks finish. A failure stores `failed` with where the pass stopped and keeps the live segments; Retry and Redo
 /// Final Transcript queue the meeting again. A meeting that started recording again (Resume) while its pass ran is
 /// left alone, since its own stop queues a new pass.
 @MainActor @Observable final class MeetingPostPass {
@@ -86,7 +86,7 @@ import Observation
         let speakers = Self.ranges(record.spans) { $0.reason == .speakers && $0.track != .others }
         let gated = Self.ranges(record.spans) { $0.reason == .bleedGate }
         let started = ContinuousClock.now
-        var echoMissing = false
+        var results: [MeetingTrack: MeetingTranscript] = [:]
         for track in MeetingTrack.allCases {
             guard let samples = tracks[track] else { continue }
             let reference = track == .me && !speakers.isEmpty ? tracks[.others] : nil
@@ -128,27 +128,19 @@ import Observation
             guard !Task.isCancelled, let now = try? await store.meeting(id: id), !Self.isJournaling(now.state),
                 now.trashedAt == nil
             else { return false }
-            let drafts = transcript.segments.map {
-                MeetingSegmentDraft(
-                    startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
-            }
-            do {
-                try await store.replaceSegments(
-                    meetingID: id, track: track, with: drafts, engine: transcript.engine.rawValue,
-                    ms: transcript.decodeMilliseconds)
-            } catch {
-                await fail(id, stoppedMs: 0, code: "store")
-                return false
-            }
-            echoMissing = echoMissing || transcript.echoNotRemoved
+            results[track] = transcript
         }
-        if echoMissing { echoNotRemoved.insert(id) } else { echoNotRemoved.remove(id) }
-        // The store refuses `done` if Resume reopened the meeting after the last check.
         guard !Task.isCancelled else { return false }
         do {
-            try await store.markFinalDone(id: id)
+            try await store.commitFinalTranscript(id: id, tracks: results)
         } catch {
+            await fail(id, stoppedMs: 0, code: "store")
             return false
+        }
+        if results.values.contains(where: \.echoNotRemoved) {
+            echoNotRemoved.insert(id)
+        } else {
+            echoNotRemoved.remove(id)
         }
         let elapsed = started.duration(to: .now).components
         let ms = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
@@ -178,6 +170,7 @@ import Observation
     }
 
     private func fail(_ id: String, stoppedMs: Int, code: String) async {
+        guard !Task.isCancelled else { return }
         HaloLog.app.notice("meeting repass failed code=\(code, privacy: .public)")
         try? await store.markFinalFailed(id: id, stoppedMs: stoppedMs)
     }

@@ -23,10 +23,7 @@ protocol MeetingStore: Sendable {
     func setMeetingLanguage(id: String, language: String?) async throws
     func setOthersCaptured(id: String, _ value: OthersCaptured) async throws
     func markFinalFailed(id: String, stoppedMs: Int) async throws
-    func markFinalDone(id: String) async throws
-    func replaceSegments(
-        meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int)
-        async throws
+    func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String?
     func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws
     func trashMeeting(id: String, at time: Date) async throws -> String

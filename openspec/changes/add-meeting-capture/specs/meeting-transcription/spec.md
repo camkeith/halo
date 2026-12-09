@@ -104,22 +104,29 @@ The service SHALL run VAD on each live track with one stream state and a remaind
 - **THEN** no gating happens
 
 ### Requirement: Post-meeting batch pass
-After a meeting stops or is recovered, each track SHALL be transcribed again by a `meetingRepass` session with the language's final engine (for Ultra languages, batch Ultra with the library defaults), over blocks of at most 30 s, each ending at the lowest-RMS 200 ms in the last 4 s before its 30 s mark, one `meetingRepass` job per block. Final segments SHALL replace the track's live segments in one transaction. On the M4 Max, Ultra ASR SHALL take at most 3 s per 10 minutes of audio.
+After stop or recovery, each kept track SHALL use the language's final engine (batch Ultra with library defaults for Ultra languages). Each `meetingRepass` job SHALL cover at most 30 s, ending at the lowest-RMS 200 ms in the last 4 s before that limit. Ultra ASR SHALL take at most 3 s per 10 minutes on the M4 Max.
 
 #### Scenario: Block boundaries
 - **WHEN** 75 s of synthetic audio with silences at 27.5 s and 56 s is split
 - **THEN** the blocks end inside those silences and no block exceeds 30 s
 
-#### Scenario: Live text replaced
-- **WHEN** the final pass of a track finishes
-- **THEN** that track has only `final` segments and search finds only final text
-
 #### Scenario: Budget (opt-in)
 - **WHEN** `TEST_RUNNER_HALO_MODEL_TESTS=1 make test` runs the repass budget test on a 10-minute fixture on the M4 Max
 - **THEN** the measured ASR time is at most 3 s and is recorded with chip, macOS build and power state
 
+### Requirement: Atomic final transcript publication
+Only after every track with kept audio finishes decoding SHALL one transaction replace the previous segments of all reprocessed tracks, update final metadata, and mark the meeting `done`.
+
+#### Scenario: Live text replaced
+- **WHEN** the final pass of the meeting finishes successfully
+- **THEN** every reprocessed track has only `final` segments and search on those tracks finds only final text
+
 ### Requirement: Final pass failure and redo
 When the final pass fails, the meeting SHALL become `failed` with `final_stopped_ms`, keep its live segments, and log `meeting repass failed code=`. Retry and Redo Final Transcript SHALL rerun the pass on the kept audio; Redo Final Transcript SHALL be available while the meeting's audio is kept.
+
+#### Scenario: The second track fails
+- **WHEN** Me finishes decoding but Others fails
+- **THEN** neither track's earlier transcript is replaced and both remain searchable
 
 #### Scenario: Retry succeeds
 - **WHEN** a failed meeting's Retry runs and the fake service succeeds
