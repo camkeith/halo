@@ -384,6 +384,56 @@ import Testing
         #expect(harness.model.model.selection == .event(CalendarModelHarness.key("sam")))
     }
 
+    enum NowNextPeriod: CaseIterable {
+        case thisWeek, distantWeek, thisYear
+    }
+
+    @Test(arguments: NowNextPeriod.allCases)
+    func nowAndNextRespectsDeclinedVisibilityInEveryPeriod(period: NowNextPeriod) async throws {
+        let callURL = try #require(URL(string: "https://zoom.us/j/123"))
+        let harness = CalendarSectionHarness(events: [
+            FakeCalendar.event(
+                FakeCalendar.fields("accepted-now", start: FakeCalendar.date(9, 10), minutes: 90, hasAttendees: true),
+                currentUserStatus: .accepted),
+            FakeCalendar.event(
+                FakeCalendar.fields("declined-now", start: FakeCalendar.date(9, 10, 30), hasAttendees: true),
+                currentUserStatus: .declined),
+            FakeCalendar.event(
+                FakeCalendar.fields("declined-next", start: FakeCalendar.date(9, 12), hasAttendees: true),
+                currentUserStatus: .declined),
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "accepted-next", start: FakeCalendar.date(9, 13), hasNotes: true, hasAttendees: true),
+                currentUserStatus: .accepted, notes: "Join: \(callURL.absoluteString)"),
+        ]) { $0.showDeclined = false }
+        let section = harness.section
+        switch period {
+        case .thisWeek: section.show(.week, containing: section.now)
+        case .distantWeek: section.show(.week, containing: FakeCalendar.date(1, month: 3))
+        case .thisYear: section.show(.year, containing: section.now)
+        }
+        section.setWindowVisible(true)
+        section.setVisible(true)
+        defer { section.setVisible(false) }
+
+        try #require(await eventually { section.nowNext != nil })
+        #expect(section.nowNext?.current == CalendarModelHarness.key("accepted-now"))
+        #expect(section.nowNext?.next == CalendarModelHarness.key("accepted-next"))
+        let occurrences = try #require(harness.model.service.todayOccurrences)
+        #expect(occurrences.first { $0.key.itemID == "accepted-next" }?.callLinkURL == callURL)
+        if period == .thisYear {
+            let key = CalendarModelHarness.key("accepted-next")
+            let yearCache = harness.model.service.yearCache
+            let yearEvent = try #require(yearCache.occurrences[key])
+            #expect(yearEvent.ownStatus == CalendarReplyStatus.none)
+            #expect(yearEvent.callLinkURL == nil)
+        }
+
+        section.update { $0.showDeclined = true }
+        #expect(section.nowNext?.current == CalendarModelHarness.key("declined-now"))
+        #expect(section.nowNext?.next == CalendarModelHarness.key("declined-next"))
+    }
+
     @Test func nowAndNextFindsFloatingEventsOnTheDisplayDayAndJumpsToTheirWallTime() async throws {
         let sourceDay = FakeCalendar.date(9)
         let shiftsBack = TimeZone.current.secondsFromGMT(for: sourceDay) >= 0

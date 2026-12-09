@@ -348,11 +348,12 @@ nonisolated struct CalendarSyncClock: Sendable {
                 if let today, self?.canPublishToday(today, hidden: hidden, epoch: epoch) == true {
                     let todayRange = CalendarTimeRules.fetchInterval(for: today.interval, in: .current)
                     let todayResult: CalendarFetch?
-                    if interval.start <= todayRange.start, todayRange.end <= interval.end {
+                    // Now/Next needs reply status and notes-derived call links. Year shading has neither.
+                    if scale != .year, interval.start <= todayRange.start, todayRange.end <= interval.end {
                         todayResult = result
                     } else {
                         do {
-                            todayResult = try await store.fetch(todayRange, hidden: hidden, depth: .light)
+                            todayResult = try await store.fetch(todayRange, hidden: hidden, depth: .full)
                         } catch is CalendarFetchFailed {
                             todayResult = nil
                         }
