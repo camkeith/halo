@@ -106,6 +106,51 @@ import Testing
         }
     }
 
+    @Test func stopAllStopsEveryRunWithoutStartingQueuedReplies() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = try await savedQuestion(in: fixture.store, text: "First question")
+        let second = try await savedQuestion(in: fixture.store, text: "Second question")
+        let third = try await savedQuestion(in: fixture.store, text: "Third question")
+        let service = Service(hold: true, finalText: "This late answer must not win.")
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        for (chat, version) in [first, second, third] {
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+        }
+        let partial = "The deck [1], not [9]."
+        #expect(
+            try await eventually {
+                let firstPreview = await runner.preview(in: first.0)
+                let secondPreview = await runner.preview(in: second.0)
+                return firstPreview?.text == partial && secondPreview?.text == partial
+            })
+        #expect(await runner.queuePosition(in: third.0) == 1)
+
+        await runner.stopAll()
+        for chat in [first.0, second.0, third.0] {
+            #expect(await runner.preview(in: chat) == nil)
+        }
+        #expect(await runner.queuePosition(in: third.0) == nil)
+        await service.completeAll()
+        for chat in [first.0, second.0, third.0] {
+            await runner.waitForReply(in: chat)
+        }
+
+        let requests = await service.requests
+        let cancellations = await service.cancellations
+        #expect(requests.count == 2)
+        #expect(cancellations.count == 2)
+        #expect(Set(cancellations) == Set(requests.map(\.id)))
+        for (chat, version) in [first, second] {
+            let thread = try await fixture.store.conversation(id: chat)
+            let reply = try #require(thread?.version(id: version)?.reply)
+            #expect(reply.state == .stopped)
+            #expect(reply.text == partial)
+        }
+        let queued = try await fixture.store.conversation(id: third.0)
+        #expect(queued?.version(id: third.1)?.reply == nil)
+    }
+
     @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

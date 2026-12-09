@@ -93,15 +93,38 @@ actor AskRunner {
     }
 
     func stop(chatID: String) async {
-        guard let run = runs[chatID], !run.stopping, !run.finalizing else { return }
-        if run.task == nil {
+        if let requestID = requestStop(chatID: chatID) {
+            await service.cancel(requestID: requestID)
+        }
+    }
+
+    /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.
+    func stopAll() async {
+        for id in admission.queued {
+            _ = requestStop(chatID: id)
+        }
+        let running = admission.running
+        let tasks = running.compactMap { runs[$0]?.task }
+        let requests = running.compactMap { requestStop(chatID: $0) }
+        log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
+        for requestID in requests {
+            await service.cancel(requestID: requestID)
+        }
+        for task in tasks {
+            await task.value
+        }
+    }
+
+    private func requestStop(chatID: String) -> UUID? {
+        guard let run = runs[chatID], !run.stopping, !run.finalizing else { return nil }
+        guard let task = run.task else {
             admission.cancel(chatID)
             runs[chatID] = nil
-            return
+            return nil
         }
         runs[chatID]?.stopping = true
-        run.task?.cancel()
-        await service.cancel(requestID: run.requestID)
+        task.cancel()
+        return run.requestID
     }
 
     private func startAdmitted() {
