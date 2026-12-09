@@ -43,6 +43,7 @@ public struct DatePickerMonthGrid: View {
     private var colors: PickerColors { PickerColors(highContrast: model.increaseContrast) }
     private var month: Date { model.grid.interval.start }
     private var gridWidth: CGFloat { DatePickerLayout.cellWidth * CGFloat(DatePickerLayout.columns) }
+    fileprivate static let focusRingBleed: CGFloat = 1
 
     public var body: some View {
         VStack(spacing: DatePickerLayout.gap) {
@@ -134,7 +135,10 @@ public struct DatePickerMonthGrid: View {
                     insertion: .offset(x: motion.slide * direction).combined(with: .opacity), removal: .opacity))
         }
         .frame(width: gridWidth, height: DatePickerLayout.gridHeight, alignment: .top)
+        // Let the outside focus stroke fit inside the month transition's clip without enlarging the hit area.
+        .padding(Self.focusRingBleed)
         .clipped()
+        .padding(-Self.focusRingBleed)
         .animation(motion.animation, value: month)
         .contentShape(Rectangle())
         .gesture(pressGesture)
@@ -227,7 +231,8 @@ private struct DayCell: View {
                 shape.strokeBorder(colors(HaloTokens.Color.graphite), lineWidth: model.todayRingWidth).padding(2)
             }
             if model.isFocused(day.date) {
-                shape.strokeBorder(colors(HaloTokens.Color.graphite).opacity(0.5), lineWidth: 3).padding(-1)
+                shape.strokeBorder(colors(HaloTokens.Color.graphite).opacity(0.5), lineWidth: 3)
+                    .padding(-DatePickerMonthGrid.focusRingBleed)
             }
             VStack(spacing: 1) {
                 Text("\(day.dayNumber)")

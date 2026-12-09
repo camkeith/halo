@@ -51,6 +51,45 @@ import Testing
         #expect(DatePickerLayout.fieldMinHeight == 28)
     }
 
+    @MainActor @Test func focusStrokeRemainsVisibleOutsideTheGridAtItsCorners() throws {
+        let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
+        let padding: CGFloat = 2
+        let scale: CGFloat = 2
+        let left = padding
+        let right = left + DatePickerLayout.cellWidth * CGFloat(DatePickerLayout.columns)
+        let top = padding + DatePickerLayout.headerHeight + DatePickerLayout.gap + DatePickerLayout.weekdayHeight
+        let bottom = top + DatePickerLayout.gridHeight
+        let halfWidth = DatePickerLayout.cellWidth / 2
+        let halfHeight = DatePickerLayout.cellHeight / 2
+        let corners: [(CalendarDay, [CGPoint])] = [
+            (grid.days[0], [CGPoint(x: left - 0.5, y: top + halfHeight), CGPoint(x: left + halfWidth, y: top - 0.5)]),
+            (
+                grid.days[grid.days.count - 1],
+                [CGPoint(x: right + 0.5, y: bottom - halfHeight), CGPoint(x: right - halfWidth, y: bottom + 0.5)]
+            ),
+        ]
+
+        for (day, points) in corners {
+            let model = MonthGridModel(grid: grid, today: F.now, focusedDay: day.date, reduceMotion: true)
+            let renderer = ImageRenderer(
+                content: DatePickerMonthGrid(model: model, select: { _, _ in }, page: { _ in }).padding(padding))
+            renderer.scale = scale
+            let image = try #require(renderer.cgImage)
+            let pixel = try #require(
+                CGContext(
+                    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let bytes = try #require(pixel.data).assumingMemoryBound(to: UInt8.self)
+            for point in points {
+                let sample = try #require(
+                    image.cropping(to: CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)))
+                pixel.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+                pixel.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                #expect(bytes[3] > 0, "Missing focus stroke at \(point)")
+            }
+        }
+    }
+
     @Test func aBandWithNoPicker() {
         let calendar = F.calendar()
         let week = DateInterval(start: F.date(2026, 12, 6), end: F.date(2026, 12, 13))
