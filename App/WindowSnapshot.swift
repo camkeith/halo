@@ -12,6 +12,14 @@
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
+            (
+                "ask-quit-alert",
+                {
+                    let alert = AskQuit.makeAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("main-window", { MainWindowController.makeWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),

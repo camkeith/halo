@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let previewsAsk = AppDelegate.admitsAskPreview(arguments: ProcessInfo.processInfo.arguments)
     #if DEBUG
         private var askRunner: AskRunner?
+        private var askQuit: AskQuit?
         private var askSession: AskSession?
         private var quickAsk: QuickAskController?
     #endif
@@ -144,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
                 let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
                 askRunner = runner
+                askQuit = AskQuit(runner: runner)
                 libraryModel.askRunner = runner
                 askSession = AskSession(
                     store: localStore, runner: runner, languageModels: llm, defaults: .standard,
@@ -538,6 +540,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HaloLog.store.notice("store seeded")
         }
     #endif
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        #if DEBUG
+            if let askQuit { return askQuit.request(reply: sender.reply(toApplicationShouldTerminate:)) }
+        #endif
+        return .terminateNow
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false

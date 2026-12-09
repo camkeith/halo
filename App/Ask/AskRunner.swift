@@ -22,7 +22,7 @@ extension LLMServiceClient: AskStreamingService {
 }
 
 /// The app owns the runs; opening or closing a view does not own or cancel their tasks.
-actor AskRunner {
+actor AskRunner: AskQuitWork {
     typealias AppendTurn = @Sendable (String, String, AskVersion, [AskDraftAttachment]) async throws -> Void
 
     struct Model: Sendable {
@@ -129,6 +129,10 @@ actor AskRunner {
     }
 
     func preview(in chatID: String) -> Preview? { runs[chatID]?.preview }
+
+    func isWriting() -> Bool {
+        runs.values.contains { $0.producer != nil && !$0.stopping }
+    }
 
     /// A nil update means the visible chat can read its terminal reply from the store.
     func previews(in chatID: String) -> AsyncStream<Preview?> {
