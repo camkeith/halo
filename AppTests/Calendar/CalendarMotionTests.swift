@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import HaloCore
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -80,6 +82,72 @@ import Testing
         model.reload()
         #expect(model.motionGeneration == generation)
         #expect(model.blockMotion == motion)
+    }
+
+    @Test(arguments: [false, true])
+    func theMountedWeekUsesTheMoveTransaction(reduceMotion: Bool) async throws {
+        let key = Harness.key("crit")
+        let renamed = Harness.key("lunch")
+        let harness = Harness(events: Self.events())
+        let model = harness.model
+        try #require(await harness.drawn(["crit", "lunch", "gym"]))
+        harness.setAccessibility(reduceMotion: reduceMotion)
+        model.scrollAnchor.minute = 8 * 60
+        model.selection = .event(key)
+        var frames: [OccurrenceKey: CGRect] = [:]
+        var animations: [OccurrenceKey: Set<Animation>] = [:]
+        var faceAnimations: [OccurrenceKey: Set<Animation>] = [:]
+        let host = NSHostingView(
+            rootView: CalendarDayWeekView(
+                model: model, settings: CalendarSettings(), calendar: .current,
+                now: FakeCalendar.date(9, 11), isFocused: true
+            )
+            .environment(\.calendarBlockLayout) { frames[$0] = $1 }
+            .environment(\.calendarBlockTransaction) { key, transaction, faceOnly in
+                if faceOnly {
+                    if let animation = transaction.animation { faceAnimations[key, default: []].insert(animation) }
+                    return
+                }
+                if let animation = transaction.animation { animations[key, default: []].insert(animation) }
+            })
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return frames[key] != nil && frames[renamed] != nil
+            })
+        let before = try #require(frames[key])
+        let renameFrame = frames[renamed]
+        let offset = model.stripPosition
+        animations.removeAll()
+        faceAnimations.removeAll()
+        harness.database.update(itemID: "crit") {
+            $0.fields.start = FakeCalendar.date(8, 14)
+            $0.fields.end = FakeCalendar.date(8, 16)
+        }
+        harness.database.update(itemID: "lunch") { $0.fields.title = "Long lunch" }
+        harness.refetch()
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return frames[key]?.minY != before.minY && model.occurrences[renamed]?.title == "Long lunch"
+            })
+        let after = try #require(frames[key])
+        #expect(after.minY > before.minY && after.height > before.height)
+        #expect(frames[renamed] == renameFrame)
+        let move = try #require(model.blockMotion[key])
+        if reduceMotion {
+            #expect(faceAnimations[key] == [move.animation])
+            #expect(animations[key] == nil)
+        } else {
+            #expect(animations[key] == [move.animation])
+            #expect(faceAnimations[key] == nil)
+        }
+        #expect(animations[renamed] == nil)
+        #expect(faceAnimations[renamed] == nil)
+        #expect(model.selection == .event(key))
+        #expect(model.scrollAnchor.minute == 8 * 60)
+        #expect(model.stripPosition == offset)
     }
 
     @Test func aPeriodChangeIsNotBlockMotion() async {

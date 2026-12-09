@@ -3,6 +3,11 @@ import HaloCore
 import HaloUI
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var calendarBlockTransaction: ((OccurrenceKey, Transaction, Bool) -> Void)? = nil
+    @Entry var calendarBlockLayout: ((OccurrenceKey, CGRect) -> Void)? = nil
+}
+
 /// The day strip's horizontal state (D27), shared by the hours, the day header and the all-day strip, so the three
 /// move as one: the strip's window, its offset from column 0 and the column width.
 @MainActor @Observable final class CalendarStripState {
@@ -50,6 +55,10 @@ struct CalendarGridContext {
     var openDay: (Date) -> Void
     var popovers: CalendarPopoverCoordinator
     var beforeOpenEvent: () -> Void
+    // Capture motion with the layout, including across the NSHostingView document boundary.
+    var blockMotion: [OccurrenceKey: CalendarBlockMotion] = [:]
+    var motionGeneration = 0
+    var reduceMotion = false
 }
 
 /// The fixed gutter and moving columns share one now-line projection in document coordinates (D6).
@@ -116,6 +125,8 @@ struct CalendarHoursView: View {
 
 /// One day column on the hours grid.
 struct CalendarDayColumnView: View {
+    @Environment(\.calendarBlockTransaction) private var observeBlockTransaction
+    @Environment(\.calendarBlockLayout) private var observeBlockLayout
     let context: CalendarGridContext
     let dayIndex: Int
     let titleSize: CGFloat
@@ -139,23 +150,7 @@ struct CalendarDayColumnView: View {
             }
             ForEach(day.blocks, id: \.key) { block in
                 if let occurrence = grid.occurrences[block.key] {
-                    let selected = context.selection == .event(block.key)
-                    let showingDetail = context.model.openPopover == .event(block.key)
-                    EventBlockView(
-                        content: CalendarBlockContent.content(occurrence, calendar: calendar),
-                        state: CalendarBlockContent.state(
-                            occurrence, now: context.now, selected: selected || showingDetail,
-                            focused: context.isFocused || showingDetail),
-                        swatch: CalendarBlockContent.swatch(occurrence.color), size: block.frame.size,
-                        titleSize: titleSize, increaseContrast: context.increaseContrast
-                    )
-                    .contentShape(Rectangle())
-                    .modifier(
-                        CalendarTimedEventInteraction(
-                            model: context.model, event: occurrence, calendar: calendar, select: context.select,
-                            popovers: context.popovers, beforeOpen: context.beforeOpenEvent)
-                    )
-                    .offset(x: block.frame.minX, y: block.frame.minY)
+                    timedBlock(occurrence, frame: block.frame, calendar: calendar)
                 }
             }
             ForEach(day.more, id: \.hidden) { more in
@@ -170,6 +165,40 @@ struct CalendarDayColumnView: View {
         .frame(width: width, height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+
+    private func timedBlock(_ event: CalendarOccurrence, frame: CGRect, calendar: Calendar) -> some View {
+        let selected = context.selection == .event(event.key)
+        let showingDetail = context.model.openPopover == .event(event.key)
+        let motion = context.blockMotion[event.key]
+        let move = motion?.change == .move ? motion : nil
+        let fade = move?.fadesOnly == true ? move?.animation : nil
+        let slide = move?.fadesOnly == false ? move?.animation : nil
+        return EventBlockView(
+            content: CalendarBlockContent.content(event, calendar: calendar),
+            state: CalendarBlockContent.state(
+                event, now: context.now, selected: selected || showingDetail,
+                focused: context.isFocused || showingDetail),
+            swatch: CalendarBlockContent.swatch(event.color), size: frame.size,
+            titleSize: titleSize, increaseContrast: context.increaseContrast
+        )
+        .contentShape(Rectangle())
+        .modifier(
+            CalendarTimedEventInteraction(
+                model: context.model, event: event, calendar: calendar, select: context.select,
+                popovers: context.popovers, beforeOpen: context.beforeOpenEvent)
+        )
+        .offset(x: frame.minX, y: frame.minY)
+        .modifier(
+            CalendarTimedMoveFade(
+                generation: context.motionGeneration, animation: fade,
+                observe: { observeBlockTransaction?(event.key, $0, true) })
+        )
+        .transaction(value: context.motionGeneration) { transaction in
+            if let slide { transaction.animation = slide }
+            observeBlockTransaction?(event.key, transaction, false)
+        }
+        .onChange(of: frame, initial: true) { observeBlockLayout?(event.key, frame) }
     }
 
     private func nowMarker(_ line: NowLine) -> some View {
@@ -235,6 +264,36 @@ struct CalendarDayColumnView: View {
                 }
                 .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
             }
+        }
+    }
+}
+
+/// Under Reduce Motion the block jumps to its new place and fades in, without replacing its hit target or anchor.
+private struct CalendarTimedMoveFade: ViewModifier {
+    let generation: Int
+    let animation: Animation?
+    let observe: (Transaction) -> Void
+    @State private var step = 0.0
+
+    func body(content: Content) -> some View {
+        content.modifier(FadeStep(step: step)).onChange(of: generation) {
+            guard let animation else { return }
+            let transaction = Transaction(animation: animation)
+            withTransaction(transaction) { step += 1 }
+            observe(transaction)
+        }
+    }
+
+    private struct FadeStep: ViewModifier, Animatable {
+        var step: Double
+        var animatableData: Double {
+            get { step }
+            set { step = newValue }
+        }
+
+        func body(content: Content) -> some View {
+            let fraction = step - step.rounded(.down)
+            return content.opacity(fraction == 0 ? 1 : fraction)
         }
     }
 }

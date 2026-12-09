@@ -107,7 +107,8 @@ struct CalendarDayWeekView: View {
                 model.selection = key
                 if key == nil { model.openPopover = nil }
             },
-            openDay: openDay, popovers: popovers, beforeOpenEvent: beforeOpenEvent)
+            openDay: openDay, popovers: popovers, beforeOpenEvent: beforeOpenEvent,
+            blockMotion: model.blockMotion, motionGeneration: model.motionGeneration, reduceMotion: model.reduceMotion)
     }
 }
 
