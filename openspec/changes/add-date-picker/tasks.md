@@ -108,7 +108,7 @@ Conventions for every task:
 
 ## 12. Final checks
 
-- [ ] 12.1 Lint. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && make lint` exits 0.
+- [x] 12.1 Lint. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && make lint` exits 0.
 - [ ] 12.2 Build. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && make build 2>&1 | tail -3 | grep -q 'BUILD SUCCEEDED' && echo ok` prints `ok`.
 - [ ] 12.3 Smoke, on the plain build before tests. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && make smoke` exits 0.
 - [ ] 12.4 Full suite. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && env -u TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS make test; xcrun xcresulttool get test-results summary --path build/Test.xcresult > build/summary.json && grep -q '^  "result" : "Passed"' build/summary.json && grep -q '^  "failedTests" : 0,' build/summary.json && xcrun xcresulttool get test-results tests --path build/Test.xcresult > build/tests.json && /usr/bin/python3 -I Scripts/xcresult-suites.py --no-skips build/tests.json DateResolverTests DateResolverTimeTests DateResolverRangeTests DateResolverDSTTests DateDefaultsTests DateEntryFormatTests DatePickerStateTests DatePickerAccessibilityTests DatePickerMotionTests DatePickerLayoutTests LibraryWindowStateTests DatePickerPopoverTests LibraryWindowModelTests MainWindowChromeTests ShortcutCollisionTests`
