@@ -31,6 +31,7 @@ public enum DialAction: Sendable, Equatable {
     case notice(HaloNotice)
     /// Swap the status figure's notice in place.
     case showPendingNotice
+    case showNoticeFigure(HaloNotice)
 }
 
 /// One filled slot of the controls row: a 28 × 28 icon button (40 × 28 for the graphite primary).

@@ -21,6 +21,7 @@ import Testing
     var sensorActive = false
     var ignoresMouseEvents = true
     var acceptsBodyClicks = false
+    var actions: NotchContentActions?
     /// Runs inside `commit`, after the frame is recorded (the first-frame stall).
     var afterCommit: (() -> Void)?
 
@@ -129,7 +130,11 @@ import Testing
         notices.status = status
         self.notices = notices
         var deps = IslandHost.Dependencies(
-            makeCanvas: { _, _ in canvas }, bar: bar, status: status, notices: notices)
+            makeCanvas: { _, actions in
+                canvas.actions = actions
+                return canvas
+            },
+            bar: bar, status: status, notices: notices)
         deps.pointer = pointer.provider
         deps.monitors = pointer.monitors
         deps.flush = flush

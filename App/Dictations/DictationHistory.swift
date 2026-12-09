@@ -24,7 +24,9 @@ extension LocalStore: DictationHistoryStore {}
 enum DictationHistoryChange: Sendable, Equatable {
     case changed(id: String)
     case removed(id: String)
-    /// Many rows may have changed (a retention sweep, Delete All): reload.
+    /// Delete All committed. Its exact removals already reached the in-memory consumers on the main actor.
+    case deletedAll
+    /// Many rows may have changed (a retention sweep): reload.
     case reloaded
     /// Launch recovery started transcribing this dictation; a `changed` for it follows when the pass ends.
     case transcribing(id: String)

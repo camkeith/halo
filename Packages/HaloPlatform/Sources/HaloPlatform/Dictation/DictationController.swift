@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import HaloCore
 import Observation
+import Synchronization
 import os
 
 /// Whether any key event arrived while Halo was not the active app since the listener started (add-dictation
@@ -335,6 +336,10 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var serviceTail: Task<Void, Never>?
     /// The last queued insertion; results insert one at a time in session order (D7).
     @ObservationIgnored private var insertionTail: Task<Void, Never>?
+    private final class PastePermit: Sendable {
+        let open = Mutex(true)
+    }
+    @ObservationIgnored private var pendingPastes: [UUID: (session: UUID?, permit: PastePermit)] = [:]
     @ObservationIgnored private var shownOutcome: DictationState?
     @ObservationIgnored private var outcomeTimer: Task<Void, Never>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -505,13 +510,31 @@ public struct InputEnvironment: Sendable, Equatable {
     public func pasteLast(asSpoken: Bool = false) {
         guard let last = lastTranscript, let app = frontmost() else { return }
         let text = asSpoken ? last.rawText : last.text
+        let id = UUID()
+        let permit = PastePermit()
+        pendingPastes[id] = (last.sessionID, permit)
         let previous = insertionTail
         insertionTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            defer { pendingPastes[id] = nil }
+            guard permit.open.withLock({ $0 }) else { return }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-            _ = await inserter.insert(text, into: target)
+            _ = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
+        }
+    }
+
+    /// Revoke in-memory words and pending explicit pastes only for rows the user actually deleted.
+    public func forgetDictations(_ sessions: Set<UUID>) {
+        for (session, permit) in pendingPastes.values {
+            if let session, sessions.contains(session) { permit.open.withLock { $0 = false } }
+        }
+        if let session = lastTranscript?.sessionID, sessions.contains(session) { lastTranscript = nil }
+        if let session = lastOutcomeSessionID, sessions.contains(session) {
+            lastOutcomeSessionID = nil
+            lastOutcome = nil
+            lastOutcomeDate = nil
         }
     }
 

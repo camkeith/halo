@@ -1303,18 +1303,18 @@ public actor LocalStore {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func shred(
-        pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Void
-    ) async throws {
-        let paths = try await write { db -> [String] in
+    func shred<Result: Sendable>(
+        pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Result
+    ) async throws -> Result {
+        let (paths, result) = try await write { db in
             let paths = try String.fetchAll(db, sql: pathsSQL, arguments: arguments)
-            try delete(db)
-            return paths
+            return (paths, try delete(db))
         }
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        return result
     }
 
     /// The journal handler has to be registered before retention, so a due trash purge drops versions.

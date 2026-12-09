@@ -61,10 +61,11 @@ public struct NotchContentState: Sendable, Equatable {
         public var shelf: [NotchShelf.Item]
         /// The one item in the band right of the housing (D12).
         public var statusFigure: StatusFigure?
+        public var transcriptSession: UUID?
 
         public init(
             slots: [DialSlot?], meta: Meta, text: String? = nil, hallmark: Hallmark? = nil,
-            shelf: [NotchShelf.Item] = [], statusFigure: StatusFigure? = nil
+            shelf: [NotchShelf.Item] = [], statusFigure: StatusFigure? = nil, transcriptSession: UUID? = nil
         ) {
             self.slots = slots
             self.meta = meta
@@ -72,6 +73,7 @@ public struct NotchContentState: Sendable, Equatable {
             self.hallmark = hallmark
             self.shelf = shelf
             self.statusFigure = statusFigure
+            self.transcriptSession = transcriptSession
         }
     }
 
@@ -197,17 +199,20 @@ public struct NotchContentState: Sendable, Equatable {
 /// What the island's controls do. The App routes each to the same backend as its status menu item.
 public struct NotchContentActions {
     public var perform: (DialAction) -> Void
+    public var performTranscript: (DialAction, UUID) -> Void
     /// A click on a shelf row's body opens that dictation in Dictations.
     public var openRow: (String) -> Void
     public var copyRow: (String) -> Void
 
     public init(
         perform: @escaping (DialAction) -> Void = { _ in }, openRow: @escaping (String) -> Void = { _ in },
-        copyRow: @escaping (String) -> Void = { _ in }
+        copyRow: @escaping (String) -> Void = { _ in },
+        performTranscript: @escaping (DialAction, UUID) -> Void = { _, _ in }
     ) {
         self.perform = perform
         self.openRow = openRow
         self.copyRow = copyRow
+        self.performTranscript = performTranscript
     }
 }
 
@@ -340,7 +345,7 @@ public struct NotchContentView: View {
 
     private func statusFigureButton(_ figure: StatusFigure, size: CGSize) -> some View {
         Button {
-            actions.perform(.showPendingNotice)
+            if case .notice(let notice) = figure { actions.perform(.showNoticeFigure(notice)) }
         } label: {
             Image(systemName: figure.symbol)
                 .font(.system(size: 13, weight: .semibold))
@@ -546,7 +551,15 @@ public struct NotchContentView: View {
         let hovered = state.hoveredControl == slot.id
         return Button {
             let option = NSEvent.modifierFlags.contains(.option)
-            actions.perform(option ? (slot.alternate ?? slot.action) : slot.action)
+            let action = option ? (slot.alternate ?? slot.action) : slot.action
+            switch action {
+            case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
+                if case .dial(let dial) = state.body, let session = dial.transcriptSession {
+                    actions.performTranscript(action, session)
+                }
+            default:
+                actions.perform(action)
+            }
         } label: {
             Image(systemName: slot.symbol)
                 .font(.system(size: 13, weight: .semibold))

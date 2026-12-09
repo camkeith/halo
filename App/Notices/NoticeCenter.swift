@@ -149,6 +149,16 @@ import QuartzCore
         post(notice)
     }
 
+    /// Withdraw every notice and retry tied to a deleted dictation.
+    func dictationsDeleted(_ sessions: Set<UUID>) {
+        guard !sessions.isEmpty else { return }
+        if let latestSession, sessions.contains(latestSession) { self.latestSession = nil }
+        if let savedSession, sessions.contains(savedSession) { self.savedSession = nil }
+        if let failedSession, sessions.contains(failedSession) { self.failedSession = nil }
+        queue.retireDictationActions(for: sessions, at: deps.clock())
+        changed()
+    }
+
     /// A dictation ended in Ready on the notch: T1, once ever (D16).
     func readyOnNotch(redraw: Bool = true) {
         guard !queue.tipShown, let chord = deps.tipChord() else { return }

@@ -46,7 +46,7 @@ extension LocalStore: RecentDictationsStore {}
     func record(_ change: DictationHistoryChange) -> UInt64? {
         switch change {
         case .transcribing, .recoveredNotice: return nil
-        case .changed, .removed, .reloaded: revision &+= 1
+        case .changed, .removed, .deletedAll, .reloaded: revision &+= 1
         }
         let current = revision
         switch change {
@@ -55,10 +55,18 @@ extension LocalStore: RecentDictationsStore {}
             if let session = lastSession(), DictationHistory.key(session) == id { onLastDeleted(session) }
         case .reloaded:
             needsLastLookup = true
-        case .changed, .transcribing, .recoveredNotice:
+        case .changed, .deletedAll, .transcribing, .recoveredNotice:
             break
         }
         return current
+    }
+
+    /// Explicit deletion must win over an already suspended shelf read.
+    func evictDeleted(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        revision &+= 1
+        if let session = lastSession(), ids.contains(DictationHistory.key(session)) { onLastDeleted(session) }
+        publish(rows.filter { !ids.contains($0.id) })
     }
 
     func refresh(revision current: UInt64) async {

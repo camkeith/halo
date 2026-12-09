@@ -941,6 +941,13 @@ struct NotchEnvironment: Equatable {
             return
         case .showPendingNotice:
             deps.notices.showStatusFigure()
+        case .showNoticeFigure(let notice):
+            guard queue.statusFigure(at: now) == notice else { return }
+            deps.notices.showStatusFigure()
+        case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
+            guard lastDictationInput?.mayBePasted == true else { return }
+            deps.perform(action)
+            if case .copyLast = action { confirmCopy() }
         case .showMore, .chooseMicrophone:
             // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
             trackingNotchMenu = true
@@ -949,7 +956,6 @@ struct NotchEnvironment: Equatable {
         default:
             deps.perform(action)
             if case .startDictation = action { hover.dismiss(at: now) }
-            if case .copyLast = action { confirmCopy() }
         }
         render(cause: .pointer)
     }
@@ -1003,6 +1009,12 @@ struct NotchEnvironment: Equatable {
     func lastDictationDeleted(_ session: UUID) {
         if fadingToRest { hideAll() }
         deletedSession = session
+        if snapshot.lastTranscript?.sessionID == session {
+            snapshot.lastTranscript = nil
+            snapshot.hallmark = nil
+            copiedAt = nil
+            aiEditConfirmation = nil
+        }
         render()
     }
 
@@ -1143,7 +1155,18 @@ struct NotchEnvironment: Equatable {
         let actions = NotchContentActions(
             perform: { [weak self] action in MainActor.assumeIsolated { self?.perform(action) } },
             openRow: { [weak self] id in MainActor.assumeIsolated { self?.deps.openRow(id) } },
-            copyRow: { [weak self] id in MainActor.assumeIsolated { self?.deps.copyRow(id) } })
+            copyRow: { [weak self] id in
+                MainActor.assumeIsolated {
+                    guard let self, self.shelfRows.contains(where: { $0.id == id }) else { return }
+                    self.deps.copyRow(id)
+                }
+            },
+            performTranscript: { [weak self] action, session in
+                MainActor.assumeIsolated {
+                    guard let self, self.snapshot.lastTranscript?.sessionID == session else { return }
+                    self.perform(action)
+                }
+            })
         let canvas = deps.makeCanvas(metrics, actions)
         self.canvas = canvas
         let tester = NotchHitTester(target: canvas, pointer: deps.pointer, monitors: deps.monitors)
@@ -1440,7 +1463,8 @@ struct NotchEnvironment: Equatable {
             }
         return NotchContentState.Dial(
             slots: DialCatalog.slots(for: inputs), meta: meta, text: text,
-            hallmark: text == nil ? nil : snapshot.hallmark, shelf: shelf, statusFigure: figure)
+            hallmark: text == nil ? nil : snapshot.hallmark, shelf: shelf, statusFigure: figure,
+            transcriptSession: snapshot.lastTranscript?.sessionID)
     }
 
     /// The shelf row the pinned focus ring is on, by id.

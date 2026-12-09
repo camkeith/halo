@@ -367,8 +367,8 @@ extension LocalStore {
         }
     }
 
-    /// Deletes every dictation and its audio except a live `recording` journal.
-    public func deleteAllDictations() async throws {
+    /// Deletes every dictation and its audio except a live `recording` journal, returning only the deleted IDs.
+    @discardableResult public func deleteAllDictations() async throws -> Set<String> {
         try await exclusive {
             try await self.shred(
                 pathsSQL: """
@@ -384,7 +384,8 @@ extension LocalStore {
                         WHERE subject_kind = 'dictation'
                           AND subject_id NOT IN (SELECT id FROM dictation WHERE state = 'recording')
                         """)
-                try db.execute(sql: "DELETE FROM dictation WHERE state != 'recording'")
+                let ids = try String.fetchAll(db, sql: "DELETE FROM dictation WHERE state != 'recording' RETURNING id")
+                return Set(ids)
             }
         }
     }

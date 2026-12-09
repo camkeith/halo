@@ -233,6 +233,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
+                dictationsDeleted: { [weak self] ids in
+                    AppDelegate.revokeDeletedDictations(
+                        ids, recent: self?.recentDictations, notices: self?.notices, controller: controller)
+                    self?.updateDictationStatus()
+                },
                 lastAIEditChanged: { [weak self] in self?.notchTools?.noteAIEdit($0, undone: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
                 openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
@@ -317,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for await change in changes {
             if let revision = recent?.record(change) { shelf.yield(revision) }
             switch change {
-            case .changed, .removed, .reloaded: library.yield(())
+            case .changed, .removed, .deletedAll, .reloaded: library.yield(())
             case .transcribing: break
             case .recoveredNotice(let count, let newestID): showRecovered(count, newestID)
             }
@@ -330,6 +335,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         await shelfWorker.value
         await libraryWorker.value
+    }
+
+    static func revokeDeletedDictations(
+        _ ids: Set<String>, recent: RecentDictationsCache?, notices: NoticeCenter?,
+        controller: DictationController? = nil
+    ) {
+        // Let the cache identify the last session before clearing it from the controller.
+        recent?.evictDeleted(ids)
+        let sessions = Set(ids.compactMap(UUID.init(uuidString:)))
+        controller?.forgetDictations(sessions)
+        notices?.dictationsDeleted(sessions)
     }
 
     private func makeLibraryModel() -> LibraryWindowModel {

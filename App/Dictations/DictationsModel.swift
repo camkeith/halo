@@ -17,7 +17,7 @@ protocol DictationsStore: Sendable {
     func restorePreviousTranscript(id: String) async throws -> Bool
     func setAIEditUndone(id: String, _ undone: Bool) async throws
     func deleteDictation(id: String) async throws
-    func deleteAllDictations() async throws
+    func deleteAllDictations() async throws -> Set<String>
 }
 
 extension LocalStore: DictationsStore {}
@@ -35,6 +35,7 @@ extension LocalStore: DictationsStore {}
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
+        var dictationsDeleted: @MainActor (Set<String>) -> Void = { _ in }
         /// The last transcript's AI edit was undone (true) or redone, so the notch's More menu offers the other
         /// (improve-notch-island D13).
         var lastAIEditChanged: @MainActor (UUID, Bool) -> Void = { _, _ in }
@@ -125,7 +126,7 @@ extension LocalStore: DictationsStore {}
                     self.recovering.remove(id)
                     await self.refresh(id: id)
                 case .removed(let id): await self.refresh(id: id)
-                case .reloaded: await self.reload()
+                case .deletedAll, .reloaded: await self.reload()
                 case .transcribing(let id): self.recovering.insert(id)
                 case .recoveredNotice: break
                 }
@@ -430,6 +431,7 @@ extension LocalStore: DictationsStore {}
             selection = nil
             record = nil
         }
+        environment.dictationsDeleted([id])
         await history?.post(.removed(id: id))
         await refresh(id: id)
     }
@@ -438,8 +440,9 @@ extension LocalStore: DictationsStore {}
     @discardableResult func deleteAll() async -> Bool {
         guard let store else { return false }
         player.stop()
+        let deleted: Set<String>
         do {
-            try await store.deleteAllDictations()
+            deleted = try await store.deleteAllDictations()
         } catch {
             HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return false
@@ -448,7 +451,8 @@ extension LocalStore: DictationsStore {}
         transcriptions = [:]
         selection = nil
         record = nil
-        await history?.post(.reloaded)
+        environment.dictationsDeleted(deleted)
+        await history?.post(.deletedAll)
         await reload()
         return true
     }

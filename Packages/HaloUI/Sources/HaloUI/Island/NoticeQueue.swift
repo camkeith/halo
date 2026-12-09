@@ -299,11 +299,23 @@ public struct NoticeQueue: Sendable {
 
     /// A newer dictation supersedes actions from older sessions, including the status figure and menu line.
     public mutating func retireDictationActions(except session: UUID, at time: TimeInterval) {
+        retireDictationActions(at: time) { $0 != session }
+    }
+
+    /// Retire the exact deleted sources across every notice home, without touching another dictation's notice.
+    public mutating func retireDictationActions(for sessions: Set<UUID>, at time: TimeInterval) {
+        retireDictationActions(at: time) { sessions.contains($0) }
+    }
+
+    private mutating func retireDictationActions(at time: TimeInterval, matching: (UUID) -> Bool) {
         func retired(_ notice: HaloNotice) -> Bool {
             guard let source = notice.sourceSessionID else { return false }
-            return source != session
+            return matching(source)
         }
         pending.removeAll { retired($0.notice) }
+        awaitingReturn.removeAll { retired($0.notice) }
+        unresolved.removeAll(where: retired)
+        countedP2 = countedP2.filter { !retired($0.value) }
         if let unseen, retired(unseen.notice) { self.unseen = nil }
         if let menu, retired(menu.notice) { self.menu = nil }
         if let visible, retired(visible.notice) { self.visible = nil }

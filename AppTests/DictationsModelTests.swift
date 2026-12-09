@@ -486,7 +486,7 @@ final class GatedReads: DictationsStore {
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
     func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
-    func deleteAllDictations() async throws { try await store.deleteAllDictations() }
+    func deleteAllDictations() async throws -> Set<String> { try await store.deleteAllDictations() }
 }
 
 /// The library, except that deletes fail.
@@ -517,7 +517,7 @@ struct FailingStore: DictationsStore {
     }
     func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
     func deleteDictation(id: String) async throws { throw Failure() }
-    func deleteAllDictations() async throws { throw Failure() }
+    func deleteAllDictations() async throws -> Set<String> { throw Failure() }
 }
 
 /// Holds callers until opened.

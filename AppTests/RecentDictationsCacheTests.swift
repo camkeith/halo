@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HaloCore
 import HaloData
@@ -281,6 +282,114 @@ import Testing
             #expect(!item.showsCopy)
             #expect(item.accessibilityActions.isEmpty)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func committedDeletionRevokesRetainedNoticeAndDialActions(bulk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = try await dictate(fixture.store, "sample deleted words", outcome: .copied)
+        let id = DictationHistory.key(session)
+        let shelfStarted = RetryGate()
+        let releaseShelf = RetryGate()
+        let shelf = CountingStore(
+            [Self.summary(id, .copied)],
+            afterListRead: { count in
+                guard count == 2 else { return }
+                await shelfStarted.open()
+                await releaseShelf.wait()
+            })
+        var pasted: [UUID] = []
+        var wordActions: [DialAction] = []
+        var effects = NoticeCenter.Effects()
+        effects.pasteLast = { pasted.append($0) }
+        let rig = NotchRig(effects: effects, clock: { 10 }, perform: { wordActions.append($0) })
+        let status = StatusItemController(
+            openWindow: {}, openOnboarding: {}, openDiagnostics: {}, menuWillShow: {})
+        rig.notices.status = status
+        let tools = NotchToolsRig(rig: rig)
+        tools.last = LastTranscript(
+            text: "Sample deleted words.", rawText: "sample deleted words", language: .en, time: Date(),
+            cancelled: false, sessionID: session)
+        tools.sync()
+        let cache = RecentDictationsCache(lastSession: { tools.last?.sessionID })
+        cache.onRows = { rig.host.setShelf($0) }
+        cache.onLastDeleted = { rig.host.lastDictationDeleted($0) }
+        let settings = temporaryHistorySettings()
+        let history = DictationHistory(settings: settings, stopPlayback: {})
+        let model = DictationsModel(
+            retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
+            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: history,
+            pasteboard: PasteboardWriter(pasteboard: NSPasteboard.withUniqueName(), sourceBundleID: ""),
+            settings: settings,
+            environment: .init(dictationsDeleted: { ids in
+                AppDelegate.revokeDeletedDictations(ids, recent: cache, notices: rig.notices)
+            }))
+        await model.attach(fixture.store)
+        let changes = await history.changes()
+        let consumer = Task {
+            await AppDelegate.consumeHistoryChanges(
+                changes, store: shelf, recent: cache, reloadLibrary: {}, showRecovered: { _, _ in })
+        }
+        defer { consumer.cancel() }
+        #expect(await eventually { cache.rows.map(\.id) == [id] })
+        let dial = try #require(tools.openDial())
+        let paste = try #require(dial.slots[1]?.action)
+        let copy = try #require(dial.slots[2]?.action)
+        let canvasActions = try #require(rig.canvas.actions)
+        let outcome: DictationOutcome = .failed(.copiedInstead(.couldNotType, appName: "Notes"))
+        rig.notices.dictationEnded(outcome, sessionID: session, context: .init(saved: true))
+        let notice = try #require(rig.notices.queue.visible?.notice)
+        rig.notices.hotkeyDown()
+        rig.update { _ in }
+        #expect(rig.notices.queue.menuLine(at: 10) == notice)
+        #expect(rig.notices.queue.statusFigure(at: 10) == notice)
+        let menuAction = try #require(status.preparedMenu().item(withTitle: "Paste into Notes"))
+        let retainedMenuAction = try #require(menuAction.copy() as? NSMenuItem)
+        let selector = try #require(retainedMenuAction.action)
+        let target = try #require(menuAction.target)
+        await history.post(.changed(id: id))
+        await shelfStarted.wait()
+        shelf.summaries.withLock { $0 = [] }
+
+        if bulk {
+            #expect(await model.deleteAll())
+        } else {
+            await model.delete(id: id)
+        }
+        #expect(cache.rows.isEmpty)
+        #expect(rig.notices.queue.menuLine(at: 10) == nil)
+        #expect(rig.notices.queue.statusFigure(at: 10) == nil)
+        #expect(menuAction.isHidden)
+        #expect(NSApp.sendAction(selector, to: target, from: retainedMenuAction))
+        rig.host.perform(.notice(notice))
+        canvasActions.performTranscript(paste, session)
+        canvasActions.performTranscript(copy, session)
+        #expect(pasted.isEmpty)
+        #expect(wordActions.isEmpty)
+        await releaseShelf.open()
+        consumer.cancel()
+        await consumer.value
+        #expect(cache.rows.isEmpty)
+
+        let replacement = UUID()
+        rig.notices.apply(.init())
+        rig.notices.dictationEnded(outcome, sessionID: replacement, context: .init())
+        let current = try #require(rig.notices.queue.visible?.notice)
+        rig.notices.hotkeyDown()
+        rig.update { _ in }
+        canvasActions.perform(.showNoticeFigure(notice))
+        #expect(rig.notices.queue.visible == nil)
+        #expect(rig.notices.queue.statusFigure(at: 10) == current)
+        canvasActions.perform(.showNoticeFigure(current))
+        #expect(rig.notices.queue.visible?.notice == current)
+        rig.notices.act(on: current)
+        #expect(pasted == [replacement])
+        tools.last?.sessionID = replacement
+        tools.sync()
+        canvasActions.performTranscript(copy, session)
+        canvasActions.performTranscript(copy, replacement)
+        #expect(wordActions == [copy])
     }
 
     @Test func deletingTheLastDictationEmptiesTheDialsWordsAndSlots() async throws {

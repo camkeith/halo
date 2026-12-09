@@ -68,7 +68,7 @@ import HaloUI
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
         case .toggleAIEdit: Task { await toggleAIEdit() }
-        case .toggleRecent, .closeNotice, .notice, .showPendingNotice: break
+        case .toggleRecent, .closeNotice, .notice, .showPendingNotice, .showNoticeFigure: break
         }
     }
 
