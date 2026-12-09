@@ -57,11 +57,14 @@ nonisolated struct CalendarSyncClock: Sendable {
     @ObservationIgnored private var coalescing: (count: Int, first: Duration, task: Task<Void, Never>)?
     @ObservationIgnored private var fetching = false
     @ObservationIgnored private var followUp = false
+    /// A read started before an event-data purge cannot publish, even after the surface or access returns.
+    @ObservationIgnored private var eventDataEpoch = 0
     /// A fetch started since the surface last appeared, so appearing need not start another.
     @ObservationIgnored private var fetchedSinceAppear = false
     @ObservationIgnored private var lastFetchCenter: Date?
     @ObservationIgnored private var lastSourcesRefresh: Duration?
     @ObservationIgnored private var dropTask: Task<Void, Never>?
+    @ObservationIgnored private var dropDeadline: Duration?
     @ObservationIgnored private var observers: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
 
     init(
@@ -95,11 +98,13 @@ nonisolated struct CalendarSyncClock: Sendable {
     func updateVisibility(sectionShown: Bool, windowVisible: Bool) {
         let visible = sectionShown && windowVisible
         guard visible != isVisible else { return }
+        expireEventDataIfDue()
         isVisible = visible
         if visible {
             fetchedSinceAppear = false
             dropTask?.cancel()
             dropTask = nil
+            dropDeadline = nil
             Task { await appear() }
         } else {
             stopObserving()
@@ -291,10 +296,11 @@ nonisolated struct CalendarSyncClock: Sendable {
         let scale = period.scale
         let hidden = self.hidden
         let today = self.today
+        let epoch = eventDataEpoch
         fetchedSinceAppear = true
         Task { [weak self, store] in
             let result = try? await store.fetch(interval, hidden: hidden, depth: scale == .year ? .light : .full)
-            if let today, self?.canPublishToday(today, hidden: hidden) == true {
+            if let today, self?.canPublishToday(today, hidden: hidden, epoch: epoch) == true {
                 let todayRange = CalendarTimeRules.fetchInterval(for: today.interval, in: .current)
                 let todayResult: CalendarFetch?
                 if interval.start <= todayRange.start, todayRange.end <= interval.end {
@@ -302,50 +308,62 @@ nonisolated struct CalendarSyncClock: Sendable {
                 } else {
                     todayResult = try? await store.fetch(todayRange, hidden: hidden, depth: .light)
                 }
-                if let self, let todayResult, canPublishToday(today, hidden: hidden) {
+                if let self, let todayResult, canPublishToday(today, hidden: hidden, epoch: epoch) {
                     let occurrences = todayResult.occurrences
                         .map { CalendarWeekGrid.project($0, to: today.zone) }
                         .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
                     if todayOccurrences != occurrences { todayOccurrences = occurrences }
                 }
             }
-            self?.finishFetch(result, scale: scale)
+            self?.finishFetch(result, scale: scale, epoch: epoch)
         }
     }
 
-    private func canPublishToday(_ day: DisplayDay, hidden: Set<HiddenCalendar>) -> Bool {
-        isVisible && access == .fullAccess && today == day && self.hidden == hidden
+    private func canPublishToday(_ day: DisplayDay, hidden: Set<HiddenCalendar>, epoch: Int) -> Bool {
+        epoch == eventDataEpoch && isVisible && access == .fullAccess && today == day && self.hidden == hidden
     }
 
-    private func finishFetch(_ result: CalendarFetch?, scale: Scale) {
+    private func finishFetch(_ result: CalendarFetch?, scale: Scale, epoch: Int) {
         fetching = false
-        if let result {
-            if access == .fullAccess {
-                if scale == .year { yearCache.apply(result) } else { cache.apply(result) }
-                if result.calendars != calendars { calendars = result.calendars }
+        defer {
+            if followUp {
+                followUp = false
+                refetch()
             }
+        }
+        expireEventDataIfDue()
+        guard epoch == eventDataEpoch, access == .fullAccess else { return }
+        if let result {
+            if scale == .year { yearCache.apply(result) } else { cache.apply(result) }
+            if result.calendars != calendars { calendars = result.calendars }
             fetchFailed = false
         } else {
             fetchFailed = true
             // An error may mean access was revoked (eventStoreNotAuthorized, D11).
             Task { await checkAccess() }
         }
-        if followUp {
-            followUp = false
-            refetch()
-        }
     }
 
     private func scheduleDrop() {
         dropTask?.cancel()
+        let deadline = clock.now() + Self.dropAfter
+        dropDeadline = deadline
         dropTask = Task { [weak self, clock] in
-            do { try await clock.sleep(Self.dropAfter) } catch { return }
-            guard let self, !Task.isCancelled, !self.isVisible else { return }
-            self.dropEventData()
+            do { try await clock.sleep(deadline - clock.now()) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.expireEventDataIfDue()
         }
     }
 
+    private func expireEventDataIfDue() {
+        // Reopening or a fetch completion can reach the main actor ahead of the timer's continuation.
+        guard let dropDeadline, clock.now() >= dropDeadline else { return }
+        self.dropDeadline = nil
+        dropEventData()
+    }
+
     private func dropEventData() {
+        eventDataEpoch += 1
         cache.removeAll()
         yearCache.removeAll()
         todayOccurrences = nil

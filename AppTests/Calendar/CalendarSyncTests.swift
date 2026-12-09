@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloCore
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -381,6 +382,69 @@ import Testing
         advance(1_000)
         #expect(await eventually { service.cache.occurrences.isEmpty })
         #expect(service.cache.loaded.isEmpty)
+    }
+
+    enum Reopen: CaseIterable {
+        case afterStaleRead, beforeStaleRead, atDeadline
+    }
+
+    @Test(arguments: Reopen.allCases)
+    func aFetchStartedBeforeHiddenExpiryCannotPublish(reopen: Reopen) async throws {
+        let day = DateInterval(start: FakeCalendar.date(8), end: FakeCalendar.date(9))
+        let model = CalendarModel(service: service, period: CalendarPeriod(view: .week, interval: week))
+        service.showToday(day, in: .current)
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", title: "Old", start: FakeCalendar.date(8, 14))))
+        await appear()
+        try #require(await eventually { model.occurrences.count == 1 && service.todayOccurrences?.count == 1 })
+
+        let stale = holdNextEventSnapshot()
+        defer { stale.release.signal() }
+        service.refreshCommand()
+        try #require(await eventually { stale.entered.withLock { $0 } })
+        service.updateVisibility(sectionShown: false, windowVisible: true)
+        try #require(await eventually { clock.sleepers == 1 })
+        advance(300_000)
+        if reopen == .atDeadline { service.updateVisibility(sectionShown: true, windowVisible: true) }
+        try #require(await eventually { model.occurrences.isEmpty && !service.cache.covers(week) })
+        #expect(service.todayOccurrences == nil)
+
+        database.update(itemID: "a") { $0.fields.title = "Fresh" }
+        let fresh = holdNextEventSnapshot()
+        defer { fresh.release.signal() }
+        if reopen == .beforeStaleRead { service.updateVisibility(sectionShown: true, windowVisible: true) }
+        stale.release.signal()
+        if reopen == .afterStaleRead {
+            await settle()
+            #expect(service.cache.occurrences.isEmpty)
+            #expect(model.occurrences.isEmpty)
+            service.updateVisibility(sectionShown: true, windowVisible: true)
+        }
+
+        try #require(await eventually { fresh.entered.withLock { $0 } })
+        #expect(service.cache.loaded.isEmpty)
+        #expect(service.cache.occurrences.isEmpty)
+        #expect(service.yearCache.occurrences.isEmpty)
+        #expect(service.todayOccurrences == nil)
+        #expect(model.occurrences.isEmpty)
+        fresh.release.signal()
+        try #require(await eventually { model.occurrences.values.map(\.title) == ["Fresh"] })
+        #expect(service.todayOccurrences?.map(\.title) == ["Fresh"])
+    }
+
+    private final class FetchGate: Sendable {
+        let entered = Mutex(false)
+        let release = DispatchSemaphore(value: 0)
+    }
+
+    private func holdNextEventSnapshot() -> FetchGate {
+        let gate = FetchGate()
+        backend.counters.withLock {
+            $0.afterNextEventSnapshot = {
+                gate.entered.withLock { $0 = true }
+                _ = gate.release.wait(timeout: .now() + 10)
+            }
+        }
+        return gate
     }
 
     @Test func showingAgainWithinFiveMinutesKeepsTheCache() async {

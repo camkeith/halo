@@ -79,6 +79,7 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
         var mainThreadReads = 0
         var failFetches = false
         var fetchDelay: Duration = .zero
+        var afterNextEventSnapshot: (@Sendable () -> Void)?
     }
 
     let database: FakeCalendarDatabase
@@ -109,14 +110,17 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
     }
 
     func events(in interval: DateInterval, calendarIDs: [String]?) throws -> [any CalendarEventRecord] {
-        let (fail, delay) = counters.withLock { counters in
+        let (fail, delay, afterSnapshot) = counters.withLock { counters in
             counters.fetches.append((interval, calendarIDs))
-            return (counters.failFetches, counters.fetchDelay)
+            let hook = counters.afterNextEventSnapshot
+            counters.afterNextEventSnapshot = nil
+            return (counters.failFetches, counters.fetchDelay, hook)
         }
         noteRead { _ in }
         if delay > .zero { Thread.sleep(forTimeInterval: Double(delay.milliseconds) / 1000) }
         if fail { throw CalendarFetchFailed() }
         let events = database.state.withLock { $0.events }
+        afterSnapshot?()
         return
             events
             .filter { event in
