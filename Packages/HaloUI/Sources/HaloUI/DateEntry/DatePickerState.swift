@@ -212,6 +212,11 @@ public struct DatePickerState: Equatable, Sendable {
 
     public var unreadableMessage: String { mode == .range ? Self.unreadableRange : Self.unreadableDate }
 
+    var rangeSelectionCue: String? {
+        guard mode == .range, anchor == nil else { return nil }
+        return "Click the start date, then the end date."
+    }
+
     /// The range's line above the grid: "Dec 1 to 7 · 7 days".
     public var rangeLine: String? {
         guard mode == .range, let range else { return nil }

@@ -336,6 +336,20 @@ import Testing
         #expect(state.rangeLine == "Dec 1 to 7 · 7 days")
     }
 
+    @Test func rangeSelectionCueShowsBeforeTheFirstDayChoice() {
+        let existing = F.days((2026, 12, 1), (2026, 12, 7))
+        for range in [nil, existing] {
+            var state = DatePickerState(range: range, now: now, calendar: us)
+            #expect(state.rangeSelectionCue == "Click the start date, then the end date.")
+            state.select(day: F.date(2026, 12, 2))
+            #expect(state.rangeSelectionCue == nil)
+            state.select(day: F.date(2026, 12, 5))
+            #expect(state.rangeSelectionCue == nil)
+        }
+        let date = picker(.date, nil, optional: true)
+        #expect(date.rangeSelectionCue == nil)
+    }
+
     @Test func rangeClicksAreOrdered() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
         state.select(day: F.date(2026, 12, 9))

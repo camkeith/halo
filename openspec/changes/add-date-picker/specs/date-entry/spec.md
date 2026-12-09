@@ -226,6 +226,10 @@ An unreadable typed time SHALL show "Type a time like 2:30 PM." with the example
 
 In `.range` mode a click SHALL select one day as the whole range and set the anchor; a Shift-click or a second click SHALL end the range at that day; a drag SHALL select from the press day to the release day; Space and Shift-arrow keys SHALL do the same from the keyboard. A clicked or dragged range SHALL wait for Apply or Return. The ends SHALL always be ordered, paging months SHALL keep the anchor, and the line above the grid SHALL name the range and its day count.
 
+#### Scenario: Before choosing a range on the grid
+- **WHEN** the range picker opens
+- **THEN** the empty preview line reads "Click the start date, then the end date." in the existing preview style, until the user starts a range on the grid or the typed preview takes its place
+
 #### Scenario: Drag
 - **WHEN** the user drags from December 2 to December 5
 - **THEN** December 2 to 5 is drawn as one band, the line reads "Dec 2 to 5 · 4 days", and Apply gives December 2 at 00:00 to December 6 at 00:00

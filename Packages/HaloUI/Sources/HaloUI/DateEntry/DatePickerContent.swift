@@ -91,7 +91,11 @@ struct DatePickerContent: View {
     private var previewLine: some View {
         switch state.preview {
         case .none:
-            Color.clear
+            if let cue = state.rangeSelectionCue {
+                previewText(cue, color: HaloTokens.Color.ink2)
+            } else {
+                Color.clear
+            }
         case .resolved(let text):
             previewText(text, color: HaloTokens.Color.ink2)
         case .pending(let last):
