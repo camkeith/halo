@@ -92,6 +92,40 @@
             }
         }
 
+        enum Placement {
+            case bottom, right, left
+
+            var alignment: Alignment {
+                switch self {
+                case .bottom: .bottom
+                case .right: .trailing
+                case .left: .leading
+                }
+            }
+        }
+
+        static func edge(_ placement: Placement) -> NSWindow {
+            let dates = FixtureDates()
+            let picker = DatePickerState(
+                mode: .dateAndTime, value: dates.date(9, hour: 14, minute: 30), now: dates.now,
+                calendar: dates.calendar)
+            let window = EdgeWindow(placement: placement)
+            configure(window)
+            window.contentView = NSHostingView(
+                rootView: FixtureContent(
+                    content: SinglePicker(dates: dates, picker: picker, timeZone: nil), alignment: placement.alignment))
+            return window
+        }
+
+        static func nested() -> NSWindow {
+            let window = NestedWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 440, height: 200),
+                styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            configure(window)
+            window.installAnchor()
+            return window
+        }
+
         private static func prepare(_ sample: Sample, in picker: inout DatePickerState) {
             switch sample {
             case .standard, .timeZone:
@@ -122,18 +156,82 @@
             let window = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: width, height: height),
                 styleMask: [.titled, .closable], backing: .buffered, defer: true)
-            window.title = "Date Picker"
-            window.isReleasedWhenClosed = false
+            configure(window)
             window.contentView = NSHostingView(rootView: FixtureContent(content: content()))
             return window
         }
 
+        private static func configure(_ window: NSWindow) {
+            window.title = "Date Picker"
+            window.isReleasedWhenClosed = false
+        }
+
+        private final class EdgeWindow: NSWindow, SnapshotPlacement {
+            let placement: Placement
+
+            init(placement: Placement) {
+                self.placement = placement
+                super.init(
+                    contentRect: CGRect(x: 0, y: 0, width: 360, height: 160),
+                    styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            }
+
+            func place(on screen: NSScreen) {
+                let visible = screen.visibleFrame
+                let origin =
+                    switch placement {
+                    case .bottom: CGPoint(x: visible.midX - frame.width / 2, y: visible.minY)
+                    case .right: CGPoint(x: visible.maxX - frame.width, y: visible.midY - frame.height / 2)
+                    case .left: CGPoint(x: visible.minX, y: visible.midY - frame.height / 2)
+                    }
+                setFrameOrigin(origin)
+            }
+        }
+
+        private final class NestedWindow: NSWindow {
+            private var anchor: NSButton?
+            private var parentPopover: NSPopover?
+
+            func installAnchor() {
+                let button = NSButton(title: "Meeting details", target: self, action: #selector(showDetails))
+                button.sizeToFit()
+                button.setFrameOrigin(CGPoint(x: 24, y: 140))
+                contentView?.addSubview(button)
+                anchor = button
+            }
+
+            override func becomeKey() {
+                super.becomeKey()
+                Task { @MainActor [weak self] in self?.showDetails() }
+            }
+
+            @objc private func showDetails() {
+                guard isKeyWindow, let anchor, parentPopover == nil else { return }
+                let dates = FixtureDates()
+                let picker = DatePickerState(
+                    mode: .dateAndTime, value: dates.date(9, hour: 14, minute: 30), now: dates.now,
+                    calendar: dates.calendar)
+                let controller = NSHostingController(
+                    rootView: FixtureContent(content: SinglePicker(dates: dates, picker: picker, timeZone: nil)))
+                controller.sizingOptions = []
+                let popover = NSPopover()
+                popover.behavior = .transient
+                popover.animates = false
+                popover.contentViewController = controller
+                popover.contentSize = NSSize(width: 280, height: 96)
+                parentPopover = popover
+                popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+                controller.view.window?.makeKey()
+            }
+        }
+
         struct FixtureContent<Content: View>: View {
             let content: Content
+            var alignment: Alignment = .topLeading
 
             var body: some View {
                 content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
                     .padding(HaloTokens.Spacing.lg)
                     .background(HaloTokens.Color.ground.color)
             }

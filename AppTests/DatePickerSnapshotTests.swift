@@ -53,6 +53,34 @@
             #expect(picker.hoveredChip == (name == "date-picker-hover" ? .day(.tomorrow) : nil))
         }
 
+        @Test(arguments: ["date-picker-flipped", "date-picker-edge-shifted", "date-picker-edge-left"])
+        func edgePickerFixturesUseScreenPlacement(_ name: String) throws {
+            let window = try makeRegisteredWindow(name)
+            defer { window.close() }
+            let screen = try #require(NSScreen.main)
+            try #require(window is any SnapshotPlacement)
+            SnapshotGeometry.place(window, on: screen)
+            let visible = screen.visibleFrame
+            #expect(visible.contains(window.frame))
+            switch name {
+            case "date-picker-flipped":
+                #expect(window.frame.minY == visible.minY)
+                #expect(window.frame.midX == visible.midX)
+            case "date-picker-edge-shifted":
+                #expect(window.frame.maxX == visible.maxX)
+            default:
+                #expect(window.frame.minX == visible.minX)
+            }
+        }
+
+        @Test func nestedPickerFixtureHasAMeetingDetailsAnchor() throws {
+            let window = try makeRegisteredWindow("date-picker-nested")
+            defer { window.close() }
+            let button = try #require(window.contentView?.subviews.compactMap { $0 as? NSButton }.first)
+            #expect(button.title == "Meeting details")
+            #expect(button.action != nil)
+        }
+
         private func checkRegistration(_ name: String) throws {
             let window = try makeRegisteredWindow(name)
             window.close()
