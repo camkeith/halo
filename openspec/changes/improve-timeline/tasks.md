@@ -155,7 +155,8 @@ Conventions for every task:
 - [x] 15.4 Docs: `TimelineDay` removed from `Packages/HaloUI/CLAUDE.md`, the cold page budget is 12 ms in the spec, design.md, the test and `Packages/HaloUI/CLAUDE.md`, the root CLAUDE.md lists every `HALO_PERF_TESTS` suite and the Now and Back behavior, README.md describes Now. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/improve-timeline && ! grep -n 'TimelineDay' Packages/HaloUI/CLAUDE.md && make docs-check 2>&1 | tail -1 && openspec validate improve-timeline --strict`.
 - [x] 15.5 Snapshots of the rail re-rendered after the Back and Now changes. Verify: `make snapshots` writes `build/snapshots/library-rail-past-light.png` with the 11:04 AM row whole under the pinned day, and `library-rail-now-light.png` with no Now in the Lens bar.
   Result (2026-12-09, task 10.3 render): both light captures were key at 2100 × 1360. The Past capture shows the whole 11:04 AM row directly below the pinned Wednesday header and a bordered Now button. The Now capture shows the time rule in view and no Now button in the Lens bar.
-- [ ] 15.6 Final checks: `make lint`, `make build`, `make smoke`, `make test` and `make docs-check` pass.
+- [x] 15.6 Final checks: `make lint`, `make build`, `make smoke`, `make test` and `make docs-check` pass.
+  Result (2026-12-09, at `993bc3b625f923aa1f75f5e255c6435507aea844`): lint, Debug build, all 17 smoke checks and docs-check passed. After the first hosted run timed out, one unfiltered retry through the shared GUI lock reported `TEST SUCCEEDED`. The xcresult summary reported 2,180 passed, 0 failed and 34 skipped; `xcresult-suites.py` confirmed the section 14 suites.
 
 ## 16. Now line alignment (owner review, 2026-12-07)
 
