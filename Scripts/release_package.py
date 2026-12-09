@@ -1,6 +1,8 @@
 """Notarize a signed export, package the DMG, and verify it without publishing."""
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import json
 import os
@@ -86,6 +88,24 @@ def write_receipt(path, receipt):
         staged = Path(temporary) / path.name
         staged.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
         os.link(staged, path)  # Publish the complete receipt without replacing an existing one.
+
+
+def sync_path(path, flags=os.O_RDONLY):
+    fd = os.open(path, flags | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def package_lock(directory):
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
 
 
 class PackageRelease:
@@ -207,42 +227,88 @@ class PackageRelease:
     def package_dmg(self):
         if not self.profile or not self.identity or self.identity == "-":
             raise ValueError("NOTARY_PROFILE and DMG_SIGN_IDENTITY are required")
-        if any(path.exists() or path.is_symlink() for path in (self.dmg, self.dmg_receipt)):
+        with package_lock(self.directory):
+            return self.complete_dmg()
+
+    def complete_dmg(self):
+        pending = self.directory / ".dmg-pending"
+        if os.path.lexists(self.dmg_receipt) or (os.path.lexists(self.dmg) and not os.path.lexists(pending)):
             raise ValueError("DMG or receipt already exists; use a fresh candidate directory")
-        app_receipt = self.verified_app_receipt()
+        app = self.verified_app_receipt()
         if self.notices.is_symlink() or not self.notices.is_file() or self.notices.stat().st_size == 0:
             raise ValueError(f"missing nonempty {NOTICES}")
         notices_sha256 = sha256(self.notices)
+        image = pending / self.dmg.name
+        record = pending / self.dmg_receipt.name
+        if os.path.lexists(pending):
+            if pending.is_symlink() or not pending.is_dir() or set(pending.iterdir()) != {image, record}:
+                raise ValueError("invalid pending DMG package")
+            receipt = read_receipt(record)
+            self.check_dmg_binding(image, receipt, app)
+            if receipt.get("notices_sha256") != notices_sha256:
+                raise ValueError("notices differ from the pending DMG package")
+            self.readback(image, app["app_sha256"], notices_sha256)
+            self.check_dmg_binding(image, receipt, app)
+        else:
+            receipt = self.prepare_dmg(pending, app, notices_sha256)
+
+        # The final receipt is the completion record. Publish without overwriting
+        # either name, and only resume an existing image linked from this stage.
+        sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        if not os.path.lexists(self.dmg):
+            os.link(image, self.dmg)
+        elif (self.dmg.is_symlink() or not self.dmg.is_file() or not self.dmg.samefile(image)):
+            raise ValueError("existing Halo.dmg does not belong to the pending package")
+        sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        os.link(record, self.dmg_receipt)
+        sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        image.unlink()
+        record.unlink()
+        pending.rmdir()
+        return receipt
+
+    def prepare_dmg(self, pending, app, notices_sha256):
         with tempfile.TemporaryDirectory(dir=self.directory) as temporary:
-            stage = Path(temporary) / "stage"
+            work = Path(temporary)
+            stage = work / "stage"
             stage.mkdir()
             self.run(DITTO, self.app, stage / self.app.name)
             self.run(DITTO, self.notices, stage / self.notices.name)
             (stage / "Applications").symlink_to("/Applications")
-            image = Path(temporary) / self.dmg.name
+            ready = work / "ready"
+            ready.mkdir(mode=0o700)
+            image = ready / self.dmg.name
             self.run(HDIUTIL, "create", "-format", "UDZO", "-volname", "Halo", "-srcfolder", stage, image)
             self.run(CODESIGN, "--sign", self.identity, "--timestamp", image)
             self.check_signed_dmg(image)
-            receipt = self.notarize(image, different_from=app_receipt["submission_id"])
+            receipt = self.notarize(image, different_from=app["submission_id"])
             self.run(XCRUN, "stapler", "staple", image)
-            self.readback(image, app_receipt["app_sha256"], notices_sha256)
-            receipt.update(app_submission_id=app_receipt["submission_id"], app_sha256=app_receipt["app_sha256"],
+            self.readback(image, app["app_sha256"], notices_sha256)
+            receipt.update(app_submission_id=app["submission_id"], app_sha256=app["app_sha256"],
                            notices_sha256=notices_sha256, dmg_sha256=sha256(image), dmg_bytes=image.stat().st_size)
-            os.link(image, self.dmg)
-        write_receipt(self.dmg_receipt, receipt)
+            record = ready / self.dmg_receipt.name
+            record.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+            sync_path(image)
+            sync_path(record)
+            sync_path(ready, os.O_RDONLY | os.O_DIRECTORY)
+            ready.rename(pending)
         return receipt
+
+    def check_dmg_binding(self, image, receipt, app):
+        job = read_log(receipt)
+        if job == app["submission_id"] or (receipt.get("app_submission_id"), receipt.get("app_sha256")) != (
+            app["submission_id"], app["app_sha256"]
+        ):
+            raise ValueError("DMG notarization receipt does not match the stapled app")
+        if (image.is_symlink() or not image.is_file() or
+                image.stat().st_size != receipt.get("dmg_bytes") or sha256(image) != receipt.get("dmg_sha256")):
+            raise ValueError("DMG differs from its final stapled receipt")
+        return job
 
     def verify(self):
         app = self.verified_app_receipt()
         image = read_receipt(self.dmg_receipt)
-        job = read_log(image)
-        if job == app["submission_id"] or (image.get("app_submission_id"), image.get("app_sha256")) != (
-            app["submission_id"], app["app_sha256"]
-        ):
-            raise ValueError("DMG notarization receipt does not match the stapled app")
-        if (self.dmg.is_symlink() or not self.dmg.is_file() or
-                self.dmg.stat().st_size != image.get("dmg_bytes") or sha256(self.dmg) != image.get("dmg_sha256")):
-            raise ValueError("DMG differs from its final stapled receipt")
+        job = self.check_dmg_binding(self.dmg, image, app)
         self.readback(self.dmg, app["app_sha256"], image.get("notices_sha256"))
         if sha256(self.dmg) != image["dmg_sha256"]:
             raise ValueError("DMG changed during readback")

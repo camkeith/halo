@@ -870,8 +870,8 @@ class PackageTests(unittest.TestCase):
     APP_ID = "00000000-0000-0000-0000-000000000001"
     DMG_ID = "00000000-0000-0000-0000-000000000002"
 
-    def fixture(self, failure=None):
-        from release_package import PackageRelease
+    def fixture(self, failure=None, *, native_image=False):
+        from release_package import PackageRelease, tool_output
 
         build = ROOT / "build"
         build.mkdir(exist_ok=True)
@@ -888,6 +888,11 @@ class PackageTests(unittest.TestCase):
         def tool(*args):
             calls.append(args)
             tool_name = Path(args[0]).name
+            if tool_name == "hdiutil" and native_image:
+                if args[1] == "create" and failure == "changed image stage":
+                    stage = args[args.index("-srcfolder") + 1]
+                    (stage / "Halo.app/payload").write_bytes(b"other signed app")
+                return tool_output(*args)
             if tool_name == "ditto":
                 if "-c" in args:
                     args[-1].write_bytes(b"submission zip")
@@ -912,7 +917,7 @@ class PackageTests(unittest.TestCase):
                 output = args[-1]
                 if output.is_dir():
                     (output / "ticket").write_bytes(b"app ticket")
-                else:
+                elif not native_image:
                     output.write_bytes(output.read_bytes() + b"+dmg ticket")
             elif args[1:3] == ("stapler", "validate"):
                 if failure == ("missing ticket", args[-1].suffix):
@@ -924,7 +929,8 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual((origin / "ThirdPartyNotices.txt").read_bytes(), b"fixture licenses")
                 args[-1].write_bytes(b"image")
             elif tool_name == "codesign" and args[1] == "--sign":
-                args[-1].write_bytes(args[-1].read_bytes() + b"+signature")
+                if not native_image:
+                    args[-1].write_bytes(args[-1].read_bytes() + b"+signature")
             elif tool_name == "codesign" and args[1] == "--display":
                 return "TeamIdentifier=ABCDE12345\nTimestamp=fixture\n"
             elif tool_name == "hdiutil" and args[1] == "attach":
@@ -1049,6 +1055,72 @@ class PackageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "DMG differs from"):
             release.verify()
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
+
+    def test_native_image_retry_finishes_the_same_verified_bytes(self):
+        from release_package import PackageRelease
+
+        release, _, calls = self.fixture(native_image=True)
+        release.notarize_app()
+        link = os.link
+
+        def interrupt(source, destination, *args, **kwargs):
+            if destination == release.dmg_receipt:
+                raise OSError("fixture interrupted before receipt publication")
+            return link(source, destination, *args, **kwargs)
+
+        with patch("release_package.os.link", side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, "fixture interrupted"):
+                release.package_dmg()
+
+        original = release.dmg.read_bytes()
+        inode = release.dmg.stat().st_ino
+        self.assertFalse(release.dmg_receipt.exists())
+        with self.assertRaisesRegex(ValueError, "missing dmg-notary.json"):
+            release.verify()
+        calls.clear()
+        release = PackageRelease(release.directory, release.team, feed_url=release.feed_url,
+                                 public_key=release.public_key, profile=release.profile,
+                                 identity=release.identity, tool=release.tool, check_app=release.check_app)
+        receipt = release.package_dmg()
+        self.assertEqual(release.dmg.read_bytes(), original)
+        self.assertEqual(release.dmg.stat().st_ino, inode)
+        self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertEqual(release.verify()["dmg_sha256"], receipt["dmg_sha256"])
+        self.assertFalse((release.directory / ".dmg-pending").exists())
+        self.assertFalse(any(call[1:2] in (("create",), ("--sign",), ("notarytool",))
+                             or call[1:3] == ("stapler", "staple") for call in calls))
+
+    def test_retry_refuses_an_existing_image_from_another_candidate(self):
+        release, _, calls = self.fixture()
+        release.notarize_app()
+        link = os.link
+
+        def collide(source, destination, *args, **kwargs):
+            if destination == release.dmg:
+                with destination.open("xb") as output:
+                    # Same bytes, but not the staged artifact installed by this transaction.
+                    output.write(source.read_bytes())
+            return link(source, destination, *args, **kwargs)
+
+        with patch("release_package.os.link", side_effect=collide):
+            with self.assertRaises(FileExistsError):
+                release.package_dmg()
+        inode = release.dmg.stat().st_ino
+        calls.clear()
+        with self.assertRaisesRegex(ValueError, "does not belong to the pending package"):
+            release.package_dmg()
+        self.assertEqual(release.dmg.stat().st_ino, inode)
+        self.assertFalse(release.dmg_receipt.exists())
+        self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
+
+    def test_native_readback_rejects_bytes_changed_in_the_image_stage(self):
+        release, _, calls = self.fixture("changed image stage", native_image=True)
+        release.notarize_app()
+        with self.assertRaisesRegex(ValueError, "mounted app does not match"):
+            release.package_dmg()
+        self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "detach") for call in calls))
+        self.assertFalse(release.dmg.exists())
+        self.assertFalse(release.dmg_receipt.exists())
 
 
 class AcceptanceTests(unittest.TestCase):

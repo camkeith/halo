@@ -120,6 +120,9 @@ SUITES = {
         "test_release_fixtures.PackageTests.test_missing_ticket_prevents_receipt",
         "test_release_fixtures.PackageTests.test_mounted_readback_mismatch_prevents_receipt",
         "test_release_fixtures.PackageTests.test_verify_rejects_changed_dmg_without_renotarizing",
+        "test_release_fixtures.PackageTests.test_native_image_retry_finishes_the_same_verified_bytes",
+        "test_release_fixtures.PackageTests.test_retry_refuses_an_existing_image_from_another_candidate",
+        "test_release_fixtures.PackageTests.test_native_readback_rejects_bytes_changed_in_the_image_stage",
     ),
     "acceptance": (
         "test_release_fixtures.AcceptanceTests.test_dispatches_each_case_to_its_own_stub",
