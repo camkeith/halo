@@ -395,12 +395,16 @@ public actor LocalStore {
         }
     }
 
-    /// Each dictation's cleaned text, else its raw text.
-    public func dictationTexts(ids: [String]) async throws -> [String: String] {
+    /// Each dictation's cleaned text, else its raw text. Evidence uses the text currently shown in Dictations.
+    public func dictationTexts(ids: [String], shown: Bool = false) async throws -> [String: String] {
         try await exclusive {
-            try await self.dictationColumn(
-                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END",
-                ids: ids)
+            let cleaned =
+                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END"
+            let text =
+                shown
+                ? "COALESCE(corrected_text, CASE WHEN ai_edit_undone = 1 THEN raw_text ELSE \(cleaned) END)"
+                : cleaned
+            return try await self.dictationColumn(text, ids: ids)
         }
     }
 

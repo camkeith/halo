@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// A parsed library search (D8). `parse` never throws. `problems` are the short sentences the search field shows
 /// under itself. Every term reaches FTS5 as a quoted string, so no user text is FTS5 syntax.
@@ -28,6 +29,22 @@ public struct SearchQuery: Equatable, Sendable {
         return SearchQuery(
             text: text, problems: resolver.problems, positive: resolver.positive, negations: resolver.negations,
             filters: resolver.filters, matchesNothing: resolver.matchesNothing)
+    }
+
+    /// Ask's alternatives use the same FTS quoting as library search, including prefixes on more than one word.
+    public static func askEvidence(_ query: AskQuery) -> SearchQuery {
+        let nodes: [Node] = query.terms.filter { hasToken($0.text) }.flatMap { term in
+            let exact = Node.text(term.text, column: nil, prefix: false)
+            guard !term.isPhrase, let prefix = term.prefix, hasToken(prefix) else { return [exact] }
+            return [exact, .text(prefix, column: nil, prefix: true)]
+        }
+        let filters = [
+            query.afterDay.flatMap(Day.init).map { Filter(kind: .after($0), negated: false) },
+            query.beforeDay.flatMap(Day.init).map { Filter(kind: .before($0), negated: false) },
+        ].compactMap { $0 }
+        return SearchQuery(
+            text: "", problems: [], positive: nodes.isEmpty ? nil : .or(nodes), negations: [], filters: filters,
+            matchesNothing: !query.terms.isEmpty && nodes.isEmpty)
     }
 
     /// The same query restricted to a tag or a folder path, as a folder or tag section scopes search.

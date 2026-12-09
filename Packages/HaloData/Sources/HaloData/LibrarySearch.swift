@@ -14,9 +14,11 @@ public struct SearchHit: Equatable, Sendable {
     public let excerpt: String?
     /// For a chat, the message version whose words matched, so the thread opens there; nil otherwise.
     public let versionID: String?
+    public let rank: Double?
 
     public init(
-        id: String, kind: SearchScope, title: String, createdAt: Date, excerpt: String?, versionID: String? = nil
+        id: String, kind: SearchScope, title: String, createdAt: Date, excerpt: String?, versionID: String? = nil,
+        rank: Double? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -24,6 +26,7 @@ public struct SearchHit: Equatable, Sendable {
         self.createdAt = createdAt
         self.excerpt = excerpt
         self.versionID = versionID
+        self.rank = rank
     }
 }
 
@@ -136,9 +139,11 @@ enum LibrarySearch {
             plan.match == nil ? "FROM \(table)" : "FROM \(fts) JOIN \(table) ON \(table).rowid = \(fts).rowid"
         let wherePart = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         let excerpt = plan.match == nil ? "NULL" : "snippet(\(fts), -1, char(57344), char(57345), '…', 12)"
-        let order = (plan.match == nil ? "" : "bm25(\(fts)), ") + "\(table).created_at DESC, \(table).id DESC"
+        let rank = plan.match == nil ? "NULL" : "bm25(\(fts))"
+        let order = (plan.match == nil ? "" : "rank, ") + "\(table).created_at DESC, \(table).id DESC"
         let hits = """
-            SELECT \(table).id AS id, \(table).created_at AS created_at, \(title) AS title, \(excerpt) AS excerpt \
+            SELECT \(table).id AS id, \(table).created_at AS created_at, \(title) AS title, \(excerpt) AS excerpt, \
+            \(rank) AS rank \
             \(from)\(wherePart) ORDER BY \(order) LIMIT ?
             """
         return (
@@ -251,8 +256,8 @@ enum LibrarySearch {
         let hits = """
             \(with) SELECT ask_conversation.id AS id, ask_conversation.updated_at AS created_at, \
             ask_conversation.title AS title, matched.excerpt AS excerpt, ask_version.id AS version_id, \
-            MIN(matched.score) AS best \(from) GROUP BY ask_conversation.id \
-            ORDER BY best, ask_conversation.updated_at DESC, ask_conversation.id DESC LIMIT ?
+            MIN(matched.score) AS rank \(from) GROUP BY ask_conversation.id \
+            ORDER BY rank, ask_conversation.updated_at DESC, ask_conversation.id DESC LIMIT ?
             """
         return (
             Statement(sql: hits, arguments: StatementArguments([match] + arguments + [limit])),
@@ -270,7 +275,7 @@ enum LibrarySearch {
             let versionID: String? = kind == .chat ? row["version_id"] : nil
             return SearchHit(
                 id: row["id"], kind: kind, title: row["title"], createdAt: createdAt, excerpt: row["excerpt"],
-                versionID: versionID)
+                versionID: versionID, rank: row.hasColumn("rank") ? row["rank"] : nil)
         }
     }
 

@@ -381,9 +381,9 @@ extension LocalStore {
     /// Ask's evidence over other chats (D8, D14): the owner's own messages and chat titles, never Halo's replies.
     /// One hit per matching message, best first: the chat id, its title, the message's sent time, the excerpt and
     /// the message version id. Trashed chats and `excluding` are left out. A query with no positive text finds nothing.
-    public func searchAskOwnWords(_ query: SearchQuery, excluding conversationID: String?, limit: Int) async throws
-        -> [SearchHit]
-    {
+    public func searchAskOwnWords(
+        _ query: SearchQuery, excluding conversationID: String?, range: DateInterval? = nil, limit: Int
+    ) async throws -> [SearchHit] {
         guard let plan = query.plan(for: .chat), let match = plan.match else { return [] }
         let started = ContinuousClock.now
         var clauses = ["ask_conversation.trashed_at IS NULL"]
@@ -392,6 +392,10 @@ extension LocalStore {
             clauses.append("ask_conversation.id != ?")
             arguments.append(conversationID)
         }
+        if let range {
+            clauses.append("ask_version.sent_at >= ? AND ask_version.sent_at < ?")
+            arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
+        }
         for negation in plan.negations {
             clauses.append("ask_version.rowid NOT IN (SELECT rowid FROM ask_fts WHERE ask_fts MATCH ?)")
             arguments.append("{title your_words} : (\(negation))")
@@ -399,13 +403,14 @@ extension LocalStore {
         arguments.append(limit)
         let sql = """
             SELECT ask_conversation.id AS id, ask_version.sent_at AS created_at, ask_conversation.title AS title,
-              snippet(ask_fts, -1, char(57344), char(57345), '…', 12) AS excerpt, ask_version.id AS version_id
+              snippet(ask_fts, 1, char(57344), char(57345), '…', 12) AS excerpt, ask_version.id AS version_id,
+              bm25(ask_fts) AS rank
             FROM ask_fts
             JOIN ask_version ON ask_version.rowid = ask_fts.rowid
             JOIN ask_turn ON ask_turn.id = ask_version.turn_id
             JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
             WHERE ask_fts MATCH ? AND \(clauses.joined(separator: " AND "))
-            ORDER BY bm25(ask_fts), ask_version.sent_at DESC, ask_version.id DESC
+            ORDER BY rank, ask_version.sent_at DESC, ask_version.id DESC
             LIMIT ?
             """
         let statement = LibrarySearch.Statement(sql: sql, arguments: StatementArguments(arguments))
@@ -420,6 +425,22 @@ extension LocalStore {
         let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
         HaloLog.store.info("\(SearchLogLine(ms: ms, kinds: 1, hits: hits.count).text, privacy: .public)")
         return hits
+    }
+
+    /// The evidence path fetches only the matched owner-authored message, not the full thread or its replies.
+    public func askOwnMessage(conversationID: String, versionID: String) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchOne(
+                    db,
+                    sql: """
+                        SELECT ask_version.text FROM ask_version
+                        JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                        JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
+                        WHERE ask_version.id = ? AND ask_conversation.id = ? AND ask_conversation.trashed_at IS NULL
+                        """, arguments: [versionID, conversationID])
+            }
+        }
     }
 
     /// Settings › Ask › Keep chats (D14): deletes every chat whose last activity is older than `keepDays` days, in
