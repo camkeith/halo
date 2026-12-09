@@ -1,6 +1,8 @@
 import AppKit
 import HaloCore
+import HaloUI
 import SwiftUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -148,6 +150,85 @@ import Testing
                 host.layoutSubtreeIfNeeded()
                 return button(titled: "Try Again", in: host) == nil
             })
+    }
+
+    @Test func aSlowFirstReadDrawsSkeletonBlocksButARefreshKeepsTheGrid() async throws {
+        let database = FakeCalendarDatabase()
+        let event = CalendarModelHarness.event("review", day: 9, hour: 11)
+        database.add(event)
+        let backend = FakeCalendarBackend(database: database)
+        let clock = TestClock()
+        let service = CalendarService(
+            store: CalendarStore(backend: backend),
+            clock: CalendarSyncClock(now: { clock.now.offset }, sleep: { try await clock.sleep(for: $0) }),
+            center: NotificationCenter(), workspaceCenter: NotificationCenter())
+        let period = CalendarPeriod(view: .week, interval: CalendarModelHarness.week)
+        let model = CalendarModel(service: service, period: period)
+        let defaults = try #require(UserDefaults(suiteName: "CalendarAccessTests.\(UUID())"))
+        let section = CalendarSection(
+            model: model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)), router: CalendarFixtureRouter(),
+            datePicker: SystemCalendarDatePickerProvider())
+        let initial = holdNextRead(backend)
+        defer { initial.release.signal() }
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
+        try #require(await eventually { initial.entered.withLock { $0 } })
+        let blank = try columnImage(model: model)
+        #expect(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .milliseconds(299))
+        #expect(try columnImage(model: model) == blank)
+        clock.advance(by: .milliseconds(1))
+        try #require(
+            await eventually { (try? columnImage(model: model)).map { $0 != blank } == true },
+            "The Week column should draw placeholders after 300 ms of a held first read.")
+        initial.release.signal()
+
+        try #require(await eventually { model.occurrences[CalendarModelHarness.key("review")] != nil })
+        #expect(!service.skeletonDue)
+        let loaded = try columnImage(model: model)
+        let refresh = holdNextRead(backend)
+        defer { refresh.release.signal() }
+        service.refreshCommand()
+        try #require(await eventually { refresh.entered.withLock { $0 } })
+        clock.advance(by: .milliseconds(300))
+        await Task.yield()
+        #expect(clock.sleepers == 0)
+        #expect(try columnImage(model: model) == loaded)
+        refresh.release.signal()
+    }
+
+    private func columnImage(model: CalendarModel) throws -> Data {
+        let calendar = Calendar.current
+        let now = FakeCalendar.date(9, 11)
+        let grid = CalendarWeekGrid(
+            days: [calendar.startOfDay(for: now)], occurrences: Array(model.occurrences.values), calendar: calendar,
+            settings: CalendarSettings(), dayWidth: 112, allDayOpen: false)
+        let context = CalendarGridContext(
+            grid: grid, model: model, selection: nil, isFocused: false, now: now, increaseContrast: false,
+            select: { _ in }, openDay: { _ in }, popovers: CalendarPopoverCoordinator(), beforeOpenEvent: {})
+        let column = CalendarDayColumnView(
+            context: context, dayIndex: 0, titleSize: 12, width: 120, height: grid.layout.dayHeight)
+        let renderer = ImageRenderer(content: column.environment(\.colorScheme, .light))
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        return try #require(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    private func holdNextRead(_ backend: FakeCalendarBackend) -> FetchGate {
+        let gate = FetchGate()
+        backend.counters.withLock {
+            $0.afterNextEventSnapshot = {
+                gate.entered.withLock { $0 = true }
+                _ = gate.release.wait(timeout: .now() + 10)
+            }
+        }
+        return gate
+    }
+
+    private final class FetchGate: Sendable {
+        let entered = Mutex(false)
+        let release = DispatchSemaphore(value: 0)
     }
 
     private func showMyCalendar(in view: NSView) -> NSButton? {

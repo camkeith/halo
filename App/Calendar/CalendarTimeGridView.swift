@@ -86,6 +86,9 @@ struct CalendarDayColumnView: View {
             )
             .contentShape(Rectangle())
             .onTapGesture { context.select(nil) }
+            if context.model.service.skeletonDue, day.blocks.isEmpty, day.more.isEmpty {
+                loadingBlocks(hourHeight: grid.layout.hourHeight)
+            }
             ForEach(day.blocks, id: \.key) { block in
                 if let occurrence = grid.occurrences[block.key] {
                     let selected = context.selection == .event(block.key)
@@ -118,6 +121,17 @@ struct CalendarDayColumnView: View {
         .frame(width: width, height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+
+    private func loadingBlocks(hourHeight: CGFloat) -> some View {
+        ForEach([10, 14], id: \.self) { hour in
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+                .fill(HaloTokens.Color.sunken.color)
+                .frame(width: max(0, width - 2 * HaloTokens.Spacing.sm), height: hourHeight * 0.75)
+                .offset(x: HaloTokens.Spacing.xs, y: CGFloat(hour) * hourHeight + HaloTokens.Spacing.xs)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
     }
 
     private func dictationLane(on day: Date, in calendar: Calendar) -> some View {

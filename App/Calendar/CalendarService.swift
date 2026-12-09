@@ -48,6 +48,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     /// The last fetch failed ("Couldn't read your calendar.", D11); drawn occurrences stay.
     private(set) var fetchFailed = false
     private(set) var isVisible = false
+    private(set) var skeletonDue = false
 
     @ObservationIgnored let store: CalendarStore
     @ObservationIgnored private let clock: CalendarSyncClock
@@ -56,6 +57,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     @ObservationIgnored private var observation: (any CalendarChangeObservation)?
     @ObservationIgnored private var coalescing: (count: Int, first: Duration, task: Task<Void, Never>)?
     @ObservationIgnored private var fetching = false
+    @ObservationIgnored private var skeletonTask: Task<Void, Never>?
     @ObservationIgnored private var followUp = false
     /// A read started before an event-data purge cannot publish, even after the surface or access returns.
     @ObservationIgnored private var eventDataEpoch = 0
@@ -87,6 +89,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     isolated deinit {
         coalescing?.task.cancel()
         dropTask?.cancel()
+        skeletonTask?.cancel()
         observation?.cancel()
         for observer in observers { observer.center.removeObserver(observer.token) }
     }
@@ -107,6 +110,7 @@ nonisolated struct CalendarSyncClock: Sendable {
             dropDeadline = nil
             Task { await appear() }
         } else {
+            clearLoadingSkeleton()
             stopObserving()
             coalescing?.task.cancel()
             coalescing = nil
@@ -291,6 +295,7 @@ nonisolated struct CalendarSyncClock: Sendable {
             return
         }
         fetching = true
+        if period.scale == .days, !cache.covers(period.interval) { scheduleLoadingSkeleton() }
         let interval = Self.fetchInterval(for: period.interval, scale: period.scale)
         if period.scale == .days { lastFetchCenter = Self.center(period.interval) }
         let scale = period.scale
@@ -325,6 +330,7 @@ nonisolated struct CalendarSyncClock: Sendable {
 
     private func finishFetch(_ result: CalendarFetch?, scale: Scale, epoch: Int) {
         fetching = false
+        clearLoadingSkeleton()
         defer {
             if followUp {
                 followUp = false
@@ -342,6 +348,21 @@ nonisolated struct CalendarSyncClock: Sendable {
             // An error may mean access was revoked (eventStoreNotAuthorized, D11).
             Task { await checkAccess() }
         }
+    }
+
+    private func scheduleLoadingSkeleton() {
+        let deadline = clock.now() + .milliseconds(300)
+        skeletonTask = Task { [weak self, clock] in
+            do { try await clock.sleep(deadline - clock.now()) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.skeletonDue = true
+        }
+    }
+
+    private func clearLoadingSkeleton() {
+        skeletonTask?.cancel()
+        skeletonTask = nil
+        skeletonDue = false
     }
 
     private func scheduleDrop() {
@@ -363,6 +384,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     }
 
     private func dropEventData() {
+        clearLoadingSkeleton()
         eventDataEpoch += 1
         cache.removeAll()
         yearCache.removeAll()
