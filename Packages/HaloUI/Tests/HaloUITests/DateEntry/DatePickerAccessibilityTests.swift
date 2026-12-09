@@ -93,7 +93,7 @@ import Testing
         }
         #expect(announced.isEmpty)
         if let text = state.takeAnnouncement(at: F.at(0.8 + 0.5)) { announced.append(text) }
-        #expect(announced == ["Tomorrow, Tue, Dec 8"])
+        #expect(announced == ["Tomorrow, Tue, Dec 8, 2:30 PM"])
     }
 
     @Test func debounceIsAFunctionOfEditTimes() {

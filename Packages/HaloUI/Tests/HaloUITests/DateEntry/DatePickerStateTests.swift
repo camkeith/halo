@@ -134,19 +134,20 @@ import Testing
 
     @Test func pendingTextDoesNotFlicker() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        let lastPreview = "Fri, Dec 11, 2:30 PM"
         state.type("fri", at: now)
-        #expect(state.preview == .resolved("Fri, Dec 11"))
+        #expect(state.preview == .resolved(lastPreview))
         let edits = ["fri b", "fri bl", "fri blu", "fri blue", "fri blue "]
         for (index, text) in edits.enumerated() {
             let time = F.at(0.1 * Double(index + 1))
             state.type(text, at: time)
             state.settle(at: time)
-            #expect(state.preview == .pending(lastResolved: "Fri, Dec 11"))
+            #expect(state.preview == .pending(lastResolved: lastPreview))
             #expect(state.isApplyEnabled)
             #expect(state.applyValue == nil)
         }
         state.settle(at: F.at(0.5 + 0.4))
-        #expect(state.preview == .pending(lastResolved: "Fri, Dec 11"))
+        #expect(state.preview == .pending(lastResolved: lastPreview))
         state.settle(at: F.at(0.5 + 0.5))
         #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
         #expect(!state.isApplyEnabled)
@@ -213,9 +214,11 @@ import Testing
     @Test func aTypedDayKeepsTheTime() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.type("tomorrow", at: now)
-        #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8"))
-        #expect(state.applyValue == .date(F.date(2026, 12, 8, 14, 30)))
+        #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8, 2:30 PM"))
+        #expect(state.applyAccessibilityLabel == "Apply Tomorrow, 2:30 PM")
         #expect(state.timeText == "2:30 PM")
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 14, 30)))
     }
 
     // MARK: Time (D9)

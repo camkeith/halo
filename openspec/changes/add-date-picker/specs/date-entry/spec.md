@@ -34,6 +34,10 @@ Every place in Halo where a user enters a date, a time or a date range SHALL use
 - **WHEN** the pending value is Friday, December 11, 2026 at 3:00 PM
 - **THEN** the preview reads "Fri, Dec 11, 3:00 PM", and after Apply the field reads "Fri, Dec 11, 3:00 PM"
 
+#### Scenario: A day-only phrase preserves and previews the time
+- **WHEN** on December 7, 2026, the user types "tomorrow" into a `.dateAndTime` field holding December 7 at 2:30 PM on an en_US Mac
+- **THEN** the preview and its settled VoiceOver announcement read "Tomorrow, Tue, Dec 8, 2:30 PM", and Apply keeps 2:30 PM
+
 ### Requirement: Time zone shown only when it differs
 
 A field and the popover's time row SHALL show the value's time zone short name only when that zone differs from the Mac's time zone. The name SHALL follow daylight saving on the value's own date, in the calendar's locale.
@@ -155,7 +159,7 @@ Each edit of the typed line SHALL resolve through `DateResolver` with the picker
 - **THEN** the popover opens with "t" in the typed line and the typed line focused
 
 #### Scenario: Typing after a click
-- **WHEN** the user clicks a field to open its popover and types "tomorrow"
+- **WHEN** the user clicks a `.date` field to open its popover and types "tomorrow"
 - **THEN** the characters go into the typed line and the preview reads "Tomorrow, Tue, Dec 8"
 
 ### Requirement: A typed time keeps the day

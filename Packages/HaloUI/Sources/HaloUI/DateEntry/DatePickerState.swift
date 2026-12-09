@@ -183,7 +183,7 @@ public struct DatePickerState: Equatable, Sendable {
         if hasTypedText {
             switch mode {
             case .range: return typedRange().map(Value.range)
-            case .date, .dateAndTime: return typedValue().map { Value.date($0.date) }
+            case .date, .dateAndTime: return typedValue().map(Value.date)
             }
         }
         switch mode {
@@ -534,7 +534,7 @@ public struct DatePickerState: Equatable, Sendable {
                 range = typedRange()
                 if let range { show(range.start) }
             case .date, .dateAndTime:
-                value = typedValue()?.date
+                value = typedValue()
                 if let value { show(localCalendar.startOfDay(for: value)) }
             }
             if let value, mode == .dateAndTime {
@@ -560,26 +560,25 @@ public struct DatePickerState: Equatable, Sendable {
         case .date, .dateAndTime:
             guard let typed = typedValue() else { return nil }
             return DateEntryFormat.previewText(
-                typed.date, hasTime: mode == .dateAndTime && typed.hasTime, timeZone: timeZone, calendar: calendar,
-                now: now)
+                typed, hasTime: mode == .dateAndTime, timeZone: timeZone, calendar: calendar, now: now)
         }
     }
 
     /// The typed text read against the value it started from: a time with no day keeps the pending day unless the
     /// field was empty and no day was chosen (D10); a day with no time keeps the pending time.
-    private func typedValue() -> (date: Date, hasTime: Bool)? {
+    private func typedValue() -> Date? {
         let local = localCalendar
         guard let result = DateResolver(calendar: local).resolve(typedText, now: now, preference: preference) else {
             return nil
         }
         let base = typingBase ?? value
-        if mode == .date { return (local.startOfDay(for: result.date), false) }
+        if mode == .date { return local.startOfDay(for: result.date) }
         if !result.hasDay, initialValue != nil || dayChosen, let base {
             let parts = local.dateComponents([.hour, .minute], from: result.date)
-            return (time(TimeOfDay(hour: parts.hour ?? 0, minute: parts.minute ?? 0), on: base), true)
+            return time(TimeOfDay(hour: parts.hour ?? 0, minute: parts.minute ?? 0), on: base)
         }
-        if !result.hasTime { return (keepingTime(on: result.date, from: base), false) }
-        return (result.date, true)
+        if !result.hasTime { return keepingTime(on: result.date, from: base) }
+        return result.date
     }
 
     private func typedRange() -> DateInterval? {
