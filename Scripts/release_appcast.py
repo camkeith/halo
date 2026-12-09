@@ -9,9 +9,18 @@ SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 
 
 def require_https(url):
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.username is not None or parts.fragment:
-        raise ValueError("expected HTTPS release URL without credentials or a fragment")
+    message = "expected HTTPS release URL without credentials or a fragment"
+    # urlsplit strips some controls and only validates the port when accessed.
+    if not isinstance(url, str) or any(c in url for c in "#\\") or not all(32 < ord(c) < 127 for c in url):
+        raise ValueError(message)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise ValueError(message) from None
+    if (parts.scheme != "https" or not (parts.hostname or "").rstrip(".") or parts.username is not None
+            or parts.netloc.endswith(":") or port == 0):
+        raise ValueError(message)
     return parts
 
 
@@ -61,6 +70,6 @@ def validate_candidate_item(item, inputs, dmg_size):
                               for part in segments))
     except ValueError:
         valid_path = False
-    if not valid_path or any(c in url for c in "?#\\") or any(c.isspace() for c in url):
+    if not valid_path or "?" in url:
         raise ValueError("enclosure must use a per-tag HTTPS Halo.dmg URL")
     return url

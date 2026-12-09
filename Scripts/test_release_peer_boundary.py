@@ -3,6 +3,7 @@
 from pathlib import Path
 import shlex
 import subprocess
+import tempfile
 import unittest
 
 
@@ -10,6 +11,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PeerBoundaryTests(unittest.TestCase):
+    def test_export_and_runtime_require_the_same_halo_peer_identities(self):
+        from release_export import developer_id_requirement
+
+        team = "ABCDE12345"
+        source_dir = ROOT / "Packages/HaloCore/Sources/HaloCore"
+        with tempfile.TemporaryDirectory(prefix="release-peer-contract-") as temporary:
+            probe = Path(temporary) / "main.swift"
+            executable = probe.with_suffix("")
+            probe.write_text(f'''
+let policy = PeerSigningPolicy(teamIdentifier: "{team}")!
+print(policy.appRequirement)
+print(policy.serviceRequirement(.speech))
+print(policy.serviceRequirement(.llm))
+''')
+            subprocess.run([
+                "/usr/bin/swiftc", "-DHALO_DISTRIBUTION", "-target", "arm64-apple-macosx26.0",
+                str(source_dir / "PeerSigningPolicy.swift"), str(source_dir / "ServiceContract.swift"),
+                str(probe), "-o", str(executable),
+            ], cwd=ROOT, check=True)
+            requirements = subprocess.check_output([executable], text=True).splitlines()
+        self.assertEqual(requirements, [developer_id_requirement(team, identifier) for identifier in (
+            "io.github.camkeith.halo", "io.github.camkeith.halo.speech", "io.github.camkeith.halo.llm",
+        )])
+
     def test_distribution_module_removes_development_constructors(self):
         from release_preflight import xcode_command
 

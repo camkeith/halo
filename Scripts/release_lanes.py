@@ -8,7 +8,8 @@ import binascii
 import plistlib
 import re
 import subprocess
-from urllib.parse import urlsplit
+
+from release_appcast import require_https
 
 
 SERVICE_DIR = "Contents/XPCServices"
@@ -61,18 +62,13 @@ MACHO_MAGIC = {
 
 def shipping_updater(feed_url, public_key):
     """Build checked expectations from independent release inputs, not the app plist."""
+    message = "shipping requires an expected HTTPS feed URL without credentials or a fragment"
     try:
-        url = urlsplit(feed_url)
-        host = (url.hostname or "").rstrip(".")
-        port = url.port  # Reject malformed or out-of-range explicit ports.
-        valid_url = (url.scheme == "https" and host and host != "invalid" and not host.endswith(".invalid")
-                     and url.username is None and "#" not in feed_url and "\\" not in feed_url
-                     and all(32 < ord(character) < 127 for character in feed_url)
-                     and (port is None or port > 0))
+        host = require_https(feed_url).hostname.rstrip(".")
     except ValueError:
-        valid_url = False
-    if not valid_url:
-        raise ValueError("shipping requires an expected HTTPS feed URL without credentials or a fragment")
+        raise ValueError(message) from None
+    if host == "invalid" or host.endswith(".invalid"):
+        raise ValueError(message)
     try:
         decoded = base64.b64decode(public_key, validate=True)
     except (ValueError, binascii.Error):

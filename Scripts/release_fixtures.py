@@ -118,6 +118,7 @@ SUITES = {
     ),
     "peer-boundary": (
         "test_release_peer_boundary.PeerBoundaryTests.test_distribution_module_removes_development_constructors",
+        "test_release_peer_boundary.PeerBoundaryTests.test_export_and_runtime_require_the_same_halo_peer_identities",
     ),
     "stage-pins": (
         "test_release_fixtures.ReleaseStagePinsTests.test_downloads_then_reuses_a_verified_archive",
@@ -219,6 +220,7 @@ SUITES = {
         "test_release_fixtures.PublishedTests.test_exact_readback_passes_without_writes",
         "test_release_fixtures.PublishedTests.test_refuses_changed_served_bytes",
         "test_release_fixtures.PublishedTests.test_refuses_wrong_client_metadata",
+        "test_release_fixtures.PublishedTests.test_refuses_malformed_feed_url_even_when_approved_metadata_and_route_match",
         "test_release_fixtures.PublishedTests.test_refuses_wrong_or_duplicate_eligibility_even_when_hashes_match",
         "test_release_fixtures.PublishedTests.test_refuses_noncanonical_enclosure_even_when_hashes_and_route_match",
         "test_release_fixtures.PublishedTests.test_refuses_ambiguous_candidate_or_enclosure_even_when_hashes_match",

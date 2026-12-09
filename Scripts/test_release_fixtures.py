@@ -2153,13 +2153,23 @@ class ReleaseInputTests(unittest.TestCase):
             check_bundle_builds(inputs, metadata)
 
     def test_rejects_mismatched_update_metadata(self):
-        from release_inputs import ReleaseInputs, check_update_build
+        from release_appcast import approved_enclosure
+        from release_inputs import ReleaseInputs
 
         inputs = ReleaseInputs("v0.1.0", "1", self.commit)
-        check_update_build(inputs, {"shortVersionString": "0.1.0", "version": "1"})
-        for item in ({"shortVersionString": "0.1.0", "version": "2"}, {"version": "1"}):
-            with self.subTest(item=item), self.assertRaisesRegex(ValueError, "appcast: wrong TAG or BUILD"):
-                check_update_build(inputs, item)
+        url = "https://example.invalid/releases/v0.1.0/Halo.dmg"
+        feed = f'''<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+          <channel><item><sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+          <sparkle:version>1</sparkle:version><sparkle:minimumSystemVersion>26.0.0</sparkle:minimumSystemVersion>
+          <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+          <enclosure url="{url}" length="5"/></item></channel></rss>'''.encode()
+        self.assertEqual(approved_enclosure(feed, inputs, 5), url)
+        for original, replacement, field in (
+            (b"<sparkle:version>1", b"<sparkle:version>2", "version"),
+            (b"<sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>", b"", "shortVersionString"),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, rf"exactly one {field} matching"):
+                approved_enclosure(feed.replace(original, replacement, 1), inputs, 5)
 
     def test_rejects_mismatched_source_or_artifact_receipts(self):
         from release_inputs import ReleaseInputs, SourceReceipt, artifact_receipt, check_receipts
@@ -2380,6 +2390,19 @@ class PublishedTests(ApprovalFixture):
                 (self.readback / "Info.plist").write_bytes(plistlib.dumps({**self.info, key: wrong}))
                 self.assert_refused(f"client metadata: {key}")
 
+    def test_refuses_malformed_feed_url_even_when_approved_metadata_and_route_match(self):
+        for authority in ("example.invalid:abc", "example.invalid:65536", "example.invalid:0",
+                          "example.inva\tlid", "example.invalid\\", "example.invalid:"):
+            with self.subTest(authority=authority):
+                url = f"https://{authority}/appcast.xml"
+                self.binding["feed_url"] = url
+                info = plistlib.dumps({**self.info, "SUFeedURL": url})
+                self.plist.write_bytes(info)
+                (self.readback / "Info.plist").write_bytes(info)
+                (self.readback / "responses.json").write_text(json.dumps({**self.routes, "feed_url": url}))
+                self.bind_feed(self.feed)
+                self.assert_refused("expected HTTPS release URL")
+
     def test_refuses_wrong_or_duplicate_eligibility_even_when_hashes_match(self):
         for field, correct, wrong in (("minimumSystemVersion", "26.0.0", "25.0.0"),
                                       ("hardwareRequirements", "arm64", "x86_64"),
@@ -2399,6 +2422,8 @@ class PublishedTests(ApprovalFixture):
                     self.dmg_url.replace("download/", "download/../"),
                     self.dmg_url.replace("download/", "download/%2e%2e/"),
                     self.dmg_url.replace("download/", "download//"),
+                    self.dmg_url.replace("example.invalid", "example.invalid:abc"),
+                    self.dmg_url.replace("example.invalid", "example.invalid:0"),
                     self.dmg_url + "?"):
             with self.subTest(url=url):
                 self.bind_feed(self.feed.replace(self.dmg_url.encode(), url.encode(), 1))

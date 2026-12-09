@@ -69,11 +69,6 @@ def check_bundle_builds(inputs, metadata):
         check_build(inputs, name, info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"))
 
 
-def check_update_build(inputs, item):
-    """Check the parsed Sparkle version fields of the candidate appcast item."""
-    check_build(inputs, "appcast", item.get("shortVersionString"), item.get("version"))
-
-
 def digest(stream):
     hashed = hashlib.sha256()
     for block in iter(lambda: stream.read(1024 * 1024), b""):
