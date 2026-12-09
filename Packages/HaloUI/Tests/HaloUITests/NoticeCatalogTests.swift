@@ -147,7 +147,8 @@ enum NoticeFixtures {
         for notice in all {
             let high = notice.tier == .p0 || (notice.tier == .p1 && notice.role != .info)
             #expect(notice.announce.priority == (high ? .high : .medium), "\(notice.row)")
-            #expect(notice.announce.text.hasPrefix(notice.title))
+            let copy = [notice.accessibilityTitle, notice.accessibilityDetail].compactMap { $0 }.joined(separator: " ")
+            #expect(notice.announce.text == copy)
         }
     }
 }

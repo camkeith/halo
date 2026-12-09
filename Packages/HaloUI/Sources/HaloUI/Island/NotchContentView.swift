@@ -513,12 +513,14 @@ public struct NotchContentView: View {
                     .foregroundStyle(HaloTokens.Color.ink.color)
                     .lineLimit(1)
                     .frame(height: 16, alignment: .leading)
+                    .accessibilityLabel(notice.accessibilityTitle)
                 if let detail = notice.detail {
                     Text(detail)
                         .font(.system(size: 12))
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                         .lineLimit(1)
                         .frame(height: 16, alignment: .leading)
+                        .accessibilityLabel(notice.accessibilityDetail ?? detail)
                 }
             }
             .frame(width: textWidth, alignment: .leading)
@@ -533,7 +535,7 @@ public struct NotchContentView: View {
         .frame(width: width, alignment: .topLeading)
         // One group: the title, then the detail, then the action and Close as buttons (report 17 §6.1).
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(notice.title)
+        .accessibilityLabel(notice.accessibilityTitle)
         .modifier(bodyMotion(group: 1))
     }
 

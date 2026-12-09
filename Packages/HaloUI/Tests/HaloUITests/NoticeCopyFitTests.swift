@@ -35,19 +35,6 @@ import Testing
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
-    /// Cuts the middle of `text` with an ellipsis until it fits `limit`, as the renderer does for names.
-    private static func middleTruncated(_ text: String, to limit: CGFloat, _ font: NSFont) -> String {
-        guard width(text, font) > limit else { return text }
-        var characters = Array(text)
-        while characters.count > 2 {
-            characters.remove(at: characters.count / 2)
-            let half = characters.count / 2
-            let candidate = String(characters[..<half]) + "\u{2026}" + String(characters[half...])
-            if width(candidate, font) <= limit { return candidate }
-        }
-        return text
-    }
-
     private static func lineCount(_ text: String, _ font: NSFont, width: CGFloat) -> Int {
         let attributed = NSAttributedString(string: text, attributes: [.font: font])
         let setter = CTFramesetterCreateWithAttributedString(attributed)
@@ -57,11 +44,7 @@ import Testing
     }
 
     @Test func notchTitlesAndDetailsFitTheExpandedColumn() {
-        let app = Self.middleTruncated(NoticeFixtures.app, to: 90, Self.titleFont)
-        let device = Self.middleTruncated(NoticeFixtures.device, to: 160, Self.detailFont)
-        #expect(Self.width(app, Self.titleFont) <= 90)
-        #expect(Self.width(device, Self.detailFont) <= 160)
-        let notices = NoticeFixtures.everyNotice(app: app, device: device)
+        let notices = NoticeFixtures.everyNotice()
         for notice in notices {
             let lines = [(notice.title, Self.titleFont), (notice.detail, Self.detailFont)]
             for case (let text?, let font) in lines {
@@ -84,9 +67,49 @@ import Testing
         }
     }
 
+    @Test func longAppAndDeviceNamesFitWithoutClippingTheNoticeSentence() throws {
+        let app = "StudioX" + String(repeating: "W", count: 120) + "7"
+        let device = "MicX" + String(repeating: "W", count: 120) + "9"
+        let d1 = NoticeCatalog.d1(app: app)
+        let d5 = NoticeCatalog.d5(app: app)
+        let b2 = NoticeCatalog.b2(device: device)
+
+        let appName = String(d1.title.dropFirst("Couldn't type into ".count).dropLast())
+        let deviceName = String(try #require(b2.detail).dropLast(" stopped.".count))
+        #expect(appName.hasPrefix("Stu"))
+        #expect(appName.hasSuffix("7"))
+        #expect(appName.contains("\u{2026}"))
+        #expect(Self.width(appName, Self.titleFont) <= 90)
+        #expect(deviceName.hasPrefix("MicX"))
+        #expect(deviceName.hasSuffix("9"))
+        #expect(deviceName.contains("\u{2026}"))
+        #expect(Self.width(deviceName, Self.detailFont) <= 160)
+        #expect(d5.title == "Halo can't type into \(appName).")
+        #expect(b2.detail == "\(deviceName) stopped.")
+
+        for notice in [d1, d5, b2] {
+            #expect(Self.width(notice.title, Self.titleFont) <= Self.notchColumn)
+            if let detail = notice.detail {
+                #expect(Self.width(detail, Self.detailFont) <= Self.notchColumn)
+            }
+            let lines = FloatingBarFrame.noticeLines(for: notice)
+            #expect(lines.title <= 2)
+            #expect(lines.detail <= 2)
+        }
+        #expect(d1.announce.text.contains(app))
+        #expect(d5.announce.text.contains(app))
+        #expect(b2.announce.text.contains(device))
+        for notice in [d1, NoticeCatalog.d13(app: app)] {
+            let action = try #require(notice.action)
+            #expect(Self.width(action.caption, Self.captionFont) <= Self.barColumn)
+            #expect(action.caption.contains("\u{2026}"))
+            #expect(action.verb == "Paste into \(app)")
+        }
+    }
+
     @Test func actionVerbsFitAsOneCaptionLine() {
         for notice in NoticeFixtures.everyNotice() {
-            guard let verb = notice.action?.verb else { continue }
+            guard let verb = notice.action?.caption else { continue }
             #expect(Self.width(verb, Self.captionFont) <= Self.barColumn, "\(notice.row): \(verb)")
         }
     }

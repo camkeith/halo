@@ -28,11 +28,30 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents == false)
     }
 
+    @Test func mappedLongDestinationCommitsTheCompleteSentenceInTheNotch() throws {
+        let rig = NotchRig(clock: { 10 })
+        let app = "StudioX" + String(repeating: "W", count: 120) + "7"
+        let notice = NoticeMapping.notice(for: .copiedInstead(.couldNotType, appName: app))
+        rig.host.post(notice)
+
+        let content = try #require(rig.canvas.commits.last?.content)
+        #expect(content.shape == .notice(width: 320))
+        guard case .notice(let rendered) = content.body else {
+            Issue.record("The mapped notice did not reach the canvas")
+            return
+        }
+        #expect(rendered.title.hasPrefix("Couldn't type into Stu"))
+        #expect(rendered.title.contains("\u{2026}"))
+        #expect(rendered.title.hasSuffix("7."))
+        #expect(content.accessibilityValue == "Couldn't type into \(app).")
+        #expect(content.noticeSlots.compactMap { $0 }.first?.label == "Paste into \(app)")
+    }
+
     @Test(arguments: [false, true])
     func noticeHoverTracksRightAlignedButtons(wide: Bool) throws {
         let rig = NotchRig(clock: { 10 })
-        let app = wide ? String(repeating: "Wide App ", count: 12) : "Notes"
-        let notice = NoticeCatalog.d1(app: app)
+        var notice = NoticeCatalog.d1(app: "Notes")
+        if wide { notice.title = String(repeating: "Wide notice ", count: 12) }
         rig.host.post(notice)
         let width: CGFloat = wide ? 400 : 320
         try #require(rig.host.committed == .notice(width: width))

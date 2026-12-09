@@ -145,15 +145,17 @@ public struct FloatingBarView: View {
                     .foregroundStyle(HaloTokens.Color.ink.color)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(notice.accessibilityTitle)
                 if let detail = notice.detail {
                     Text(detail)
                         .haloTextStyle(HaloTokens.Typography.callout)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(notice.accessibilityDetail ?? detail)
                 }
                 if let action = notice.action {
-                    Text(action.verb)
+                    Text(action.caption)
                         .haloTextStyle(HaloTokens.Typography.caption)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                         .lineLimit(1)

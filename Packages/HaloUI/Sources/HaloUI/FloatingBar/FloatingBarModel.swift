@@ -147,7 +147,8 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .writing: "Writing"
         case .paused: "Dictation paused"
         case .ready: "Text inserted"
-        case .notice(let notice): [notice.title, notice.detail].compactMap { $0 }.joined(separator: " ")
+        case .notice(let notice):
+            [notice.accessibilityTitle, notice.accessibilityDetail].compactMap { $0 }.joined(separator: " ")
         case .hidden: ""
         }
     }

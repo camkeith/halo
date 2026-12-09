@@ -70,8 +70,10 @@ public struct HaloNotice: Sendable, Equatable {
         }
 
         public var symbol: String
-        /// The help tag, the VoiceOver label and the caption.
+        /// The full help tag and VoiceOver label.
         public var verb: String
+        var shortVerb: String?
+        public var caption: String { shortVerb ?? verb }
         public var effect: Effect
         public var activates: Activation
 
@@ -121,6 +123,10 @@ public struct HaloNotice: Sendable, Equatable {
     public var title: String
     /// One line, SF 12.
     public var detail: String?
+    var fullTitle: String?
+    var fullDetail: String?
+    public var accessibilityTitle: String { fullTitle ?? title }
+    public var accessibilityDetail: String? { fullDetail ?? detail }
     public var action: Action?
     /// The source of an outcome action, attached by the app when the dictation settles.
     public var sourceSessionID: UUID?

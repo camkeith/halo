@@ -395,7 +395,7 @@ public enum StatusFigure: Sendable, Equatable {
 
     public var label: String {
         switch self {
-        case .notice(let notice): notice.title
+        case .notice(let notice): notice.accessibilityTitle
         case .download(let name, let percent): "\(name) \(percent)% downloaded"
         }
     }

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Every notice Halo shows, one factory per row of report 17 §5.2 plus D16's additions (D13, T1, C2).
 ///
@@ -23,7 +23,10 @@ public enum NoticeCatalog {
         symbol: "text.insert", verb: "Paste into the current app", effect: .pasteLast, activates: .none)
 
     private static func pasteInto(_ app: String) -> Action {
-        Action(symbol: "text.insert", verb: "Paste into \(app)", effect: .pasteLast, activates: .none)
+        var action = Action(symbol: "text.insert", verb: "Paste into \(app)", effect: .pasteLast, activates: .none)
+        let name = fittedName(app, width: 90, font: .systemFont(ofSize: 11))
+        if name != app { action.shortVerb = "Paste into \(name)" }
+        return action
     }
 
     // MARK: P0, blockers at the hotkey
@@ -37,9 +40,10 @@ public enum NoticeCatalog {
 
     /// B2: the capture device failed or vanished.
     public static func b2(device: String) -> HaloNotice {
-        make(
-            .b2, key: "blocker", .p0, .error, .symbol("mic.slash"), "Microphone unavailable.", "\(device) stopped.",
-            chooseMicrophone, home: .menuLine)
+        let name = fittedName(device, width: 160, font: .systemFont(ofSize: 12))
+        return make(
+            .b2, key: "blocker", .p0, .error, .symbol("mic.slash"), "Microphone unavailable.", "\(name) stopped.",
+            chooseMicrophone, home: .menuLine, fullDetail: name == device ? nil : "\(device) stopped.")
     }
 
     /// B4: no usable engine. `percent` is the download's progress, nil when nothing is downloading.
@@ -64,9 +68,11 @@ public enum NoticeCatalog {
 
     /// D1: `copiedInstead(.couldNotType, app)`.
     public static func d1(app: String) -> HaloNotice {
-        make(
-            .d1, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Couldn't type into \(app).",
-            "Copied. Press \u{2318}V to paste.", pasteInto(app), home: .menuLine)
+        let name = fittedName(app, width: 90, font: .systemFont(ofSize: 13, weight: .medium))
+        return make(
+            .d1, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Couldn't type into \(name).",
+            "Copied. Press \u{2318}V to paste.", pasteInto(app), home: .menuLine,
+            fullTitle: name == app ? nil : "Couldn't type into \(app).")
     }
 
     /// D2: no text field, and the dictation is kept in Dictations.
@@ -92,9 +98,11 @@ public enum NoticeCatalog {
 
     /// D5: `copiedInstead(.appNotAllowed, app)`.
     public static func d5(app: String) -> HaloNotice {
-        make(
-            .d5, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type into \(app).",
-            "Copied. Allow it in System Settings.", openPrivacy, home: .diagnostics)
+        let name = fittedName(app, width: 90, font: .systemFont(ofSize: 13, weight: .medium))
+        return make(
+            .d5, key: "outcome", .p1, .warning, .symbol("doc.on.clipboard"), "Halo can't type into \(name).",
+            "Copied. Allow it in System Settings.", openPrivacy, home: .diagnostics,
+            fullTitle: name == app ? nil : "Halo can't type into \(app).")
     }
 
     /// D6: `notInserted(.focusChanged)`.
@@ -285,16 +293,43 @@ public enum NoticeCatalog {
 
     private static func gigabytes(_ value: Double) -> String { String(format: "%.1f", value) }
 
+    /// Give dynamic names their own budget, so the sentence and its punctuation stay visible.
+    private static func fittedName(_ name: String, width: CGFloat, font: NSFont) -> String {
+        func fits(_ text: String) -> Bool {
+            (text as NSString).size(withAttributes: [.font: font]).width <= width
+        }
+        guard !fits(name) else { return name }
+        let characters = Array(name)
+        var low = 0
+        var high = max(0, characters.count - 1)
+        var fitted = "\u{2026}"
+        while low <= high {
+            let count = low + (high - low) / 2
+            let candidate =
+                String(characters.prefix((count + 1) / 2)) + "\u{2026}" + String(characters.suffix(count / 2))
+            if fits(candidate) {
+                fitted = candidate
+                low = count + 1
+            } else {
+                high = count - 1
+            }
+        }
+        return fitted
+    }
+
     private static func make(
         _ row: HaloNotice.Row, key: String, _ tier: HaloNotice.Tier, _ role: HaloNotice.Role,
         _ trailing: HaloNotice.Trailing?, _ title: String, _ detail: String?, _ action: Action?,
-        home: HaloNotice.Home
+        home: HaloNotice.Home, fullTitle: String? = nil, fullDetail: String? = nil
     ) -> HaloNotice {
-        let spoken = [title, detail].compactMap { $0 }.joined(separator: " ")
+        let spoken = [fullTitle ?? title, fullDetail ?? detail].compactMap { $0 }.joined(separator: " ")
         let urgent = tier == .p0 || (tier == .p1 && role != .info)
-        return HaloNotice(
+        var notice = HaloNotice(
             row: row, key: key, tier: tier, role: role, trailing: trailing, title: title, detail: detail,
             action: action, life: life(row: row, tier: tier, hasAction: action != nil), home: home,
             announce: .init(text: spoken, priority: urgent ? .high : .medium))
+        notice.fullTitle = fullTitle
+        notice.fullDetail = fullDetail
+        return notice
     }
 }

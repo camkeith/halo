@@ -1504,7 +1504,7 @@ struct NotchEnvironment: Equatable {
     /// The "Halo" group's value (report 17 §6.1): a notice's title; Ready's "Inserted into Slack, 0.38 seconds";
     /// otherwise the meta row in words ("Listening, into Slack", "Dictation paused", "Writing").
     private func accessibilityValue() -> String {
-        if let notice = notchNotice?.notice { return notice.title }
+        if let notice = notchNotice?.notice { return notice.accessibilityTitle }
         if machine.capture == .ready {
             guard let app = machine.appName else { return "Inserted" }
             guard let seconds = latencySeconds() else { return "Inserted into \(app)" }
