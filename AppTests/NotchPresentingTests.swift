@@ -120,6 +120,64 @@ import Testing
         #expect(!rig.canvas.sensorActive)
     }
 
+    @Test(arguments: [false, true]) func lockOverridesBothBarModes(presentingFallback: Bool) {
+        let rig = NotchRig()
+        let workspace = NotificationCenter()
+        let session = NotificationCenter()
+        let availability = IslandScreenAvailability(workspace: workspace, session: session) {
+            rig.host.setScreenSuppressed($0)
+        }
+        rig.host.setStatusItemHidden(presentingFallback)
+        rig.update {
+            $0.surface = presentingFallback ? .island : .floatingBar
+            $0.hide = presentingFallback ? .hiddenWhilePresenting : .shown
+            $0.state = .listening(.pushToTalk, sessionID: Self.session)
+        }
+        let activeBar = presentingFallback ? FloatingBarStateMap.Presentation.captureOnly : .shows
+        #expect(rig.bar.presentation == activeBar)
+
+        session.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        #expect(rig.bar.presentation == .screenUnavailable)
+        #expect(!rig.canvas.isShown && !rig.canvas.sensorActive)
+        #expect(rig.host.queue.conditions.locked)
+
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(rig.bar.presentation == .screenUnavailable)
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        session.post(name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+        #expect(rig.bar.presentation == .screenUnavailable)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        #expect(rig.bar.presentation == activeBar)
+        #expect(!rig.host.queue.conditions.locked)
+        #expect(!availability.suppressed)
+    }
+
+    @Test func sleepOrdersOutTheNotchWithoutReplayingItsNotice() {
+        let rig = NotchRig()
+        let workspace = NotificationCenter()
+        let availability = IslandScreenAvailability(workspace: workspace, session: NotificationCenter()) {
+            rig.host.setScreenSuppressed($0)
+        }
+        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        #expect(rig.canvas.isShown && rig.pointer.installed == 1)
+        let commits = rig.canvas.commits.count
+
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(availability.suppressed)
+        #expect(rig.canvas.commits.count == commits)
+        #expect(!rig.canvas.isShown && !rig.canvas.sensorActive)
+        #expect(rig.canvas.ignoresMouseEvents && !rig.canvas.acceptsBodyClicks)
+        #expect(rig.pointer.installed == 0)
+        rig.host.post(NoticeCatalog.d8())
+        #expect(rig.host.queue.visible == nil)
+
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(rig.host.queue.visible?.notice.row == .d8)
+        rig.notices.close()
+        #expect(rig.host.queue.visible == nil)
+    }
+
     @Test func environmentRules() {
         var env = NotchEnvironment(
             surface: .island, hide: .shown, locked: false, statusItemHidden: false, capturing: false)

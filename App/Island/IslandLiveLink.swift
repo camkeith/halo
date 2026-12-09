@@ -4,6 +4,41 @@ import HaloCore
 import HaloPlatform
 import HaloUI
 
+/// Lock, system sleep and display sleep are independent. A wake is not an unlock.
+@MainActor final class IslandScreenAvailability {
+    private enum Gate: Hashable, Sendable { case lock, systemSleep, displaySleep }
+
+    private var gates: Set<Gate> = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    var suppressed: Bool { !gates.isEmpty }
+
+    init(workspace: NotificationCenter, session: NotificationCenter, changed: @escaping @MainActor (Bool) -> Void) {
+        let entries: [(NotificationCenter, Notification.Name, Gate, Bool)] = [
+            (session, Notification.Name("com.apple.screenIsLocked"), .lock, true),
+            (session, Notification.Name("com.apple.screenIsUnlocked"), .lock, false),
+            (workspace, NSWorkspace.willSleepNotification, .systemSleep, true),
+            (workspace, NSWorkspace.didWakeNotification, .systemSleep, false),
+            (workspace, NSWorkspace.screensDidSleepNotification, .displaySleep, true),
+            (workspace, NSWorkspace.screensDidWakeNotification, .displaySleep, false),
+        ]
+        for (center, name, gate, closed) in entries {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let wasSuppressed = self.suppressed
+                    if closed { self.gates.insert(gate) } else { self.gates.remove(gate) }
+                    if wasSuppressed != self.suppressed { changed(self.suppressed) }
+                }
+            }
+            observers.append((center, token))
+        }
+    }
+
+    isolated deinit {
+        for (center, token) in observers { center.removeObserver(token) }
+    }
+}
+
 /// Feeds the island renderer from the live App (improve-notch-island D3, D5, D11): the dictation controller and its
 /// settings, the screens, the lock, the accessibility display options, the status item's placement and the menu bar
 /// gaps. Created with dictation, so a test host never makes one and never orders a panel front.
@@ -32,7 +67,7 @@ import HaloUI
     private let sources: Sources
     private var applyGate = IslandSettingsApply()
     private var surface: HaloSurface = .floatingBar
-    private var locked = false
+    private var screenAvailability: IslandScreenAvailability?
     private var fullScreen = false
     private var statusItemHidden = false
     private var hallmark: NotchContentState.Hallmark?
@@ -179,7 +214,7 @@ import HaloUI
         snapshot.hide = controller.hideState
         snapshot.surface = surface
         snapshot.metrics = builtInMetrics()
-        snapshot.locked = locked
+        snapshot.locked = screenAvailability?.suppressed ?? false
         snapshot.fullScreen = fullScreen
         let autoHides = snapshot.metrics.map { $0.m < $0.h } ?? false
         snapshot.clickOnly = fullScreen || autoHides
@@ -267,7 +302,11 @@ import HaloUI
     private func observeNotifications() {
         let center = NotificationCenter.default
         let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
+        screenAvailability = IslandScreenAvailability(
+            workspace: workspace, session: DistributedNotificationCenter.default()
+        ) { [weak host] suppressed in
+            host?.setScreenSuppressed(suppressed)
+        }
         let entries: [(NotificationCenter, Notification.Name)] = [
             (workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
             (workspace, NSWorkspace.screensDidWakeNotification),
@@ -276,8 +315,6 @@ import HaloUI
             (center, NSApplication.didChangeScreenParametersNotification),
             (center, NSWindow.didMoveNotification),
             (center, NSWindow.didResizeNotification),
-            (distributed, Notification.Name("com.apple.screenIsLocked")),
-            (distributed, Notification.Name("com.apple.screenIsUnlocked")),
         ]
         for (source, name) in entries {
             let token = source.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -291,10 +328,6 @@ import HaloUI
 
     private func note(_ name: Notification.Name, window: NSWindow?) {
         switch name.rawValue {
-        case "com.apple.screenIsLocked":
-            locked = true
-        case "com.apple.screenIsUnlocked":
-            locked = false
         case NSWindow.didMoveNotification.rawValue, NSWindow.didResizeNotification.rawValue:
             guard let window, window === sources.status?.buttonWindow else { return }
             refreshScreens()

@@ -43,6 +43,7 @@ extension FloatingBarController: NotchBarSink {}
 struct NotchEnvironment: Equatable {
     var surface: HaloSurface
     var hide: CaptureHideState
+    /// Screen locked or asleep.
     var locked: Bool
     var statusItemHidden: Bool
     /// A dictation captures (listening or paused): the microphone is live.
@@ -60,6 +61,7 @@ struct NotchEnvironment: Equatable {
     /// The bar draws nothing while presenting or hidden, except the push-to-talk state of a capturing dictation
     /// while Halo's status item is itself hidden behind the housing (O16).
     var bar: FloatingBarStateMap.Presentation {
+        if locked { return .screenUnavailable }
         if presenting || hiddenByUser { return statusItemHidden && capturing ? .captureOnly : .hidden }
         return surface == .island ? .yieldsToIsland : .shows
     }
@@ -210,6 +212,12 @@ struct NotchEnvironment: Equatable {
     func update(_ next: Snapshot) {
         let old = snapshot
         snapshot = next
+        if next.locked && !old.locked {
+            // Disable the bar before the notice queue can clear its current card and trigger a redraw.
+            deps.bar?.setPresentation(.screenUnavailable)
+            hover.dismiss(at: deps.clock())
+            hideAll()
+        }
         if next.metrics != old.metrics, let metrics = next.metrics {
             canvas?.update(metrics: metrics)
             Self.logMetrics(metrics)
@@ -223,6 +231,13 @@ struct NotchEnvironment: Equatable {
         if next.focus != old.focus, next.focus != nil { resolveFocus() }
         syncConditions()
         render()
+    }
+
+    /// A lifecycle edge must hide immediately, without waiting to refresh other live inputs.
+    func setScreenSuppressed(_ suppressed: Bool) {
+        var next = snapshot
+        next.locked = suppressed
+        update(next)
     }
 
     /// The dictation key went down (the hotkey path, D11): the queue retracts, the hover gate closes, and the first
@@ -498,7 +513,7 @@ struct NotchEnvironment: Equatable {
 
     /// A pointer event from the sensor (at rest) or the monitors (a shape shows).
     func pointer(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer) {
-        guard !trackingNotchMenu else { return }
+        guard !snapshot.locked, !trackingNotchMenu else { return }
         let now = deps.clock()
         switch kind {
         case .leftDown:
@@ -923,7 +938,8 @@ struct NotchEnvironment: Equatable {
 
     private func render(cause: Cause = .state) {
         #if DEBUG
-            if held { return }
+            if held && !snapshot.locked { return }
+            held = false
         #endif
         syncPinned()
         let now = deps.clock()
@@ -1062,6 +1078,8 @@ struct NotchEnvironment: Equatable {
     private func hideAll() {
         settleTask?.cancel()
         deps.gapsPeriodic(false)
+        canvas?.acceptsBodyClicks = false
+        canvas?.ignoresMouseEvents = true
         canvas?.orderOut()
         canvas?.sensorActive = false
         committed = nil

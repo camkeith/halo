@@ -15,6 +15,8 @@ enum FloatingBarStateMap {
         case yieldsToIsland
         /// Hide While Presenting, or Halo hidden: nothing.
         case hidden
+        /// The screen is locked or asleep: order out at once, without a fade or input.
+        case screenUnavailable
         /// Presenting or hidden while Halo's status item is hidden behind the housing: only a capturing
         /// dictation's push-to-talk state (the live mark, no label, words or names), so the live microphone shows
         /// somewhere (O16).
@@ -25,7 +27,7 @@ enum FloatingBarStateMap {
     /// (improve-notch-island D16).
     static func inputKind(_ state: DictationState, presentation: Presentation = .shows) -> FloatingBarInput.Kind {
         switch presentation {
-        case .yieldsToIsland, .hidden:
+        case .yieldsToIsland, .hidden, .screenUnavailable:
             return .idle
         case .captureOnly:
             switch state {
@@ -122,6 +124,13 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
+        if presentation == .screenUnavailable {
+            model = .hidden
+            writingTask?.cancel()
+            writingTask = nil
+            panel?.orderOutImmediately()
+            return
+        }
         if presentation == .yieldsToIsland || presentation == .hidden {
             present(FloatingBarModel.hidden)
             return
@@ -275,6 +284,7 @@ enum FloatingBarStateMap {
 
     func present(reduceMotion: Bool) {
         let fromHidden = !isVisible
+        ignoresMouseEvents = false
         isDismissing = false
         presentation += 1
         let frame = self.frame
@@ -310,6 +320,13 @@ enum FloatingBarStateMap {
                     self.orderOut(nil)
                 }
             })
+    }
+
+    func orderOutImmediately() {
+        presentation += 1
+        isDismissing = false
+        ignoresMouseEvents = true
+        orderOut(nil)
     }
 
     /// The visible alpha, including a fade that has not finished. The window's model value is already the target.
