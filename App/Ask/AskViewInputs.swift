@@ -138,14 +138,8 @@ enum AskViewInputs {
                         items: $0.items)
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
-            let result: AskReplyResult
-            switch reply?.state {
-            case .searchOnly: result = .searchOnly
-            case .stopped: result = .stopped
-            case .done: result = reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
-            case .failed: result = .failed("Ask couldn’t show this reply.")
-            default: result = .working
-            }
+            let canRetry = canChangeVersion && edit == nil && !changing
+            let result = replyResult(reply, details: details, canRetry: canRetry)
             let blocks = AskMarkdown.blocks(text, final: result != .working)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let line =
@@ -160,13 +154,16 @@ enum AskViewInputs {
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,
-                retryAvailable: canChangeVersion && edit == nil && result != .working,
+                retryAvailable: canRetry && result != .working && !hasRecovery(result),
                 copyAvailable: !text.isEmpty)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo", finished: result != .working
             ) {
                 AskReplyView(
-                    reply: input, appearance: appearance, recover: { _ in },
+                    reply: input, appearance: appearance,
+                    recover: { recovery in
+                        if recovery == .retry { Task { await session.retry(version.id) } }
+                    },
                     copy: { session.copyReply(text) },
                     perform: { action in
                         switch action {
@@ -185,6 +182,23 @@ enum AskViewInputs {
             }
             return [owner, answer]
         }
+    }
+
+    static func replyResult(_ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool) -> AskReplyResult {
+        switch reply?.state {
+        case .searchOnly: .searchOnly
+        case .stopped: .stopped
+        case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
+        case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
+            .failed("The model service quit while answering. Your question is kept.", recovery: canRetry ? .retry : nil)
+        case .failed: .failed("Ask couldn’t show this reply.")
+        default: .working
+        }
+    }
+
+    private static func hasRecovery(_ result: AskReplyResult) -> Bool {
+        if case .failed(_, .some) = result { return true }
+        return false
     }
 
     private static func block(_ value: AskMarkdown.Block, citations: AskCitations) -> AskBlockInput {

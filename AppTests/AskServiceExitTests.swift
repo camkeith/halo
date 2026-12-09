@@ -1,0 +1,132 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloUI
+import Testing
+
+@testable import Halo
+
+@Suite(.serialized) @MainActor struct AskServiceExitTests {
+    @Test func serviceExitKeepsPartialAndRetrySavesADistinctVersion() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let service = ExitingService()
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let session = AskSession(store: store, runner: runner, resolveModel: { model })
+        var chatID: String?
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+
+        let question = "What did we decide about the orchard?"
+        session.draft = question
+        await session.sendFirst { chatID = $0 }
+        let savedChatID = try #require(chatID)
+        let watch = Task { await session.watchChat(savedChatID) }
+        defer { watch.cancel() }
+        try await waitFor { await service.received.count == 1 }
+        let partial = "We agreed to plant"
+        await service.emit(partial)
+        try await waitFor { session.preview?.text == partial }
+        await service.exit()
+        await runner.waitForReply(in: savedChatID)
+        let failed = try #require(try await store.conversation(id: savedChatID)?.selectedPath().first)
+        #expect(failed.text == question)
+        #expect(failed.reply?.state == .failed)
+        #expect(failed.reply?.text == partial)
+        #expect(try await store.replyDetails(conversationID: savedChatID)[failed.id]?.failure == "serviceQuit")
+
+        try await waitFor { session.transcript?.thread.version(id: failed.id)?.reply?.state == .failed }
+        let transcript = try #require(session.transcript)
+        let result = AskViewInputs.replyResult(failed.reply, details: transcript.replies[failed.id], canRetry: true)
+        let explanation = "The model service quit while answering. Your question is kept."
+        #expect(result == .failed(explanation, recovery: .retry))
+        #expect(
+            AskViewInputs.replyResult(failed.reply, details: transcript.replies[failed.id], canRetry: false)
+                == .failed(explanation))
+
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        func recoveryMenu() -> NSMenu? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(of: content).compactMap(\.menu).first { $0.item(withTitle: "Retry") != nil }
+        }
+        try await waitFor { recoveryMenu() != nil }
+        let menu = try #require(recoveryMenu())
+        let retry = try #require(menu.item(withTitle: "Retry"))
+        let action = try #require(retry.action)
+        #expect(menu.items.filter { $0.title == "Retry" }.count == 1)
+        #expect(await service.received.count == 1)
+        #expect(NSApp.sendAction(action, to: retry.target, from: retry))
+
+        let answer = "We agreed to plant three apple trees."
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.text == answer }
+        await runner.waitForReply(in: savedChatID)
+        let reopened = try await fixture.reopened()
+        let saved = try #require(try await reopened.conversation(id: savedChatID))
+        let retried = try #require(saved.selectedPath().first)
+        #expect(saved.turns.count == 1)
+        #expect(saved.turns.first?.versions.map(\.id) == [failed.id, retried.id])
+        #expect(retried.id != failed.id)
+        #expect(retried.text == question)
+        #expect(retried.reply?.state == .done)
+        #expect(retried.reply?.text == answer)
+        #expect(saved.version(id: failed.id)?.reply?.text == partial)
+        #expect(saved.version(id: failed.id)?.reply?.state == .failed)
+        let requests = await service.received
+        try #require(requests.count == 2)
+        #expect(requests[0].id != requests[1].id)
+        await reopened.close()
+    }
+
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    private func waitFor(
+        _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await condition(), sourceLocation: sourceLocation)
+    }
+
+    private actor ExitingService: AskStreamingService {
+        private(set) var received: [LLMRequest] = []
+        private var handler: (@Sendable (LLMStreamEvent) -> Void)?
+        private var exited = false
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            received.append(request)
+            if received.count > 1 {
+                return .init(
+                    text: "We agreed to plant three apple trees.", finish: .stop,
+                    stats: .init(modelID: HardwareModelTiers.qwen4B))
+            }
+            handler = onEvent
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !exited, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            return .cancelled()
+        }
+
+        func emit(_ text: String) {
+            guard let id = received.first?.id else { return }
+            handler?(.init(requestID: id, sequence: 1, kind: .text(text)))
+        }
+
+        func exit() { exited = true }
+        func cancel(requestID: UUID) async {}
+    }
+}
