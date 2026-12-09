@@ -68,13 +68,33 @@ import Testing
         database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
         let (store, _) = store()
         let event = try await occurrence(store, itemID: "a", on: 8)
-        _ = await store.detail(for: event)
-        guard case .present = await store.resolve(event) else {
+        let presentation = UUID()
+        _ = await store.detail(for: event, presentation: presentation)
+        guard case .present = await store.resolve(event, presentation: presentation) else {
             Issue.record("expected present")
             return
         }
         database.remove(itemID: "a")
-        #expect(await store.resolve(event) == .deleted)
+        #expect(await store.resolve(event, presentation: presentation) == .deleted)
+    }
+
+    @Test func aMissingRecordWithoutARefreshAndAFailedLookupDoNotConfirmDeletion() async throws {
+        database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
+        let (store, backend) = store()
+        let event = try await occurrence(store, itemID: "a", on: 8)
+        let unrelatedStore = CalendarStore(backend: backend)
+        let presentation = UUID()
+        _ = await store.detail(for: event, presentation: presentation)
+        database.remove(itemID: "a")
+
+        #expect(await unrelatedStore.resolve(event) != .deleted)
+        backend.counters.withLock { $0.failFetches = true }
+        #expect(await store.resolve(event, presentation: presentation) == .unresolved)
+        #expect(backend.counters.withLock { $0.refreshReads } == 0)
+
+        backend.counters.withLock { $0.failFetches = false }
+        #expect(await store.resolve(event, presentation: presentation) == .deleted)
+        #expect(backend.counters.withLock { $0.refreshReads } == 1)
     }
 
     @Test func aMovedEventKeepsItsKeyAndResolvesAsMoved() async throws {
@@ -97,14 +117,15 @@ import Testing
         database.add(FakeCalendar.weekly("s", starts: [1, 8, 15].map { FakeCalendar.date($0, 14) }))
         let (store, _) = store()
         let fifteenth = try await occurrence(store, itemID: "s", on: 15)
-        _ = await store.detail(for: fifteenth)
+        let presentation = UUID()
+        _ = await store.detail(for: fifteenth, presentation: presentation)
         // Calendar.app moves the series from 2:00 to 3:00 PM: every occurrence date changes with it.
         database.update(itemID: "s") { event in
             event.fields.start = event.fields.start.addingTimeInterval(3600)
             event.fields.end = event.fields.end.addingTimeInterval(3600)
             event.fields.occurrenceDate = event.fields.start
         }
-        let result = await store.resolve(fifteenth)
+        let result = await store.resolve(fifteenth, presentation: presentation)
         guard case .moved(let now) = result else {
             Issue.record("expected moved, got \(result)")
             return
@@ -117,9 +138,10 @@ import Testing
         database.add(FakeCalendar.weekly("s", starts: [8, 15].map { FakeCalendar.date($0, 14) }))
         let (store, _) = store()
         let fifteenth = try await occurrence(store, itemID: "s", on: 15)
-        _ = await store.detail(for: fifteenth)
+        let presentation = UUID()
+        _ = await store.detail(for: fifteenth, presentation: presentation)
         database.remove(itemID: "s")
-        #expect(await store.resolve(fifteenth) == .deleted)
+        #expect(await store.resolve(fifteenth, presentation: presentation) == .deleted)
     }
 
     @Test func movedToAReadOnlyCalendarResolvesAsReadOnly() async throws {

@@ -79,8 +79,11 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
         var mainThreadReads = 0
         var failFetches = false
         var fetchDelay: Duration = .zero
+        var beforeNextEventSnapshot: (@Sendable () -> Void)?
         var afterNextEventSnapshot: (@Sendable () -> Void)?
         var afterNextParticipantSnapshot: (@Sendable () -> Void)?
+        var omitItemFromNextFetch: String?
+        var refreshReads = 0
     }
 
     let database: FakeCalendarDatabase
@@ -111,21 +114,27 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
     }
 
     func events(in interval: DateInterval, calendarIDs: [String]?) throws -> [any CalendarEventRecord] {
-        let (fail, delay, afterSnapshot) = counters.withLock { counters in
+        let (fail, delay, beforeSnapshot, afterSnapshot, omittedItem) = counters.withLock { counters in
             counters.fetches.append((interval, calendarIDs))
+            let beforeSnapshot = counters.beforeNextEventSnapshot
+            counters.beforeNextEventSnapshot = nil
             let hook = counters.afterNextEventSnapshot
             counters.afterNextEventSnapshot = nil
-            return (counters.failFetches, counters.fetchDelay, hook)
+            let omittedItem = counters.omitItemFromNextFetch
+            counters.omitItemFromNextFetch = nil
+            return (counters.failFetches, counters.fetchDelay, beforeSnapshot, hook, omittedItem)
         }
         noteRead { _ in }
         if delay > .zero { Thread.sleep(forTimeInterval: Double(delay.milliseconds) / 1000) }
         if fail { throw CalendarFetchFailed() }
+        beforeSnapshot?()
         let events = database.state.withLock { $0.events }
         afterSnapshot?()
         return
             events
             .filter { event in
-                (calendarIDs?.contains(event.fields.calendarID) ?? true) && Self.overlaps(event.fields, interval)
+                event.fields.itemID != omittedItem && (calendarIDs?.contains(event.fields.calendarID) ?? true)
+                    && Self.overlaps(event.fields, interval)
             }
             .sorted { $0.fields.start < $1.fields.start }
             .map { FakeEventRecord(backend: self, fields: $0.fields) }
@@ -254,7 +263,7 @@ final class FakeEventRecord: CalendarEventRecord {
 
     /// True while the item exists; the fields then become the stored occurrence on the same day, else the first.
     func refresh() -> Bool {
-        backend.noteRead { _ in }
+        backend.noteRead { $0.refreshReads += 1 }
         let calendar = Calendar.current
         let events = backend.database.state.withLock { state in
             state.events.filter { $0.fields.itemID == fields.itemID }

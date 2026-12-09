@@ -132,7 +132,7 @@ import SwiftUI
             eventAnchor = anchor
             eventPositioning = positioning
             eventSpan = span(of: event)
-            model.openPopover = target
+            model.beginWeekPopover(for: event.key, router: router)
         } else {
             positioning.removeFromSuperview()
         }
@@ -356,6 +356,10 @@ struct CalendarEventPopoverView: View {
             if model.service.access != .fullAccess {
                 Text("Halo can't see your calendar anymore.")
                     .foregroundStyle(HaloTokens.Color.ink.color)
+            } else if isDeleted {
+                Text("This event was deleted.")
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                if let currentEvent { details(for: currentEvent) }
             } else if let move = movedEvent {
                 let day = move.start.formatted(
                     Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
@@ -367,12 +371,15 @@ struct CalendarEventPopoverView: View {
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Spacer(minLength: 0)
-                if movedEvent != nil, let goThere {
+                if isDeleted {
+                    CalendarBannerButton(title: "Close", keyEquivalent: "\r", action: close)
+                        .fixedSize()
+                } else if movedEvent != nil, let goThere {
                     CalendarBannerButton(title: "Go There", keyEquivalent: "\r") {
                         if let move = movedEvent { goThere(move) }
                     }
                     .fixedSize()
-                } else if let event = currentEvent, let router,
+                } else if let event = currentEvent, isPresenting(event.key), let router,
                     case .shown(let help) = router.availability(.openInCalendar)
                 {
                     CalendarOpenAppButton(help: help) {
@@ -383,7 +390,7 @@ struct CalendarEventPopoverView: View {
                     }
                     .fixedSize()
                 }
-                Button("Close", action: close).buttonStyle(.plain)
+                if !isDeleted { Button("Close", action: close).buttonStyle(.plain) }
             }
         }
         .padding(HaloTokens.Spacing.lg)
@@ -403,9 +410,16 @@ struct CalendarEventPopoverView: View {
         return model.weekPopoverMove(for: key, in: calendar)
     }
 
+    private var isDeleted: Bool {
+        guard case .week(let key) = source, isWeekPopoverOpen, model.service.access == .fullAccess else {
+            return false
+        }
+        return model.deletedWeekEvent == key
+    }
+
     private func isPresenting(_ key: OccurrenceKey) -> Bool {
         switch source {
-        case .week: currentEvent?.key == key
+        case .week: !isDeleted && movedEvent == nil && model.weekPopoverEvent(for: key, in: calendar) != nil
         case .ledger: model.dayLedgerEvent?.key == key
         }
     }
@@ -413,7 +427,9 @@ struct CalendarEventPopoverView: View {
     var currentEvent: CalendarOccurrence? {
         guard model.service.access == .fullAccess else { return nil }
         switch source {
-        case .week(let key): return model.weekPopoverEvent(for: key, in: calendar)
+        case .week(let key):
+            if !isDeleted, let event = model.weekPopoverEvent(for: key, in: calendar) { return event }
+            return model.lastPresentedWeekEvent(for: key, in: calendar)
         case .ledger(let event): return event
         }
     }
@@ -421,7 +437,7 @@ struct CalendarEventPopoverView: View {
     @ViewBuilder private func details(for event: CalendarOccurrence) -> some View {
         Text(event.title.isEmpty ? "New Event" : event.title)
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(HaloTokens.Color.ink.color)
+            .foregroundStyle(detailInk)
             .textSelection(.enabled)
             .accessibilityAddTraits(.isHeader)
         ScrollView {
@@ -437,14 +453,14 @@ struct CalendarEventPopoverView: View {
                 }
                 if let location = event.location, !location.isEmpty {
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                        Text("Location").foregroundStyle(HaloTokens.Color.ink2.color)
+                        Text("Location").foregroundStyle(detailLabelInk)
                         Text(location)
                     }
                 }
                 if let detail = model.presentedEventDetail, detail.key == event.key {
                     if let organizer = detail.organizerName { Text("From \(organizer).") }
                     if !detail.invitees.isEmpty {
-                        Text("Invitees").foregroundStyle(HaloTokens.Color.ink2.color)
+                        Text("Invitees").foregroundStyle(detailLabelInk)
                         ForEach(Array(detail.invitees.enumerated()), id: \.offset) { _, invitee in
                             Text(invitee.displayName)
                         }
@@ -454,10 +470,13 @@ struct CalendarEventPopoverView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .haloTextStyle(HaloTokens.Typography.callout)
-            .foregroundStyle(HaloTokens.Color.ink.color)
+            .foregroundStyle(detailInk)
             .textSelection(.enabled)
         }
     }
+
+    private var detailInk: Color { (isDeleted ? HaloTokens.Color.ink3 : HaloTokens.Color.ink).color }
+    private var detailLabelInk: Color { (isDeleted ? HaloTokens.Color.ink3 : HaloTokens.Color.ink2).color }
 
     private func time(_ date: Date) -> String {
         date.formatted(

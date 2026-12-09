@@ -41,7 +41,7 @@ import Testing
     /// Lets pending main-actor work and the store queue settle.
     private func settle() async {
         for _ in 0..<5 {
-            await service.store.forget(OccurrenceKey(itemID: "", instance: .single))
+            await service.store.forget(UUID())
             await Task.yield()
         }
     }

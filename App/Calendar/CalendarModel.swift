@@ -74,14 +74,22 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     var openPopover: CalendarObjectKey? {
         didSet {
             if oldValue != openPopover {
+                if let weekPresentation {
+                    let store = service.store
+                    Task { await store.forget(weekPresentation) }
+                }
+                weekPresentation = nil
                 lastWeekEvent = nil
                 resolvedWeekMove = nil
+                deletedWeekEvent = nil
                 weekPopoverNavigation = nil
+                if openPopover == nil { weekEventRouter = nil }
                 readPresentedEvent()
             }
         }
     }
     private(set) var resolvedWeekMove: CalendarOccurrence?
+    private(set) var deletedWeekEvent: OccurrenceKey?
     var weekPopoverNavigation: OccurrenceKey?
     private(set) var presentedEventDetail: CalendarEventDetail?
     var scrollAnchor: CalendarScrollAnchor
@@ -106,7 +114,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     @ObservationIgnored private var detailRead: Task<Void, Never>?
     @ObservationIgnored private var detailKey: OccurrenceKey?
     @ObservationIgnored private var detailGeneration: Int?
-    @ObservationIgnored private var lastWeekEvent: CalendarOccurrence?
+    private var lastWeekEvent: CalendarOccurrence?
+    @ObservationIgnored private var weekPresentation: UUID?
+    @ObservationIgnored private var weekEventRouter: (any CalendarLinkRouter)?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
     @ObservationIgnored private let workspaceCenter: NotificationCenter
@@ -145,6 +155,10 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     isolated deinit {
         detailRead?.cancel()
+        if let weekPresentation {
+            let store = service.store
+            Task { await store.forget(weekPresentation) }
+        }
         for task in tasks { task.cancel() }
         if let observer { workspaceCenter.removeObserver(observer) }
     }
@@ -238,6 +252,18 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         return CalendarWeekGrid.project(resolvedWeekMove, to: calendar.timeZone)
     }
 
+    func beginWeekPopover(for key: OccurrenceKey, router: (any CalendarLinkRouter)?) {
+        weekEventRouter = router
+        openPopover = .event(key)
+    }
+
+    func lastPresentedWeekEvent(for key: OccurrenceKey, in calendar: Calendar) -> CalendarOccurrence? {
+        guard service.access == .fullAccess, openPopover == .event(key),
+            let event = lastWeekEvent, event.key == key
+        else { return nil }
+        return CalendarWeekGrid.project(event, to: calendar.timeZone)
+    }
+
     /// Reads every Halo item source over the drawn interval; a source that fails keeps the items it had.
     func reloadHaloItems() async {
         haloGeneration += 1
@@ -266,6 +292,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         if service.access != .fullAccess {
             lastWeekEvent = nil
             if resolvedWeekMove != nil { resolvedWeekMove = nil }
+            if deletedWeekEvent != nil { deletedWeekEvent = nil }
             next = nil
         } else if period.view == .day {
             next = dayLedgerEvent?.key
@@ -280,15 +307,23 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         detailKey = next
         detailGeneration = generation
         detailRead?.cancel()
-        guard let next else { return }
+        guard let next, deletedWeekEvent != next else { return }
+        if period.view == .week, weekPresentation == nil { weekPresentation = UUID() }
+        let presentation = weekPresentation
         let store = service.store
         guard let occurrence = occurrences[next] else {
             // A far move has no block in the prefetch. Absence alone says nothing about what happened.
             guard let previous = lastWeekEvent, previous.key == next else { return }
             detailRead = Task { [weak self] in
                 guard !Task.isCancelled else { return }
-                let result = await store.resolve(previous, holdForResolve: false)
+                let result = await store.resolve(previous, presentation: presentation)
                 guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
+                if result == .deleted {
+                    resolvedWeekMove = nil
+                    deletedWeekEvent = next
+                    await weekEventRouter?.perform(.forgetRecordIntent(next))
+                    return
+                }
                 let move: CalendarOccurrence?
                 if case .moved(let moved) = result, moved.key == next,
                     !service.hiddenCalendarIDs.contains(moved.calendarID)
@@ -307,7 +342,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         }
         detailRead = Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let detail = await store.detail(for: occurrence, holdForResolve: false)
+            let detail = await store.detail(for: occurrence, presentation: presentation)
             guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
             // A failed refresh is not proof that the event was deleted. Keep the rows that are already visible.
             if let detail, detail.key == next, detail != presentedEventDetail { presentedEventDetail = detail }
