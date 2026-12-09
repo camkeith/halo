@@ -341,7 +341,7 @@ Readings D1, D9, D10 and D14 leave open, decided here and pinned by `DatePickerS
 
 - **Weekday typo fixed.** December 4, 2025 is a Thursday and December 9, 2026 a Wednesday; the examples "Fri, Dec 4, 2025" and "Tue, Dec 9" in the proposal, this design, the spec and task 5.1 now read "Thu, Dec 4, 2025" and "Wed, Dec 9". The wording rule is unchanged.
 - **What Apply sets** is one value, `DatePickerState.Value` (`.date(Date?)` or `.range(DateInterval)`); `applyValue` is nil while Apply is off and `.date(nil)` after Remove Date, so the presenter has one path for Apply, Return, a closing click or chip, and Remove Date. `isApplyEnabled` is Apply's drawn state, separate from `applyValue`, so pending text keeps Apply's look (D10).
-- **Return** is `pressReturn()`: it commits an edited time first, applies when `applyValue` is set, and otherwise settles an unreadable line at once and stays open.
+- **Return** is `pressReturn()`: it settles an unreadable line at once and stays open. An edited time cannot clear an unreadable date phrase on submit. Otherwise it commits an edited time and applies when `applyValue` is set.
 - **Typing starts from a base.** The value at the first character is kept; each edit is read against it, the grid follows a readable result, and erasing the line puts the base back. A click, chip, drag, time step or committed time clears the typed line, so `applyValue` (always computed from the current text) never disagrees with what the user did last.
 - **T** selects today as well as focusing it (the spec's "Today key" scenario), so in `.date` mode it applies like Space; in range mode it starts a new one-day range.
 - **Time stepping** wraps around midnight on the same day (23:55 Up is 0:00 of that day), like the system's stepper fields.

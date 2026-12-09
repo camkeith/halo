@@ -315,12 +315,17 @@ public struct DatePickerState: Equatable, Sendable {
         preview = .unreadable(unreadableMessage)
     }
 
-    /// Return or Apply: commits an edited time first; applies when there is a value, otherwise shows an unreadable
-    /// message at once and stays open.
+    /// Return or Apply: rejects unreadable date text before committing an edited time, then applies when there
+    /// is a value. An unreadable line shows its message at once and stays open.
     public mutating func pressReturn() -> Outcome {
         if mode == .dateAndTime, let value,
             timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
         {
+            // Committing the time clears the typed date. Do not let that hide an unreadable phrase.
+            if hasTypedText, typedValue() == nil {
+                preview = .unreadable(unreadableMessage)
+                return .stay
+            }
             commitTimeText()
         }
         if applyValue != nil { return .apply }

@@ -174,6 +174,21 @@ import Testing
         #expect(!state.isApplyEnabled)
     }
 
+    @Test func unreadableDateBlocksReturnWithAnEditedTime() {
+        let initial = F.date(2026, 12, 7, 14, 30)
+        var state = picker(.dateAndTime, initial)
+        state.type("blue moon", at: now)
+        state.timeText = "4pm"
+
+        #expect(state.pressReturn() == .stay)
+        #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
+        #expect(!state.isApplyEnabled)
+        #expect(state.applyValue == nil)
+        #expect(state.typedText == "blue moon")
+        #expect(state.timeText == "4pm")
+        #expect(state.value == initial)
+    }
+
     @Test func aTypedTimeKeepsTheDay() {
         var state = picker(.dateAndTime, F.date(2026, 12, 11, 14, 30))
         state.type("3pm", at: now)
