@@ -89,13 +89,16 @@ def write_receipt(path, receipt):
 
 
 class PackageRelease:
-    def __init__(self, directory, team, *, profile=None, identity=None, tool=tool_output, check_app=check_export):
+    def __init__(self, directory, team, *, feed_url, public_key, profile=None, identity=None,
+                 tool=tool_output, check_app=check_export):
         if not directory.is_dir():
             raise ValueError("RELEASE_DIR must be an existing candidate directory")
         if not re.fullmatch(r"[A-Z0-9]{10}", team):
             raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
         self.directory = directory.resolve()
         self.team = team
+        self.feed_url = feed_url
+        self.public_key = public_key
         self.profile = profile
         self.identity = identity
         self.app = self.directory / "Halo.app"
@@ -134,7 +137,7 @@ class PackageRelease:
     def check_signed_app(self, app):
         if app.is_symlink() or not app.is_dir():
             raise ValueError("expected a real Halo.app directory")
-        self.check_app(app, self.team)
+        self.check_app(app, self.team, feed_url=self.feed_url, public_key=self.public_key)
         self.run(CODESIGN, "--verify", "--deep", "--strict", app)
 
     def check_stapled_app(self, app):
@@ -269,7 +272,12 @@ def main():
             # Task 7.1 does not issue trusted authorization receipts yet. Do not
             # treat a caller-supplied file or configured credentials as approval.
             raise ValueError("notarization requires the owner-authorized release preflight (task 7.1)")
-        release = PackageRelease(Path(directory), os.environ.get("TEAM_ID", ""))
+        feed_url = os.environ.get("RELEASE_FEED_URL")
+        public_key = os.environ.get("RELEASE_PUBLIC_ED_KEY")
+        if not feed_url or not public_key:
+            raise ValueError("RELEASE_FEED_URL and RELEASE_PUBLIC_ED_KEY are required for local package verification")
+        release = PackageRelease(Path(directory), os.environ.get("TEAM_ID", ""),
+                                 feed_url=feed_url, public_key=public_key)
         print(json.dumps(release.verify(), sort_keys=True))
         print("ok release-verify: local package only; no release approval or publication")
     except (OSError, ValueError, plistlib.InvalidFileException) as error:

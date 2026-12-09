@@ -3,9 +3,12 @@
 This layout check is not Distribution export or signature verification.
 """
 
+import base64
+import binascii
 import plistlib
 import re
 import subprocess
+from urllib.parse import urlsplit
 
 
 SERVICE_DIR = "Contents/XPCServices"
@@ -54,6 +57,30 @@ MACHO_MAGIC = {
         "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
     )
 }
+
+
+def shipping_updater(feed_url, public_key):
+    """Build checked expectations from independent release inputs, not the app plist."""
+    try:
+        url = urlsplit(feed_url)
+        host = (url.hostname or "").rstrip(".")
+        port = url.port  # Reject malformed or out-of-range explicit ports.
+        valid_url = (url.scheme == "https" and host and host != "invalid" and not host.endswith(".invalid")
+                     and url.username is None and "#" not in feed_url and "\\" not in feed_url
+                     and all(32 < ord(character) < 127 for character in feed_url)
+                     and (port is None or port > 0))
+    except ValueError:
+        valid_url = False
+    if not valid_url:
+        raise ValueError("shipping requires an expected HTTPS feed URL without credentials or a fragment")
+    try:
+        decoded = base64.b64decode(public_key, validate=True)
+    except (ValueError, binascii.Error):
+        decoded = b""
+    if (len(decoded) != 32 or base64.b64encode(decoded).decode("ascii") != public_key
+            or public_key == OFFLINE_UPDATER["SUPublicEDKey"]):
+        raise ValueError("shipping requires an expected Ed25519 public key, not the offline fixture key")
+    return {**STRICT_UPDATE_KEYS, "SUFeedURL": feed_url, "SUPublicEDKey": public_key}
 
 
 def tool_output(tool, *args):
@@ -117,11 +144,19 @@ def inspect_lane(app):
     return metadata, nested, images
 
 
-def lane_problems(lane, metadata, nested, images, *, offline_fixture=False):
+def lane_problems(lane, metadata, nested, images, *, updater_profile="plain", feed_url="", public_key=""):
     if lane not in {"Debug", "Release", "Distribution"}:
         raise ValueError(f"unknown build lane: {lane}")
     shipping = lane == "Distribution"
     debug = lane == "Debug"
+    if updater_profile == "plain":
+        updater = {}
+    elif shipping and updater_profile == "offline":
+        updater = OFFLINE_UPDATER
+    elif shipping and updater_profile == "shipping":
+        updater = shipping_updater(feed_url, public_key)
+    else:
+        raise ValueError(f"invalid updater profile for {lane}: {updater_profile}")
     problems = []
     identifier = "io.github.camkeith.halo" + (".dev" if debug else "")
     for name, (_, suffix) in HALO_BUNDLES.items():
@@ -134,13 +169,14 @@ def lane_problems(lane, metadata, nested, images, *, offline_fixture=False):
         }.items():
             if not expected or info.get(key) != expected:
                 problems.append(f"{name}: wrong {key}")
-        expected_update = OFFLINE_UPDATER if offline_fixture and shipping and name == "Halo" else {}
+        expected_update = updater if name == "Halo" else {}
         unexpected_update = (info.keys() & UPDATE_KEYS) - expected_update.keys()
         problems.extend(f"{name}: unexpected {key}" for key in sorted(unexpected_update))
         for key, expected in expected_update.items():
             actual = info.get(key)
             if type(actual) is not type(expected) or actual != expected:
-                problems.append(f"{name}: wrong offline fixture {key}")
+                label = "offline fixture" if updater_profile == "offline" else "shipping"
+                problems.append(f"{name}: wrong {label} {key}")
         if name not in images:
             problems.append(f"{name}: missing Mach-O image")
     if not metadata["Halo"].get("NSMicrophoneUsageDescription"):

@@ -213,7 +213,7 @@ def build_fixture(action, inputs, lock_bytes, receipt):
                 subprocess.run([*command, "-jobs", "6", "archive", "-archivePath", archive], check=True)
                 app = archive / "Products/Applications/Halo.app"
                 metadata, nested, images = inspect_lane(app)
-                problems = lane_problems("Distribution", metadata, nested, images, offline_fixture=True)
+                problems = lane_problems("Distribution", metadata, nested, images, updater_profile="offline")
                 if problems:
                     raise ValueError("offline fixture layout: " + "; ".join(problems))
                 check_bundle_builds(inputs, metadata)

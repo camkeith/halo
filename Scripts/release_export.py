@@ -75,12 +75,13 @@ def check_signature(tool, path, name, architectures, team, identifier, *, is_app
             raise ValueError(f"{name} ({arch}): missing audio-input entitlement")
 
 
-def check_export(app, team, *, inspect=inspect_lane, tool=tool_output):
+def check_export(app, team, *, feed_url, public_key, inspect=inspect_lane, tool=tool_output):
     """Check known layout and signing invariants, not the pending OD6 profile matrix."""
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
     layout = inspect(app)
-    problems = lane_problems("Distribution", *layout)
+    problems = lane_problems("Distribution", *layout, updater_profile="shipping",
+                             feed_url=feed_url, public_key=public_key)
     if problems:
         raise ValueError("Distribution layout: " + "; ".join(problems))
     unexpected = layout[2].keys() - HALO_BUNDLES.keys() - SPARKLE_IMAGES
@@ -110,9 +111,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", required=True, type=Path)
     parser.add_argument("--team", required=True)
+    parser.add_argument("--feed-url", required=True)
+    parser.add_argument("--public-ed-key", required=True)
     args = parser.parse_args()
     try:
-        check_export(args.app, args.team)
+        check_export(args.app, args.team, feed_url=args.feed_url, public_key=args.public_ed_key)
     except (ValueError, OSError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
         parser.exit(1, f"release-export-check: {error}\n")
     print("ok release-export-check: layout and signing invariants only; profiles and release approval unverified")

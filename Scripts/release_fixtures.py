@@ -102,6 +102,9 @@ SUITES = {
     ),
     "export": (
         "test_release_fixtures.ExportTests.test_export_identity_and_layout_pass",
+        "test_release_fixtures.ExportTests.test_shipping_rejects_missing_wrong_type_and_unexpected_updater_metadata",
+        "test_release_fixtures.ExportTests.test_shipping_rejects_offline_fixture_trust_as_expected_input",
+        "test_release_fixtures.ExportTests.test_plain_and_offline_profiles_keep_their_distinct_metadata",
         "test_release_fixtures.ExportTests.test_rejects_ad_hoc_and_wrong_team",
         "test_release_fixtures.ExportTests.test_rejects_inconsistent_xpc_team_metadata",
         "test_release_fixtures.ExportTests.test_rejects_forbidden_entitlements_on_every_slice",

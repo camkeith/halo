@@ -723,13 +723,28 @@ class BuiltLaneTests(unittest.TestCase):
 
 class ExportTests(unittest.TestCase):
     TEAM = "ABCDE12345"
+    FEED_URL = "https://updates.example.com/halo/appcast.xml"
+    PUBLIC_KEY = "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="
 
-    def check_export(self, *, mutation=None, bad_layout=None, peer_team_override=None):
+    @classmethod
+    def shipping_info(cls):
+        return {
+            "SUFeedURL": cls.FEED_URL,
+            "SUPublicEDKey": cls.PUBLIC_KEY,
+            "SURequireSignedFeed": True,
+            "SUVerifyUpdateBeforeExtraction": True,
+            "SUSignedFeedFailureExpirationInterval": 0,
+            "SUAllowsAutomaticUpdates": False,
+        }
+
+    def check_export(self, *, mutation=None, bad_layout=None, peer_team_override=None, updater=None,
+                     feed_url=FEED_URL, public_key=PUBLIC_KEY):
         from release_export import check_export
         from release_lanes import SERVICE_DIR, SPARKLE_VERSION
 
         app = Path("/fixture/Halo.app")
         layout = LanePolicyTests().fixture("Distribution")
+        layout[0]["Halo"].update(self.shipping_info() if updater is None else updater)
         for info in layout[0].values():
             info["HaloXPCTeamIdentifier"] = self.TEAM
         if peer_team_override:
@@ -768,7 +783,7 @@ class ExportTests(unittest.TestCase):
             return (f"TeamIdentifier={self.TEAM}\nCodeDirectory v=20500 flags=0x10000(runtime)\n"
                     "Timestamp=Dec 8, 2026 at 10:00:00 AM\n")
 
-        check_export(app, self.TEAM, inspect=lambda _: layout, tool=tool)
+        check_export(app, self.TEAM, feed_url=feed_url, public_key=public_key, inspect=lambda _: layout, tool=tool)
         return calls
 
     def test_export_identity_and_layout_pass(self):
@@ -780,6 +795,52 @@ class ExportTests(unittest.TestCase):
             self.assertIn('certificate leaf[subject.OU] = "ABCDE12345"', requirement)
         self.assertIn(("HaloSpeech.xpc", 'identifier "io.github.camkeith.halo.speech"'),
                       [(name, requirement.split(" and ")[0]) for name, requirement in requirements])
+
+    def test_shipping_rejects_missing_wrong_type_and_unexpected_updater_metadata(self):
+        expected = self.shipping_info()
+        for key in expected:
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, rf"wrong shipping {key}"):
+                self.check_export(updater={name: value for name, value in expected.items() if name != key})
+        for key, value in (
+            ("SURequireSignedFeed", 1), ("SUVerifyUpdateBeforeExtraction", False),
+            ("SUSignedFeedFailureExpirationInterval", False), ("SUSignedFeedFailureExpirationInterval", 0.0),
+            ("SUAllowsAutomaticUpdates", 0), ("SUFeedURL", "https://other.example.com/appcast.xml"),
+            ("SUPublicEDKey", "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="),
+        ):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, rf"wrong shipping {key}"):
+                self.check_export(updater={**expected, key: value})
+        for key in ("SUPublicDSAKey", "SUPublicDSAKeyFile", "SUEnableAutomaticChecks"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, rf"unexpected {key}"):
+                self.check_export(updater={**expected, key: "fixture"})
+
+    def test_shipping_rejects_offline_fixture_trust_as_expected_input(self):
+        from release_lanes import OFFLINE_UPDATER
+
+        for parameter, value, diagnostic in (
+            ("feed_url", OFFLINE_UPDATER["SUFeedURL"], "HTTPS feed URL"),
+            ("feed_url", "http://updates.example.com/appcast.xml", "HTTPS feed URL"),
+            ("feed_url", "https://a@updates.example.com/appcast.xml", "HTTPS feed URL"),
+            ("feed_url", "https://updates.example.com/appcast.xml#fragment", "HTTPS feed URL"),
+            ("public_key", OFFLINE_UPDATER["SUPublicEDKey"], "Ed25519 public key"),
+            ("public_key", "not a key", "Ed25519 public key"),
+        ):
+            with self.subTest(parameter=parameter, value=value), self.assertRaisesRegex(ValueError, diagnostic):
+                self.check_export(**{parameter: value})
+
+    def test_plain_and_offline_profiles_keep_their_distinct_metadata(self):
+        from release_lanes import OFFLINE_UPDATER, lane_problems
+
+        for lane in ("Debug", "Release", "Distribution"):
+            fixture = LanePolicyTests().fixture(lane)
+            fixture[0]["Halo"].update(self.shipping_info())
+            with self.subTest(lane=lane):
+                self.assertIn("Halo: unexpected SUFeedURL", lane_problems(lane, *fixture))
+        fixture = LanePolicyTests().fixture("Distribution")
+        fixture[0]["Halo"].update(OFFLINE_UPDATER)
+        self.assertEqual(lane_problems("Distribution", *fixture, updater_profile="offline"), [])
+        fixture[0]["Halo"]["SUFeedURL"] = self.FEED_URL
+        self.assertIn("Halo: wrong offline fixture SUFeedURL",
+                      lane_problems("Distribution", *fixture, updater_profile="offline"))
 
     def test_rejects_ad_hoc_and_wrong_team(self):
         for mutation in ("ad hoc", "wrong team"):
@@ -876,7 +937,8 @@ class PackageTests(unittest.TestCase):
             return ""
 
         release = PackageRelease(path, "ABCDE12345", profile="fixture-profile", identity="fixture-identity",
-                                 tool=tool, check_app=lambda app, team: calls.append(("check export", app, team)))
+                                 feed_url=ExportTests.FEED_URL, public_key=ExportTests.PUBLIC_KEY, tool=tool,
+                                 check_app=lambda app, team, **trust: calls.append(("check export", app, team, trust)))
         return release, path, calls
 
     def test_make_targets_require_explicit_candidate_directory(self):
@@ -916,10 +978,20 @@ class PackageTests(unittest.TestCase):
         release.package_dmg()
         calls.clear()
         stdout = io.StringIO()
-        with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345"}, clear=True), \
+        with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345",
+                                     "RELEASE_FEED_URL": ExportTests.FEED_URL,
+                                     "RELEASE_PUBLIC_ED_KEY": ExportTests.PUBLIC_KEY}, clear=True), \
                 patch.object(sys, "argv", ["release_package.py", "release-verify"]), \
-                patch("release_package.PackageRelease", return_value=release), redirect_stdout(stdout):
+                patch("release_package.PackageRelease", return_value=release) as package, redirect_stdout(stdout):
             main()
+        package.assert_called_once_with(path, "ABCDE12345", feed_url=ExportTests.FEED_URL,
+                                        public_key=ExportTests.PUBLIC_KEY)
+        export_calls = [call for call in calls if call[0] == "check export"]
+        self.assertEqual(len(export_calls), 2)
+        self.assertEqual(export_calls[0][1], path.resolve() / "Halo.app")
+        self.assertEqual(export_calls[1][1].parent.name, "mount")
+        for _, _, _, trust in export_calls:
+            self.assertEqual(trust, {"feed_url": ExportTests.FEED_URL, "public_key": ExportTests.PUBLIC_KEY})
         self.assertIn("ok release-verify: local package only", stdout.getvalue())
         self.assertTrue(any(call[:2] == ("/usr/bin/hdiutil", "attach") for call in calls))
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
