@@ -68,7 +68,8 @@ final class LibraryWindowModel {
     /// `store` is nil for a test host, which keeps the empty snapshot and never opens the real library. With a store
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
     init(
-        store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
+        store: LocalStore?, search: LibrarySearch? = nil,
+        registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry,
         defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current
     ) {
         self.store = store
@@ -117,7 +118,7 @@ final class LibraryWindowModel {
         await reload()
     }
 
-    /// Reads the visible kinds' rows, the dictation previews, and with Notes the folders, tags and Trash. A store
+    /// Reads collection rows, dictation previews, folders and tags with Notes, and Trash with Notes or Ask. A store
     /// that has not opened yet leaves the state as it is; its open reports in later.
     func reload() async {
         guard let store else { return }
@@ -152,7 +153,14 @@ final class LibraryWindowModel {
                     LibraryFolder(id: $0.id, parentID: $0.parentID, name: $0.name, noteCount: $0.noteCount)
                 }
                 tags = try await store.tags().map { LibraryTag(id: $0.id, path: $0.path, noteCount: $0.noteCount) }
-                trash = try await store.trashRows().map {
+            }
+            if registry.showsMoveToTrash {
+                trash = try await store.trashRows().filter { row in
+                    switch row.kind {
+                    case .note: registry.showsNoteActions
+                    case .chat: registry.shipped.contains(.ask)
+                    }
+                }.map {
                     LibraryTrashItem(id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt)
                 }
             }
@@ -355,12 +363,14 @@ final class LibraryWindowModel {
             } else {
                 state.sheet = .newFolder(parentID: nil)
             }
-        case .moveToTrash: moveToTrash(state.selectedNoteIDs)
+        case .moveToTrash:
+            let chats = state.trashableChatIDs
+            if chats.isEmpty { moveToTrash(state.selectedNoteIDs) } else { moveChatsToTrash(chats) }
         }
     }
 
     /// Disables a mode the current section lacks, Back at the stack root, and Move to Trash while text is being
-    /// edited, the overlay is open or no note is selected (D14). These are transient states; a control this build
+    /// edited, the overlay is open or there is no note or chat to trash (D14). A control this build
     /// can never act on is not in the menu at all.
     func validate(_ menuItem: NSMenuItem, editingText: Bool) -> Bool {
         switch menuItem.action {
@@ -377,13 +387,27 @@ final class LibraryWindowModel {
         case #selector(AppDelegate.libraryBack(_:)):
             return state.canGoBack
         case #selector(AppDelegate.moveLibraryItemsToTrash(_:)):
-            return !editingText && state.overlay == nil && !state.selectedNoteIDs.isEmpty
+            return !editingText && state.overlay == nil
+                && (!state.trashableChatIDs.isEmpty || !state.selectedNoteIDs.isEmpty)
         default:
             return true
         }
     }
 
     // MARK: Organization and Trash (D6, D12, D13)
+
+    private func moveChatsToTrash(_ ids: [String]) {
+        let didTrash: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            state.selection.subtract(ids.map { LibraryWindowState.rowID(.chat, $0) })
+            if case .item(.chat, let id)? = state.path.last, ids.contains(id) { state.back() }
+        }
+        write("Move Chat to Trash", onSuccess: didTrash) { store, now in
+            var sets: [String] = []
+            for id in ids { sets.append(try await store.trashConversation(id: id, at: now)) }
+            return sets
+        }
+    }
 
     func moveToTrash(_ ids: [String]) {
         guard !ids.isEmpty else { return }
@@ -480,13 +504,15 @@ final class LibraryWindowModel {
     /// change sets it recorded, in order. Its sheet or confirmation has already closed, so a refusal the window could
     /// not predict (a name taken since, a folder child's name) is shown in a notice alert.
     private func write(
-        _ name: String?, _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
+        _ name: String?, onSuccess: @escaping @MainActor () -> Void = {},
+        _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
         guard let store else { return }
         Task {
             do {
                 let sets = try await operation(store, Date())
                 if let name, !sets.isEmpty { registerUndo(name: name) { sets } }
+                onSuccess()
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
                 state.alert = .changeNotMade(Self.refusal(error))
@@ -573,6 +599,7 @@ final class LibraryWindowModel {
 
     static func scope(_ kind: ItemKind) -> SearchScope {
         switch kind {
+        case .chat: .chat
         case .note: .note
         case .meeting: .meeting
         case .dictation: .dictation

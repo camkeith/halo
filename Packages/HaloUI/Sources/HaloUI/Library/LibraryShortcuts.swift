@@ -129,7 +129,19 @@ public enum LibraryShortcuts {
         add(correctDictation, "Correct Dictation", "add-personalization", .bound)
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
-        add(moveToTrash, "Move to Trash", owner, notes)
+        add(moveToTrash, "Move to Trash", owner, registry.showsMoveToTrash ? .bound : .reserved)
+
+        // add-agent and add-graph-ask-link extend Ask About This to items and selections.
+        let askOwner = "add-ask"
+        let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
+        add(KeyChord("j", .command), "Ask About This", askOwner, ask)
+        add(KeyChord("n", [.option, .command]), "New Chat", askOwner, ask)
+        add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, ask)
+        add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, ask)
+        add(KeyChord(".", .command), "Stop Reply", askOwner, ask)
+        add(KeyChord("c", [.shift, .command]), "Copy Answer", askOwner, ask)
+        add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, ask)
+        add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 
         // The standard items the main menu already has.
         add(KeyChord("s", [.control, .command]), "Show Sidebar", "macOS", .system)
@@ -151,6 +163,7 @@ public enum LibraryShortcuts {
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
         add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
+        add(KeyChord("k", [.control, .command]), "Quick Ask", askOwner, .global)
 
         // Reserved by planned changes (synthesis 5.5).
         add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)
@@ -173,7 +186,6 @@ public enum LibraryShortcuts {
         add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
         add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)
         add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Regenerate Summary", "add-meeting-notes", .reserved)
-        add(KeyChord("j", .command), "Ask", "add-agent", .reserved)
 
         // Keys handled inside views, never menu items.
         add(KeyChord(KeyChord.upArrow, []), "Previous Row", owner, .bound, .view)

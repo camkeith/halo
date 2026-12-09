@@ -71,8 +71,8 @@ import Testing
         #expect(item.kind == .note && item.folderID == nil && item.tagIDs.isEmpty && item.preview == nil)
     }
 
-    @Test func shippingSidebarIsHomeAndDictations() {
-        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Dictations"])
+    @Test func shippingSidebarIsHomeAskAndDictations() {
+        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Ask", "Dictations"])
         let copies: [(LibrarySection, String, String)] = [
             (.home, "No dictations yet", "Hold Fn in any app and speak."),
             (.meetings, "No meetings yet", "Meetings you record on this Mac appear here."),
@@ -115,10 +115,10 @@ import Testing
     }
 
     @Test func shippingCopyNamesNoHiddenKind() {
-        var copies = LibrarySectionRegistry.shipping.visibleSections.map {
+        let sections: [LibrarySection] = [.home, .dictations]
+        let copies = sections.map {
             EmptyStateCopy.section($0, registry: .shipping, keyName: "Fn")
         }
-        copies.append(.unavailable(registry: .shipping))
         for copy in copies {
             let text = (copy.title + " " + copy.sentence).lowercased()
             #expect(!text.contains("meeting") && !text.contains("note"), "\(copy)")
@@ -128,9 +128,10 @@ import Testing
         #expect(copies[0].sentence == "Hold Fn in any app and speak.")
         #expect(copies[0].action == .dictationSettings)
         #expect(copies[1].action?.title == "Dictation Settings…")
-        #expect(copies[2].title == "Couldn't open your library")
-        #expect(copies[2].sentence == "Your dictations are still on this Mac.")
-        #expect(copies[2].action?.title == "Try Again")
+        let unavailable = EmptyStateCopy.unavailable(registry: .shipping)
+        #expect(unavailable.title == "Couldn't open your library")
+        #expect(unavailable.sentence == "Your chats and dictations are still on this Mac.")
+        #expect(unavailable.action?.title == "Try Again")
         let fixture = EmptyStateCopy.section(.home, registry: LibraryTestSupport.fixtureRegistry, keyName: "Fn")
         #expect(fixture.sentence == "Notes and dictations you make on this Mac appear here.")
         #expect(

@@ -13,11 +13,14 @@ struct LibrarySidebar: View {
     var body: some View {
         List(selection: selection) {
             ForEach(state.registry.visibleSections(in: .primary), id: \.self) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .help(help(for: section))
-                    .tag(LibraryDestination.section(section))
+                SidebarRow(
+                    title: section.title, systemImage: section.systemImage,
+                    count: section == .ask ? state.askWorkingCount : nil, countKind: .chat
+                )
+                .help(help(for: section))
+                .tag(LibraryDestination.section(section))
             }
-            let library = state.registry.visibleSections(in: .library)
+            let library = state.registry.visibleSections(in: .library, trashCount: state.trash.count)
             if !library.isEmpty {
                 Section("Library") {
                     if library.contains(.folders) { folders }
@@ -25,7 +28,7 @@ struct LibrarySidebar: View {
                     if library.contains(.trash) {
                         SidebarRow(
                             title: LibrarySection.trash.title, systemImage: LibrarySection.trash.systemImage,
-                            count: state.trash.count
+                            count: state.trash.count, countKind: nil
                         )
                         .tag(LibraryDestination.section(.trash))
                     }
@@ -83,6 +86,7 @@ private struct SidebarRow: View {
     let title: String
     let systemImage: String
     let count: Int?
+    var countKind: ItemKind? = .note
 
     var body: some View {
         HStack {
@@ -93,7 +97,7 @@ private struct SidebarRow: View {
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .monospacedDigit()
                     .foregroundStyle(HaloTokens.Color.ink2.color)
-                    .accessibilityLabel(ItemKind.note.count(count))
+                    .accessibilityLabel(countKind?.count(count) ?? "\(count) \(count == 1 ? "item" : "items")")
             }
         }
     }

@@ -5,6 +5,10 @@ import SwiftUI
 /// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
 /// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
 enum LibraryOwnerViews {
+    /// Keep unfinished Ask destinations out of the live app until task 10.1 installs their owner views.
+    nonisolated static let liveRegistry = LibrarySectionRegistry(
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
+
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
     static let sections: Set<LibrarySection> = [.dictations]
 

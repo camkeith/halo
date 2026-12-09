@@ -60,7 +60,7 @@ import Testing
         var state = palette(.shipping)
         state.setText("dict")
         #expect(state.rows.first?.target == .command(.goTo(.dictations)))
-        #expect(state.rows.first?.hint == "⌘2")
+        #expect(state.rows.first?.hint == "⌘3")
         #expect(state.handle(.returnKey) == .run(.command(.goTo(.dictations))))
         #expect(!state.isOpen)
     }
@@ -70,16 +70,16 @@ import Testing
         let titles = state.rows.map(\.title)
         #expect(
             titles == [
-                "Go to Home", "Go to Dictations", "View as Timeline", "View as List", "View as Calendar",
+                "Go to Home", "Go to Ask", "Go to Dictations", "View as Timeline", "View as List", "View as Calendar",
                 "Search Library", "Open Settings", "Halo Diagnostics",
             ])
         for forbidden in [
-            "Go to Ask", "Go to Notes", "Go to Meetings", "View as Board", "View as Graph", "Show Trash",
+            "Go to Notes", "Go to Meetings", "View as Board", "View as Graph", "Show Trash",
             "New Folder…", "Paste Last Transcript", "Copy Last Transcript",
         ] {
             #expect(!titles.contains(forbidden))
         }
-        #expect(state.rows.map(\.hint) == ["⌘1", "⌘2", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", "⌘,", nil])
+        #expect(state.rows.map(\.hint) == ["⌘1", "⌘2", "⌘3", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", "⌘,", nil])
     }
 
     @Test func copyLastTranscriptFollowsTheLastTranscript() {

@@ -10,7 +10,7 @@ import Testing
 @Suite @MainActor struct ShortcutCollisionTests {
     /// The shipping registry and the fixture registry with Notes (LibraryFixtures, D15).
     @Test(arguments: [
-        LibrarySectionRegistry.shipping,
+        LibraryOwnerViews.liveRegistry,
         LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash]),
     ])
     func menuMatchesTable(registry: LibrarySectionRegistry) {
@@ -43,6 +43,13 @@ import Testing
         #expect(hotkeys.count == rows.count, "a global row has a key the recorder cannot map")
         #expect(Set(hotkeys) == Set(dictation.values))
         #expect(hotkeys.count == dictation.count)
+    }
+
+    @Test func askAddsMoveToTrashWithoutNoteCommands() {
+        let fileMenu = withAppMenusKept { MainMenu.make(registry: .shipping) }
+            .item(withTitle: "File")?.submenu
+        #expect(fileMenu?.items.map(\.title) == ["Move to Trash"])
+        #expect(fileMenu?.items.compactMap(ShortcutCollisions.chord) == [LibraryShortcuts.moveToTrash])
     }
 
     @Test func reservedChordFailsAndNamesItsOwner() {

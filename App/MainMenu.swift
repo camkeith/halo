@@ -5,7 +5,7 @@ import HaloUI
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
-    static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
+    static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry) -> NSMenu {
         let windowMenu = menu(
             "Window",
             [
@@ -26,8 +26,7 @@ enum MainMenu {
         NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
-        // The File menu holds only note commands, so it exists only when Notes ship.
-        let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
+        let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
         for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
@@ -72,16 +71,19 @@ enum MainMenu {
             ])
     }
 
-    private static func fileMenu() -> NSMenu {
-        menu(
-            "File",
-            [
+    private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
+        var items: [NSMenuItem] = []
+        if registry.showsNoteActions {
+            items += [
                 chordItem("Open Quickly…", #selector(AppDelegate.openQuickly(_:)), LibraryShortcuts.openQuickly),
                 item("New Folder…", #selector(AppDelegate.newLibraryFolder(_:))),
                 .separator(),
-                chordItem(
-                    "Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash),
-            ])
+            ]
+        }
+        items.append(
+            chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
+        )
+        return menu("File", items)
     }
 
     /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and

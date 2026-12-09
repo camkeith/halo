@@ -111,6 +111,7 @@ public struct LibrarySnapshot: Equatable, Sendable {
 
     private func list(_ kind: ItemKind) -> [LibraryItem] {
         switch kind {
+        case .chat: []  // Chats are supplied by the Ask owner, not the library collection snapshot.
         case .note: notes
         case .meeting: meetings
         case .dictation: dictations

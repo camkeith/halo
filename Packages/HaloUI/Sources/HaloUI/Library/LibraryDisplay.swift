@@ -274,8 +274,8 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 action: nil)
         default:
             // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.
-            if registry.visibleKinds == [.dictation] { return dictations(keyName: keyName) }
-            let kinds = registry.visibleKinds.sorted()
+            if registry.kinds(in: .home) == [.dictation] { return dictations(keyName: keyName) }
+            let kinds = registry.kinds(in: .home).sorted()
             let verb = kinds == [.meeting] ? "record" : kinds.contains(.meeting) ? "make or record" : "make"
             let names = list(kinds.map(\.plural))
             return EmptyStateCopy(

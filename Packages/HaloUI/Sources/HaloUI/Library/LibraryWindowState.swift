@@ -149,6 +149,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var registry: LibrarySectionRegistry
     public var snapshot: LibrarySnapshot
     public var trash: [LibraryTrashItem]
+    /// Number of Ask chats writing or waiting, supplied by the Ask owner.
+    public var askWorkingCount = 0
     public var load: LibraryLoadState
     public var destination: LibraryDestination
     /// The last mode per section; a missing entry is the section's default (D4).
@@ -454,6 +456,18 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var selectedNoteIDs: [String] {
         orderedSelection.compactMap { route in
             guard case .item(.note, let id) = route else { return nil }
+            return id
+        }
+    }
+
+    /// The open chat takes precedence over a selection in the collection underneath it.
+    public var trashableChatIDs: [String] {
+        if let route = path.last {
+            if case .item(.chat, let id) = route { return [id] }
+            return []
+        }
+        return orderedSelection.compactMap { route in
+            guard case .item(.chat, let id) = route else { return nil }
             return id
         }
     }
