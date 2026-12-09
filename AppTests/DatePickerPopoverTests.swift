@@ -273,51 +273,36 @@ import Testing
 
     // MARK: Tab order (D7)
 
-    @Test func tabOrderFollowsFullKeyboardAccess() async throws {
-        let rig = try await PickerRig()
+    @Test(arguments: ["start", "range", "due"])
+    func tabOrderFollowsFullKeyboardAccess(_ field: String) async throws {
+        let host = PickerHost()
+        host.context = .fixed(now: D.now, calendar: D.calendar, reduceMotion: true)
+        let rig = try await PickerRig(host: host)
         defer { rig.close() }
         let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
 
-        try await rig.click("start")
+        let isRange = field == "range"
+        if isRange { host.rangeOpen = true } else { try await rig.click(field) }
         try await requirePickerCondition { rig.typedLineIsEditing }
-        let dateAndTime = try await rig.tabCycle()
-        let chips = ["today", "tomorrow", "next-monday", "in-a-week"].map { "date-picker-chip-\($0)" }
-        let expected: [String] =
-            fullKeyboardAccess
-            ? [DatePickerIdentifier.typedLine] + chips + [
-                DatePickerIdentifier.previousMonth, DatePickerIdentifier.nextMonth, DatePickerIdentifier.grid,
-                DatePickerIdentifier.time, DatePickerIdentifier.cancel, DatePickerIdentifier.apply,
-            ]
-            : [DatePickerIdentifier.typedLine, DatePickerIdentifier.grid, DatePickerIdentifier.time]
-        #expect(dateAndTime == expected, "\(rig.report)")
-        try await rig.press(.escape)
-        try await requirePickerCondition { rig.pickerWindow == nil }
-
-        rig.host.rangeOpen = true
-        try await requirePickerCondition { rig.typedLineIsEditing }
-        let range = try await rig.tabCycle()
-        let rangeChips = ["today", "this-week", "last-7-days", "this-month", "last-30-days"]
-            .map { "date-picker-chip-\($0)" }
-        let expectedRange: [String] =
-            fullKeyboardAccess
-            ? [DatePickerIdentifier.typedLine] + rangeChips + [
-                DatePickerIdentifier.previousMonth, DatePickerIdentifier.nextMonth, DatePickerIdentifier.grid,
-                DatePickerIdentifier.cancel, DatePickerIdentifier.apply,
-            ]
-            : [DatePickerIdentifier.typedLine, DatePickerIdentifier.grid]
-        #expect(range == expectedRange, "\(rig.report)")
-        #expect(!range.contains(DatePickerIdentifier.time), "a range picker has no time field")
-        try await rig.press(.escape)
-        try await requirePickerCondition { rig.pickerWindow == nil }
-
-        try await rig.click("due")
-        try await requirePickerCondition { rig.typedLineIsEditing }
-        var expectedOptional = expected
-        if fullKeyboardAccess, let cancelIndex = expectedOptional.firstIndex(of: DatePickerIdentifier.cancel) {
-            expectedOptional.insert(DatePickerIdentifier.removeDate, at: cancelIndex)
+        // The presenter reasserts opening focus on the next run-loop turn after making the popover key.
+        await Task.yield()
+        var expected = [DatePickerIdentifier.typedLine]
+        if fullKeyboardAccess {
+            let chips =
+                isRange
+                ? ["today", "this-week", "last-7-days", "this-month", "last-30-days"]
+                : ["today", "tomorrow", "next-monday", "in-a-week"]
+            expected += chips.map { "date-picker-chip-\($0)" }
+            expected += [DatePickerIdentifier.previousMonth, DatePickerIdentifier.nextMonth]
         }
-        let optional = try await rig.tabCycle()
-        #expect(optional == expectedOptional, "\(rig.report)")
+        expected.append(DatePickerIdentifier.grid)
+        if !isRange { expected.append(DatePickerIdentifier.time) }
+        if fullKeyboardAccess {
+            if field == "due" { expected.append(DatePickerIdentifier.removeDate) }
+            expected += [DatePickerIdentifier.cancel, DatePickerIdentifier.apply]
+        }
+        let actual = try await rig.tabCycle()
+        #expect(actual == expected, "\(field); Full Keyboard Access: \(fullKeyboardAccess); \(rig.report)")
     }
 
     // MARK: Closing and focus back (D6, K9)
@@ -867,15 +852,32 @@ import Testing
 
     /// Presses Tab until focus comes back to the typed line, recording each focused element.
     func tabCycle() async throws -> [String] {
-        var order = [focusedIdentifier ?? "nil"]
+        let picker = try #require(pickerWindow)
+        let first = try #require(tabFocus(in: picker), "Unidentified opening focus: \(report)")
+        try #require(first == DatePickerIdentifier.typedLine, "Tab must start on the typed line: \(first)")
+        var order = [first]
         for _ in 0..<16 {
             try await press(.tab)
-            let id = focusedIdentifier ?? "nil"
-            if id == order.first { return order }
+            let id = try #require(tabFocus(in: picker), "Unidentified Tab stop after \(order): \(report)")
+            if id == first { return order }
             order.append(id)
         }
         Issue.record("Tab did not wrap to the typed line: \(order)")
         return order
+    }
+
+    private func tabFocus(in picker: NSWindow) -> String? {
+        guard picker.isKeyWindow else { return nil }
+        if let field = editedField(picker) {
+            // AppKit can report the field editor instead of the SwiftUI element. Match its actual owner.
+            let frame = picker.convertToScreen(field.convert(field.bounds, to: nil))
+            let center = NSPoint(x: frame.midX, y: frame.midY)
+            return pickerItems.first {
+                ($0.id == DatePickerIdentifier.typedLine || $0.id == DatePickerIdentifier.time)
+                    && $0.frame.contains(center)
+            }?.id
+        }
+        return AXItem.focusedPickerControl(in: picker) ?? focusedIdentifier
     }
 
     // MARK: Input
@@ -1033,6 +1035,30 @@ struct AXItem: CustomStringConvertible {
     let children: Int
 
     var description: String { "\(role) [\(label)] {\(id)} = \(value)" }
+
+    @MainActor static func focusedPickerControl(in window: NSWindow) -> String? {
+        guard let screenTop = NSScreen.screens.first?.frame.maxY else { return nil }
+        var focused = attribute(AXUIElementCreateApplication(getpid()), kAXFocusedUIElementAttribute)
+        var buttonName: String?
+        for _ in 0..<8 {
+            guard let current = focused, CFGetTypeID(current) == AXUIElementGetTypeID() else { break }
+            let element = current as! AXUIElement
+            let id = string(element, kAXIdentifierAttribute)
+            let bounds = frame(element, screenTop: screenTop)
+            if !bounds.isEmpty, window.frame.contains(bounds) {
+                if id == DatePickerIdentifier.grid { return id }
+                if buttonName == nil, !id.isEmpty { return id }
+                // Name an unexpected button even if SwiftUI did not give it an identifier.
+                if buttonName == nil, string(element, kAXRoleAttribute) == "AXButton" {
+                    let label = string(element, kAXDescriptionAttribute)
+                    let title = string(element, kAXTitleAttribute)
+                    if !label.isEmpty || !title.isEmpty { buttonName = "AXButton: \(label.isEmpty ? title : label)" }
+                }
+            }
+            focused = attribute(element, kAXParentAttribute)
+        }
+        return buttonName
+    }
 
     /// SwiftUI exposes the popover under its host in the process AX tree, not under the native hosting view.
     @MainActor static func picker(in window: NSWindow) -> [AXItem] {
