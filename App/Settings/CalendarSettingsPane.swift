@@ -2,12 +2,17 @@ import AppKit
 import HaloUI
 import SwiftUI
 
-/// Working hours are wall-clock minutes in whichever zone the calendar displays, not absolute instants.
+/// Settings for the same Calendar section shown in the library window.
 struct CalendarSettingsPane: View {
     let section: CalendarSection
 
     var body: some View {
         SettingsPane {
+            Section("Show Calendar Events") {
+                LabeledContent(accessDescription) {
+                    accessAction
+                }
+            }
             Section("Working hours") {
                 timeRow("Day starts at", \.dayStart)
                 timeRow("Day ends at", \.dayEnd)
@@ -16,6 +21,32 @@ struct CalendarSettingsPane: View {
                 choiceRow("Days per week", options: [("7", 7), ("5", 5)], key: \.daysPerWeek)
                 choiceRow("Swipe moves by", options: [("Day", false), ("Week", true)], key: \.swipeByWeek)
             }
+        }
+    }
+
+    private var accessDescription: String {
+        switch section.model.service.access {
+        case .notDetermined: "See your calendar here. Halo shows your events next to your dictations."
+        case .denied: "Halo can't see your calendar."
+        case .restricted: "Calendar access is turned off on this Mac by its administrator."
+        case .writeOnly: "Halo needs Full Access to show your events."
+        case .fullAccess: "Halo has Full Access to show your events."
+        }
+    }
+
+    @ViewBuilder private var accessAction: some View {
+        if section.model.service.access == .notDetermined {
+            CalendarBannerButton(title: "Show My Calendar", enabled: !section.requestingCalendarAccess) {
+                Task { await section.requestCalendarAccess() }
+            }
+            .fixedSize()
+        } else if section.offersCalendarAccessRecovery,
+            case .shown(let help) = section.router.availability(.openCalendarAccessSettings)
+        {
+            CalendarBannerButton(title: "Open System Settings", help: help) {
+                Task { await section.openCalendarAccessSettings() }
+            }
+            .fixedSize()
         }
     }
 

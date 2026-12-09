@@ -157,10 +157,15 @@ import SwiftUI
     }
 
     func requestCalendarAccess() async {
-        guard showsCalendarAccessPrompt, !requestingCalendarAccess else { return }
+        guard model.service.access == .notDetermined, !requestingCalendarAccess else { return }
         requestingCalendarAccess = true
         defer { requestingCalendarAccess = false }
         await model.service.requestFullAccess()
+    }
+
+    func openCalendarAccessSettings() async {
+        guard offersCalendarAccessRecovery else { return }
+        await router.perform(.openCalendarAccessSettings)
     }
 
     // MARK: Header
@@ -565,10 +570,7 @@ struct CalendarSectionView: View {
     @ViewBuilder private var recoveryButton: some View {
         if case .shown(let help) = section.router.availability(.openCalendarAccessSettings) {
             CalendarBannerButton(title: "Open System Settings", help: help) {
-                Task { @MainActor in
-                    guard section.offersCalendarAccessRecovery else { return }
-                    await section.router.perform(.openCalendarAccessSettings)
-                }
+                Task { await section.openCalendarAccessSettings() }
             }
             .fixedSize()
         }
