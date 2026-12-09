@@ -59,6 +59,14 @@ enum GraphResolver {
         var knownID: String?
     }
 
+    /// Caller-projected evidence only. Each history entry maps a Person ID to the IDs it
+    /// co-occurred with before this episode, using only still-eligible evidence.
+    struct ContactsFallback: Sendable {
+        var enabled = false
+        let seededPersonIDs: Set<String>
+        let priorEligibleCoOccurrences: [String: Set<String>]
+    }
+
     enum Result: Equatable, Sendable {
         case linked(String)
         case unresolved([String])
@@ -76,14 +84,18 @@ enum GraphResolver {
             .precomposedStringWithCanonicalMapping
     }
 
-    static func resolve(_ occurrence: Occurrence, candidates: [Candidate], distinct: Set<DistinctPair> = []) -> Result {
+    static func resolve(
+        _ occurrence: Occurrence, candidates: [Candidate], distinct: Set<DistinctPair> = [],
+        contactsFallback: ContactsFallback? = nil
+    ) -> Result {
         let compatible = candidates.filter { $0.kind == occurrence.kind }
+        func isDistinctFromKnown(_ id: String) -> Bool {
+            guard let knownID = occurrence.knownID else { return false }
+            return distinct.contains(DistinctPair(knownID, id))
+        }
         func choose(_ ids: Set<String>) -> Result {
             guard ids.count == 1, let id = ids.first else { return .unresolved(ids.sorted()) }
-            if let knownID = occurrence.knownID, distinct.contains(DistinctPair(knownID, id)) {
-                return .unresolved([id])
-            }
-            return .linked(id)
+            return isDistinctFromKnown(id) ? .unresolved([id]) : .linked(id)
         }
 
         if let id = occurrence.authoredID {
@@ -101,14 +113,24 @@ enum GraphResolver {
             }
         }
         if occurrence.form == .firstName {
-            // Contacts fallback requires the O2 policy. An address never breaks an attendee tie.
             guard occurrence.kind == .person, !name.isEmpty, !name.contains(" ") else { return .unresolved([]) }
-            return choose(
-                Set(
-                    compatible.filter {
-                        occurrence.attendeeIDs.contains($0.id)
-                            && (nameKey($0.name).split(separator: " ").first == name[...] || matchesAlias($0))
-                    }.map(\.id)))
+            let attendees = Set(
+                compatible.filter {
+                    occurrence.attendeeIDs.contains($0.id)
+                        && (nameKey($0.name).split(separator: " ").first == name[...] || matchesAlias($0))
+                }.map(\.id))
+            // Neither Contacts nor an address can break an attendee tie or override a conflict.
+            if !attendees.isEmpty { return choose(attendees) }
+            guard let contactsFallback, contactsFallback.enabled else { return .unresolved([]) }
+            let matches = Set(
+                compatible.filter { candidate in
+                    guard contactsFallback.seededPersonIDs.contains(candidate.id), !isDistinctFromKnown(candidate.id),
+                        let prior = contactsFallback.priorEligibleCoOccurrences[candidate.id],
+                        !prior.isDisjoint(with: occurrence.attendeeIDs)
+                    else { return false }
+                    return matchesAlias(candidate)
+                }.map(\.id))
+            return choose(matches)
         }
 
         let exact = Set(

@@ -65,6 +65,75 @@ struct GraphResolverTests {
         #expect(resolve("Ari Vale", people, authoredID: "missing") == .unresolved([]))
     }
 
+    @Test func firstNameFallbackIsDisabledByDefault() {
+        let people = [person("attendee", "Iris Shore"), contact("contact", alias: "Ren")]
+        let evidence = GraphResolver.ContactsFallback(
+            seededPersonIDs: ["contact"], priorEligibleCoOccurrences: ["contact": ["attendee"]])
+        #expect(resolve("Ren", people, form: .firstName, attendees: ["attendee"]) == .unresolved([]))
+        #expect(
+            resolve("Ren", people, form: .firstName, attendees: ["attendee"], contactsFallback: evidence)
+                == .unresolved([]))
+    }
+
+    @Test func firstNameFallbackLinksOneEligiblePerson() {
+        let people = [person("attendee", "Iris Shore"), contact("contact", alias: "RéN", scope: "episode")]
+        let evidence = GraphResolver.ContactsFallback(
+            enabled: true, seededPersonIDs: ["contact"], priorEligibleCoOccurrences: ["contact": ["attendee"]])
+        #expect(
+            resolve(
+                "Ren", people, form: .firstName, scope: "episode", attendees: ["attendee"], contactsFallback: evidence)
+                == .linked("contact"))
+    }
+
+    @Test(arguments: [
+        "unseeded", "unconfirmed", "other scope", "other attendee", "no history", "distinct", "other kind", "no alias",
+        "near alias",
+    ])
+    func firstNameFallbackRequiresEveryEligibilityCondition(_ missing: String) {
+        let candidate = contact(
+            "contact", alias: missing == "no alias" ? nil : (missing == "near alias" ? "Renn" : "Ren"),
+            scope: missing == "other scope" ? "other" : "episode", confirmed: missing != "unconfirmed",
+            kind: missing == "other kind" ? .organization : .person)
+        let evidence = GraphResolver.ContactsFallback(
+            enabled: true,
+            seededPersonIDs: missing == "unseeded" ? [] : ["contact"],
+            priorEligibleCoOccurrences: missing == "no history"
+                ? [:]
+                : [
+                    "contact": [missing == "other attendee" ? "absent" : "attendee"]
+                ])
+        let distinct: Set<GraphResolver.DistinctPair> = missing == "distinct" ? [.init("known", "contact")] : []
+        #expect(
+            resolve(
+                "Ren", [person("attendee", "Iris Shore"), candidate], form: .firstName, scope: "episode",
+                attendees: ["attendee"], knownID: "known", distinct: distinct, contactsFallback: evidence)
+                == .unresolved([]))
+    }
+
+    @Test func firstNameFallbackPreservesMultipleEligiblePeople() {
+        let people = [person("attendee", "Iris Shore"), contact("z", alias: "Ren"), contact("a", alias: "Ren")]
+        let evidence = GraphResolver.ContactsFallback(
+            enabled: true, seededPersonIDs: ["a", "z"],
+            priorEligibleCoOccurrences: ["a": ["attendee"], "z": ["attendee"]])
+        #expect(
+            resolve("Ren", people, form: .firstName, attendees: ["attendee"], contactsFallback: evidence)
+                == .unresolved(["a", "z"]))
+    }
+
+    @Test func firstNameFallbackDoesNotOverrideAttendeeEvidence() {
+        let people = [person("a", "Ren Shore"), person("b", "Ren Hale"), contact("contact", alias: "Ren")]
+        let evidence = GraphResolver.ContactsFallback(
+            enabled: true, seededPersonIDs: ["contact"], priorEligibleCoOccurrences: ["contact": ["a", "b"]])
+        #expect(resolve("Ren", people, form: .firstName, attendees: ["a"], contactsFallback: evidence) == .linked("a"))
+        #expect(
+            resolve("Ren", people, form: .firstName, attendees: ["a", "b"], contactsFallback: evidence)
+                == .unresolved(["a", "b"]))
+        #expect(
+            resolve(
+                "Ren", people, form: .firstName, attendees: ["a"], knownID: "known", distinct: [.init("known", "a")],
+                contactsFallback: evidence) == .unresolved(["a"]))
+    }
+
     @Test func unconfirmedAddressesNeedScopedNameCorroboration() {
         let address = GraphResolver.Address(value: "ari+invite@Example.org", scope: "calendar-a", confirmed: false)
         let people = [person("1", "Ari Lane", addresses: [address]), person("2", "Ari Lane")]
@@ -150,16 +219,24 @@ struct GraphResolverTests {
         .init(id: id, kind: .person, name: name, keys: keys, aliases: aliases, addresses: addresses)
     }
 
+    private func contact(
+        _ id: String, alias: String?, scope: String? = nil, confirmed: Bool = true, kind: GraphResolver.Kind = .person
+    ) -> GraphResolver.Candidate {
+        .init(
+            id: id, kind: kind, name: "Ren Vale",
+            aliases: alias.map { [.init(name: $0, scope: scope, confirmed: confirmed)] } ?? [])
+    }
+
     private func resolve(
         _ name: String, _ candidates: [GraphResolver.Candidate], form: GraphResolver.Form = .fullName,
         scope: String? = nil, address: String? = nil, key: GraphResolver.SourceKey? = nil,
         authoredID: String? = nil, attendees: Set<String> = [], knownID: String? = nil,
-        distinct: Set<GraphResolver.DistinctPair> = []
+        distinct: Set<GraphResolver.DistinctPair> = [], contactsFallback: GraphResolver.ContactsFallback? = nil
     ) -> GraphResolver.Result {
         GraphResolver.resolve(
             .init(
                 kind: .person, name: name, form: form, scope: scope, address: address,
                 key: key, authoredID: authoredID, attendeeIDs: attendees, knownID: knownID),
-            candidates: candidates, distinct: distinct)
+            candidates: candidates, distinct: distinct, contactsFallback: contactsFallback)
     }
 }
