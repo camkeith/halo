@@ -82,6 +82,7 @@ public enum LibraryShortcuts {
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
     public static let back = KeyChord("[", .command)
+    public static let askAboutThis = KeyChord("j", .command)
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
     public static let copy = KeyChord("c", .command)
@@ -134,13 +135,13 @@ public enum LibraryShortcuts {
         // add-agent and add-graph-ask-link extend Ask About This to items and selections.
         let askOwner = "add-ask"
         let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
-        add(KeyChord("j", .command), "Ask About This", askOwner, ask)
-        add(KeyChord("n", [.option, .command]), "New Chat", askOwner, ask)
-        add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, ask)
-        add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, ask)
-        add(KeyChord(".", .command), "Stop Reply", askOwner, ask)
-        add(KeyChord("c", [.shift, .command]), "Copy Answer", askOwner, ask)
-        add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, ask)
+        add(askAboutThis, "Ask About This", askOwner, ask)
+        add(KeyChord("n", [.option, .command]), "New Chat", askOwner, .reserved)
+        add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
+        add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, .reserved)
+        add(KeyChord(".", .command), "Stop Reply", askOwner, .reserved)
+        add(KeyChord("c", [.shift, .command]), "Copy Answer", askOwner, .reserved)
+        add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, .reserved)
         add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 
         // The standard items the main menu already has.

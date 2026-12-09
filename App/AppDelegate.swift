@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 askSession = AskSession(
                     store: localStore, runner: runner, languageModels: llm, defaults: .standard,
                     openModels: { [weak self] in self?.showSettings(tab: "Models") })
+                NSApp.mainMenu = MainMenu.make(registry: libraryModel.state.registry)
             }
         #endif
 
@@ -278,7 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
-        /// Explicit preview only. Do not register a shortcut or change the shipping library registry.
+        /// Explicit preview only. Do not register a global shortcut.
         private func installQuickAskPreview(_ store: LocalStore) async {
             guard previewsAsk, quickAsk == nil, let askRunner else { return }
             do {
@@ -298,7 +299,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 dictationKey: { [weak self] in self?.libraryModel.state.dictationKeyName ?? "Fn" },
                 openInHalo: { [weak self] chatID, draft in
                     guard let self, self.askSession?.adoptDraft(draft) == true else { return false }
-                    libraryModel.state.ownedSections.insert(.ask)
                     libraryModel.state.select(.section(.ask))
                     libraryModel.state.lens.query = ""
                     if let chatID { libraryModel.state.open(.item(.chat, chatID)) }
@@ -464,7 +464,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makeLibraryModel() -> LibraryWindowModel {
-        let model = LibraryWindowModel(store: localStore)
+        let registry: LibrarySectionRegistry =
+            previewsAsk && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
+        let model = LibraryWindowModel(store: localStore, registry: registry)
         model.host = LibraryWindowModel.Host(
             openSettings: { [weak self] tab in
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
@@ -943,6 +945,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performLibrary(.section(section))
     }
 
+    @objc func askAboutThis(_ sender: Any?) {
+        guard canAskAboutThis else { return }
+        showMainWindow()
+        mainWindowController?.askAboutThis(sender)
+    }
+
+    private var canAskAboutThis: Bool {
+        #if DEBUG
+            askSession != nil && libraryModel.state.registry.shipped.contains(.ask)
+        #else
+            false
+        #endif
+    }
+
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
         performLibrary(.mode(mode))
@@ -983,6 +999,7 @@ extension AppDelegate: NSMenuItemValidation {
     /// The library's items while the main window is not in the responder chain (it is closed, or another app window
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
         }

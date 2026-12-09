@@ -11,6 +11,7 @@ import Testing
     /// The shipping registry and the fixture registry with Notes (LibraryFixtures, D15).
     @Test(arguments: [
         LibraryOwnerViews.liveRegistry,
+        LibrarySectionRegistry.shipping,
         LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash]),
     ])
     func menuMatchesTable(registry: LibrarySectionRegistry) {

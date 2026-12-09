@@ -15,11 +15,13 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
+    private let ask: AskSession?
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil) {
         self.model = model
         self.dictations = dictations
+        self.ask = ask
         if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
@@ -71,6 +73,22 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.section(section))
     }
 
+    @objc func askAboutThis(_ sender: Any?) {
+        guard canAskAboutThis, let ask else { return }
+        let section = model.state.section
+        if section != .ask {
+            ask.presetScope(for: section.rawValue)
+            model.state.select(.section(.ask))
+        }
+        model.state.overlay = nil
+        model.state.lens.query = ""
+        ask.requestComposerFocus()
+    }
+
+    private var canAskAboutThis: Bool {
+        ask != nil && model.state.registry.shipped.contains(.ask)
+    }
+
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
         showAndPerform(.mode(mode))
@@ -114,6 +132,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)

@@ -100,7 +100,7 @@ struct AskOwnerView: View {
                 ?? false,
             send: send
         )
-        .task {
+        .task(id: session.composerFocusRequest) {
             await Task.yield()
             if !Task.isCancelled { field.focus() }
         }

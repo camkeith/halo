@@ -42,6 +42,7 @@ import Observation
     private(set) var transcript: Transcript?
     private(set) var preview: AskRunner.Preview?
     private(set) var scope = AskScope(shipped: [.dictations, .chats])
+    private(set) var composerFocusRequest = 0
     private(set) var edit: MessageEdit?
     private(set) var isChangingVersion = false
     @ObservationIgnored private var isRevealingSearch = false
@@ -161,6 +162,14 @@ import Observation
 
     func updateScope(_ id: String) {
         Self.toggleScope(id, in: &scope)
+    }
+
+    func presetScope(for section: String) {
+        scope = AskScope.preset(for: section, shipped: scope.shipped)
+    }
+
+    func requestComposerFocus() {
+        composerFocusRequest += 1
     }
 
     private static func toggleScope(_ id: String, in scope: inout AskScope) {

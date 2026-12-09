@@ -27,12 +27,22 @@ enum MainMenu {
 
         let mainMenu = NSMenu()
         let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
+        let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
+        let menus =
+            [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry)] + askMenus
+            + [windowMenu, helpMenu]
+        for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
         }
         return mainMenu
+    }
+
+    private static func askMenu() -> NSMenu {
+        menu(
+            "Ask",
+            [chordItem("Ask About This", #selector(AppDelegate.askAboutThis(_:)), LibraryShortcuts.askAboutThis)])
     }
 
     private static func appMenu() -> NSMenu {
