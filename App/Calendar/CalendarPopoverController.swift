@@ -8,14 +8,19 @@ import SwiftUI
     private let popover = NSPopover()
     private var monitor: Any?
     private var onClose: (() -> Void)?
+    private var outsideClick: ((NSEvent) -> Bool)?
+    private(set) var suppressesAnchorActivation = false
+
+    isolated deinit { stopMonitoring() }
 
     func show(
         beside anchor: NSView, reduceMotion: Bool, isGridItem: Bool = false, content: some View,
-        onClose: @escaping () -> Void
+        outsideClick: ((NSEvent) -> Bool)? = nil, onClose: @escaping () -> Void
     )
         -> Bool
     {
         guard !popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return false }
+        stopMonitoring()
         let width: CGFloat = 320
         let placement = placement(for: anchor, in: window, width: width, isGridItem: isGridItem)
         let host = NSHostingController(
@@ -27,6 +32,7 @@ import SwiftUI
         popover.contentViewController = host
         popover.contentSize = NSSize(width: width, height: min(360, max(1, placement.maxHeight)))
         self.onClose = onClose
+        self.outsideClick = outsideClick
         popover.show(
             relativeTo: placement.rect, of: anchor, preferredEdge: placement.edge.rectEdge(flipped: anchor.isFlipped))
         guard popover.isShown else {
@@ -35,7 +41,13 @@ import SwiftUI
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self, weak window] event in
-            if let window, event.window === window { self?.close() }
+            guard let self else { return event }
+            if suppressesAnchorActivation {
+                stopMonitoring()
+            } else if let window, event.window === window {
+                suppressesAnchorActivation = outsideClick?(event) == true
+                close(immediately: suppressesAnchorActivation)
+            }
             return event
         }
         return true
@@ -70,10 +82,18 @@ import SwiftUI
     func popoverShouldDetach(_ popover: NSPopover) -> Bool { false }
 
     private func finishClose() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        if !suppressesAnchorActivation { stopMonitoring() }
+        outsideClick = nil
         popover.contentViewController = nil
         notifyClosed()
+    }
+
+    // SwiftUI may deliver the tap after AppKit has moved on to a window event.
+    // Keep the suppression tied to this press until the next press.
+    private func stopMonitoring() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        suppressesAnchorActivation = false
     }
 
     private func notifyClosed() {
@@ -92,6 +112,7 @@ import SwiftUI
     private weak var eventPositioning: NSView?
     private weak var dictationAnchor: NSView?
     private var eventSpan: DateInterval?
+    private var dismissedEvent: CalendarObjectKey?
     private var overflowShown = false
     var goToWeekEvent: ((CalendarOccurrence) -> Void)?
     var currentTime: () -> Date = { .now }
@@ -124,11 +145,17 @@ import SwiftUI
         }
         if presenter.show(
             beside: positioning, reduceMotion: model.reduceMotion, content: content,
+            outsideClick: { [weak self] event in
+                guard event.type == .leftMouseDown, let anchor = self?.eventAnchor else { return false }
+                return anchor.bounds.intersection(anchor.visibleRect).contains(
+                    anchor.convert(event.locationInWindow, from: nil))
+            },
             onClose: { [weak self, weak model] in
                 positioning.removeFromSuperview()
                 self?.eventAnchor = nil
                 self?.eventPositioning = nil
                 self?.eventSpan = nil
+                self?.dismissedEvent = target
                 if model?.openPopover == target { model?.openPopover = nil }
             })
         {
@@ -139,6 +166,10 @@ import SwiftUI
         } else {
             positioning.removeFromSuperview()
         }
+    }
+
+    func dismissedByClick(on target: CalendarObjectKey) -> Bool {
+        dismissedEvent == target && presenter.suppressesAnchorActivation
     }
 
     func followWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
@@ -438,8 +469,8 @@ struct CalendarTimedEventInteraction: ViewModifier {
         content
             .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
             .gesture(
-                TapGesture(count: 2).onEnded { activate(target) }
-                    .exclusively(before: TapGesture().onEnded { activate(target) })
+                TapGesture(count: 2).onEnded { activate(target, fromPointer: true) }
+                    .exclusively(before: TapGesture().onEnded { activate(target, fromPointer: true) })
             )
             .accessibilityAction(named: Text("Show Event Details")) { activate(target) }
             .onChange(of: model.openPopover == target) { _, shown in
@@ -478,10 +509,11 @@ struct CalendarTimedEventInteraction: ViewModifier {
         }
     }
 
-    private func activate(_ target: CalendarObjectKey) {
+    private func activate(_ target: CalendarObjectKey, fromPointer: Bool = false) {
         guard model.occurrences[event.key] != nil else { return }
         select(target)
         guard model.period.view == .week, model.openPopover != target, let view = anchor.view else { return }
+        guard !fromPointer || !popovers.dismissedByClick(on: target) else { return }
         beforeOpen()
         popovers.openWeekEvent(event, in: model, calendar: calendar, at: view)
     }
