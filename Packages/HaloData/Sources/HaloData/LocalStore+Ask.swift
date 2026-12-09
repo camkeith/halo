@@ -278,7 +278,7 @@ extension LocalStore {
                           last_model_id = COALESCE(?, last_model_id)
                         WHERE id = ?
                         """,
-                    arguments: [stamp, modelID, chat])
+                    arguments: [stamp, state == .done ? modelID : nil, chat])
             }
         }
     }

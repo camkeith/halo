@@ -160,6 +160,76 @@ import Testing
         await store.close()
     }
 
+    @Test func modelCheckFailedOffersOpenModels() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let service = FileCheckFailure()
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 8_192)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        var opened: [ModelSpec.ID] = []
+        let session = AskSession(
+            store: store, runner: runner, openModels: { opened.append($0) }, resolveModel: { model })
+        let question = "What did we decide about the orchard?"
+        session.draft = question
+        var chatID: String?
+        await session.sendFirst { chatID = $0 }
+        let id = try #require(chatID)
+        await runner.waitForReply(in: id)
+        let reopened = try await fixture.reopened()
+        let thread = try #require(try await reopened.conversation(id: id))
+        let version = try #require(thread.selectedPath().first)
+        let replies = try await reopened.replyDetails(conversationID: id)
+        let transcript = AskSession.Transcript(thread: thread, replies: replies, blobs: [:])
+        #expect(version.text == question)
+        #expect(version.reply?.state == .failed)
+        #expect(replies[version.id]?.failure == AskLogLine.FailureReason.modelCheckFailed.rawValue)
+        #expect(try await reopened.recentConversations(limit: 1).first?.lastModelID == nil)
+        #expect(
+            AskViewInputs.replyResult(version.reply, details: replies[version.id], canRetry: true, canOpenModels: true)
+                == .failed("Qwen3.5-9B-4bit didn't load because its file check failed.", recovery: .openModels))
+        #expect(thread.turns.count == 1)
+        #expect(await service.requests == [model.id])
+        session.draft = "An unsent follow-up"
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        func recoveryMenu() -> NSMenu? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(of: content).compactMap(\.menu).first { $0.item(withTitle: "Open Models") != nil }
+        }
+        try await waitFor { recoveryMenu() != nil }
+        let menu = try #require(recoveryMenu())
+        let button = try #require(menu.item(withTitle: "Open Models"))
+        #expect(menu.item(withTitle: "Retry") == nil)
+        #expect(NSApp.sendAction(try #require(button.action), to: button.target, from: button))
+        #expect(opened == [model.id])
+        #expect(session.draft == "An unsent follow-up")
+        #expect(await service.requests == [model.id])
+        await reopened.close()
+    }
+
+    actor FileCheckFailure: AskStreamingService {
+        private(set) var requests: [ModelSpec.ID] = []
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            if let id = request.expectedModelID { requests.append(id) }
+            throw LLMServiceError.integrity("model.safetensors")
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+
     private func descendants(of view: NSView) -> [NSView] {
         view.subviews.flatMap { [$0] + descendants(of: $0) }
     }

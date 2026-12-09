@@ -159,7 +159,7 @@ enum AskViewInputs {
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
-            let result = replyResult(reply, details: details, canRetry: canRetry)
+            let result = replyResult(reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels)
             let blocks = AskMarkdown.blocks(text, final: result != .working)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let line =
@@ -174,7 +174,8 @@ enum AskViewInputs {
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,
-                retryAvailable: canRetry && result != .working && result.notice?.recovery == nil,
+                retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
+                    && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
                 copyAvailable: !text.isEmpty)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo", finished: result != .working
@@ -182,7 +183,11 @@ enum AskViewInputs {
                 AskReplyView(
                     reply: input, appearance: appearance,
                     recover: { recovery in
-                        if recovery == .retry { Task { await session.retry(version.id) } }
+                        switch recovery {
+                        case .retry: Task { await session.retry(version.id) }
+                        case .openModels: session.openModelsForFailedReply(reply?.modelID)
+                        default: break
+                        }
                     },
                     copy: { session.copyReply(text) },
                     perform: { action in
@@ -204,7 +209,9 @@ enum AskViewInputs {
         }
     }
 
-    static func replyResult(_ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool) -> AskReplyResult {
+    static func replyResult(
+        _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false
+    ) -> AskReplyResult {
         switch reply?.state {
         case .searchOnly: .searchOnly
         case .stopped where details?.failure == "interrupted":
@@ -213,9 +220,18 @@ enum AskViewInputs {
         case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
         case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
             .failed("The model service quit while answering. Your question is kept.", recovery: canRetry ? .retry : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.modelCheckFailed.rawValue:
+            modelCheckFailure(
+                modelID: reply?.modelID,
+                recovery: canOpenModels ? .openModels : nil)
         case .failed: .failed("Ask couldn’t show this reply.")
         default: .working
         }
+    }
+
+    static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "The model"
+        return .failed("\(name) didn't load because its file check failed.", recovery: recovery)
     }
 
     private static func block(_ value: AskMarkdown.Block, citations: AskCitations) -> AskBlockInput {

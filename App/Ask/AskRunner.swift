@@ -28,9 +28,9 @@ actor AskRunner: AskQuitWork {
     struct Model: Sendable {
         let id: ModelSpec.ID
         let contextTokens: Int
-        let waitUntilReady: (@Sendable () async -> Bool)?
+        let waitUntilReady: (@Sendable () async throws -> Bool)?
 
-        init(id: ModelSpec.ID, contextTokens: Int, waitUntilReady: (@Sendable () async -> Bool)? = nil) {
+        init(id: ModelSpec.ID, contextTokens: Int, waitUntilReady: (@Sendable () async throws -> Bool)? = nil) {
             self.id = id
             self.contextTokens = contextTokens
             self.waitUntilReady = waitUntilReady
@@ -413,7 +413,7 @@ actor AskRunner: AskQuitWork {
                         runs[chatID]?.preview.waitingForModelID = model.id
                         publishPreview(in: chatID)
                         sourceWatch = watchSources(updates, in: chatID)
-                        ready = await wait()
+                        ready = try await wait()
                         try Task.checkCancellation()
                         sourceWatch?.cancel()
                     }
@@ -472,7 +472,9 @@ actor AskRunner: AskQuitWork {
             }
         } catch let error as LLMServiceError {
             switch error {
-            case .integrity, .quickCheckFailed: failure = .modelCheckFailed
+            case .integrity, .quickCheckFailed:
+                failure = .modelCheckFailed
+                modelID = run.model?.id
             case .notEnoughMemory: failure = .notEnoughMemory
             case .cancelled: failure = .serviceQuit
             default: failure = .other

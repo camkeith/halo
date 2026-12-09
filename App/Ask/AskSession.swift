@@ -109,6 +109,10 @@ import Observation
 
     func getModel() { openModels?(tierModelID) }
 
+    var canOpenModels: Bool { openModels != nil }
+
+    func openModelsForFailedReply(_ modelID: ModelSpec.ID?) { openModels?(modelID ?? tierModelID) }
+
     func chooseModel(_ id: ModelSpec.ID) {
         guard let model = qualifiedModels.first(where: { $0.id == id }) else { return }
         preferredModelID = id

@@ -3,6 +3,7 @@
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
+    import SwiftUI
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
@@ -21,6 +22,7 @@
                 }
             ),
             ("main-window", { MainWindowController.makeWindow() }),
+            ("ask-model-check-failed", { askModelCheckFailedWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
@@ -249,6 +251,30 @@
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
         ]
+
+        private static func askModelCheckFailedWindow() -> NSWindow {
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+            let result = AskViewInputs.modelCheckFailure(modelID: HardwareModelTiers.qwen9B, recovery: .openModels)
+            let reply = AskReplyInput(
+                versionID: "fixture", completed: [], open: nil, sources: [], result: result,
+                workLine: "Looked in your dictations · 1 passage in 1 dictation", evidence: [],
+                time: "2:02 PM", timeTooltip: "",
+                spokenText: "Halo", spokenValue: result.notice?.message ?? "", last: true, readAloudAvailable: false,
+                retryAvailable: false, copyAvailable: false)
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        ScrollView {
+                            AskReplyView(
+                                reply: reply, appearance: .init(), recover: { _ in }, perform: { _ in },
+                                selectVersion: { _ in }, citation: { _, _ in }
+                            ).padding(24)
+                        }.background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+                })
+        }
 
         private static func legal(_ name: String) -> String {
             LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."

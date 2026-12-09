@@ -315,26 +315,32 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         guard let target = pending.first(where: { $0 == tierDefaultID }) ?? pending.first else { return nil }
         return .init(id: target, contextTokens: FitEstimator.agentContext) { [weak self] in
             guard let self else { return false }
-            return await self.waitForAskModel(target)
+            return try await self.waitForAskModel(target)
         }
     }
 
-    private enum AskReadiness: Sendable { case pending, ready, unavailable }
+    private enum AskReadiness: Sendable { case pending, ready, checkFailed, unavailable }
 
     private func askReadiness(_ id: ModelSpec.ID) -> AskReadiness {
         switch installs.readiness[id] {
         case .downloading, .queued: return .pending
         case .ready:
             guard let check = quickChecks[id] else { return .pending }
-            return check.passed ? .ready : .unavailable
+            return check.passed ? .ready : .checkFailed
+        case .failed(.integrity): return .checkFailed
         default: return .unavailable
         }
     }
 
-    private func waitForAskModel(_ id: ModelSpec.ID) async -> Bool {
+    private func waitForAskModel(_ id: ModelSpec.ID) async throws -> Bool {
         for await readiness in Observations({ self.askReadiness(id) }) {
-            guard !Task.isCancelled else { return false }
-            if readiness != .pending { return readiness == .ready }
+            try Task.checkCancellation()
+            switch readiness {
+            case .pending: continue
+            case .ready: return true
+            case .unavailable: return false
+            case .checkFailed: throw LLMServiceError.quickCheckFailed("modelCheckFailed")
+            }
         }
         return false
     }
@@ -612,7 +618,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         case .needsConversion: "needs an MLX conversion"
         case .unsupportedArchitecture(let type): "Halo's engine doesn't run \(type) models"
         case .loadFailed: "it didn't load"
-        case .unsupportedRole, .malformedSpec, .integrity, .notEnoughMemory, .cancelled: nil
+        case .integrity: "its file check failed"
+        case .unsupportedRole, .malformedSpec, .notEnoughMemory, .cancelled: nil
         }
     }
 
