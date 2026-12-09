@@ -84,6 +84,10 @@ import Observation
         !text.isEmpty && writeReplyToPasteboard(text)
     }
 
+    func hasDictationSource(_ id: String) async -> Bool {
+        (try? await store.dictationSummary(id: id)) != nil
+    }
+
     private func modelForNextReply() -> AskRunner.Model? {
         if let languageModels { return languageModels.askModel(preferred: preferredModelID) }
         return resolveModel()

@@ -71,7 +71,7 @@ public struct AskCitationPopover: View {
                         Text(duration).haloTextStyle(HaloTokens.Typography.monoMeta)
                     }
                     Spacer()
-                    Button("Open in Halo", action: openInHalo)
+                    AskCitationOpenButton(action: openInHalo)
                 }
             } else {
                 Text("This source was deleted.")
@@ -86,6 +86,26 @@ public struct AskCitationPopover: View {
         var marked = AttributedString(words.cited)
         marked.backgroundColor = HaloTokens.Color.goldWash.color
         return AttributedString(words.before) + marked + AttributedString(words.after)
+    }
+}
+
+private struct AskCitationOpenButton: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        NSButton(title: "Open in Halo", target: context.coordinator, action: #selector(Coordinator.open))
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: (() -> Void)?
+
+        @objc func open() { action?() }
     }
 }
 

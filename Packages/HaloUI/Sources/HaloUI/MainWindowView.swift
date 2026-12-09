@@ -47,6 +47,8 @@ public struct MainWindowView: View {
                     itemView(route)
                 }
             }
+            // Ask owns its routes. Do not let its empty stack write back over a pushed library item.
+            .id(ownsAsk)
             .overlay(alignment: .top) {
                 overlay.animation(overlayAnimation, value: state.overlay)
             }
@@ -88,7 +90,8 @@ public struct MainWindowView: View {
 
     /// Ask routes inside its owner so its first send can dock the existing composer instead of replacing it.
     private var stackPath: Binding<[LibraryRoute]> {
-        Binding(
+        if ownsAsk { return .constant([]) }
+        return Binding(
             get: { ownsAsk ? [] : state.path },
             set: { if !ownsAsk { state.path = $0 } })
     }

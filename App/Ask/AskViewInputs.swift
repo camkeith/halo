@@ -65,7 +65,8 @@ enum AskViewInputs {
 
     static func rows(
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
-        moveToTrash: (@MainActor () -> Void)?
+        moveToTrash: (@MainActor () -> Void)?,
+        showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
         let counts = Dictionary(uniqueKeysWithValues: transcript.thread.turns.map { ($0.id, $0.versions.count) })
@@ -176,7 +177,11 @@ enum AskViewInputs {
                     },
                     selectVersion: { delta in
                         Task { await session.stepVersion(version.id, by: delta) }
-                    }, citation: { _, _ in })
+                    },
+                    citation: { number, anchor in
+                        guard let index = sources.firstIndex(where: { $0.id == number }) else { return }
+                        showCitation?(shown[index], sources[index], anchor)
+                    })
             }
             return [owner, answer]
         }

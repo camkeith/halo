@@ -9,6 +9,7 @@ struct AskOwnerView: View {
     @Bindable var session: AskSession
     let library: LibraryWindowModel
     @State private var field = AskComposerFieldHandle()
+    @State private var citationPresenter = AskCitationPresenter()
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero
     @State private var starterResult: (inputs: StarterInputs, questions: [String])?
@@ -61,7 +62,10 @@ struct AskOwnerView: View {
                                 AskViewInputs.rows(
                                     $0, session: session, appearance: appearance,
                                     canChangeVersion: target?.versionID == nil,
-                                    moveToTrash: { if chatID == id { library.moveChatToTrash(id) } })
+                                    moveToTrash: { if chatID == id { library.moveChatToTrash(id) } },
+                                    showCitation: { record, source, anchor in
+                                        showCitation(record, source: source, anchor: anchor, chat: id)
+                                    })
                             } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
                         revealedVersion: target?.versionID)
@@ -160,6 +164,26 @@ struct AskOwnerView: View {
                 }
             }
         }
+    }
+
+    private func showCitation(_ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String) {
+        guard record.kind == ItemKind.dictation.rawValue, chatID == chat else { return }
+        let input: AskCitationInput =
+            record.excerptRemoved
+            ? .deleted(number: source.id)
+            : .available(source: source, words: .init(cited: source.excerpt), recordingDuration: nil)
+        let reveal = library.state.askSearchVersionID
+        citationPresenter.show(
+            input, at: anchor, play: {},
+            openInHalo: { [weak library, weak session] in
+                Task {
+                    guard let library, await session?.hasDictationSource(record.itemID) == true,
+                        library.state.destination == .section(.ask), library.state.path.last == .item(.chat, chat),
+                        library.state.askSearchVersionID == reveal
+                    else { return }
+                    library.showDictations(selecting: record.itemID)
+                }
+            })
     }
 
     private func open(_ id: String) {
