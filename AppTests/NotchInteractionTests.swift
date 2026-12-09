@@ -64,6 +64,22 @@ import Testing
         #expect(notice.row == .d1)
     }
 
+    @Test func aSwitchedOffAttentionNoticeReplacesTheDialOnRequest() throws {
+        let rig = NotchToolsRig(rig: NotchRig(clock: { 10 }))
+        let notice = NoticeCatalog.h3()
+        rig.rig.update { $0.settings.attentionNotices = false }
+        rig.rig.host.post(notice)
+        #expect(rig.rig.host.queue.visible == nil)
+        let dial = try #require(rig.openDial())
+        #expect(dial.statusFigure == .notice(notice))
+        rig.rig.host.perform(.showPendingNotice)
+        guard case .notice(let rendered)? = rig.rig.canvas.commits.last?.content.body else {
+            Issue.record("the switched-off notice did not replace the dial")
+            return
+        }
+        #expect(rendered == notice)
+    }
+
     @Test func theDownloadFigureIsReadOnceASecondOnlyWhileOpen() async throws {
         final class Reads { var count = 0 }
         let reads = Reads()

@@ -63,6 +63,7 @@ public struct NoticeQueue: Sendable {
         /// The user hovered, expanded or closed it.
         public var interacted: Bool
         fileprivate var returnShow: Bool
+        fileprivate var openedFromStatusFigure: Bool
     }
 
     private struct Entry: Sendable {
@@ -129,7 +130,7 @@ public struct NoticeQueue: Sendable {
         }
         let entry = Entry(notice: notice, surface: conditions.surface, returnShow: false)
         if var shown = visible, shown.notice.key == notice.key {
-            if gate(notice) == .draw {
+            if gate(notice, fromStatusFigure: shown.openedFromStatusFigure) == .draw {
                 shown.notice = notice
                 if notice.tier <= .p1 { shown.form = .expanded }
                 if notice.neverExpands { shown.form = .compact }
@@ -173,7 +174,7 @@ public struct NoticeQueue: Sendable {
         }
         if old.locked && !new.locked { repostAwaiting() }
         if let shown = visible {
-            switch gate(shown.notice) {
+            switch gate(shown.notice, fromStatusFigure: shown.openedFromStatusFigure) {
             case .draw:
                 break
             case .wait:
@@ -245,17 +246,17 @@ public struct NoticeQueue: Sendable {
     }
 
     /// A click on the open dial's status figure (D12): its notice shows expanded in place, the unresolved P2 or
-    /// else the unseen P1, which then counts as seen. The dial being open does not hold it back: the user asked.
+    /// else the unseen P1, which then counts as seen. The dial and the automatic notice switches do not block
+    /// this explicit request; environmental suppression still applies.
     public mutating func showStatusFigure(at time: TimeInterval) {
-        guard visible == nil, let notice = statusFigure(at: time) else { return }
-        let dialOpen = conditions.dialOpen
-        conditions.dialOpen = false
-        let disposition = gate(notice)
-        conditions.dialOpen = dialOpen
-        guard disposition == .draw else { return }
+        guard visible == nil, let notice = statusFigure(at: time), holds(notice),
+            gate(notice, fromStatusFigure: true) == .draw
+        else { return }
         if unseen?.notice.key == notice.key { unseen = nil }
         pending.removeAll { $0.notice.key == notice.key }
-        show(Entry(notice: notice, surface: conditions.surface, returnShow: false), form: .expanded, at: time)
+        show(
+            Entry(notice: notice, surface: conditions.surface, returnShow: false), form: .expanded, at: time,
+            fromStatusFigure: true)
         visible?.interacted = true
     }
 
@@ -345,7 +346,7 @@ public struct NoticeQueue: Sendable {
     // MARK: Rules
 
     /// Whether a notice may be drawn now, ignoring the quiet and rate gates.
-    private func gate(_ notice: HaloNotice) -> Disposition {
+    private func gate(_ notice: HaloNotice, fromStatusFigure: Bool = false) -> Disposition {
         let tier = notice.tier
         if conditions.shownByHaloWindow.contains(notice.key) { return .drop }
         if notice.row == .t1 && (conditions.presenting || conditions.hidden || conditions.fullScreen) {
@@ -354,10 +355,12 @@ public struct NoticeQueue: Sendable {
         if conditions.locked { return tier >= .p2 || notice.row == .d8 ? .wait : .route }
         if conditions.presenting { return .route }
         if conditions.hidden && tier != .p0 { return .route }
-        if tier == .p2 && !conditions.attentionNotices { return .route }
-        if tier == .p3 && !conditions.backgroundNotices { return .route }
+        if !fromStatusFigure {
+            if tier == .p2 && !conditions.attentionNotices { return .route }
+            if tier == .p3 && !conditions.backgroundNotices { return .route }
+        }
         if conditions.dictationActive && tier != .p0 { return .wait }
-        if tier >= .p2 && (conditions.fullScreen || conditions.dialOpen) { return .wait }
+        if tier >= .p2 && (conditions.fullScreen || (conditions.dialOpen && !fromStatusFigure)) { return .wait }
         return .draw
     }
 
@@ -407,13 +410,15 @@ public struct NoticeQueue: Sendable {
         pending = keep
     }
 
-    private mutating func show(_ entry: Entry, form: Form?, at time: TimeInterval) {
+    private mutating func show(
+        _ entry: Entry, form: Form?, at time: TimeInterval, fromStatusFigure: Bool = false
+    ) {
         let notice = entry.notice
         let form = form ?? (notice.tier <= .p1 ? .expanded : .compact)
         visible = Shown(
             notice: notice, form: notice.neverExpands ? .compact : form, surface: entry.surface, shownAt: time,
             deadline: deadline(for: notice, form: form, from: time), pausedRemaining: nil, interacted: false,
-            returnShow: entry.returnShow)
+            returnShow: entry.returnShow, openedFromStatusFigure: fromStatusFigure)
         if notice.row == .t1 { tipShown = true }
         if notice.tier == .p3 && !notice.neverExpands { lastP3At = time }
         outbox.append(notice.announce)

@@ -470,6 +470,56 @@ import Testing
         #expect(queue.visible?.notice.row == .d12)
     }
 
+    @Test func aSwitchedOffAttentionNoticeOnlyOpensFromItsStatusFigure() {
+        let notice = C.h3()
+        var queue = restingQueue { $0.attentionNotices = false }
+        queue.post(notice, at: 10)
+        queue.tick(at: 15)
+        queue.expand(at: 15)
+        #expect(queue.visible == nil)
+        #expect(queue.awareNotice == nil)
+        #expect(queue.menuLine(at: 15) == notice)
+
+        queue.update(with(queue) { $0.dialOpen = true }, at: 16)
+        #expect(queue.statusFigure(at: 16) == notice)
+        queue.showStatusFigure(at: 16)
+        queue.update(queue.conditions, at: 16)
+        #expect(queue.visible?.notice == notice)
+        #expect(queue.visible?.form == .expanded)
+        #expect(queue.conditions.dialOpen)
+        #expect(!queue.conditions.attentionNotices)
+
+        queue.close(at: 17)
+        queue.update(with(queue) { $0.dialOpen = false }, at: 18)
+        queue.tick(at: 30)
+        #expect(queue.visible == nil)
+    }
+
+    @Test(arguments: ["locked", "presenting", "hidden", "fullScreen", "dictationActive", "shownByHaloWindow"])
+    func openingFromTheStatusFigureDoesNotBypassSuppression(_ blocker: String) {
+        let notice = C.h3()
+        var queue = restingQueue { $0.attentionNotices = false }
+        queue.post(notice, at: 10)
+        let blocked = with(queue) {
+            $0.dialOpen = true
+            $0.locked = blocker == "locked"
+            $0.presenting = blocker == "presenting"
+            $0.hidden = blocker == "hidden"
+            $0.fullScreen = blocker == "fullScreen"
+            $0.dictationActive = blocker == "dictationActive"
+            $0.shownByHaloWindow = blocker == "shownByHaloWindow" ? [notice.key] : []
+        }
+        queue.update(blocked, at: 11)
+        queue.showStatusFigure(at: 11)
+        #expect(queue.visible == nil)
+
+        queue.update(.init(), at: 12)
+        queue.showStatusFigure(at: 12)
+        #expect(queue.visible?.notice == notice)
+        queue.update(blocked, at: 13)
+        #expect(queue.visible == nil)
+    }
+
     @Test func anOpenDialIsReplacedByP0AndP1Only() {
         var queue = restingQueue { $0.dialOpen = true }
         queue.post(C.h3(), at: 10)
