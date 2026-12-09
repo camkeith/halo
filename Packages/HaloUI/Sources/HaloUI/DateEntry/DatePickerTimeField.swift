@@ -32,7 +32,7 @@ struct DatePickerTimeField: View {
                 Spacer(minLength: 0)
             }
             .frame(height: DatePickerLayout.timeRowHeight)
-            InlineError(message: state.timeError)
+            InlineError(message: state.timeError, highContrast: state.increaseContrast)
                 .frame(height: DatePickerLayout.timeErrorHeight, alignment: .topLeading)
         }
     }

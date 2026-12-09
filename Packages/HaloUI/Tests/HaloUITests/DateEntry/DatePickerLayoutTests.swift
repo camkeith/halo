@@ -171,6 +171,47 @@ import Testing
         }
     }
 
+    @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func explicitContrastReachesThePickerFooter(scheme: ColorScheme, invalidTime: Bool) throws {
+        func render(increaseContrast: Bool) throws -> CGImage {
+            var state = DatePickerState(mode: .dateAndTime, value: F.now, now: F.now, calendar: F.calendar())
+            state.reduceMotion = true
+            state.increaseContrast = increaseContrast
+            if invalidTime {
+                state.timeText = "invalid"
+                state.commitTimeText()
+                try #require(state.timeError != nil)
+            } else {
+                state.type("not a date", at: F.at(0))
+                state.settle(at: F.at(1))
+                try #require(state.preview == .unreadable(state.unreadableMessage))
+            }
+            let renderer = ImageRenderer(
+                content: DatePickerContent(
+                    state: .constant(state), type: { _ in }, close: { _ in }, monthChanged: {},
+                    postAnnouncement: { _ in }
+                ).environment(\.colorScheme, scheme))
+            renderer.scale = 2
+            return try #require(renderer.cgImage)
+        }
+
+        func footerPixels(_ image: CGImage) throws -> Data {
+            let height = Int(DatePickerLayout.footerHeight * 2)
+            let top = image.height - Int(DatePickerLayout.inset * 2) - height
+            let footer = try #require(image.cropping(to: CGRect(x: 0, y: top, width: image.width, height: height)))
+            let context = try #require(
+                CGContext(
+                    data: nil, width: footer.width, height: height, bitsPerComponent: 8, bytesPerRow: footer.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(footer, in: CGRect(x: 0, y: 0, width: footer.width, height: height))
+            return Data(bytes: try #require(context.data), count: context.bytesPerRow * height)
+        }
+
+        let standard = try footerPixels(render(increaseContrast: false))
+        let increased = try footerPixels(render(increaseContrast: true))
+        #expect(standard != increased, "The Cancel outline must respond to the picker's explicit contrast flag")
+    }
+
     /// NO TRUNCATION (D12): in a container narrower than "Thu, Dec 4, 2025, 11:30 AM PST" the field wraps to a
     /// second line and grows past its 28 pt minimum, rather than cutting its words.
     @MainActor @Test func narrowFieldWrapsToTwoLines() throws {

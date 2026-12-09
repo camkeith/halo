@@ -670,15 +670,16 @@ private struct TagLens: View {
 /// there is no error, so the layout does not jump the default button around.
 struct InlineError: View {
     let message: String?
+    var highContrast = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
             Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(HaloTokens.Color.error.color)
+                .foregroundStyle(HaloTokens.Color.error.color(highContrast: highContrast))
                 .accessibilityHidden(true)
             Text(message ?? " ")
                 .haloTextStyle(HaloTokens.Typography.caption)
-                .foregroundStyle(HaloTokens.Color.ink.color)
+                .foregroundStyle(HaloTokens.Color.ink.color(highContrast: highContrast))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .opacity(message == nil ? 0 : 1)

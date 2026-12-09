@@ -109,7 +109,7 @@ struct DatePickerContent: View {
             previewText(last ?? state.typedPlaceholder, color: HaloTokens.Color.ink3)
                 .accessibilityHidden(true)
         case .unreadable(let message):
-            InlineError(message: message)
+            InlineError(message: message, highContrast: state.increaseContrast)
         }
     }
 
@@ -212,17 +212,17 @@ struct DatePickerContent: View {
         HStack(spacing: HaloTokens.Spacing.sm) {
             if state.showsRemoveDate {
                 Button(DatePickerState.removeDateTitle) { handle(state.removeDate()) }
-                    .buttonStyle(HaloButtonStyle(.plain))
+                    .buttonStyle(HaloButtonStyle(.plain, highContrast: state.increaseContrast))
                     .accessibilityIdentifier(DatePickerIdentifier.removeDate)
             }
             Spacer(minLength: 0)
             Button("Cancel") { close(.cancel) }
                 .keyboardShortcut(.cancelAction)
-                .buttonStyle(HaloButtonStyle(.secondary))
+                .buttonStyle(HaloButtonStyle(.secondary, highContrast: state.increaseContrast))
                 .accessibilityIdentifier(DatePickerIdentifier.cancel)
             Button("Apply", action: apply)
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(HaloButtonStyle(.primary))
+                .buttonStyle(HaloButtonStyle(.primary, highContrast: state.increaseContrast))
                 .disabled(!state.isApplyEnabled)
                 .accessibilityLabel(state.applyAccessibilityLabel)
                 .accessibilityIdentifier(DatePickerIdentifier.apply)
