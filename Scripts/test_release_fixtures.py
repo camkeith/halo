@@ -1029,6 +1029,65 @@ class OfflinePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Package.resolved differs"):
             check_lock(lock, b"reviewed lock bytes")
 
+    def assert_offline_input_refused(self, *, archive_bytes=None, changed_lock=False, diagnostic):
+        from release_preflight import ARTIFACTS, CACHE, LOCK, STAGED
+
+        # Use the real Make target and sandbox on disposable inputs. An empty pin
+        # list and minimal workspace state reach archive verification without Xcode.
+        checkout = self.stage / "checkout"
+        scripts = checkout / "Scripts"
+        scripts.mkdir(parents=True)
+        shutil.copyfile(ROOT / "Makefile", checkout / "Makefile")
+        for module in ("preflight", "inputs", "lanes", "appcast", "plan"):
+            name = f"release_{module}.py"
+            shutil.copyfile(ROOT / "Scripts" / name, scripts / name)
+        lock = checkout / LOCK
+        lock.parent.mkdir(parents=True)
+        reviewed = b'{"pins": []}\n'
+        lock.write_bytes(reviewed)
+        git = ["/usr/bin/git", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run([*git, "init", "--quiet"], cwd=checkout, check=True)
+        subprocess.run([*git, "add", "--", LOCK], cwd=checkout, check=True)
+        subprocess.run([*git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "pin"], cwd=checkout, check=True)
+        commit = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+        if changed_lock:
+            lock.write_bytes(b'{"pins": [], "version": 3}\n')
+        before = lock.read_bytes()
+
+        state = checkout / CACHE / "workspace-state.json"
+        state.parent.mkdir()
+        state.write_text(json.dumps({"object": {
+            "dependencies": [], "prebuilts": [],
+            "artifacts": [{"packageRef": {"identity": identity}} for identity in ARTIFACTS],
+        }}))
+        archive = checkout / STAGED / RUNTIME
+        archive.parent.mkdir(parents=True)
+        if archive_bytes is not None:
+            archive.write_bytes(archive_bytes)
+        if not changed_lock:
+            diagnostic = f"{diagnostic}: {archive}"
+
+        result = subprocess.run(["/usr/bin/make", "release-offline", "TAG=v0.1.0", "BUILD=1",
+                                 f"COMMIT={commit}", "MODE=offline", "RELEASE_PLAN=", "XCODE_XCCONFIG_FILE="],
+                                cwd=checkout, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"error: {diagnostic}", result.stderr.splitlines())
+        self.assertNotIn("offline archive:", result.stdout)
+        self.assertNotIn("ok release-offline:", result.stdout)
+        self.assertEqual(list((checkout / "build/release-offline").iterdir()), [])
+        self.assertEqual(lock.read_bytes(), before)
+        self.assertEqual(subprocess.check_output([*git, "show", f"HEAD:{LOCK}"], cwd=checkout), reviewed)
+
+    def test_offline_make_rejects_missing_archive(self):
+        self.assert_offline_input_refused(diagnostic="missing staged input")
+
+    def test_offline_make_rejects_corrupt_archive(self):
+        self.assert_offline_input_refused(archive_bytes=b"corrupt fixture bytes", diagnostic="corrupt staged input")
+
+    def test_offline_make_rejects_changed_lock(self):
+        self.assert_offline_input_refused(changed_lock=True, diagnostic="Package.resolved differs from the requested commit")
+
     def test_wrong_build(self):
         from release_inputs import ReleaseInputs, check_build
 
