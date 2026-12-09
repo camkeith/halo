@@ -449,12 +449,42 @@ import Testing
         #expect(!rig.canvas.isShown)
     }
 
-    @Test func hiddenForAnHourShowsC1ThenOnlyP0() {
-        let rig = NotchRig()
-        rig.update { $0.hide = .hiddenForOneHour }
-        #expect(rig.host.queue.visible?.notice.row == .c1)
-        #expect(rig.canvas.isShown)
-        #expect(!rig.canvas.sensorActive)
+    @Test(arguments: [NoticeQueue.KeepOnScreen.standard, .untilClosed])
+    func hidingReplacesTheVisibleOutcomeWithAFiniteConfirmation(keep: NoticeQueue.KeepOnScreen) async throws {
+        let clock = TestClock()
+        let fixture = BarFixture(noticeClock: clock)
+        defer { fixture.stop() }
+        fixture.selectSurface(.island)
+        var snapshot = fixture.host.snapshot
+        snapshot.settings.keepNotices = keep
+        fixture.host.update(snapshot)
+        let outcome = NoticeCatalog.d1(app: "Synthetic editor")
+        fixture.host.post(outcome)
+        let outgoing = try #require(fixture.notices.queue.visible)
+        #expect(outgoing.notice == outcome)
+        try #require(await eventually { fixture.canvas.acceptsBodyClicks })
+
+        snapshot.hide = keep == .standard ? .hiddenForOneHour : .hiddenUntilNextLaunch
+        fixture.host.update(snapshot)
+        let confirmation = try #require(fixture.notices.queue.visible)
+        #expect(confirmation.notice.row == .c1 && confirmation.surface == .notch)
+        #expect(confirmation.deadline == 6)
+        #expect(fixture.notices.queue.conditions.hidden)
+        #expect(fixture.canvas.isShown && !fixture.canvas.sensorActive && !fixture.canvas.acceptsBodyClicks)
+        fixture.host.perform(.notice(outcome, presentationID: outgoing.presentationID))
+        #expect(fixture.notices.queue.visible == confirmation)
+        fixture.host.post(NoticeCatalog.d6())
+        #expect(fixture.notices.queue.visible == confirmation)
+
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(6))
+        try #require(await eventually { fixture.notices.queue.visible == nil })
+        try #require(await eventually { !fixture.canvas.isShown })
+        #expect(!fixture.canvas.sensorActive && !fixture.canvas.acceptsBodyClicks)
+        #expect(fixture.canvas.ignoresMouseEvents && fixture.pointer.installed == 0)
+        fixture.host.post(NoticeCatalog.b2(device: "Synthetic input"))
+        #expect(fixture.notices.queue.visible?.notice.row == .b2)
+        #expect(fixture.canvas.isShown && !fixture.canvas.sensorActive)
     }
 
     @Test(arguments: [false, true]) func lockOverridesBothBarModes(presentingFallback: Bool) {

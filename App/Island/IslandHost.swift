@@ -182,9 +182,7 @@ struct NotchEnvironment: Equatable {
     private var elapsedStartedAt: TimeInterval?
     private var elapsedBeforeSegment: TimeInterval = 0
     private var focusTask: Task<Void, Never>?
-    /// C1 is the last frame before Halo hides: the queue learns `hidden` once it has shown and left.
-    private var c1Showing = false
-    private var c1Seen = false
+
     /// Copy was chosen at this time (date clock): the slot shows the checkmark for 1 s (D12).
     private var copiedAt: TimeInterval?
     private var copyTask: Task<Void, Never>?
@@ -339,8 +337,6 @@ struct NotchEnvironment: Equatable {
     }
 
     private func hideChanged(from old: CaptureHideState, to new: CaptureHideState) {
-        c1Showing = false
-        c1Seen = false
         if new == .hiddenWhilePresenting {
             // Nothing is drawn, P0 included, and no farewell frame (D8).
             deps.bar?.setPresentation(environment.bar)
@@ -356,8 +352,9 @@ struct NotchEnvironment: Equatable {
             deps.notices.announce(Self.presentingOff)
         }
         if new == .hiddenForOneHour || new == .hiddenUntilNextLaunch {
-            // C1 is the last frame; the queue learns `hidden` once it has left.
-            c1Showing = true
+            // Retire the old panel hit target before drawing the farewell card.
+            hover.dismiss(at: deps.clock())
+            hideAll()
             syncConditions()
             deps.notices.post(NoticeCatalog.c1(untilRelaunch: new == .hiddenUntilNextLaunch), redraw: false)
         }
@@ -373,19 +370,11 @@ struct NotchEnvironment: Equatable {
 
     private func syncConditions() {
         let env = environment
-        if c1Showing {
-            if queue.visible?.notice.row == .c1 {
-                c1Seen = true
-            } else if c1Seen {
-                c1Showing = false
-                c1Seen = false
-            }
-        }
         var conditions = queue.conditions
         conditions.dictationActive = Self.active(snapshot.state) || machine.capture == .warming
         conditions.locked = snapshot.locked
         conditions.presenting = env.presenting
-        conditions.hidden = env.hiddenByUser && !c1Showing
+        conditions.hidden = env.hiddenByUser
         conditions.fullScreen = snapshot.fullScreen
         conditions.dialOpen = hover.phase == .open || hover.phase == .hub
         conditions.surface = selectedNoticeSurface

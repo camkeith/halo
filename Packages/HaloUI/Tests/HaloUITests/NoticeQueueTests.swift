@@ -608,12 +608,35 @@ import Testing
 
     @Test func everyCatalogRowShowsForItsLifeAndKeepsItsHome() {
         for notice in NoticeFixtures.everyNotice() {
-            var queue = restingQueue()
+            var queue = restingQueue { $0.hidden = notice.row == .c1 }
             queue.post(notice, at: 100)
             #expect(queue.visible?.notice == notice, "\(notice.row)")
             #expect(queue.visible?.deadline == 100 + notice.life, "\(notice.row)")
             #expect((notice.home == .none) == (notice.row == .c2 || notice.row == .t1), "\(notice.row)")
         }
+    }
+
+    @Test(arguments: [NoticeQueue.KeepOnScreen.standard, .longer, .untilClosed])
+    func hideConfirmationDoesNotWaitBehindABlockerOrReturnAfterExpiry(keep: NoticeQueue.KeepOnScreen) {
+        var queue = restingQueue {
+            $0.hidden = true
+            $0.keepOnScreen = keep
+        }
+        let confirmation = C.c1(untilRelaunch: false)
+        queue.post(C.b1(), at: 10)
+        queue.post(confirmation, at: 11)
+        #expect(queue.visible?.notice.row == .b1)
+        queue.close(at: 12)
+        #expect(queue.visible == nil)
+
+        queue.post(confirmation, at: 20)
+        let end: TimeInterval = keep == .longer ? 32 : 26
+        #expect(queue.visible?.deadline == end)
+        queue.tick(at: end)
+        #expect(queue.visible == nil)
+        queue.update(with(queue) { $0.hidden = false }, at: end + 1)
+        queue.showStatusFigure(at: end + 1)
+        #expect(queue.visible == nil && queue.menuLine(at: end + 1) == nil)
     }
 
     @Test func longerDoublesLives() {

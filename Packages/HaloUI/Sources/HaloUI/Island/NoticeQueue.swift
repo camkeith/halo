@@ -125,6 +125,12 @@ public struct NoticeQueue: Sendable {
     // MARK: Inputs
 
     public mutating func post(_ notice: HaloNotice, at time: TimeInterval, surface: Surface? = nil) {
+        if notice.row == .c1 {
+            // The hide confirmation is an immediate last frame, never a queued notice.
+            guard visible == nil, holds(notice), gate(notice) == .draw else { return }
+            show(Entry(notice: notice, surface: surface ?? conditions.surface, returnShow: false), form: nil, at: time)
+            return
+        }
         if notice.row == .t1 && tipShown { return }
         if conditions.shownByHaloWindow.contains(notice.key) { return }
         unresolved.removeAll { $0.key == notice.key }
@@ -383,6 +389,10 @@ public struct NoticeQueue: Sendable {
     private func gate(_ notice: HaloNotice, fromStatusFigure: Bool = false) -> Disposition {
         let tier = notice.tier
         if conditions.shownByHaloWindow.contains(notice.key) { return .drop }
+        if notice.row == .c1 {
+            return conditions.hidden && !conditions.locked && !conditions.presenting && !conditions.dictationActive
+                ? .draw : .drop
+        }
         if notice.row == .t1 && (conditions.presenting || conditions.hidden || conditions.fullScreen) {
             return .drop
         }
@@ -466,7 +476,7 @@ public struct NoticeQueue: Sendable {
         case .longer:
             return time + 2 * notice.life
         case .untilClosed:
-            if notice.tier <= .p1 || form == .expanded { return nil }
+            if notice.row != .c1 && (notice.tier <= .p1 || form == .expanded) { return nil }
             return time + notice.life
         }
     }
@@ -483,6 +493,7 @@ public struct NoticeQueue: Sendable {
         case .p0:
             if shown.notice.home == .menuLine { menu = Held(notice: shown.notice, until: time + Self.menuLineLife) }
         case .p1:
+            if shown.notice.row == .c1 { return }
             if !conditions.locked {
                 route(shown.notice, at: time, announce: false)
             } else if shown.notice.row == .d8 {
@@ -506,7 +517,7 @@ public struct NoticeQueue: Sendable {
     private mutating func finish(_ shown: Shown, at time: TimeInterval, idleSeconds: TimeInterval) {
         let notice = shown.notice
         if notice.tier <= .p1 { quietSince = max(quietSince, time) }
-        if notice.tier == .p1 && !shown.interacted {
+        if notice.tier == .p1 && notice.row != .c1 && !shown.interacted {
             unseen = Held(notice: notice, until: time + Self.menuLineLife)
         }
         if notice.home == .menuLine { menu = Held(notice: notice, until: time + Self.menuLineLife) }
