@@ -28,12 +28,19 @@ import Testing
         try await waitUntil { rig.typedLineIsEditing }
         #expect(rig.pickerWindow?.isKeyWindow == true, "\(rig.report)")
 
-        // The grid's focused day is the selected one: Down moves to it, Space keeps that day, Return applies it.
+        // Move one week from the initial grid focus. Applying the opening value must not satisfy this test.
         try await rig.press(.down)
+        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await rig.press(.up)
         try await rig.press(.space)
+        try await waitUntil {
+            rig.pickerItems.contains {
+                $0.id == DatePickerIdentifier.apply && $0.label == "Apply Fri, Dec 4, 3:00 PM"
+            }
+        }
         try await rig.press(.returnKey)
         try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+        #expect(rig.host.start == D.date(2026, 12, 4, 15, 0))
     }
 
     @Test func typingOnTheFieldOpensWithTheCharacter() async throws {
@@ -147,12 +154,16 @@ import Testing
             try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
             try await rig.replaceEditedText(with: "3:00 PM")
         } else {
-            try await rig.replaceEditedText(with: "3:07 PM")
+            try await rig.replaceEditedText(with: action == "tab" ? "3:07p" : "3:07 PM")
         }
 
         if action == "tab" {
+            let timeField = try #require(rig.pickerWindow.flatMap(editedField))
             try await rig.press(.tab)
             try await waitUntil { rig.focusedIdentifier != nil && rig.focusedIdentifier != DatePickerIdentifier.time }
+            // Apply reparses the draft itself. Verify the visible field normalized on blur, before applying.
+            try await waitUntil { timeField.stringValue == "3:07 PM" }
+            #expect(rig.host.start == D.date(2026, 12, 11, 15))
         }
         if action == "up" { try await rig.press(.up) }
         let minute = action == "up" ? 10 : action == "restore" ? 0 : 7
