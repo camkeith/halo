@@ -138,6 +138,15 @@ SUITES = {
         "test_release_fixtures.ApprovalTests.test_rejects_mismatched_mounted_legal_hashes",
         "test_release_fixtures.ApprovalTests.test_synthetic_receipts_do_not_pass_as_live_approval",
     ),
+    "feed": (
+        "test_release_feed.FeedTests.test_emits_candidate_and_preserves_older_item_without_reusing_feed_signature",
+        "test_release_feed.FeedTests.test_rejects_same_size_dmg_change",
+        "test_release_feed.FeedTests.test_rejects_changed_previous_feed",
+        "test_release_feed.FeedTests.test_rejects_build_not_above_prior_feed",
+        "test_release_feed.FeedTests.test_rejects_reusing_an_existing_tag_at_a_new_build",
+        "test_release_feed.FeedTests.test_rejects_nonimmutable_candidate_url",
+        "test_release_feed.FeedTests.test_first_candidate_requires_explicit_absence_and_fixture_mode",
+    ),
     "published": (
         "test_release_fixtures.PublishedTests.test_exact_readback_passes_without_writes",
         "test_release_fixtures.PublishedTests.test_refuses_changed_served_bytes",
@@ -291,7 +300,7 @@ def main(suite):
         successful = all(status == "passed" for status in statuses.values())
     else:
         discovered = unittest.defaultTestLoader.discover(
-            str(Path(__file__).resolve().parent), pattern="test_release_fixtures.py"
+            str(Path(__file__).resolve().parent), pattern="test_release_*.py"
         )
         selected = unittest.TestSuite(test for test in cases(discovered) if test.id() in SUITES[suite])
         result = cast(FixtureResult, unittest.TextTestRunner(resultclass=FixtureResult).run(selected))
