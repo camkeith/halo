@@ -93,7 +93,8 @@ struct AskOwnerView: View {
 
     private func composer(_ appearance: AskAppearance) -> some View {
         let scope = session.scope
-        let model = session.modelID ?? "Search only"
+        let modelID = session.modelID
+        let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
         let activeChat = session.transcript?.thread.id == chatID && session.preview != nil ? chatID : nil
         return AskComposerView(
             text: $session.draft,
@@ -102,7 +103,9 @@ struct AskOwnerView: View {
                 notice: session.notice.map { .init(text: $0) },
                 cards: chatID == nil ? session.draftFiles.map(AskViewInputs.draftCard) : [],
                 lookIn: AskViewInputs.lookIn(scope),
-                model: .init(label: model, family: model, tooltip: model, items: []),
+                model: .init(
+                    label: model, family: model, tooltip: model,
+                    items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
                 sendSlot: activeChat == nil ? .send : .stop,
                 canSend: chatID == nil && session.canSend,
                 micTooltip: "Dictate (hold \(library.state.dictationKeyName))",
@@ -121,6 +124,8 @@ struct AskOwnerView: View {
                     session.updateScope(id)
                     return AskViewInputs.lookIn(session.scope).menu
                 },
+                chooseModel: { session.chooseModel($0) },
+                getModel: { session.openModels?() },
                 card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
             isLongPaste: { _ in false }, fieldHandle: field
         )

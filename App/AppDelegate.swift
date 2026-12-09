@@ -142,12 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
             askRunner = runner
             askSession = AskSession(
-                store: localStore, runner: runner,
-                resolveModel: { [weak llm] in
-                    guard let id = llm?.mainModelID, ModelRegistry.languageModels.contains(where: { $0.id == id })
-                    else { return nil }
-                    return AskRunner.Model(id: id, contextTokens: FitEstimator.agentContext)
-                })
+                store: localStore, runner: runner, languageModels: llm, defaults: .standard,
+                openModels: { [weak self] in self?.showSettings(tab: "Models") })
         }
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).

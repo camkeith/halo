@@ -291,6 +291,45 @@ private nonisolated final class PressureSource: @unchecked Sendable {
             pick: pick)
     }
 
+    var qualifiedAskModels: [ModelSpec] {
+        let installed = Set(installedIDs)
+        let checks = quickChecks
+        return ModelRegistry.languageModels.filter { installed.contains($0.id) && checks[$0.id]?.passed == true }
+    }
+
+    func askModel(preferred: ModelSpec.ID?) -> AskRunner.Model? {
+        let qualified = qualifiedAskModels.map(\.id)
+        if let id = [preferred, mainModelID].compactMap({ $0 }).first(where: qualified.contains) ?? qualified.first {
+            return .init(id: id, contextTokens: FitEstimator.agentContext)
+        }
+        let pending = ModelRegistry.languageModels.map(\.id).filter { askReadiness($0) == .pending }
+        guard let target = pending.first(where: { $0 == tierDefaultID }) ?? pending.first else { return nil }
+        return .init(id: target, contextTokens: FitEstimator.agentContext) { [weak self] in
+            guard let self else { return false }
+            return await self.waitForAskModel(target)
+        }
+    }
+
+    private enum AskReadiness: Sendable { case pending, ready, unavailable }
+
+    private func askReadiness(_ id: ModelSpec.ID) -> AskReadiness {
+        switch installs.readiness[id] {
+        case .downloading, .queued: return .pending
+        case .ready:
+            guard let check = quickChecks[id] else { return .pending }
+            return check.passed ? .ready : .unavailable
+        default: return .unavailable
+        }
+    }
+
+    private func waitForAskModel(_ id: ModelSpec.ID) async -> Bool {
+        for await readiness in Observations({ self.askReadiness(id) }) {
+            guard !Task.isCancelled else { return false }
+            if readiness != .pending { return readiness == .ready }
+        }
+        return false
+    }
+
     /// The LLM budget for the This Mac line; nil below 16 GiB or without a working set (D5). Never asks the service.
     var budgetBytes: Int64? {
         guard let memory = probes.memoryBytes, let workingSet = workingSetBytes() else { return nil }

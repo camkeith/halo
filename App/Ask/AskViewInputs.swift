@@ -146,12 +146,16 @@ enum AskViewInputs {
             default: result = .working
             }
             let blocks = AskMarkdown.blocks(text, final: result != .working)
-            let line = evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
+            let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
+            let line =
+                waitingModel.map { "Answers when \($0.name) is ready" }
+                ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
             let input = AskReplyInput(
                 versionID: version.id,
                 completed: blocks.completed.map { block($0, citations: citations) },
                 open: blocks.open.map { block($0, citations: citations) }, sources: sources, result: result,
-                workLine: line, evidence: [], time: format.time(date, now: now),
+                workLine: line, evidence: waitingModel == nil ? [] : evidence.map { [$0] } ?? [],
+                time: format.time(date, now: now),
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,

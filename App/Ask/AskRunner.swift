@@ -28,6 +28,13 @@ actor AskRunner {
     struct Model: Sendable {
         let id: ModelSpec.ID
         let contextTokens: Int
+        let waitUntilReady: (@Sendable () async -> Bool)?
+
+        init(id: ModelSpec.ID, contextTokens: Int, waitUntilReady: (@Sendable () async -> Bool)? = nil) {
+            self.id = id
+            self.contextTokens = contextTokens
+            self.waitUntilReady = waitUntilReady
+        }
     }
 
     struct Preview: Sendable {
@@ -36,6 +43,7 @@ actor AskRunner {
         var phase: LLMPhase?
         var evidenceLine: String?
         var sources: [AskSourceRecord] = []
+        var waitingForModelID: ModelSpec.ID?
     }
 
     struct QueuedMessage: Sendable {
@@ -205,6 +213,7 @@ actor AskRunner {
             admission.cancel(chatID)
             runs[chatID] = nil
             publishPreview(in: chatID)
+            if stoppingAll == 0 { startAdmitted() }
             return
         }
         runs[chatID]?.stopping = true
@@ -215,7 +224,15 @@ actor AskRunner {
     }
 
     private func startAdmitted() {
-        for id in admission.start() {
+        // Changing the service's second slot can evict a resident model. Drain replies using another model first.
+        let models = runs.mapValues { $0.model?.id }
+        for id in admission.start(while: { next, running in
+            guard let requested = models[next] ?? nil else { return true }
+            return running.allSatisfy { id in
+                guard let active = models[id] ?? nil else { return true }
+                return active == requested
+            }
+        }) {
             guard let run = runs[id] else { continue }
             runs[id]?.task = Task { await execute(chatID: id, run: run) }
         }
@@ -313,15 +330,21 @@ actor AskRunner {
                     failure = .tooLong
                 case .ready(let messages, let passageNumbers, _):
                     allowedSources = result.sources.filter { passageNumbers.contains($0.number) }
-                    let observation = try await store.observeAskSources(allowedSources)
+                    let observation = try await store.observeAskSources(
+                        model.waitUntilReady == nil ? allowedSources : result.sources)
                     var updates = observation.makeAsyncIterator()
                     guard let initialSources = try await updates.next() else { throw CancellationError() }
                     runs[chatID]?.preview.sources = initialSources
+                    if model.waitUntilReady != nil {
+                        runs[chatID]?.preview.waitingForModelID = model.id
+                    }
                     publishPreview(in: chatID)
                     sourceWatch = Task {
                         do {
                             while let sources = try await updates.next(), !Task.isCancelled {
-                                runs[chatID]?.preview.sources = sources
+                                let waiting = runs[chatID]?.preview.waitingForModelID != nil
+                                runs[chatID]?.preview.sources =
+                                    waiting ? sources : sources.filter { passageNumbers.contains($0.number) }
                                 publishPreview(in: chatID)
                             }
                         } catch {
@@ -331,6 +354,18 @@ actor AskRunner {
                         }
                     }
 
+                    if let wait = model.waitUntilReady {
+                        let ready = await wait()
+                        try Task.checkCancellation()
+                        guard ready else {
+                            state = .searchOnly
+                            allowedSources = result.sources
+                            break
+                        }
+                        runs[chatID]?.preview.waitingForModelID = nil
+                        runs[chatID]?.preview.sources.removeAll { !passageNumbers.contains($0.number) }
+                        publishPreview(in: chatID)
+                    }
                     try Task.checkCancellation()
                     try await store.updateReplyText(id: replyID, text: "")
                     try Task.checkCancellation()

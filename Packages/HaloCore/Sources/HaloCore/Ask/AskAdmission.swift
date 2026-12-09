@@ -32,10 +32,10 @@ public struct AskAdmission<ID: Hashable & Sendable>: Sendable {
     }
 
     /// Moves queued replies into the free places and returns the ones that start now.
-    public mutating func start() -> [ID] {
+    public mutating func start(while canStart: (ID, [ID]) -> Bool = { _, _ in true }) -> [ID] {
         var started: [ID] = []
-        while running.count < cap, !queued.isEmpty {
-            let next = queued.removeFirst()
+        while running.count < cap, let next = queued.first, canStart(next, running) {
+            queued.removeFirst()
             running.append(next)
             started.append(next)
         }

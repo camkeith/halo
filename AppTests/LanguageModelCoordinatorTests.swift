@@ -176,6 +176,29 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(coordinator.loadRate(.background) == 1_500_000_000)
     }
 
+    @Test func askWaitsForTheSelectedDownloadToPassItsQuickCheck() async throws {
+        let coordinator = makeCoordinator()
+        installs.readiness[Self.model4B] = .downloading(completedBytes: 1, totalBytes: 2)
+        let model = try #require(coordinator.askModel(preferred: nil))
+        #expect(model.id == Self.model4B)
+        let wait = try #require(model.waitUntilReady)
+        let readiness = Task { await wait() }
+        defer { readiness.cancel() }
+
+        installs.install(Self.model9B)
+        try #require(await coordinator.useAsMainModel(Self.model9B) == .switched)
+        #expect(coordinator.askModel(preferred: nil)?.id == Self.model9B)
+        installs.install(Self.model4B)
+        #expect(!coordinator.qualifiedAskModels.contains { $0.id == Self.model4B })
+        try #require(await coordinator.useAsMainModel(Self.model4B) == .switched)
+        #expect(await readiness.value)
+
+        let selected = coordinator.askModel(preferred: Self.model9B)
+        #expect(selected?.id == Self.model9B)
+        #expect(selected?.waitUntilReady == nil)
+        #expect(coordinator.mainModelID == Self.model4B)
+    }
+
     @Test func theFirstPassingInstallBecomesTheMainModel() async {
         let coordinator = makeCoordinator()
         coordinator.start()

@@ -14,6 +14,11 @@ import Observation
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private let runner: AskRunner
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
+    @ObservationIgnored private let languageModels: LanguageModelCoordinator?
+    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored let openModels: (() -> Void)?
+    private var preferredModelID: ModelSpec.ID?
+    private static let modelKey = "ask.model"
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private var chatRead = UUID()
     var draft = ""
@@ -45,15 +50,34 @@ import Observation
     init(
         store: LocalStore, runner: AskRunner,
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
+        languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults? = nil,
+        openModels: (() -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
         self.store = store
         self.runner = runner
         self.resolveModel = resolveModel
         self.chooseFiles = chooseFiles ?? Self.openPanel
+        self.languageModels = languageModels
+        self.defaults = defaults
+        self.openModels = openModels
+        preferredModelID = defaults?.string(forKey: Self.modelKey)
     }
 
-    var modelID: String? { resolveModel()?.id }
+    private func modelForNextReply() -> AskRunner.Model? {
+        if let languageModels { return languageModels.askModel(preferred: preferredModelID) }
+        return resolveModel()
+    }
+
+    var modelID: String? { modelForNextReply()?.id }
+    var qualifiedModels: [ModelSpec] { languageModels?.qualifiedAskModels ?? [] }
+
+    func chooseModel(_ id: ModelSpec.ID) {
+        guard let model = qualifiedModels.first(where: { $0.id == id }) else { return }
+        preferredModelID = id
+        defaults?.set(id, forKey: Self.modelKey)
+        notice = "Next replies use \(model.name)"
+    }
 
     var canSend: Bool {
         !isSending && !isAttaching
@@ -221,7 +245,7 @@ import Observation
     }
 
     private func saveFork(_ fork: AskVersion, from versionID: String, closingEdit: UUID? = nil) async {
-        let model = resolveModel()
+        let model = modelForNextReply()
         await changeVersion(of: versionID) { [self] chatID in
             try await store.addVersion(turnID: fork.turnID, version: fork, attachments: [], select: true)
             if edit?.id == closingEdit { edit = nil }
@@ -263,7 +287,7 @@ import Observation
     func sendFirst(open: (String) -> Void) async {
         guard canSend else { return }
         let text = draft
-        let model = resolveModel()
+        let model = modelForNextReply()
         let now = Date.now
         let files = draftFiles.map(\.file)
         let thread = AskThread.start(text: text, attachments: files.map(\.reference), lookIn: scope, at: now)

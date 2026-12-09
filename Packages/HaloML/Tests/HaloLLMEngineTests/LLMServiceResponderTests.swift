@@ -86,10 +86,27 @@ import Testing
         #expect(!lines.contains { $0.contains("Synthetic private Ask words") || $0.contains("OK") })
     }
 
-    @Test func boundAskRequestDoesNotUseASelectedDifferentModel() async throws {
+    @Test func aBoundAskStreamSelectsItsModelWithoutChangingTheMainSlot() async throws {
+        let main = ModelRegistry.qwen35_4B
+        let next = ModelRegistry.qwen35_9B
+        #expect(try await client.activate(ActivateRequest(spec: main)) == .selected)
+        var request = LLMRequest(role: .agent, messages: userMessage("Bound Ask request"), maxTokens: 4)
+        request.expectedModelID = main.id
+        #expect(try await client.generateStreaming(request) { _ in }.stats.modelID == main.id)
+        request.id = UUID()
+        request.expectedModelID = next.id
+        #expect(try await client.generateStreaming(request) { _ in }.stats.modelID == next.id)
+        request.id = UUID()
+        request.expectedModelID = main.id
+        #expect(try await client.generateStreaming(request) { _ in }.stats.modelID == main.id)
+        #expect(await harness.residency() == [main.id: .main, next.id: .second])
+        #expect(harness.loader.loads.withLock { $0 } == [main.id, next.id])
+    }
+
+    @Test func boundAskRequestDoesNotUseASelectedDifferentModelForAnUnknownID() async throws {
         #expect(try await client.activate(ActivateRequest(spec: spec4B)) == .selected)
         var request = LLMRequest(role: .agent, messages: userMessage("Bound Ask request"), maxTokens: 4)
-        request.expectedModelID = HardwareModelTiers.qwen9B
+        request.expectedModelID = "unknown"
         await #expect(throws: LLMServiceError.loadFailed("model changed")) {
             try await self.client.generateStreaming(request) { _ in }
         }

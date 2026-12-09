@@ -56,6 +56,63 @@ import Testing
         #expect(details?.sources.map(\.itemID) == [item])
     }
 
+    @Test func differentModelDoesNotDisplaceAHeldReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = try await savedQuestion(in: fixture.store, text: "First question?")
+        let next = try await savedQuestion(in: fixture.store, text: "Next question?")
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        let replacement = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 16_384)
+        try await runner.enqueue(chatID: first.0, versionID: first.1, model: model)
+        let firstStarted = try await eventually { await service.requests.count == 1 }
+        if firstStarted {
+            try await runner.enqueue(chatID: next.0, versionID: next.1, model: replacement)
+            #expect(await runner.queuePosition(in: next.0) == 1)
+            #expect(await service.requests.map(\.expectedModelID) == [model.id])
+        }
+        await service.completeAll()
+        try #require(firstStarted)
+        await runner.waitForReply(in: first.0)
+        await runner.waitForReply(in: next.0)
+        #expect(await service.requests.map(\.expectedModelID) == [model.id, replacement.id])
+        #expect(await service.cancellations.isEmpty)
+        let old = try await fixture.store.conversation(id: first.0)?.version(id: first.1)?.reply
+        let new = try await fixture.store.conversation(id: next.0)?.version(id: next.1)?.reply
+        #expect(old?.state == .done && old?.modelID == model.id)
+        #expect(new?.state == .done && new?.modelID == replacement.id)
+    }
+
+    @Test func downloadingModelShowsEvidenceAndWaitsForItsOwnReadiness() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let chat = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let model = model
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) {
+            await updates.first { _ in true } ?? false
+        }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        try await runner.enqueue(chatID: chat.0, versionID: chat.1, model: pending)
+        let showsEvidence = try await eventually {
+            let preview = await runner.preview(in: chat.0)
+            return preview?.waitingForModelID == model.id && preview?.sources.map(\.itemID) == [item]
+        }
+        #expect(showsEvidence)
+        #expect(await service.requests.isEmpty)
+        let waiting = try await fixture.store.conversation(id: chat.0)?.version(id: chat.1)?.reply
+        #expect(waiting?.state == .waiting)
+        readiness.yield(true)
+        await runner.waitForReply(in: chat.0)
+        let finished = try await fixture.store.conversation(id: chat.0)?.version(id: chat.1)?.reply
+        #expect(finished?.state == .done && finished?.id == waiting?.id)
+        #expect(await service.requests.map(\.expectedModelID) == [model.id])
+    }
+
     @Test func stopKeepsTheReplacedPreviewEvenIfTheServiceReturnsSuccess() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -430,7 +487,9 @@ import Testing
             if hold {
                 await withCheckedContinuation { waiters[generation.id] = $0 }
             }
-            return .init(text: finalText, finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+            return .init(
+                text: finalText, finish: .stop,
+                stats: .init(modelID: generation.expectedModelID ?? HardwareModelTiers.qwen4B))
         }
 
         func cancel(requestID: UUID) async {

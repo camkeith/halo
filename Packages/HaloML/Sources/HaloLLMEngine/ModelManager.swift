@@ -392,20 +392,16 @@ public actor ModelManager {
             release(request.id)
         }
         let loadStart = env.now()
-        if let expected = request.expectedModelID {
-            if request.role == .agent, let second {
-                guard second.spec.id == expected else { throw LLMServiceError.loadFailed("model changed") }
-            } else if let selected = main?.spec.id ?? selection?.id {
-                guard selected == expected else { throw LLMServiceError.loadFailed("model changed") }
-            } else if request.role == .agent,
-                let spec = ModelRegistry.languageModels.first(where: { $0.id == expected })
-            {
-                selection = spec
-            } else {
-                throw LLMServiceError.loadFailed("no matching model")
+        let willLoad: () -> Void = { events?(.phase(.loading(fraction: 0))) }
+        let (target, loaded): (Loaded, Bool)
+        if request.role == .agent, let expected = request.expectedModelID {
+            (target, loaded) = try await askModel(id: expected, willLoad: willLoad)
+        } else {
+            if let expected = request.expectedModelID, expected != (main?.spec.id ?? selection?.id) {
+                throw LLMServiceError.loadFailed("model changed")
             }
+            (target, loaded) = try await model(for: request.role, willLoad: willLoad)
         }
-        let (target, loaded) = try await model(for: request.role) { events?(.phase(.loading(fraction: 0))) }
         if let expected = request.expectedModelID, target.spec.id != expected {
             throw LLMServiceError.loadFailed("model changed")
         }
@@ -467,11 +463,53 @@ public actor ModelManager {
         return generator
     }
 
+    /// Resolve and bind a qualified Ask request while holding the scheduler token, not in a separate RPC.
+    private func askModel(id: ModelSpec.ID, willLoad: () -> Void) async throws -> (Loaded, Bool) {
+        if second?.spec.id == id { return try await model(for: .agent, willLoad: willLoad) }
+        if main == nil, selection == nil,
+            let spec = ModelRegistry.languageModels.first(where: { $0.id == id })
+        {
+            selection = spec
+        }
+        if id == (main?.spec.id ?? selection?.id) {
+            if borrowing, let epoch = second?.epoch, jobs.values.contains(where: { $0.epoch == epoch }) {
+                throw LLMServiceError.loadFailed("model busy")
+            }
+            return try await model(for: .agent, preferSecond: false, willLoad: willLoad)
+        }
+        guard let spec = ModelRegistry.languageModels.first(where: { $0.id == id }) else {
+            throw LLMServiceError.loadFailed("model changed")
+        }
+        let memoryBytes = env.memory.memoryBytes
+        let free = env.memory.freeBytes() - outstandingReservations(excluding: nil)
+        let mainBytes = main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0
+        let secondBytes = predictedBytes(spec, context: FitEstimator.agentContext)
+        let plan = ResidencyPlanner.plan(
+            memoryBytes: memoryBytes,
+            budgetBytes: LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes),
+            mainBytes: mainBytes, secondBytes: secondBytes, freeBytes: free)
+        let borrow = borrowing || (plan == .borrow && main != nil)
+        let evicted = [second, borrow ? main : nil].compactMap { $0?.epoch }
+        guard !jobs.values.contains(where: { $0.epoch.map(evicted.contains) == true }) else {
+            throw LLMServiceError.loadFailed("model busy")
+        }
+        let needed = predictedBytes(spec, context: 0)
+        let available = free + (borrow ? main?.model.bytes ?? 0 : 0)
+        guard plan != .refused, Admission.admits(freeBytes: available, peakBytes: needed, memoryBytes: memoryBytes)
+        else { throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: available) }
+        willLoad()
+        _ = try await loadSecond(spec, borrow: borrow, initiator: .owner)
+        guard let second else { throw LLMServiceError.loadFailed("no matching model") }
+        return (second, true)
+    }
+
     /// The model a role runs on: `agent` uses a second model when one is active; everything else the main slot,
     /// ending a borrow and loading the selection when needed. Holds the token. True when it loaded; `willLoad` runs
     /// before a load of the selection starts.
-    private func model(for role: ModelRole, willLoad: () -> Void = {}) async throws -> (Loaded, Bool) {
-        if role == .agent, let second {
+    private func model(
+        for role: ModelRole, preferSecond: Bool = true, willLoad: () -> Void = {}
+    ) async throws -> (Loaded, Bool) {
+        if role == .agent, preferSecond, let second {
             lastSecondRequest = env.now()
             return (second, false)
         }
