@@ -112,6 +112,48 @@
             }
         }
 
+        @Test(arguments: [
+            "date-picker-range-dragging", "date-picker-range-across-months",
+            "date-picker-range-typed", "date-picker-range-unreadable",
+        ])
+        func rangePickerFixturesShowDistinctDrafts(_ name: String) throws {
+            let window = try makeRegisteredWindow(name)
+            defer { window.close() }
+            typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.RangePicker>
+            let host = try #require(window.contentView as? NSHostingView<Root>)
+            let picker = host.rootView.content.picker
+            let dates = DatePickerFixtures.FixtureDates()
+            #expect(picker.mode == .range)
+            #expect(!picker.showsTimeRow)
+            switch name {
+            case "date-picker-range-dragging":
+                #expect(picker.dragging)
+                #expect(picker.anchor == dates.date(9))
+                #expect(picker.focusedDay == dates.date(13))
+                #expect(picker.range == DateInterval(start: dates.date(9), end: dates.date(14)))
+                #expect(picker.gridModel.position(of: dates.date(11)) == .inRange)
+            case "date-picker-range-across-months":
+                #expect(!picker.dragging)
+                #expect(picker.range == DateInterval(start: dates.date(28, month: 11), end: dates.date(4)))
+                #expect(picker.rangeLine == "Nov 28 to Dec 3 · 6 days")
+                #expect(picker.gridModel.title == "November 2026")
+                #expect(picker.gridModel.position(of: dates.date(28, month: 11)) == .start)
+                #expect(picker.gridModel.position(of: dates.date(30, month: 11)) == .inRange)
+                #expect(picker.gridModel.position(of: dates.date(3)) == .end)
+            case "date-picker-range-typed":
+                let interval = DateInterval(start: dates.date(1), end: dates.date(8))
+                #expect(picker.typedText == "Dec 1 to 7")
+                #expect(picker.preview == .resolved("Dec 1 to 7 · 7 days"))
+                #expect(picker.applyValue == .range(interval))
+            default:
+                #expect(picker.typedText == "blue moon")
+                #expect(picker.preview == .unreadable(DatePickerState.unreadableRange))
+                #expect(picker.range == DateInterval(start: dates.date(9), end: dates.date(12)))
+                #expect(!picker.isApplyEnabled)
+                #expect(picker.applyValue == nil)
+            }
+        }
+
         private func checkRegistration(_ name: String) throws {
             let window = try makeRegisteredWindow(name)
             window.close()

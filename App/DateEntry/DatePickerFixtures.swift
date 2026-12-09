@@ -13,6 +13,10 @@
             case fourRows, sixRows, hover, focus
         }
 
+        enum RangeSample {
+            case dragging, acrossMonths, typed, unreadable
+        }
+
         static func fields() -> NSWindow {
             let dates = FixtureDates()
             let pacific = TimeZone(identifier: "America/Los_Angeles")!
@@ -112,6 +116,32 @@
             picker.hoveredDay = dates.date(4)
             return window(width: 440, height: 200) {
                 RangePicker(dates: dates, picker: picker, context: context)
+            }
+        }
+
+        static func range(_ sample: RangeSample) -> NSWindow {
+            let dates = FixtureDates()
+            let opening =
+                switch sample {
+                case .acrossMonths: DateInterval(start: dates.date(28, month: 11), end: dates.date(4))
+                default: DateInterval(start: dates.date(9), end: dates.date(12))
+                }
+            var picker = DatePickerState(range: opening, now: dates.now, calendar: dates.calendar)
+            switch sample {
+            case .dragging:
+                picker.beginDrag(at: dates.date(9))
+                picker.drag(to: dates.date(13))
+            case .acrossMonths:
+                picker.page(by: -1)
+            case .typed:
+                picker.type("Dec 1 to 7")
+            case .unreadable:
+                let now = ContinuousClock.now
+                picker.type("blue moon", at: now.advanced(by: .zero - DatePickerState.settleDelay))
+                picker.settle(at: now)
+            }
+            return window(width: 440, height: 200) {
+                RangePicker(dates: dates, picker: picker, context: dates.context)
             }
         }
 
