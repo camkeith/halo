@@ -276,6 +276,22 @@ import Testing
         #expect(state.applyValue == .date(F.date(2026, 12, 11, 15)))
     }
 
+    @Test func timeOnlyUsesTheRetainedDaysSpringGapRules() {
+        let reference = F.date(2027, 3, 13, 23)
+        var ordinaryDay = picker(.dateAndTime, F.date(2027, 3, 15, 9), now: reference)
+        ordinaryDay.type("2:30am", at: F.editStart)
+        #expect(ordinaryDay.preview == .resolved("Mon, Mar 15, 2:30 AM"))
+        #expect(ordinaryDay.pressReturn() == .apply)
+        #expect(ordinaryDay.applyValue == .date(F.utc("2027-03-15T06:30:00Z")))
+
+        var gapDay = picker(.dateAndTime, nil, optional: true, now: reference)
+        gapDay.select(day: F.date(2027, 3, 14))
+        gapDay.type("2:30am", at: F.editStart)
+        #expect(gapDay.preview == .resolved("Tomorrow, Sun, Mar 14, 3:30 AM"))
+        #expect(gapDay.pressReturn() == .apply)
+        #expect(gapDay.applyValue == .date(F.utc("2027-03-14T07:30:00Z")))
+    }
+
     @Test func aBareHourOnAnEmptyFieldRollsToTomorrow() {
         var state = picker(.dateAndTime, nil, optional: true)
         state.type("6", at: F.editStart)

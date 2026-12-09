@@ -628,15 +628,14 @@ public struct DatePickerState: Equatable, Sendable {
     /// field was empty and no day was chosen (D10); a day with no time keeps the pending time.
     private func typedValue() -> Date? {
         let local = localCalendar
-        guard let result = DateResolver(calendar: local).resolve(typedText, now: now, preference: preference) else {
+        let base = typingBase ?? value
+        let timeOnlyDay = mode == .dateAndTime && (initialValue != nil || dayChosen) ? base : nil
+        let resolver = DateResolver(calendar: local)
+        guard let result = resolver.resolve(typedText, now: now, preference: preference, timeOnlyDay: timeOnlyDay)
+        else {
             return nil
         }
-        let base = typingBase ?? value
         if mode == .date { return local.startOfDay(for: result.date) }
-        if !result.hasDay, initialValue != nil || dayChosen, let base {
-            let parts = local.dateComponents([.hour, .minute], from: result.date)
-            return time(TimeOfDay(hour: parts.hour ?? 0, minute: parts.minute ?? 0), on: base)
-        }
         if !result.hasTime { return keepingTime(on: result.date, from: base) }
         return result.date
     }
@@ -676,11 +675,7 @@ public struct DatePickerState: Equatable, Sendable {
 
     /// A time on a day built from components: a time in the spring gap moves forward by the gap.
     private func time(_ time: TimeOfDay, on day: Date) -> Date {
-        let local = localCalendar
-        var parts = local.dateComponents([.year, .month, .day], from: day)
-        parts.hour = time.hour
-        parts.minute = time.minute
-        return local.date(from: parts) ?? day
+        localCalendar.date(time, on: day) ?? day
     }
 
     /// Shows the month that holds `day` when it is not the shown one.

@@ -76,7 +76,8 @@ public struct DateResolver: Sendable {
     // MARK: Entry points
 
     /// A day, a time, a day and a time in either order, or a relative time, read against `now`.
-    public func resolve(_ text: String, now: Date, preference: Preference) -> ResolvedDate? {
+    /// A time-only phrase uses `timeOnlyDay` when supplied, rather than rolling to a nearby day.
+    public func resolve(_ text: String, now: Date, preference: Preference, timeOnlyDay: Date? = nil) -> ResolvedDate? {
         var tokens = Self.tokens(text)
         if let first = tokens.first, first == .word("on") || first == .word("at") { tokens.removeFirst() }
         guard !tokens.isEmpty else { return nil }
@@ -89,6 +90,9 @@ public struct DateResolver: Sendable {
             return ResolvedDate(date: date, hasDay: true, hasTime: true)
         }
         if let time = parseTime(tokens) {
+            if let timeOnlyDay {
+                return at(time, on: timeOnlyDay).map { ResolvedDate(date: $0, hasDay: false, hasTime: true) }
+            }
             return timeWithoutDay(time, now: now, today: today, preference: preference)
         }
         for split in 1..<tokens.count {
@@ -738,11 +742,10 @@ public struct DateResolver: Sendable {
     }
 }
 
-/// Day arithmetic shared by the resolver, the presets and the defaults (module-internal).
 extension Calendar {
     /// The time on a day, built from components: a time in the spring gap moves forward by the gap, a repeated
     /// time is its first occurrence (add-date-picker D4 "Daylight saving").
-    func date(_ time: TimeOfDay, on day: Date) -> Date? {
+    public func date(_ time: TimeOfDay, on day: Date) -> Date? {
         var components = dateComponents([.year, .month, .day], from: day)
         components.hour = time.hour
         components.minute = time.minute
