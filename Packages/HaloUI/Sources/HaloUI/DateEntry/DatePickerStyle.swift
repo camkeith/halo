@@ -120,3 +120,20 @@ struct ChipFlow: Layout {
         return rows
     }
 }
+
+/// The accessibility identifiers of the picker's parts, for UI tests and the Tab order check (D7); VoiceOver reads
+/// the labels, never these.
+public enum DatePickerIdentifier {
+    public static let typedLine = "date-picker-typed-line"
+    public static let grid = "date-picker-grid"
+    public static let time = "date-picker-time"
+    public static let previousMonth = "date-picker-previous-month"
+    public static let nextMonth = "date-picker-next-month"
+    public static let removeDate = "date-picker-remove-date"
+    public static let cancel = "date-picker-cancel"
+    public static let apply = "date-picker-apply"
+
+    public static func chip(_ chip: DatePickerState.Chip) -> String {
+        "date-picker-chip-" + chip.title.lowercased().replacingOccurrences(of: " ", with: "-")
+    }
+}

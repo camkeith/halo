@@ -161,6 +161,9 @@ public struct DateField: View {
         .accessibilityValue(accessibilityValue)
         .accessibilityHint(DateEntryFormat.fieldHint)
         .accessibilityAction { open(typing: nil) }
+        .datePickerPopover(
+            isPresented: $isPresented, state: $picker, context: context, marks: marks, focus: focusBinding,
+            onApply: change(to:))
     }
 
     // MARK: Keys (D7)

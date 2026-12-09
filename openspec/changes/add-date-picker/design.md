@@ -363,3 +363,16 @@ Readings D6, D8, D12 and D13 leave open, decided while building the views:
 - **Typing times.** Edit timestamps for the 500 ms settle use the real clock (`Date()`), because they measure the pause in typing; every date the picker shows or applies still comes from the context's `now`.
 - **Offscreen renders** (a throwaway `ImageRenderer` test, not committed) showed the parts at their fixed heights in light, dark and Increase Contrast. In dark the `selection` band and the `sunken` hover are faint on a dark ground; task 9.5 measures them on the real popover material and moves them up a step if they fall short.
 
+
+### Popover presenter (section 6, 2026-12-08)
+
+Readings D6, D7, K1, K2, K9 and K10 leave open, decided while building the presenter and its tests:
+
+- **One live copy of the state.** The hosted content edits a main-actor `@Observable` box (`DatePickerBox`), so a keystroke redraws the popover at once without waiting for the caller's view to update; every change is copied to the caller's binding in the same turn, and a change the caller makes (a fixture's hover, `DateField` building a new state on open) is copied into the box on the anchor's next update. Equal states are never written, so the two never loop.
+- **Nothing is written during a view update.** Opening, the live refresh after an anchor update and the reset of `isPresented` after a skipped reopen run on the next main-actor turn; the anchor update only records what changed.
+- **Below the anchor** is `preferredEdge: .maxY` on a flipped anchor view that takes no clicks (`hitTest` nil), so the modified view keeps every gesture.
+- **Focus in (K1).** After `show` the presenter makes the popover key and makes the topmost editable text field (the typed line; the time field sits below the grid) first responder, then puts the caret after any text, so a character typed on the field is continued rather than replaced. It repeats this once on the next turn of the run loop in case SwiftUI's `defaultFocus` moved it while laying out.
+- **The second click (D6).** `popoverWillClose` records the mouse-down that closed the popover when no close was requested; if it lies in the anchor, the anchor's next open within the double-click interval from a mouse event in the anchor is skipped.
+- **Esc** closes through the content's Cancel shortcut and `onExitCommand`, and the hosting controller's `cancelOperation` catches any Esc left over, so it never reaches a parent popover.
+- **Accessibility identifiers** (`DatePickerIdentifier`: the typed line, the grid, the time field, the chips, the month buttons, Remove Date, Cancel, Apply) name the parts for the Tab order test; VoiceOver reads the labels, never the identifiers.
+- **Test keys.** `AppTests/LibraryFocusTests.swift`'s `Key` gains Up, Space, Tab, Delete, Page Down, ⌘Z and a printable character, so the picker tests drive keys the same way the library tests do.

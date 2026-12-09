@@ -118,15 +118,24 @@ import Testing
 
 /// A key as the window receives it.
 enum Key {
-    case down, returnKey, escape, commandDelete
+    case down, up, returnKey, escape, commandDelete, space, tab, delete, commandZ, pageDown
+    /// A printable character as typed, with no modifier (add-date-picker's typed line).
+    case character(String)
 
     @MainActor func event(in window: NSWindow) -> NSEvent {
         let (characters, code, modifiers): (String, UInt16, NSEvent.ModifierFlags) =
             switch self {
             case .down: ("\u{F701}", 125, [.numericPad, .function])
+            case .up: ("\u{F700}", 126, [.numericPad, .function])
             case .returnKey: ("\r", 36, [])
             case .escape: ("\u{1B}", 53, [])
             case .commandDelete: ("\u{7F}", 51, .command)
+            case .space: (" ", 49, [])
+            case .tab: ("\t", 48, [])
+            case .delete: ("\u{7F}", 51, [])
+            case .commandZ: ("z", 6, .command)
+            case .pageDown: ("\u{F72D}", 121, .function)
+            case .character(let text): (text, 0, [])
             }
         return NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,

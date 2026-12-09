@@ -64,6 +64,7 @@ struct DatePickerTimeField: View {
                 return .handled
             }
             .accessibilityLabel("Time")
+            .accessibilityIdentifier(DatePickerIdentifier.time)
     }
 
     private var steppers: some View {

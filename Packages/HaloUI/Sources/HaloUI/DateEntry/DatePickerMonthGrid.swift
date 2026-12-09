@@ -94,6 +94,7 @@ public struct DatePickerMonthGrid: View {
         )
         .help(help)
         .accessibilityLabel(label)
+        .accessibilityIdentifier(months < 0 ? DatePickerIdentifier.previousMonth : DatePickerIdentifier.nextMonth)
     }
 
     // MARK: Weekdays
@@ -146,6 +147,7 @@ public struct DatePickerMonthGrid: View {
         .gridKeys(focus: focus, onKey: onKey)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(model.title)
+        .accessibilityIdentifier(DatePickerIdentifier.grid)
     }
 
     /// A press and release on one day is a click (with the Shift state); leaving the day turns it into a drag when

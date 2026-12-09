@@ -1,0 +1,759 @@
+import AppKit
+import HaloCore
+import HaloUI
+import SwiftUI
+import Testing
+
+/// The date picker popover in a hosted window (add-date-picker D6, D7, D14, D20, K1, K9, K10): opening by click and
+/// keys with focus on the typed line, the Tab order, every way of closing and where focus goes, the fixed size while
+/// open, live updates, the nested picker and the accessibility elements. Key events go through the `Key` helper of
+/// `LibraryFocusTests`; clicks go through the event queue so a transient popover sees them as real ones. Every date
+/// comes from `DatePickerContext.fixed` (Monday, December 7, 2026, 6:44 PM in New York, en_US).
+@Suite(.serialized) @MainActor struct DatePickerPopoverTests {
+    private typealias D = PickerRig
+
+    // MARK: Opening (D6 "Focus in", D7)
+
+    @Test(arguments: ["click", "space", "return", "down"])
+    func openingFocusesTheTypedLine(_ opener: String) async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.focusField("start")
+        switch opener {
+        case "click": try await rig.click("start")
+        case "space": try await rig.press(.space)
+        case "return": try await rig.press(.returnKey)
+        default: try await rig.press(.down)
+        }
+        try await waitUntil { rig.typedLineIsEditing }
+        #expect(rig.pickerWindow?.isKeyWindow == true, "\(rig.report)")
+
+        // The grid's focused day is the selected one: Down moves to it, Space keeps that day, Return applies it.
+        try await rig.press(.down)
+        try await rig.press(.space)
+        try await rig.press(.returnKey)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+    }
+
+    @Test func typingOnTheFieldOpensWithTheCharacter() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.focusField("start")
+        try await rig.press(.character("t"))
+        try await waitUntil { rig.typedLineIsEditing }
+        #expect(rig.editedText == "t", "\(rig.report)")
+        // The caret is after the character, so typing goes on rather than replacing it.
+        try await rig.type("omorrow")
+        #expect(rig.editedText == "tomorrow")
+    }
+
+    @Test func clickThenTypingPreviewsTheDay() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.type("tomorrow")
+        try await waitUntil { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
+        try await rig.press(.returnKey)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.day == D.date(2026, 12, 8))
+    }
+
+    @Test func downArrowFromTheTypedLineFocusesTheGrid() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.press(.down)
+        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        #expect(!rig.typedLineIsEditing)
+    }
+
+    // MARK: Tab order (D7)
+
+    @Test func tabOrderFollowsFullKeyboardAccess() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        let fullKeyboardAccess = NSApp.isFullKeyboardAccessEnabled
+
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        let dateAndTime = try await rig.tabCycle()
+        let chips = ["today", "tomorrow", "next-monday", "in-a-week"].map { "date-picker-chip-\($0)" }
+        let expected: [String] =
+            fullKeyboardAccess
+            ? [DatePickerIdentifier.typedLine] + chips + [
+                DatePickerIdentifier.previousMonth, DatePickerIdentifier.nextMonth, DatePickerIdentifier.grid,
+                DatePickerIdentifier.time, DatePickerIdentifier.cancel, DatePickerIdentifier.apply,
+            ]
+            : [DatePickerIdentifier.typedLine, DatePickerIdentifier.grid, DatePickerIdentifier.time]
+        #expect(dateAndTime == expected, "\(rig.report)")
+        try await rig.press(.escape)
+        try await waitUntil { rig.pickerWindow == nil }
+
+        rig.host.rangeOpen = true
+        try await waitUntil { rig.typedLineIsEditing }
+        let range = try await rig.tabCycle()
+        let rangeChips = ["today", "this-week", "last-7-days", "this-month", "last-30-days"]
+            .map { "date-picker-chip-\($0)" }
+        let expectedRange: [String] =
+            fullKeyboardAccess
+            ? [DatePickerIdentifier.typedLine] + rangeChips + [
+                DatePickerIdentifier.previousMonth, DatePickerIdentifier.nextMonth, DatePickerIdentifier.grid,
+                DatePickerIdentifier.cancel, DatePickerIdentifier.apply,
+            ]
+            : [DatePickerIdentifier.typedLine, DatePickerIdentifier.grid]
+        #expect(range == expectedRange, "\(rig.report)")
+        #expect(!range.contains(DatePickerIdentifier.time), "a range picker has no time field")
+    }
+
+    // MARK: Closing and focus back (D6, K9)
+
+    @Test(arguments: ["escape", "cancel", "return"])
+    func closingReturnsFocusToTheField(_ closer: String) async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        switch closer {
+        case "escape": try await rig.press(.escape)
+        case "cancel": try await rig.clickItem(DatePickerIdentifier.cancel)
+        default: try await rig.press(.returnKey)
+        }
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+    }
+
+    @Test func removeDateEmptiesTheFieldAndUndoRestoresIt() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("due")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.clickItem(DatePickerIdentifier.removeDate)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.due == nil)
+        try await waitUntil { rig.focusedIdentifier == "field-due" }
+        rig.window.undoManager?.undo()
+        try await waitUntil { rig.host.due == D.date(2026, 12, 11, 15, 0) }
+    }
+
+    @Test func deleteOnTheFieldClearsItAndUndoRestoresIt() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.focusField("due")
+        try await rig.press(.delete)
+        try await waitUntil { rig.host.due == nil }
+        #expect(rig.window.undoManager?.undoActionName == "Remove Date")
+        rig.window.undoManager?.undo()
+        try await waitUntil { rig.host.due == D.date(2026, 12, 11, 15, 0) }
+    }
+
+    @Test func aDayClickInDateModeAppliesAndCloses() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.clickItem(label: "Wednesday, December 9")
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.day == D.date(2026, 12, 9))
+        try await waitUntil { rig.focusedIdentifier == "field-day" }
+    }
+
+    @Test func aSecondClickOnTheFieldClosesItAndKeepsItClosed() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.click("start")
+        try await waitUntil { rig.pickerWindow == nil }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(rig.pickerWindow == nil, "the click's own tap reopened it")
+        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+    }
+
+    @Test func aClickOutsideCancelsAndLeavesFocusAlone() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.type("fri")
+        try await rig.click(at: NSPoint(x: rig.window.frame.width - 40, y: 40), in: rig.window)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.focusedIdentifier != "field-start", "a click outside does not move focus back to the field")
+    }
+
+    // MARK: One at a time
+
+    @Test func openingAnotherPickerClosesTheFirst() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        rig.host.rangeOpen = true
+        try await waitUntil { rig.pickerWindows.count == 1 && rig.typedLineIsEditing && rig.mode == .range }
+        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+    }
+
+    @Test func removingTheAnchorClosesItsPopover() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        rig.host.rangeOpen = true
+        try await waitUntil { rig.pickerWindow != nil }
+        rig.host.showsRange = false
+        try await waitUntil { rig.pickerWindow == nil }
+    }
+
+    // MARK: Size, surface, appearance and motion (D6)
+
+    @Test func contentHasEachModesFixedSize() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        for (field, mode) in [("day", DatePickerState.Mode.date), ("start", .dateAndTime)] {
+            try await rig.click(field)
+            try await waitUntil { rig.typedLineIsEditing }
+            let content = try #require(rig.pickerContent)
+            #expect(
+                content.frame.size
+                    == NSSize(width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: mode)))
+            #expect(!content.isOpaque && content.layer?.backgroundColor == nil, "the content draws no background")
+            try await rig.press(.escape)
+            try await waitUntil { rig.pickerWindow == nil }
+        }
+        rig.host.rangeOpen = true
+        try await waitUntil { rig.typedLineIsEditing }
+        #expect(
+            rig.pickerContent?.frame.size
+                == NSSize(width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: .range)))
+    }
+
+    @Test func pagingTypingAndSettlingNeverResizeIt() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        let frame = try #require(rig.pickerWindow?.frame)
+        try await rig.press(.down)
+        try await waitUntil { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        for _ in 0..<12 {
+            try await rig.press(.pageDown)
+            #expect(rig.pickerWindow?.frame == frame)
+        }
+        #expect(rig.pickerItems.contains { $0.label == "December 2027" }, "\(rig.report)")
+        try await rig.clickItem(DatePickerIdentifier.typedLine)
+        try await waitUntil { rig.typedLineIsEditing }
+        for character in "blue moonx" {
+            try await rig.press(.character(String(character)))
+            #expect(rig.pickerWindow?.frame == frame)
+        }
+        try await waitUntil { rig.pickerItems.contains { $0.label.contains("Halo can't read that as a date") } }
+        #expect(rig.pickerWindow?.frame == frame)
+    }
+
+    @Test func aNewNowAndNewMarksWhileOpenRedrawWithoutResizing() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        let frame = try #require(rig.pickerWindow?.frame)
+        #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, today, selected, has items" })
+
+        rig.host.context = .fixed(now: D.date(2026, 12, 8, 0, 5), calendar: D.calendar)
+        rig.host.marks.insert(D.date(2026, 12, 9))
+        try await waitUntil { rig.pickerItems.contains { $0.label == "Tuesday, December 8, today" } }
+        try await waitUntil { rig.pickerItems.contains { $0.label == "Wednesday, December 9, has items" } }
+        #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, selected, has items" })
+        #expect(rig.pickerWindow?.frame == frame)
+    }
+
+    @Test func theContentFollowsTheWindowsAppearance() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        for (name, expected) in [(NSAppearance.Name.darkAqua, NSAppearance.Name.darkAqua), (.aqua, .aqua)] {
+            rig.window.appearance = NSAppearance(named: name)
+            try await rig.click("start")
+            try await waitUntil { rig.typedLineIsEditing }
+            let content = try #require(rig.pickerContent)
+            #expect(content.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected)
+            try await rig.press(.escape)
+            try await waitUntil { rig.pickerWindow == nil }
+        }
+    }
+
+    @Test func theContextsFlagsAndMarksReachTheStateOnOpen() async throws {
+        let host = PickerHost()
+        host.context = .fixed(now: D.now, calendar: D.calendar, increaseContrast: true, reduceMotion: true)
+        let rig = try await PickerRig(host: host)
+        defer { rig.close() }
+        rig.host.rangeOpen = true
+        try await waitUntil { rig.pickerWindow != nil }
+        try await waitUntil { rig.host.rangeState.reduceMotion && rig.host.rangeState.increaseContrast }
+        #expect(rig.host.rangeState.marks.contains(D.date(2026, 12, 7)), "the marks were asked on open")
+    }
+
+    // MARK: Nested picker (D6, K10)
+
+    @Test func aPickerInsideAPopoverClosesAlone() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        let parent = try await rig.showParentPopover()
+        defer { parent.close() }
+        let parentWindow = try #require(rig.parentWindow)
+
+        try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.press(.escape)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(parent.isShown, "Esc closed the parent popover too")
+        try await waitUntil { parentWindow.isKeyWindow && rig.focusedIdentifier == "field-inner" }
+        #expect(rig.host.inner == D.date(2026, 12, 11, 15, 0))
+
+        // A click on the parent closes the picker as a click outside and leaves the parent open.
+        try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.type("fri")
+        try await rig.click(at: NSPoint(x: 20, y: 12), in: parentWindow)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(parent.isShown)
+        #expect(rig.host.inner == D.date(2026, 12, 11, 15, 0))
+    }
+
+    // MARK: Accessibility elements (D14)
+
+    @Test func theHostedElementsCarryTheirStrings() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        let field = try #require(rig.windowItems.first { $0.id == "field-start" }, "\(rig.windowItems)")
+        #expect(field.role == NSAccessibility.Role.button.rawValue)
+        #expect(field.label == "Start")
+        #expect(field.value == "Fri, Dec 11, 3:00 PM")
+        #expect(field.hint == "Opens a calendar.")
+        #expect(field.children == 0, "the field is one element")
+
+        try await rig.click("start")
+        try await waitUntil { rig.typedLineIsEditing }
+        #expect(rig.pickerItems.first { $0.id == DatePickerIdentifier.grid }?.label == "December 2026")
+        #expect(rig.pickerItems.first { $0.id == DatePickerIdentifier.apply }?.label == "Apply Fri, Dec 11, 3:00 PM")
+        try await rig.press(.escape)
+        try await waitUntil { rig.pickerWindow == nil }
+
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        #expect(rig.pickerItems.contains { $0.label == "Monday, December 7, today, selected, has items" })
+    }
+
+    // MARK: Screen edges (D6, K2): gated, because they depend on the runner's screen
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func popoverFlipsAboveAtScreenBottom() async throws {
+        let visible = try #require(NSScreen.main?.visibleFrame)
+        let rig = try await PickerRig(edge: .bottom) { window in
+            window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.minY + 8))
+        }
+        defer { rig.close() }
+        let field = try rig.screenFrame("edge")
+        #expect(field.minY - visible.minY < 100, "the field is within 100 pt of the bottom")
+        try await rig.click("edge")
+        try await waitUntil { rig.typedLineIsEditing }
+        let popover = try #require(rig.pickerWindow?.frame)
+        #expect(popover.minY >= field.maxY - 1, "the popover sits above its field: \(popover) over \(field)")
+        #expect(visible.contains(popover), "\(popover) leaves \(visible)")
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func popoverShiftsInsideTheScreenAtTheRightEdge() async throws {
+        let visible = try #require(NSScreen.main?.visibleFrame)
+        let rig = try await PickerRig(edge: .trailing) { window in
+            window.setFrameOrigin(NSPoint(x: visible.maxX - window.frame.width, y: visible.midY))
+        }
+        defer { rig.close() }
+        let field = try rig.screenFrame("edge")
+        #expect(visible.maxX - field.maxX < 40, "the field is within 40 pt of the right edge")
+        try await rig.click("edge")
+        try await waitUntil { rig.typedLineIsEditing }
+        let popover = try #require(rig.pickerWindow?.frame)
+        #expect(visible.contains(popover), "\(popover) leaves \(visible)")
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func popoverShiftsInsideTheScreenAtTheLeftEdge() async throws {
+        let visible = try #require(NSScreen.main?.visibleFrame)
+        let rig = try await PickerRig(edge: .leading) { window in
+            window.setFrameOrigin(NSPoint(x: visible.minX, y: visible.midY))
+        }
+        defer { rig.close() }
+        let field = try rig.screenFrame("edge")
+        #expect(field.minX - visible.minX < 40, "the field is within 40 pt of the left edge")
+        try await rig.click("edge")
+        try await waitUntil { rig.typedLineIsEditing }
+        let popover = try #require(rig.pickerWindow?.frame)
+        #expect(visible.contains(popover), "\(popover) leaves \(visible)")
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func popoverExtendsPastAShortWindow() async throws {
+        let visible = try #require(NSScreen.main?.visibleFrame)
+        let rig = try await PickerRig(edge: .bottom, height: 320) { window in
+            window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.midY))
+        }
+        defer { rig.close() }
+        try await rig.click("edge")
+        try await waitUntil { rig.typedLineIsEditing }
+        let popover = try #require(rig.pickerWindow?.frame)
+        #expect(!rig.window.frame.contains(popover), "the popover is its own window, never clipped to Halo's")
+        #expect(popover.minY < rig.window.frame.minY, "\(popover) does not extend past \(rig.window.frame)")
+        #expect(visible.contains(popover))
+    }
+}
+
+// MARK: Rig
+
+/// A key window holding the test fields, on a fixed clock and calendar.
+@MainActor final class PickerRig {
+    static let zone = TimeZone(identifier: "America/New_York")!
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }()
+    static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+    static let now = date(2026, 12, 7, 18, 44)
+
+    let host: PickerHost
+    let window: NSWindow
+    let hosting: NSView
+    private var parentHosting: NSView?
+    private var eventNumber = 1
+
+    /// The fields window, or with `edge` a small window holding one field ("edge") at that edge, placed by `place`.
+    init(
+        host: PickerHost = PickerHost(), edge: Edge? = nil, height: CGFloat = 160,
+        place: ((NSWindow) -> Void)? = nil
+    ) async throws {
+        self.host = host
+        let size = edge == nil ? NSSize(width: 560, height: 520) : NSSize(width: 360, height: height)
+        hosting =
+            if let edge {
+                NSHostingView(rootView: EdgeHostView(host: host, edge: edge, size: size))
+            } else {
+                NSHostingView(rootView: PickerHostView(host: host))
+            }
+        window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size), styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.contentView = hosting
+        place?(window)
+        window.makeKeyAndOrderFront(nil)
+        try await Self.activate(window)
+    }
+
+    /// Activation is a request another app may hold off for a moment (a snapshot run in another worktree); ask
+    /// again until the window is key.
+    static func activate(_ window: NSWindow) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(20))
+        while clock.now < deadline {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            try await Task.sleep(for: .milliseconds(250))
+            if NSApp.isActive && window.isKeyWindow { break }
+        }
+        try #require(window.isKeyWindow, "the test window never became key; another app kept the focus")
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func close() {
+        for picker in pickerWindows { picker.close() }
+        window.close()
+    }
+
+    // MARK: Windows
+
+    /// The shown picker popover windows, innermost last.
+    var pickerWindows: [NSWindow] { NSApp.windows.filter { $0.isVisible && Self.isPicker($0) } }
+    var pickerWindow: NSWindow? { pickerWindows.last }
+
+    static func isPicker(_ window: NSWindow) -> Bool {
+        guard let content = window.contentView else { return false }
+        return ([content] + allViews(in: content)).contains(where: isPickerContent)
+    }
+
+    private static func isPickerContent(_ view: NSView) -> Bool {
+        String(describing: Swift.type(of: view)).contains("DatePickerPopoverRoot")
+    }
+
+    /// The hosted picker content of the innermost picker.
+    var pickerContent: NSView? {
+        guard let content = pickerWindow?.contentView else { return nil }
+        return ([content] + allViews(in: content)).first(where: Self.isPickerContent)
+    }
+
+    var mode: DatePickerState.Mode? {
+        guard let content = pickerContent else { return nil }
+        return switch content.frame.height {
+        case DatePickerLayout.contentHeight(for: .range): .range
+        case DatePickerLayout.contentHeight(for: .date): .date
+        default: .dateAndTime
+        }
+    }
+
+    /// True while the picker's typed line (its topmost text field) is being edited in the key popover.
+    var typedLineIsEditing: Bool {
+        guard let picker = pickerWindow, picker.isKeyWindow, let field = editedField(picker),
+            let content = picker.contentView
+        else { return false }
+        let fields = allViews(in: content).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+        let top = fields.max { $0.convert($0.bounds, to: nil).maxY < $1.convert($1.bounds, to: nil).maxY }
+        return field === top
+    }
+
+    /// The text in the field being edited in the key window.
+    var editedText: String? { (NSApp.keyWindow?.firstResponder as? NSTextView)?.string }
+
+    var report: String {
+        let key = NSApp.keyWindow.map { responderReport($0) } ?? "no key window"
+        return "\(key); focused \(focusedIdentifier ?? "nil"); pickers \(pickerWindows.count)"
+    }
+
+    // MARK: Accessibility
+
+    /// The accessibility identifier of the focused element, or of its nearest ancestor that has one.
+    var focusedIdentifier: String? {
+        var element = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol
+        for _ in 0..<8 {
+            guard let current = element else { return nil }
+            if let id = current.accessibilityIdentifier(), !id.isEmpty { return id }
+            element = current.accessibilityParent() as? any NSAccessibilityProtocol
+        }
+        return nil
+    }
+
+    var pickerItems: [AXItem] { pickerWindow?.contentView.map { AXItem.tree($0) } ?? [] }
+    var windowItems: [AXItem] { AXItem.tree(hosting) }
+
+    /// Presses Tab until focus comes back to the typed line, recording each focused element.
+    func tabCycle() async throws -> [String] {
+        var order = [focusedIdentifier ?? "nil"]
+        for _ in 0..<16 {
+            try await press(.tab)
+            let id = focusedIdentifier ?? "nil"
+            if id == order.first { break }
+            order.append(id)
+        }
+        return order
+    }
+
+    // MARK: Input
+
+    func screenFrame(_ key: String) throws -> NSRect {
+        let rect = try #require(host.frames[key], "no frame for \(key)")
+        return window.convertToScreen(hosting.convert(rect, to: nil))
+    }
+
+    func point(_ key: String) throws -> NSPoint {
+        let rect = try #require(host.frames[key], "no frame for \(key)")
+        return hosting.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
+
+    /// A click through the event queue, so a transient popover sees the mouse-down as it does a real one.
+    func click(_ key: String) async throws {
+        try await click(at: point(key), in: window)
+    }
+
+    func click(at point: NSPoint, in window: NSWindow) async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            NSApp.postEvent(event, atStart: false)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        eventNumber += 1
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Clicks the picker element with this identifier or label, at the middle of its frame.
+    func clickItem(_ id: String? = nil, label: String? = nil) async throws {
+        let picker = try #require(pickerWindow, "no picker")
+        let item = try #require(
+            pickerItems.first { (id != nil && $0.id == id) || (label != nil && $0.label == label) },
+            "no element \(id ?? label ?? ""): \(pickerItems.map(\.label))")
+        let screen = NSPoint(x: item.frame.midX, y: item.frame.midY)
+        try await click(at: picker.convertPoint(fromScreen: screen), in: picker)
+    }
+
+    /// Focuses a field the way a keyboard user comes back to it: open it with a click, close it with Esc.
+    func focusField(_ key: String) async throws {
+        try await click(key)
+        try await waitUntil { typedLineIsEditing }
+        try await press(.escape)
+        try await waitUntil { pickerWindow == nil && window.isKeyWindow }
+        try await waitUntil { focusedIdentifier == "field-\(key)" }
+    }
+
+    /// A key as the key window receives it, key equivalents first.
+    func press(_ key: Key) async throws {
+        let target = try #require(NSApp.keyWindow, "no key window")
+        NSApp.sendEvent(key.event(in: target))
+        try await Task.sleep(for: .milliseconds(150))
+    }
+
+    func type(_ text: String) async throws {
+        for character in text { try await press(.character(String(character))) }
+    }
+
+    // MARK: Nested
+
+    /// A transient popover over the window holding the "Inner" field, the way the event popover will hold its date
+    /// fields (add-calendar-editing).
+    func showParentPopover() async throws -> NSPopover {
+        let controller = NSHostingController(rootView: NestedHostView(host: host))
+        controller.sizingOptions = []
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = controller
+        popover.contentSize = NSSize(width: 280, height: 120)
+        popover.show(relativeTo: hosting.bounds.insetBy(dx: 200, dy: 200), of: hosting, preferredEdge: .maxY)
+        parentHosting = controller.view
+        try await waitUntil { controller.view.window?.isVisible == true }
+        controller.view.window?.makeKey()
+        try await Task.sleep(for: .milliseconds(400))
+        return popover
+    }
+
+    var parentWindow: NSWindow? { parentHosting?.window }
+
+    func innerFieldPoint() throws -> NSPoint {
+        let rect = try #require(host.frames["inner"], "no frame for the inner field")
+        let view = try #require(parentHosting)
+        return view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+    }
+}
+
+/// One element of the accessibility tree as VoiceOver reads it.
+struct AXItem: CustomStringConvertible {
+    let role: String
+    let label: String
+    let id: String
+    let value: String
+    let hint: String
+    let frame: NSRect
+    let children: Int
+
+    var description: String { "\(role) [\(label)] {\(id)} = \(value)" }
+
+    @MainActor static func tree(_ root: Any) -> [AXItem] {
+        var items: [AXItem] = []
+        func walk(_ element: Any, depth: Int) {
+            guard depth < 40, let object = element as? any NSAccessibilityProtocol else { return }
+            let children = object.accessibilityChildren() ?? []
+            items.append(
+                AXItem(
+                    role: object.accessibilityRole()?.rawValue ?? "", label: object.accessibilityLabel() ?? "",
+                    id: object.accessibilityIdentifier() ?? "",
+                    value: object.accessibilityValue().map { "\($0)" } ?? "", hint: object.accessibilityHelp() ?? "",
+                    frame: object.accessibilityFrame(), children: children.count))
+            for child in children { walk(child, depth: depth + 1) }
+        }
+        walk(root, depth: 0)
+        return items
+    }
+}
+
+@MainActor @Observable final class PickerHost {
+    var start = PickerRig.date(2026, 12, 11, 15, 0)
+    var day = PickerRig.date(2026, 12, 7)
+    var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
+    var inner = PickerRig.date(2026, 12, 11, 15, 0)
+    var context = DatePickerContext.fixed(now: PickerRig.now, calendar: PickerRig.calendar)
+    var marks: Set<Date> = [PickerRig.date(2026, 12, 7)]
+    var showsRange = true
+    var rangeOpen = false
+    var rangeState = DatePickerState(range: nil, now: PickerRig.now, calendar: PickerRig.calendar)
+    var range: DateInterval?
+    var frames: [String: CGRect] = [:]
+}
+
+struct PickerHostView: View {
+    @Bindable var host: PickerHost
+
+    var body: some View {
+        let marks = host.marks
+        VStack(alignment: .leading, spacing: 20) {
+            DateField("Start", selection: $host.start, context: host.context, marks: { _ in marks })
+                .accessibilityIdentifier("field-start")
+                .reportFrame("start", host)
+            DateField("Day", selection: $host.day, mode: .date, context: host.context, marks: { _ in marks })
+                .accessibilityIdentifier("field-day")
+                .reportFrame("day", host)
+            DateField("Due date", selection: $host.due, context: host.context, marks: { _ in marks })
+                .accessibilityIdentifier("field-due")
+                .reportFrame("due", host)
+            if host.showsRange {
+                Text("Range")
+                    .padding(6)
+                    .dateRangePickerPopover(
+                        isPresented: $host.rangeOpen, state: $host.rangeState, context: host.context,
+                        marks: { _ in marks }, onApply: { host.range = $0 })
+            }
+        }
+        .padding(40)
+        .frame(width: 560, height: 520, alignment: .topLeading)
+    }
+}
+
+/// One field at an edge of a small window, for the screen-edge placement cases.
+struct EdgeHostView: View {
+    @Bindable var host: PickerHost
+    let edge: Edge
+    let size: NSSize
+
+    var body: some View {
+        let alignment: Alignment =
+            switch edge {
+            case .bottom: .bottom
+            case .leading: .leading
+            case .trailing: .trailing
+            case .top: .top
+            }
+        DateField("Start", selection: $host.start, context: host.context)
+            .reportFrame("edge", host)
+            .padding(8)
+            .frame(width: size.width, height: size.height, alignment: alignment)
+    }
+}
+
+struct NestedHostView: View {
+    @Bindable var host: PickerHost
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            DateField("Inner", selection: $host.inner, context: host.context)
+                .accessibilityIdentifier("field-inner")
+                .reportFrame("inner", host)
+        }
+        .padding(32)
+        .frame(width: 280, height: 120, alignment: .topLeading)
+    }
+}
+
+extension View {
+    fileprivate func reportFrame(_ key: String, _ host: PickerHost) -> some View {
+        onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: {
+            host.frames[key] = $0
+        }
+    }
+}

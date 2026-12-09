@@ -84,6 +84,7 @@ struct DatePickerContent: View {
             return .handled
         }
         .accessibilityLabel(state.mode == .range ? "Type a range" : "Type a date")
+        .accessibilityIdentifier(DatePickerIdentifier.typedLine)
     }
 
     @ViewBuilder
@@ -127,6 +128,7 @@ struct DatePickerContent: View {
                         highContrast: state.increaseContrast, reduceMotion: state.reduceMotion)
                 )
                 .accessibilityAddTraits(state.isSelected(chip) ? .isSelected : [])
+                .accessibilityIdentifier(DatePickerIdentifier.chip(chip))
             }
         }
     }
@@ -196,16 +198,19 @@ struct DatePickerContent: View {
             if state.showsRemoveDate {
                 Button(DatePickerState.removeDateTitle) { handle(state.removeDate()) }
                     .buttonStyle(HaloButtonStyle(.plain))
+                    .accessibilityIdentifier(DatePickerIdentifier.removeDate)
             }
             Spacer(minLength: 0)
             Button("Cancel") { close(.cancel) }
                 .keyboardShortcut(.cancelAction)
                 .buttonStyle(HaloButtonStyle(.secondary))
+                .accessibilityIdentifier(DatePickerIdentifier.cancel)
             Button("Apply", action: apply)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(HaloButtonStyle(.primary))
                 .disabled(!state.isApplyEnabled)
                 .accessibilityLabel(state.applyAccessibilityLabel)
+                .accessibilityIdentifier(DatePickerIdentifier.apply)
         }
     }
 

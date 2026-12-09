@@ -1,5 +1,7 @@
 import AppKit
 import Foundation
+import Observation
+import SwiftUI
 
 /// Where the picker reads the clock, the calendar and the two accessibility flags (add-date-picker D6). No picker
 /// view reads them directly, so fixtures and tests pass `.fixed` and stay deterministic.
@@ -33,5 +35,431 @@ public struct DatePickerContext: Sendable {
         DatePickerContext(
             now: { now }, calendar: { calendar }, increaseContrast: { increaseContrast },
             reduceMotion: { reduceMotion })
+    }
+}
+
+// MARK: Entry points
+
+extension View {
+    /// Opens the date picker popover below this view while `isPresented` is true (add-date-picker D6), in `.date`
+    /// or `.dateAndTime` mode. The caller owns `state` (`DateField` builds it on open). `onApply` receives the
+    /// applied value; nil only from Remove Date on an optional field. `marks` gives the days with items in the shown
+    /// grid; it is asked on open, after every month change and on every update of this view while open. Focus
+    /// returns through `focus` after Apply and Cancel; a click outside cancels and leaves focus where the click put
+    /// it.
+    public func datePickerPopover(
+        isPresented: Binding<Bool>, state: Binding<DatePickerState>, context: DatePickerContext = .system,
+        marks: @escaping (DateInterval) -> Set<Date> = { _ in [] }, focus: FocusState<Bool>.Binding? = nil,
+        onApply: @escaping (Date?) -> Void
+    ) -> some View {
+        background(
+            DatePickerAnchor(
+                isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
+                marks: marks, focus: focus,
+                apply: { value in
+                    if case .date(let date) = value { onApply(date) }
+                }))
+    }
+
+    /// The range form of `datePickerPopover` (`.range` mode): `onApply` receives a day-aligned interval with an
+    /// exclusive end.
+    public func dateRangePickerPopover(
+        isPresented: Binding<Bool>, state: Binding<DatePickerState>, context: DatePickerContext = .system,
+        marks: @escaping (DateInterval) -> Set<Date> = { _ in [] }, focus: FocusState<Bool>.Binding? = nil,
+        onApply: @escaping (DateInterval) -> Void
+    ) -> some View {
+        background(
+            DatePickerAnchor(
+                isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
+                marks: marks, focus: focus,
+                apply: { value in
+                    if case .range(let range) = value { onApply(range) }
+                }))
+    }
+}
+
+// MARK: Anchor
+
+/// The view the popover points at: the modified view's frame, invisible to clicks.
+struct DatePickerAnchor: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    @Binding var state: DatePickerState
+    /// The state's value, so SwiftUI updates the anchor on every change of it.
+    let snapshot: DatePickerState
+    let pickerContext: DatePickerContext
+    let marks: (DateInterval) -> Set<Date>
+    let focus: FocusState<Bool>.Binding?
+    let apply: (DatePickerState.Value) -> Void
+
+    func makeCoordinator() -> DatePickerPresenter { DatePickerPresenter() }
+
+    func makeNSView(context: Context) -> DatePickerAnchorView {
+        let view = DatePickerAnchorView()
+        view.presenter = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ view: DatePickerAnchorView, context: Context) {
+        context.coordinator.update(self, anchor: view)
+    }
+
+    static func dismantleNSView(_ view: DatePickerAnchorView, coordinator: DatePickerPresenter) {
+        coordinator.dismantle()
+    }
+}
+
+final class DatePickerAnchorView: NSView {
+    weak var presenter: DatePickerPresenter?
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        presenter?.anchorMoved()
+    }
+}
+
+// MARK: Hosting
+
+/// The popover's state as the hosted content edits it: a change reaches the content at once and is copied to the
+/// caller's binding.
+@MainActor @Observable final class DatePickerBox {
+    var state: DatePickerState {
+        didSet {
+            if state != oldValue { changed?(state) }
+        }
+    }
+    @ObservationIgnored var changed: (@MainActor (DatePickerState) -> Void)?
+
+    init(state: DatePickerState) { self.state = state }
+}
+
+struct DatePickerPopoverRoot: View {
+    @Bindable var box: DatePickerBox
+    let close: @MainActor (DatePickerClose) -> Void
+    let monthChanged: @MainActor () -> Void
+
+    var body: some View {
+        DatePickerContent(state: $box.state, close: close, monthChanged: monthChanged)
+    }
+}
+
+/// Esc that nothing inside handled reaches `cancelOperation` here: it closes this picker only and is never passed
+/// on to a parent popover (D6).
+final class DatePickerHostingController: NSHostingController<DatePickerPopoverRoot> {
+    var cancel: (@MainActor () -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        cancel?()
+    }
+}
+
+// MARK: Presenter
+
+/// Owns one `NSPopover` (add-date-picker D6, D7, K1, K9, K10): opens it below the anchor at its mode's fixed size
+/// once the anchor's window is key, moves focus to the typed line, keeps the state live while open, routes every
+/// close through `close(_:)` and returns focus after Apply and Cancel.
+@MainActor final class DatePickerPresenter: NSObject, NSPopoverDelegate {
+    private var config: DatePickerAnchor?
+    private weak var anchor: DatePickerAnchorView?
+    private var box: DatePickerBox?
+    private var popover: NSPopover?
+    private var pendingClose: DatePickerClose?
+    private var applied: DatePickerState.Value?
+    /// The mouse-down that closed the popover, and the time of one inside the anchor, so the same click's tap on
+    /// the anchor does not reopen it (D6).
+    private var closingClick: NSEvent?
+    private var anchorClickTime: TimeInterval?
+    private weak var previousResponder: NSResponder?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var keyObserver: NSObjectProtocol?
+    private var openScheduled = false
+    private var refreshScheduled = false
+
+    /// The presenters with a popover shown, so opening one closes the others (D6 "One at a time").
+    private static var shown: [ObjectIdentifier: WeakPresenter] = [:]
+
+    private struct WeakPresenter {
+        weak var presenter: DatePickerPresenter?
+    }
+
+    private var isShown: Bool { popover?.isShown ?? false }
+    private var popoverWindow: NSWindow? { popover?.contentViewController?.view.window }
+
+    // MARK: Updates
+
+    func update(_ config: DatePickerAnchor, anchor: DatePickerAnchorView) {
+        self.config = config
+        self.anchor = anchor
+        if let box {
+            if box.state != config.snapshot { box.state = config.snapshot }
+        } else {
+            let box = DatePickerBox(state: config.snapshot)
+            box.changed = { [weak self] state in self?.push(state) }
+            self.box = box
+        }
+        if config.isPresented {
+            if isShown {
+                scheduleRefresh()
+            } else if isSecondClick(on: anchor) {
+                // The mouse-down of this click closed the popover; its tap must not reopen it.
+                Task { @MainActor [weak self] in self?.config?.isPresented = false }
+            } else {
+                scheduleOpen()
+            }
+        } else if isShown {
+            closeSilently()
+        }
+    }
+
+    /// A state the content changed, copied to the caller.
+    private func push(_ state: DatePickerState) {
+        guard let config, config.state != state else { return }
+        config.state = state
+    }
+
+    func anchorMoved() {
+        if anchor?.window == nil {
+            closeSilently()
+        } else if config?.isPresented == true, !isShown {
+            scheduleOpen()
+        }
+    }
+
+    func dismantle() {
+        closeSilently()
+        stopWaitingForKey()
+    }
+
+    // MARK: Opening
+
+    private func scheduleOpen() {
+        guard !openScheduled else { return }
+        openScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.openScheduled = false
+            self.open()
+        }
+    }
+
+    private func open() {
+        guard let config, config.isPresented, !isShown, let anchor, let window = anchor.window, let box else { return }
+        guard window.isKeyWindow else {
+            waitForKey(window)
+            return
+        }
+        stopWaitingForKey()
+        closeOtherPickers(around: window)
+        refresh()
+
+        previousResponder = window.firstResponder
+        let controller = DatePickerHostingController(
+            rootView: DatePickerPopoverRoot(
+                box: box, close: { [weak self] in self?.close($0) }, monthChanged: { [weak self] in self?.refresh() }))
+        controller.sizingOptions = []
+        controller.cancel = { [weak self] in self?.close(.cancel) }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = !box.state.reduceMotion
+        popover.delegate = self
+        popover.contentViewController = controller
+        // The final size before it opens: every month, message and preview fits in it (D6 "Size").
+        popover.contentSize = NSSize(
+            width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: box.state.mode))
+        self.popover = popover
+        Self.shown[ObjectIdentifier(self)] = WeakPresenter(presenter: self)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        startObserving()
+        focusTypedLine()
+    }
+
+    private func waitForKey(_ window: NSWindow) {
+        guard keyObserver == nil else { return }
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stopWaitingForKey()
+                self?.scheduleOpen()
+            }
+        }
+    }
+
+    private func stopWaitingForKey() {
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = nil
+    }
+
+    /// Closes every other picker popover, except the ones this anchor sits inside (D6, K10).
+    private func closeOtherPickers(around window: NSWindow) {
+        let others = Self.shown.values.compactMap(\.presenter).filter { $0 !== self }
+        var parents: [DatePickerPresenter] = []
+        var current: NSWindow? = window
+        while let inner = current, let parent = others.first(where: { $0.popoverWindow === inner }) {
+            parents.append(parent)
+            current = parent.anchor?.window
+        }
+        for other in others where !parents.contains(where: { $0 === other }) {
+            other.closeSilently()
+        }
+    }
+
+    /// Makes the popover key and puts the caret at the end of the typed line (D6 "Focus in", K1), again on the
+    /// next turn of the run loop in case SwiftUI moved focus while laying out.
+    private func focusTypedLine() {
+        guard let window = popoverWindow else { return }
+        window.makeKey()
+        moveFocusToTypedLine(in: window)
+        Task { @MainActor [weak self] in
+            guard let self, self.isShown, let window = self.popoverWindow else { return }
+            self.moveFocusToTypedLine(in: window)
+        }
+    }
+
+    private func moveFocusToTypedLine(in window: NSWindow) {
+        guard let content = window.contentView else { return }
+        let fields = Self.views(in: content).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+        // The typed line is the topmost text field; the time field sits below the grid.
+        guard
+            let line = fields.max(by: {
+                $0.convert($0.bounds, to: nil).maxY < $1.convert($1.bounds, to: nil).maxY
+            })
+        else { return }
+        if (window.firstResponder as? NSTextView)?.delegate !== line {
+            window.makeFirstResponder(line)
+        }
+        if let editor = window.firstResponder as? NSTextView {
+            editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+        }
+    }
+
+    private static func views(in view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + views(in: $0) }
+    }
+
+    // MARK: Live while open (D6)
+
+    private func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            if self.isShown { self.refresh() }
+        }
+    }
+
+    /// Writes the context's clock, calendar and accessibility flags into the state and asks for the shown grid's
+    /// marks. Never changes the pending value, the shown month or the popover's size.
+    private func refresh() {
+        guard let config, let box else { return }
+        var state = box.state
+        state.refresh(now: config.pickerContext.now(), calendar: config.pickerContext.calendar())
+        state.increaseContrast = config.pickerContext.increaseContrast()
+        state.reduceMotion = config.pickerContext.reduceMotion()
+        state.setMarks(config.marks(state.marksInterval))
+        if state != box.state { box.state = state }
+        popover?.animates = !state.reduceMotion
+    }
+
+    private func startObserving() {
+        stopObserving()
+        let center = NotificationCenter.default
+        let names: [(NotificationCenter, Notification.Name)] = [
+            (center, .NSCalendarDayChanged), (center, .NSSystemTimeZoneDidChange), (center, .NSSystemClockDidChange),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
+        ]
+        observers = names.map { center, name in
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refresh() }
+            }
+            return (center, token)
+        }
+    }
+
+    private func stopObserving() {
+        for (center, token) in observers { center.removeObserver(token) }
+        observers = []
+    }
+
+    // MARK: Closing (D6)
+
+    /// Every close: Apply (only while the state has a value to apply), Cancel, or a click outside.
+    private func close(_ reason: DatePickerClose) {
+        guard let popover, popover.isShown else { return }
+        if reason == .apply {
+            guard let value = box?.state.applyValue else { return }
+            applied = value
+        }
+        pendingClose = reason
+        popover.close()
+    }
+
+    /// Closes with no apply and no focus move: the caller cleared `isPresented`, another picker opened, or the
+    /// anchor left its window.
+    private func closeSilently() {
+        close(.outside)
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        if pendingClose == nil, let event = NSApp.currentEvent, event.type == .leftMouseDown {
+            closingClick = event
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        let reason = pendingClose ?? .outside
+        let value = applied
+        let click = closingClick
+        pendingClose = nil
+        applied = nil
+        closingClick = nil
+        stopObserving()
+        popover = nil
+        Self.shown[ObjectIdentifier(self)] = nil
+        if reason == .outside, let click, let anchor, contains(click, anchor) {
+            anchorClickTime = click.timestamp
+        }
+        if config?.isPresented == true { config?.isPresented = false }
+        if reason == .apply, let value { config?.apply(value) }
+        if reason != .outside { returnFocus() }
+    }
+
+    /// After Apply and Cancel: the anchor's window becomes key again and the caller's focus binding takes focus;
+    /// when it cannot (a `Menu` with Full Keyboard Access off) the responder from before the popover gets it back
+    /// (K9).
+    private func returnFocus() {
+        guard let window = anchor?.window else { return }
+        window.makeKey()
+        config?.focus?.wrappedValue = true
+        let previous = previousResponder
+        Task { @MainActor [weak self] in
+            guard let self, let window = self.anchor?.window, !self.isShown else { return }
+            if self.config?.focus?.wrappedValue != true, let previous, Self.responder(previous, isIn: window) {
+                window.makeFirstResponder(previous)
+            }
+        }
+    }
+
+    private static func responder(_ responder: NSResponder, isIn window: NSWindow) -> Bool {
+        responder === window || (responder as? NSView)?.window === window
+    }
+
+    /// True for the mouse-up of the click whose mouse-down just closed the popover from inside the anchor.
+    private func isSecondClick(on anchor: DatePickerAnchorView) -> Bool {
+        guard let down = anchorClickTime, let event = NSApp.currentEvent else { return false }
+        anchorClickTime = nil
+        guard event.type == .leftMouseUp || event.type == .leftMouseDown,
+            event.timestamp - down < NSEvent.doubleClickInterval
+        else { return false }
+        return contains(event, anchor)
+    }
+
+    private func contains(_ event: NSEvent, _ anchor: DatePickerAnchorView) -> Bool {
+        guard let window = anchor.window, event.window === window else { return false }
+        return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
     }
 }
