@@ -3,6 +3,11 @@ import os
 
 /// Connection setup and the once-only reply that `ServiceClient` and `SpeechServiceClient` share.
 enum XPCConnection {
+    struct Transport {
+        let connection: NSXPCConnection
+        let id: UUID
+    }
+
     enum Destination {
         case embedded
         #if !HALO_DISTRIBUTION
@@ -21,9 +26,9 @@ enum XPCConnection {
         destination: Destination,
         peerSigning: PeerSigningPolicy.Configuration,
         interface: NSXPCInterface,
-        interruptionHandler: @escaping @Sendable (ObjectIdentifier) -> Void,
-        invalidated: @escaping @Sendable (ObjectIdentifier) -> Void
-    ) -> NSXPCConnection {
+        interruptionHandler: @escaping @Sendable (UUID) -> Void,
+        invalidated: @escaping @Sendable (UUID) -> Void
+    ) -> Transport {
         let connection: NSXPCConnection
         switch destination {
         case .embedded:
@@ -42,14 +47,15 @@ enum XPCConnection {
             }
         #endif
         connection.remoteObjectInterface = interface
-        let id = ObjectIdentifier(connection)
+        // Queued callbacks can outlive the connection object and its address can be reused.
+        let id = UUID()
         connection.interruptionHandler = { @Sendable in interruptionHandler(id) }
         connection.invalidationHandler = { @Sendable in
             HaloLog.xpc.notice("connection invalidated service=\(kind.rawValue, privacy: .public)")
             invalidated(id)
         }
         connection.activate()
-        return connection
+        return Transport(connection: connection, id: id)
     }
 
     /// Sends one message with a reply. `send` gets the proxy and a `finish` that resumes the caller exactly once,

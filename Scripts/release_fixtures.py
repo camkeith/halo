@@ -14,6 +14,7 @@ from typing import cast
 
 HOSTED_PEER_CASES = (
     "PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)",
+    "PeerSigningPolicyTests/delayedPingCallbacksLeaveReplacementIntact()",
     "PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
     "SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
     "LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
@@ -105,6 +106,7 @@ SUITES = {
         "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",
         "HaloCoreTests.PeerSigningPolicyTests/pinsDeveloperIDApplicationChainTeamAndExactPeerIdentifiers()",
         "HaloCoreTests.PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)",
+        "HaloCoreTests.PeerSigningPolicyTests/delayedPingCallbacksLeaveReplacementIntact()",
         "HaloCoreTests.PeerSigningPolicyTests/rejectsWrongIdentifierWithOtherIdentityHeldFixed(peer:)",
         "HaloCoreTests.PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
         "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",

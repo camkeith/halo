@@ -7,7 +7,7 @@ public actor ServiceClient {
     public nonisolated let kind: ServiceKind
     private let destination: XPCConnection.Destination
     private let peerSigning: PeerSigningPolicy.Configuration
-    private var connection: NSXPCConnection?
+    private var transport: XPCConnection.Transport?
 
     /// The service embedded in the running app, named from the main bundle's identifier.
     public static func embedded(
@@ -41,47 +41,68 @@ public actor ServiceClient {
 
     // An activated connection stays open until it is invalidated, even after its last reference is gone.
     isolated deinit {
-        connection?.invalidate()
+        transport?.connection.invalidate()
     }
 
     public func ping() async throws -> PingReply {
-        try await XPCConnection.call(
-            on: activeConnection(), authenticated: PeerSigningPolicy.authenticates(peerSigning),
-            as: (any HaloServiceXPC).self
-        ) { service, finish in
-            service.ping { @Sendable data in
-                do {
-                    finish(.success(try PingReply(jsonData: data)))
-                } catch {
-                    finish(.failure(.badReply(description: String(describing: error))))
+        let active = activeTransport()
+        do {
+            return try await XPCConnection.call(
+                on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
+                as: (any HaloServiceXPC).self
+            ) { service, finish in
+                service.ping { @Sendable data in
+                    do {
+                        finish(.success(try PingReply(jsonData: data)))
+                    } catch {
+                        finish(.failure(.badReply(description: String(describing: error))))
+                    }
                 }
             }
+        } catch let error as ServiceClientError {
+            if case .connectionFailed = error {
+                // Refusal can fail the RPC without promptly delivering invalidation.
+                retire(active.id)
+            }
+            throw error
         }
     }
 
-    private func activeConnection() -> NSXPCConnection {
-        if let connection { return connection }
-        let kind = kind
-        let connection = XPCConnection.open(
+    private func activeTransport() -> XPCConnection.Transport {
+        if let transport { return transport }
+        let active = XPCConnection.open(
             kind: kind, destination: destination, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloServiceXPC.self),
-            interruptionHandler: { @Sendable _ in
-                HaloLog.xpc.error("connection interrupted service=\(kind.rawValue, privacy: .public)")
+            interruptionHandler: { @Sendable [weak self] id in
+                Task { await self?.connectionInterrupted(id) }
             },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
-        self.connection = connection
-        return connection
+        transport = active
+        return active
     }
 
-    /// Whether a connection is held; tests read it to see an invalidated connection dropped.
-    var hasConnection: Bool { connection != nil }
+    #if !HALO_DISTRIBUTION
+        var hasConnection: Bool { transport != nil }
+        var connectionIdentity: UUID? { transport?.id }
+    #endif
+
+    func connectionInterrupted(_ id: UUID) {
+        guard transport?.id == id else { return }
+        HaloLog.xpc.error("connection interrupted service=\(self.kind.rawValue, privacy: .public)")
+        retire(id)
+    }
+
+    private func retire(_ id: UUID) {
+        guard let transport, transport.id == id else { return }
+        self.transport = nil
+        transport.connection.invalidate()
+    }
 
     /// Drops the invalidated connection so the next call reconnects.
-    private func connectionInvalidated(_ id: ObjectIdentifier) {
-        if let connection, ObjectIdentifier(connection) == id {
-            self.connection = nil
-        }
+    func connectionInvalidated(_ id: UUID) {
+        guard transport?.id == id else { return }
+        transport = nil
     }
 }

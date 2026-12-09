@@ -10,7 +10,8 @@ public actor SpeechServiceClient {
     private let destination: XPCConnection.Destination
     private let peerSigning: PeerSigningPolicy.Configuration
     private let latencyInterval: LatencyInterval
-    private var connection: NSXPCConnection?
+    private var transport: XPCConnection.Transport?
+    private var connection: NSXPCConnection? { transport?.connection }
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
@@ -150,8 +151,8 @@ public actor SpeechServiceClient {
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 
-    private func connectionInterrupted(_ id: ObjectIdentifier) {
-        guard let connection, ObjectIdentifier(connection) == id else { return }
+    private func connectionInterrupted(_ id: UUID) {
+        guard transport?.id == id else { return }
         connectionInterrupted()
     }
 
@@ -161,10 +162,10 @@ public actor SpeechServiceClient {
     private func request<Reply: SpeechJSONMessage & Sendable>(
         _ send: (any HaloSpeechServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Reply {
-        let active = activeConnection()
+        let active = activeTransport()
         do {
             return try await XPCConnection.call(
-                on: active, authenticated: PeerSigningPolicy.authenticates(peerSigning),
+                on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
                 as: (any HaloSpeechServiceXPC).self
             ) { service, finish in
                 send(service) { @Sendable data in
@@ -178,8 +179,8 @@ public actor SpeechServiceClient {
         } catch let error as ServiceClientError {
             if case .connectionFailed = error {
                 // A rejected peer can fail the call without promptly delivering invalidation.
-                connectionInvalidated(ObjectIdentifier(active))
-                active.invalidate()
+                connectionInvalidated(active.id)
+                active.connection.invalidate()
             }
             throw error
         }
@@ -187,26 +188,25 @@ public actor SpeechServiceClient {
 
     /// A proxy for one-way messages; their failures surface through the connection's handlers.
     private func proxy() -> (any HaloSpeechServiceXPC)? {
-        activeConnection().remoteObjectProxy as? any HaloSpeechServiceXPC
+        activeTransport().connection.remoteObjectProxy as? any HaloSpeechServiceXPC
     }
 
-    private func activeConnection() -> NSXPCConnection {
-        if let connection { return connection }
-        let connection = XPCConnection.open(
+    private func activeTransport() -> XPCConnection.Transport {
+        if let transport { return transport }
+        let active = XPCConnection.open(
             kind: .speech, destination: destination, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
             interruptionHandler: { @Sendable [weak self] id in Task { await self?.connectionInterrupted(id) } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
-        self.connection = connection
-        return connection
+        transport = active
+        return active
     }
 
     /// Drops the invalidated connection so the next call reconnects.
-    private func connectionInvalidated(_ id: ObjectIdentifier) {
-        if let connection, ObjectIdentifier(connection) == id {
-            self.connection = nil
-        }
+    private func connectionInvalidated(_ id: UUID) {
+        guard transport?.id == id else { return }
+        transport = nil
     }
 }

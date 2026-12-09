@@ -19,7 +19,7 @@ public actor LLMServiceClient {
     private let destination: XPCConnection.Destination
     private let peerSigning: PeerSigningPolicy.Configuration
     private let sleep: Sleep
-    private var transport: (connection: NSXPCConnection, id: UUID)?
+    private var transport: XPCConnection.Transport?
     private var connection: NSXPCConnection? { transport?.connection }
     #if !HALO_DISTRIBUTION
         var connectionIdentity: UUID? { transport?.id }
@@ -176,20 +176,17 @@ public actor LLMServiceClient {
     }
 
     /// Opens a connection when none is live; its first message is the stored guard state.
-    private func activeTransport() -> (connection: NSXPCConnection, id: UUID) {
+    private func activeTransport() -> XPCConnection.Transport {
         if let transport { return transport }
-        // A queued callback can outlive the connection object, whose address can be reused.
-        let id = UUID()
-        let connection = XPCConnection.open(
+        let transport = XPCConnection.open(
             kind: .llm, destination: destination, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] _ in Task { await self?.connectionInterrupted(id) } },
-            invalidated: { @Sendable [weak self] _ in
+            interruptionHandler: { @Sendable [weak self] id in Task { await self?.connectionInterrupted(id) } },
+            invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
-        let transport = (connection: connection, id: id)
         self.transport = transport
-        Self.proxy(connection)?.setDictationGuard(held: guardHeld, sequence: guardSequence)
+        Self.proxy(transport.connection)?.setDictationGuard(held: guardHeld, sequence: guardSequence)
         restartHeartbeat()
         return transport
     }

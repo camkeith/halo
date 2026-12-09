@@ -10,7 +10,14 @@ import os
     func refusesUntrustedPingPeer(checkOnClient: Bool) async throws {
         let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
         let responder = AdmissionPingResponder()
-        let delegate = ServiceListenerDelegate(responder: responder, peerSigning: checkOnClient ? nil : policy)
+        let accepted = OSAllocatedUnfairLock(initialState: 0)
+        let delegate = ServiceListenerDelegate(
+            makeResponder: {
+                accepted.withLock { $0 += 1 }
+                return responder
+            },
+            peerSigning: checkOnClient ? nil : policy,
+            makeInterface: { NSXPCInterface(with: HaloServiceXPC.self) })
         let listener = startListener(delegate)
         defer {
             listener.invalidate()
@@ -18,15 +25,54 @@ import os
         }
         let client = ServiceClient(
             kind: .speech, endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
-        let error = await #expect(throws: ServiceClientError.self) {
-            try await client.ping()
+        for attempt in 1...2 {
+            let error = await #expect(throws: ServiceClientError.self) {
+                try await client.ping()
+            }
+            guard case .connectionFailed(let description) = error else {
+                Issue.record("expected connectionFailed")
+                return
+            }
+            #expect((description == "xpc_transport") == checkOnClient)
+            #expect(await !client.hasConnection)
+            #expect(accepted.withLock { $0 } == attempt)
+            // A client-side requirement rejects the reply. Only a listener-side requirement protects the handler.
+            if !checkOnClient { #expect(responder.received.withLock { $0 } == 0) }
         }
-        guard case .connectionFailed(let description) = error else {
-            Issue.record("expected connectionFailed")
-            return
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func delayedPingCallbacksLeaveReplacementIntact() async throws {
+        let accepted = OSAllocatedUnfairLock(initialState: 0)
+        let delegate = ServiceListenerDelegate(
+            makeResponder: {
+                let attempt = accepted.withLock { count in
+                    count += 1
+                    return count
+                }
+                return PingResponder(kind: .speech, version: "1", build: String(attempt))
+            }, peerSigning: nil, makeInterface: { NSXPCInterface(with: HaloServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
         }
-        #expect((description == "xpc_transport") == checkOnClient)
-        if !checkOnClient { #expect(responder.received.withLock { $0 } == 0) }
+
+        let client = ServiceClient(kind: .speech, endpoint: listener.endpoint)
+        #expect(try await client.ping().build == "1")
+        let retired = try #require(await client.connectionIdentity)
+        await client.connectionInterrupted(retired)
+        #expect(await !client.hasConnection)
+        #expect(accepted.withLock { $0 } == 1)
+
+        #expect(try await client.ping().build == "2")
+        let replacement = try #require(await client.connectionIdentity)
+        try #require(replacement != retired)
+        await client.connectionInterrupted(retired)
+        await client.connectionInvalidated(retired)
+        #expect(try await client.ping().build == "2")
+        #expect(await client.connectionIdentity == replacement)
+        #expect(accepted.withLock { $0 } == 2)
     }
 
     @Test(arguments: ["", "ABC123", "ABCDEFGHIJK", "abcdef1234", "ABCD1234\"!", "ABCD1234ÉZ"])
