@@ -5,23 +5,37 @@ import os
 /// The client owns its connection: releasing the client invalidates it.
 public actor ServiceClient {
     public nonisolated let kind: ServiceKind
-    private let endpoint: NSXPCListenerEndpoint?
-    private let peerSigning: PeerSigningPolicy?
+    private let destination: XPCConnection.Destination
+    private let peerSigning: PeerSigningPolicy.Configuration
     private var connection: NSXPCConnection?
 
     /// The service embedded in the running app, named from the main bundle's identifier.
-    public static func embedded(_ kind: ServiceKind, peerSigning: PeerSigningPolicy? = nil) -> ServiceClient {
-        ServiceClient(kind: kind, endpoint: nil, peerSigning: peerSigning)
+    public static func embedded(
+        _ kind: ServiceKind, peerSigning: PeerSigningPolicy.Configuration
+    ) -> ServiceClient {
+        ServiceClient(kind: kind, destination: .embedded, peerSigning: peerSigning)
     }
 
-    /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
-    public init(kind: ServiceKind, endpoint: NSXPCListenerEndpoint) {
-        self.init(kind: kind, endpoint: endpoint, peerSigning: nil)
-    }
+    #if !HALO_DISTRIBUTION
+        public static func embedded(_ kind: ServiceKind) -> ServiceClient {
+            embedded(kind, peerSigning: nil)
+        }
 
-    init(kind: ServiceKind, endpoint: NSXPCListenerEndpoint?, peerSigning: PeerSigningPolicy?) {
+        /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
+        public init(kind: ServiceKind, endpoint: NSXPCListenerEndpoint) {
+            self.init(kind: kind, endpoint: endpoint, peerSigning: nil)
+        }
+
+        init(kind: ServiceKind, endpoint: NSXPCListenerEndpoint, peerSigning: PeerSigningPolicy?) {
+            self.init(kind: kind, destination: .endpoint(endpoint), peerSigning: peerSigning)
+        }
+    #endif
+
+    private init(
+        kind: ServiceKind, destination: XPCConnection.Destination, peerSigning: PeerSigningPolicy.Configuration
+    ) {
         self.kind = kind
-        self.endpoint = endpoint
+        self.destination = destination
         self.peerSigning = peerSigning
     }
 
@@ -32,7 +46,8 @@ public actor ServiceClient {
 
     public func ping() async throws -> PingReply {
         try await XPCConnection.call(
-            on: activeConnection(), authenticated: peerSigning != nil, as: (any HaloServiceXPC).self
+            on: activeConnection(), authenticated: PeerSigningPolicy.authenticates(peerSigning),
+            as: (any HaloServiceXPC).self
         ) { service, finish in
             service.ping { @Sendable data in
                 do {
@@ -48,7 +63,7 @@ public actor ServiceClient {
         if let connection { return connection }
         let kind = kind
         let connection = XPCConnection.open(
-            kind: kind, endpoint: endpoint, peerSigning: peerSigning,
+            kind: kind, destination: destination, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloServiceXPC.self),
             interruptionHandler: { @Sendable _ in
                 HaloLog.xpc.error("connection interrupted service=\(kind.rawValue, privacy: .public)")

@@ -4,7 +4,7 @@ import HaloLLMEngine
 
 #if HALO_DISTRIBUTION
     guard let policy = PeerSigningPolicy.distribution() else { fatalError("peer configuration invalid") }
-    let peerSigning: PeerSigningPolicy? = policy
+    let peerSigning = policy
 #else
     let peerSigning: PeerSigningPolicy? = nil
 #endif

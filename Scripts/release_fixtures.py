@@ -82,6 +82,9 @@ SUITES = {
         "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
         *(f"HaloAppTests.{case}" for case in HOSTED_PEER_CASES),
     ),
+    "peer-boundary": (
+        "test_release_peer_boundary.PeerBoundaryTests.test_distribution_module_removes_development_constructors",
+    ),
     "stage-pins": (
         "test_release_fixtures.ReleaseStagePinsTests.test_downloads_then_reuses_a_verified_archive",
         "test_release_fixtures.ReleaseStagePinsTests.test_refuses_a_corrupt_cached_archive_without_fetching",

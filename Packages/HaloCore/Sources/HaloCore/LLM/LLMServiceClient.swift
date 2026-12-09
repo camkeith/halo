@@ -16,8 +16,8 @@ public actor LLMServiceClient {
     /// The heartbeat period while the guard is held (D9). The service releases after 45 s without a message.
     public static let heartbeatInterval: Duration = .seconds(20)
 
-    private let endpoint: NSXPCListenerEndpoint?
-    private let peerSigning: PeerSigningPolicy?
+    private let destination: XPCConnection.Destination
+    private let peerSigning: PeerSigningPolicy.Configuration
     private let sleep: Sleep
     private var connection: NSXPCConnection?
     private var guardHeld = false
@@ -25,17 +25,27 @@ public actor LLMServiceClient {
     private var heartbeat: Task<Void, Never>?
 
     /// The language model service embedded in the running app.
-    public static func embedded(peerSigning: PeerSigningPolicy? = nil) -> LLMServiceClient {
-        LLMServiceClient(endpoint: nil, sleep: { try await Task.sleep(for: $0) }, peerSigning: peerSigning)
+    public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> LLMServiceClient {
+        LLMServiceClient(destination: .embedded, sleep: { try await Task.sleep(for: $0) }, peerSigning: peerSigning)
     }
 
-    /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
-    public init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep = { try await Task.sleep(for: $0) }) {
-        self.init(endpoint: endpoint, sleep: sleep, peerSigning: nil)
-    }
+    #if !HALO_DISTRIBUTION
+        public static func embedded() -> LLMServiceClient { embedded(peerSigning: nil) }
 
-    init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy?) {
-        self.endpoint = endpoint
+        /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
+        public init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep = { try await Task.sleep(for: $0) }) {
+            self.init(endpoint: endpoint, sleep: sleep, peerSigning: nil)
+        }
+
+        init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy?) {
+            self.init(destination: .init(testEndpoint: endpoint), sleep: sleep, peerSigning: peerSigning)
+        }
+    #endif
+
+    private init(
+        destination: XPCConnection.Destination, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy.Configuration
+    ) {
+        self.destination = destination
         self.sleep = sleep
         self.peerSigning = peerSigning
     }
@@ -130,7 +140,8 @@ public actor LLMServiceClient {
         let active = activeConnection()
         do {
             reply = try await XPCConnection.call(
-                on: active, authenticated: peerSigning != nil, as: (any HaloLLMServiceXPC).self
+                on: active, authenticated: PeerSigningPolicy.authenticates(peerSigning),
+                as: (any HaloLLMServiceXPC).self
             ) { service, finish in
                 send(service) { @Sendable data in
                     do {
@@ -142,7 +153,7 @@ public actor LLMServiceClient {
             }
         } catch let error as ServiceClientError {
             guard case .connectionFailed = error else { throw error }
-            if peerSigning != nil {
+            if PeerSigningPolicy.authenticates(peerSigning) {
                 active.invalidate()
                 connectionInvalidated(ObjectIdentifier(active))
                 // The transport does not distinguish admission failure from other connection failures.
@@ -164,7 +175,7 @@ public actor LLMServiceClient {
     private func activeConnection() -> NSXPCConnection {
         if let connection { return connection }
         let connection = XPCConnection.open(
-            kind: .llm, endpoint: endpoint, peerSigning: peerSigning,
+            kind: .llm, destination: destination, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
             interruptionHandler: { @Sendable [weak self] _ in Task { await self?.connectionInterrupted() } },
             invalidated: { @Sendable [weak self] id in

@@ -162,12 +162,13 @@ release-plan:
 
 # An unsigned layout fixture only. Never launch, export or promote this archive.
 # Set ARCHS at invocation scope so archive builds of Swift packages also stay on arm64.
+# Set the shipping condition at the same scope so it reaches HaloCore, not just the project targets.
 release-lane-archive:
 	xcodebuild archive -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath build/release-lanes/DerivedData \
 		-archivePath build/release-lanes/Distribution.xcarchive -clonedSourcePackagesDirPath .spm \
 		-onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates -packageAuthorizationProvider netrc \
-		$(BUILD_SETTINGS) ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's

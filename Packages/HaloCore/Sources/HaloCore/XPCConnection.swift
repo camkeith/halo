@@ -3,26 +3,44 @@ import os
 
 /// Connection setup and the once-only reply that `ServiceClient` and `SpeechServiceClient` share.
 enum XPCConnection {
-    /// Creates and activates a connection to `endpoint`, or to the embedded service of `kind` when it is nil.
+    enum Destination {
+        case embedded
+        #if !HALO_DISTRIBUTION
+            case endpoint(NSXPCListenerEndpoint)
+
+            init(testEndpoint: NSXPCListenerEndpoint?) {
+                self = testEndpoint.map(Self.endpoint) ?? .embedded
+            }
+        #endif
+    }
+
+    /// Creates and activates a connection to the embedded service, or to a development test endpoint.
     /// XPC calls the handlers on its own queue, so they are `@Sendable` and never actor-isolated.
     static func open(
         kind: ServiceKind,
-        endpoint: NSXPCListenerEndpoint?,
-        peerSigning: PeerSigningPolicy?,
+        destination: Destination,
+        peerSigning: PeerSigningPolicy.Configuration,
         interface: NSXPCInterface,
         interruptionHandler: @escaping @Sendable (ObjectIdentifier) -> Void,
         invalidated: @escaping @Sendable (ObjectIdentifier) -> Void
     ) -> NSXPCConnection {
-        let connection =
-            if let endpoint {
-                NSXPCConnection(listenerEndpoint: endpoint)
-            } else {
-                NSXPCConnection(
-                    serviceName: kind.serviceName(forMainBundleIdentifier: Bundle.main.bundleIdentifier ?? ""))
-            }
-        if let peerSigning {
-            connection.setCodeSigningRequirement(peerSigning.serviceRequirement(kind))
+        let connection: NSXPCConnection
+        switch destination {
+        case .embedded:
+            connection = NSXPCConnection(
+                serviceName: kind.serviceName(forMainBundleIdentifier: Bundle.main.bundleIdentifier ?? ""))
+        #if !HALO_DISTRIBUTION
+            case .endpoint(let endpoint):
+                connection = NSXPCConnection(listenerEndpoint: endpoint)
+        #endif
         }
+        #if HALO_DISTRIBUTION
+            connection.setCodeSigningRequirement(peerSigning.serviceRequirement(kind))
+        #else
+            if let peerSigning {
+                connection.setCodeSigningRequirement(peerSigning.serviceRequirement(kind))
+            }
+        #endif
         connection.remoteObjectInterface = interface
         let id = ObjectIdentifier(connection)
         connection.interruptionHandler = { @Sendable in interruptionHandler(id) }

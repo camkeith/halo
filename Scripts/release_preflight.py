@@ -171,7 +171,7 @@ def xcode_command(project, derived):
             "-clonedSourcePackagesDirPath", str(ROOT / CACHE), "-onlyUsePackageVersionsFromResolvedFile",
             "-disableAutomaticPackageResolution", "-skipPackageUpdates", "-packageAuthorizationProvider", "netrc",
             "ARCHS=arm64", "CODE_SIGNING_ALLOWED=NO", "COMPILER_INDEX_STORE_ENABLE=NO",
-            "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
+            "OTHER_SWIFT_FLAGS=$(inherited) -DHALO_DISTRIBUTION -disable-sandbox"]
 
 
 def stage_app_inputs(source, destination):
