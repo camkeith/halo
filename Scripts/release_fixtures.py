@@ -16,6 +16,7 @@ HOSTED_PEER_CASES = (
     "PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
     "SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
     "LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
+    "LLMPeerAdmissionTests/delayedInterruptionLeavesReplacementAndItsGuardIntact()",
 )
 BOOL_ARMS = {"true", "false"}
 PACKAGE_ONLY_CASES = {
@@ -84,6 +85,7 @@ SUITES = {
         "HaloCoreTests.PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
         "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
         "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
+        "HaloCoreTests.LLMPeerAdmissionTests/delayedInterruptionLeavesReplacementAndItsGuardIntact()",
         *(f"HaloAppTests.{case}" for case in HOSTED_PEER_CASES),
     ),
     "peer-boundary": (

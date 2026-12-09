@@ -160,6 +160,37 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
         }
         if !checkOnClient { #expect(responder.events.withLock { $0.isEmpty }) }
     }
+
+    @Test func delayedInterruptionLeavesReplacementAndItsGuardIntact() async throws {
+        let delegate = RecordingLLMDelegate()
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint)
+        await client.setGuard(held: true)
+        _ = try await client.status()
+        let retiredID = try #require(await client.connectionIdentity)
+
+        delegate.invalidateOnStatus.withLock { $0 = true }
+        await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+        try #require(await eventually { await !client.hasLiveConnection })
+        #expect(delegate.accepted == 1)
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        try #require(delegate.accepted == 2)
+        let replacementID = try #require(await client.connectionIdentity)
+        try #require(replacementID != retiredID)
+        #expect(delegate.events(1) == [.guardState(held: true, sequence: 1), .status])
+
+        // Deliver the retired transport's interruption at the actor after the retry has answered.
+        await client.connectionInterrupted(retiredID)
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        #expect(await client.connectionIdentity == replacementID)
+        #expect(delegate.accepted == 2)
+        #expect(delegate.events(1) == [.guardState(held: true, sequence: 1), .status, .status])
+
+        await client.connectionInterrupted(replacementID)
+        #expect(await !client.hasLiveConnection)
+        #expect(delegate.accepted == 2)
+    }
 }
 
 /// A clock the test advances by hand: each `sleep` waits until `advance()`.

@@ -19,7 +19,11 @@ public actor LLMServiceClient {
     private let destination: XPCConnection.Destination
     private let peerSigning: PeerSigningPolicy.Configuration
     private let sleep: Sleep
-    private var connection: NSXPCConnection?
+    private var transport: (connection: NSXPCConnection, id: UUID)?
+    private var connection: NSXPCConnection? { transport?.connection }
+    #if !HALO_DISTRIBUTION
+        var connectionIdentity: UUID? { transport?.id }
+    #endif
     private var guardHeld = false
     private var guardSequence: UInt64 = 0
     private var heartbeat: Task<Void, Never>?
@@ -99,7 +103,7 @@ public actor LLMServiceClient {
 
     /// One way. Debug builds of the service run the pressure handler; Release ignores it (D18).
     public func simulatePressure(_ level: LLMPressure) {
-        Self.proxy(activeConnection())?.simulatePressure(level: level.rawValue)
+        Self.proxy(activeTransport().connection)?.simulatePressure(level: level.rawValue)
     }
 
     /// Stores the guard and sends a transition over a live connection only; it never opens one (D9).
@@ -137,10 +141,10 @@ public actor LLMServiceClient {
         _ send: (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Value {
         let reply: LLMReply<Value>
-        let active = activeConnection()
+        let active = activeTransport()
         do {
             reply = try await XPCConnection.call(
-                on: active, authenticated: PeerSigningPolicy.authenticates(peerSigning),
+                on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
                 as: (any HaloLLMServiceXPC).self
             ) { service, finish in
                 send(service) { @Sendable data in
@@ -154,8 +158,8 @@ public actor LLMServiceClient {
         } catch let error as ServiceClientError {
             guard case .connectionFailed = error else { throw error }
             if PeerSigningPolicy.authenticates(peerSigning) {
-                active.invalidate()
-                connectionInvalidated(ObjectIdentifier(active))
+                active.connection.invalidate()
+                connectionInvalidated(active.id)
                 // The transport does not distinguish admission failure from other connection failures.
                 throw error
             }
@@ -172,32 +176,37 @@ public actor LLMServiceClient {
     }
 
     /// Opens a connection when none is live; its first message is the stored guard state.
-    private func activeConnection() -> NSXPCConnection {
-        if let connection { return connection }
+    private func activeTransport() -> (connection: NSXPCConnection, id: UUID) {
+        if let transport { return transport }
+        // A queued callback can outlive the connection object, whose address can be reused.
+        let id = UUID()
         let connection = XPCConnection.open(
             kind: .llm, destination: destination, peerSigning: peerSigning,
             interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] _ in Task { await self?.connectionInterrupted() } },
-            invalidated: { @Sendable [weak self] id in
+            interruptionHandler: { @Sendable [weak self] _ in Task { await self?.connectionInterrupted(id) } },
+            invalidated: { @Sendable [weak self] _ in
                 Task { await self?.connectionInvalidated(id) }
             })
-        self.connection = connection
+        let transport = (connection: connection, id: id)
+        self.transport = transport
         Self.proxy(connection)?.setDictationGuard(held: guardHeld, sequence: guardSequence)
         restartHeartbeat()
-        return connection
+        return transport
     }
 
     /// The service exited (for example under critical pressure). Drop the connection so the next call opens a new
     /// one, which sends the guard first; the relaunched service loads lazily.
-    private func connectionInterrupted() {
+    func connectionInterrupted(_ id: UUID) {
+        guard let transport, transport.id == id else { return }
         HaloLog.xpc.notice("connection interrupted service=llm")
-        connection?.invalidate()
+        connectionInvalidated(id)
+        transport.connection.invalidate()
     }
 
     /// Drops the invalidated connection so the next call reconnects, and stops the heartbeat.
-    private func connectionInvalidated(_ id: ObjectIdentifier) {
-        guard let connection, ObjectIdentifier(connection) == id else { return }
-        self.connection = nil
+    private func connectionInvalidated(_ id: UUID) {
+        guard transport?.id == id else { return }
+        transport = nil
         restartHeartbeat()
     }
 }
