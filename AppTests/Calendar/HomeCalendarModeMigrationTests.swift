@@ -31,6 +31,29 @@ import Testing
         #expect(second.state.mode(for: .home) == .timeline)
     }
 
+    @Test func theModeIsRewrittenBeforeMigrationIsMarkedDone() throws {
+        let name = "HomeCalendarModeMigrationTests-\(UUID().uuidString)"
+        let defaults = try #require(MigrationDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("calendar", forKey: "library.mode.home")
+
+        #expect(HomeCalendarModeMigration.run(defaults: defaults))
+        #expect(defaults.modesAtCompletion == ["timeline"])
+        #expect(!HomeCalendarModeMigration.run(defaults: defaults))
+        #expect(defaults.modesAtCompletion == ["timeline"])
+    }
+
+    private final class MigrationDefaults: UserDefaults {
+        var modesAtCompletion: [String?] = []
+
+        override func set(_ value: Bool, forKey key: String) {
+            if key == "calendar.homeModeMigrated", value {
+                modesAtCompletion.append(string(forKey: "library.mode.home"))
+            }
+            super.set(value, forKey: key)
+        }
+    }
+
     @Test func otherModesGetNoNotice() {
         for stored in [nil, "timeline", "list"] {
             let defaults = defaults()
