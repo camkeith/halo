@@ -84,6 +84,12 @@ import SwiftUI
     private func updateSurfaceVisibility() {
         model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
         (clock as? LocalMinuteClock)?.setSurfaceVisible(sectionShown && windowVisible)
+        updateDayLedgerDisplay()
+    }
+
+    private func updateDayLedgerDisplay() {
+        model.setDayLedgerDisplay(
+            calendar: sectionShown && windowVisible ? calendar : nil, showDeclined: settings.showDeclined)
     }
 
     func update(_ change: (inout CalendarSettings) -> Void) {
@@ -93,6 +99,7 @@ import SwiftUI
         settings = next
         settingsStore.save(next)
         updateTodayInterval()
+        updateDayLedgerDisplay()
     }
 
     private func updateTodayInterval() {
@@ -330,18 +337,93 @@ struct CalendarSectionView: View {
         let model = section.model
         switch model.period.view {
         case .day, .week:
-            CalendarDayWeekView(
-                model: model, settings: section.settings, calendar: section.calendar, now: section.now,
-                isFocused: section.isGridFocused, scrollRequest: section.scrollRequest
-            ) {
-                section.datePicker.closeGoToDate()
-                section.isHiddenListShown = false
+            HStack(spacing: 0) {
+                CalendarDayWeekView(
+                    model: model, settings: section.settings, calendar: section.calendar, now: section.now,
+                    isFocused: section.isGridFocused, scrollRequest: section.scrollRequest
+                ) {
+                    section.datePicker.closeGoToDate()
+                    section.isHiddenListShown = false
+                }
+                .id(section.settings.weekdaysOnly)
+                if model.period.view == .day {
+                    Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
+                    CalendarDayLedgerView(model: model, settings: section.settings, calendar: section.calendar)
+                        .frame(width: 280)
+                }
             }
-            .id(section.settings.weekdaysOnly)
         case .month:
             CalendarMonthView(section: section)
         case .year:
             CalendarYearView(section: section)
+        }
+    }
+}
+
+private struct CalendarDayLedgerView: View {
+    let model: CalendarModel
+    let settings: CalendarSettings
+    let calendar: Calendar
+
+    var body: some View {
+        Group {
+            if let event = model.dayLedgerEvent {
+                CalendarEventPopoverView(model: model, event: event, calendar: calendar) {
+                    model.selection = nil
+                }
+            } else {
+                agenda
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(HaloTokens.Color.ground.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Day ledger")
+    }
+
+    private var agenda: some View {
+        let interval = model.period.interval
+        let events = model.occurrences.values
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
+            .filter { CalendarOccurrenceCache.overlaps($0, interval) }
+            .sorted { ($0.start, $0.end, $0.title) < ($1.start, $1.end, $1.title) }
+        let items = model.haloItems.filter {
+            settings.haloKinds.contains($0.kind) && $0.start < interval.end
+                && ($0.start >= interval.start || $0.end > interval.start)
+        }.sorted { $0.start < $1.start }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                Text("Agenda").accessibilityAddTraits(.isHeader)
+                if events.isEmpty && items.isEmpty { Text("Nothing on the agenda.") }
+                ForEach(events, id: \.key) { event in
+                    Button {
+                        model.selection = .event(event.key)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(event.title.isEmpty ? "New Event" : event.title)
+                            Text(event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar))
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(items) { item in
+                    Label(item.title, systemImage: symbol(for: item.kind))
+                }
+            }
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(HaloTokens.Spacing.lg)
+        }
+    }
+
+    private func symbol(for kind: CalendarHaloKind) -> String {
+        switch kind {
+        case .meeting: "person.2"
+        case .recording: "record.circle"
+        case .dictation: "waveform"
         }
     }
 }

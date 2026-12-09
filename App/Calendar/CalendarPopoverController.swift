@@ -137,7 +137,9 @@ struct CalendarEventPopoverView: View {
                     if let location = event.location, !location.isEmpty { Text(location) }
                     let dateStyle = Date.FormatStyle(date: .complete, calendar: calendar, timeZone: calendar.timeZone)
                     Text(event.start.formatted(dateStyle))
-                    if calendar.isDate(event.start, inSameDayAs: event.end) {
+                    if event.isAllDay {
+                        Text("All day")
+                    } else if calendar.isDate(event.start, inSameDayAs: event.end) {
                         Text("\(time(event.start)) to \(time(event.end))")
                     } else {
                         Text("\(time(event.start)) to \(event.end.formatted(dateStyle)), \(time(event.end))")

@@ -65,7 +65,11 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private(set) var blockMotion: [OccurrenceKey: CalendarBlockMotion] = [:]
     private(set) var motionGeneration = 0
 
-    var selection: CalendarObjectKey?
+    var selection: CalendarObjectKey? {
+        didSet {
+            if oldValue != selection, period.view == .day { readPresentedEvent() }
+        }
+    }
     /// The object whose popover is open; a reload never closes it (D14).
     var openPopover: CalendarObjectKey? {
         didSet {
@@ -93,6 +97,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
     @ObservationIgnored private var detailRead: Task<Void, Never>?
+    @ObservationIgnored private var detailKey: OccurrenceKey?
+    private var dayLedgerCalendar: Calendar?
+    private var dayLedgerShowsDeclined = false
     @ObservationIgnored private let workspaceCenter: NotificationCenter
 
     init(
@@ -154,12 +161,14 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         scrollAnchor.periodStart = period.interval.start
         service.show(period.interval, scale: Self.scale(period.view))
         rebuild()
+        readPresentedEvent()
         Task { await reloadHaloItems() }
     }
 
     /// Applies what the service holds now as a diff over the drawn occurrences (D10). Nothing observable changes for
     /// an unchanged fetch.
     func reload() {
+        defer { if period.view == .day { readPresentedEvent() } }
         let interval = drawnInterval
         generation += 1
         guard
@@ -173,6 +182,22 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             motionGeneration += 1
         }
         if case .event(let key)? = selection, diff.leftRange.contains(key) { clearSelectionSilently() }
+    }
+
+    /// A nil calendar means the Day ledger is not visible. Names are never fetched for a hidden ledger.
+    func setDayLedgerDisplay(calendar: Calendar?, showDeclined: Bool) {
+        if dayLedgerCalendar != calendar { dayLedgerCalendar = calendar }
+        if dayLedgerShowsDeclined != showDeclined { dayLedgerShowsDeclined = showDeclined }
+        if period.view == .day { readPresentedEvent() }
+    }
+
+    var dayLedgerEvent: CalendarOccurrence? {
+        guard let calendar = dayLedgerCalendar, period.view == .day, service.access == .fullAccess,
+            case .event(let key)? = selection, let event = occurrences[key],
+            dayLedgerShowsDeclined || event.ownStatus != .declined
+        else { return nil }
+        let projected = CalendarWeekGrid.project(event, to: calendar.timeZone)
+        return CalendarOccurrenceCache.overlaps(projected, period.interval) ? projected : nil
     }
 
     /// Reads every Halo item source over the drawn interval; a source that fails keeps the items it had.
@@ -197,13 +222,23 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     // MARK: Private
 
-    /// Names belong to the open surface, not selection or the prefetch cache.
+    /// Names belong to an open popover or the visible Day ledger, not the prefetch cache.
     private func readPresentedEvent() {
+        let next: OccurrenceKey?
+        if service.access != .fullAccess {
+            next = nil
+        } else if period.view == .day {
+            next = dayLedgerEvent?.key
+        } else if case .event(let key)? = openPopover, occurrences[key] != nil {
+            next = key
+        } else {
+            next = nil
+        }
+        guard next != detailKey else { return }
+        detailKey = next
         detailRead?.cancel()
         presentedEventDetail = nil
-        guard service.access == .fullAccess, case .event(let key)? = openPopover,
-            let occurrence = occurrences[key]
-        else { return }
+        guard let next, let occurrence = occurrences[next] else { return }
         let store = service.store
         detailRead = Task { [weak self] in
             guard !Task.isCancelled else { return }

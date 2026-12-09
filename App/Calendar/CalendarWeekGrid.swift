@@ -67,7 +67,7 @@ nonisolated struct CalendarWeekGrid: Sendable {
     }
 
     /// Make a display-only copy so filtering, layout, labels and progress use the same endpoints.
-    private static func project(_ event: CalendarOccurrence, to displayZone: TimeZone) -> CalendarOccurrence {
+    static func project(_ event: CalendarOccurrence, to displayZone: TimeZone) -> CalendarOccurrence {
         guard let fetchZone = event.fetchZone, fetchZone != displayZone else { return event }
         var projected = event
         projected.start = CalendarTimeRules.displayDate(
