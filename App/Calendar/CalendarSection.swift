@@ -133,14 +133,11 @@ import SwiftUI
     var periodEventCount: Int {
         let days = visibleDays
         let displayCalendar = calendar
-        guard !days.isEmpty else {
-            return model.occurrences.values.count {
-                (settings.showDeclined || $0.ownStatus != .declined)
-                    && CalendarOccurrenceCache.overlaps($0, model.period.interval)
-            }
-        }
-        // The strip can cross a weekend in a five-day Week without displaying either weekend day.
-        let intervals = days.compactMap { displayCalendar.dateInterval(of: .day, for: $0) }
+        // Month and Year use a single interval. The five-day Week strip can skip a weekend within its span.
+        let intervals =
+            days.isEmpty
+            ? [model.period.interval]
+            : days.compactMap { displayCalendar.dateInterval(of: .day, for: $0) }
         return model.occurrences.values.count { event in
             guard settings.showDeclined || event.ownStatus != .declined else { return false }
             let projected = CalendarWeekGrid.project(event, to: displayCalendar.timeZone)

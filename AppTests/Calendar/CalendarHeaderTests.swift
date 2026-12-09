@@ -88,6 +88,28 @@ import Testing
         #expect(state.subtitle == "2 events this week")
     }
 
+    @Test(arguments: [CalendarViewKind.month, .year])
+    func theSubtitleCountsFloatingEventsOnTheirDisplayDate(view: CalendarViewKind) async {
+        // Use a display zone that shifts January 1 at midnight backwards, or December 31 at night forwards,
+        // regardless of the Mac's zone. The floating event stays in 2026; the zoned control does not.
+        let january = FakeCalendar.date(1, month: 1)
+        let shiftsBack = TimeZone.current.secondsFromGMT(for: january) >= 0
+        let start = shiftsBack ? january : FakeCalendar.date(31, 23)
+        let zone = shiftsBack ? "Etc/GMT+12" : "Pacific/Kiritimati"
+        let harness = CalendarSectionHarness(events: [
+            FakeCalendar.event(FakeCalendar.fields("floating", start: start, timeZone: nil)),
+            FakeCalendar.event(FakeCalendar.fields("zoned", start: start)),
+        ]) {
+            $0.timeZoneSupport = true
+            $0.displayZoneID = zone
+        }
+        let section = harness.section
+        section.show(view, containing: FakeCalendar.date(15, month: shiftsBack ? 1 : 12))
+        #expect(await harness.model.drawn(["floating", "zoned"]))
+        #expect(section.periodEventCount == 1)
+        #expect(section.subtitle == (view == .month ? "1 event this month" : "1 event this year"))
+    }
+
     @Test func theSubtitleCountsTheDaysAtLeastHalfVisible() async {
         let harness = CalendarSectionHarness(events: [
             CalendarModelHarness.event("leaving", day: 7, hour: 10),
