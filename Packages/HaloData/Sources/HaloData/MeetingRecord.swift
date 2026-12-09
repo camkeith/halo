@@ -54,12 +54,15 @@ public struct MeetingSegmentDraft: Equatable, Sendable {
     public var text: String
     /// A VAD-gated bleed segment (D10).
     public var gated: Bool
+    /// For live captions, whether this segment overlaps a speaker route span.
+    public var capturedOnSpeakers: Bool?
 
-    public init(startMs: Int, endMs: Int, text: String, gated: Bool = false) {
+    public init(startMs: Int, endMs: Int, text: String, gated: Bool = false, capturedOnSpeakers: Bool? = nil) {
         self.startMs = startMs
         self.endMs = endMs
         self.text = text
         self.gated = gated
+        self.capturedOnSpeakers = capturedOnSpeakers
     }
 }
 

@@ -148,6 +148,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     /// Milliseconds written to the journal so far (both tracks have this length).
     public var recordedMilliseconds: Int { timeline.takenThrough / 16 }
 
+    /// Current host time on the recording timeline, including audio not drained to the journal yet.
+    public var timelineMilliseconds: Int { max(0, timeline.index(at: dependencies.now())) / 16 }
+
     /// Starts the Me track at once and the Others track when a source was given. Throws only when the microphone
     /// cannot start; an Others source that cannot start is reported as `othersUnavailable`.
     public func start() throws {

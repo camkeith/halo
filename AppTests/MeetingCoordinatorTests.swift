@@ -754,6 +754,41 @@ import Testing
         #expect(try await rig.temporary.store.meetingSegments(id: id).isEmpty)
     }
 
+    @Test func delayedLiveCaptionsUseTheRouteAtCaptureTime() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.script { state in
+            state.live[.me] = [
+                5: [
+                    LiveTranscriptSegment(startMilliseconds: 0, endMilliseconds: 1_500, text: "first headphones"),
+                    LiveTranscriptSegment(startMilliseconds: 1_600, endMilliseconds: 2_000, text: "switch overlap"),
+                    LiveTranscriptSegment(startMilliseconds: 2_500, endMilliseconds: 3_500, text: "closed speakers"),
+                    LiveTranscriptSegment(startMilliseconds: 3_750, endMilliseconds: 4_500, text: "second headphones"),
+                    LiveTranscriptSegment(startMilliseconds: 4_800, endMilliseconds: 5_000, text: "open speakers"),
+                ]
+            ]
+            state.repass[.me] = .failure(
+                MeetingPassFailure(error: .engineFailed(description: "crashed"), stoppedMilliseconds: 1_000))
+        }
+        let id = try await startCall(rig)
+        rig.host.set(rig.host.value + MeetingRig.ticksPerSecond * 3 / 4)
+        await rig.tick()
+        rig.coordinator.routeChanged(.speakers)
+        await rig.tick(2)
+        rig.coordinator.routeChanged(.headphones)
+        await rig.tick()
+        rig.coordinator.routeChanged(.speakers)
+        await rig.tick()
+        try #require(
+            await rig.until {
+                (try? await rig.temporary.store.meetingSegments(id: id).count) == 5
+            })
+        await stopAndSettle(rig, id)
+        #expect(try await rig.meeting(id)?.state == .failed)
+        let captions = try await rig.temporary.store.meetingSegments(id: id)
+        #expect(captions.map(\.taint) == [.firstParty, .mixed, .mixed, .firstParty, .mixed])
+    }
+
     // MARK: Final pass
 
     @Test func aFailedFinalPassPreservesTheGateFlagOnLiveCaptions() async throws {

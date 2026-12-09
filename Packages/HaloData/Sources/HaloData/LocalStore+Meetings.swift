@@ -73,7 +73,7 @@ extension LocalStore {
         }
     }
 
-    /// Stores confirmed live captions as `live` segments. `onSpeakers` is the output route when they were heard.
+    /// Stores confirmed live captions as `live` segments. `onSpeakers` is the fallback for drafts without a route.
     public func insertLiveSegments(
         meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool
     ) async throws {
@@ -81,8 +81,9 @@ extension LocalStore {
         try await exclusive {
             try await self.write { db in
                 let inPerson = try Self.inPerson(db, meetingID: meetingID)
-                let taint = MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
                 for segment in segments {
+                    let taint = MeetingJournal.taint(
+                        track: track, inPerson: inPerson, onSpeakers: segment.capturedOnSpeakers ?? onSpeakers)
                     try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .live, segment, taint: taint)
                 }
             }

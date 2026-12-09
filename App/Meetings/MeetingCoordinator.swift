@@ -73,6 +73,7 @@ enum MeetingStartSource: Sendable, Equatable {
         var candidateGoneSince: Date?
         var route: OutputRoute
         var speakersSince: Int?
+        var speakerRanges: [Range<Int>] = []
         var bleed: BleedDetector
         var gateSince: Int?
         var lastDiskCheck: Date
@@ -430,7 +431,7 @@ enum MeetingStartSource: Sendable, Equatable {
     /// The default output changed (D10): speaker spans, taint and the bleed gate follow the route.
     func routeChanged(_ route: OutputRoute) {
         guard let live, route != live.route else { return }
-        let now = live.milliseconds
+        let now = live.offsetMs + live.recorder.timelineMilliseconds
         close(live, at: now)
         if live.bleed.routeChanged(to: route) {
             let captions = live.captions
@@ -688,15 +689,19 @@ enum MeetingStartSource: Sendable, Equatable {
                 startMilliseconds: live.offsetMs + segment.startMilliseconds,
                 endMilliseconds: live.offsetMs + segment.endMilliseconds, text: segment.text, gated: segment.gated)
         }
-        let onSpeakers = live.route == .speakers
         let id = live.id
-        let drafts = placed.map {
-            MeetingSegmentDraft(
-                startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
+        // Captions can confirm after the route changes. Use the audio interval, not the current route.
+        let drafts = placed.map { segment in
+            let overlapsClosedSpan = live.speakerRanges.contains {
+                $0.lowerBound < segment.endMilliseconds && segment.startMilliseconds < $0.upperBound
+            }
+            let overlapsOpenSpan = live.speakersSince.map { $0 < segment.endMilliseconds } ?? false
+            return MeetingSegmentDraft(
+                startMs: segment.startMilliseconds, endMs: segment.endMilliseconds,
+                text: segment.text, gated: segment.gated, capturedOnSpeakers: overlapsClosedSpan || overlapsOpenSpan)
         }
         write { store in
-            try await store.insertLiveSegments(
-                meetingID: id, track: track, segments: drafts, onSpeakers: onSpeakers)
+            try await store.insertLiveSegments(meetingID: id, track: track, segments: drafts, onSpeakers: false)
         }
         guard !live.inPerson else { return }
         for segment in placed {
@@ -717,6 +722,7 @@ enum MeetingStartSource: Sendable, Equatable {
     private func close(_ live: Live, at end: Int) {
         let id = live.id
         if let since = live.speakersSince, end > since {
+            live.speakerRanges.append(since..<end)
             let span = MeetingSpan(track: nil, startMs: since, endMs: end, reason: .speakers)
             write { store in try await store.addSpan(meetingID: id, span) }
         }
