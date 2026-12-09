@@ -171,7 +171,7 @@ import Testing
         }
     }
 
-    @Test func theOpenSweepRemovesUncommittedFilesAndKeepsStoredOnes() async throws {
+    @Test func theOpenSweepRemovesOnlyUncommittedAttachmentFiles() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let store = fixture.store()
@@ -182,12 +182,22 @@ import Testing
         // A file written for a send whose transaction never committed.
         let orphan = fixture.root.appending(path: "Attachments/\(UUID().uuidString.lowercased()).haloatt")
         try Data("orphan".utf8).write(to: orphan)
-        #expect(attachmentFiles(fixture).count == 2)
+        let unrelated = fixture.root.appending(path: "Attachments/metadata.txt")
+        let directory = fixture.root.appending(path: "Attachments/archive.haloatt", directoryHint: .isDirectory)
+        let nested = directory.appending(path: "keep.txt")
+        let payload = Data("not an Ask attachment".utf8)
+        try payload.write(to: unrelated)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try payload.write(to: nested)
         await store.close()
 
         let reopened = fixture.store()
         try await reopened.open()
-        #expect(attachmentFiles(fixture) == stored)
+        let kept = stored + [unrelated.lastPathComponent, directory.lastPathComponent]
+        #expect(attachmentFiles(fixture) == kept.sorted())
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        #expect((try? Data(contentsOf: unrelated)) == payload)
+        #expect((try? Data(contentsOf: nested)) == payload)
         #expect(try await reopened.blobData(hash: draft.hash) == Data("stored".utf8))
         await reopened.close()
     }

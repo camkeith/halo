@@ -634,17 +634,20 @@ extension LocalStore {
         return try fileURL(relative)
     }
 
-    /// The open sweep (D3 rule 4): removes every file in `Attachments/` that no `ask_blob` row names, which is a write
-    /// whose send never committed or a purge cut off before its unlink. Runs after the open's full truncate.
+    /// The open sweep (D3 rule 4): removes `.haloatt` files in `Attachments/` that no `ask_blob` row names.
+    /// They come from an uncommitted send or a purge cut off before unlink. Runs after the open's full truncate.
     func sweepAttachments() async throws {
         let directory = root.appending(path: AskStore.directoryName, directoryHint: .isDirectory)
         guard fileManager.fileExists(atPath: directory.path) else { return }
         let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
         var swept = 0
-        for child in try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            let name = child.lastPathComponent
-            let fileID = name.hasSuffix(".haloatt") ? String(name.dropLast(".haloatt".count)) : nil
-            if let fileID, known.contains(fileID) { continue }
+        let children = try fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        for child in children {
+            guard child.pathExtension == "haloatt",
+                !known.contains(child.deletingPathExtension().lastPathComponent),
+                try child.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+            else { continue }
             try fileManager.removeItem(at: child)
             swept += 1
         }
