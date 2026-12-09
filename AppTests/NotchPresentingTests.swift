@@ -361,6 +361,47 @@ import Testing
         try #require(await eventually { fixture.notices.queue.visible?.notice.row == .h1 })
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func noTextFieldOnlyReportsActualDelivery(failFinish: Bool, failCopy: Bool) async throws {
+        let library = try await TemporaryStore()
+        defer { library.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(DictationHistoryTests.StoreDouble(library.store, failFinish: failFinish))
+        let fixture = BarFixture(history: history.sink, noTextField: true, failCopy: failCopy)
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(), keeps: { history.isKeeping },
+            hasCommittedTranscript: { await history.hasCommittedTranscript(session: $0) }, read: { .normalWindow })
+        defer { link.host.setScreenSuppressed(true) }
+        link.start()
+        fixture.dictation.startFromMenu()
+        fixture.dictation.stop()
+
+        try #require(await eventually { fixture.notices.queue.visible?.notice.sourceSessionID != nil })
+        let notice = try #require(fixture.notices.queue.visible?.notice)
+        let session = try #require(notice.sourceSessionID)
+        await history.flush()
+        let record = try await library.store.dictation(id: DictationHistory.key(session))
+        #expect((record?.state == .done) == !failFinish)
+        let words = try #require(fixture.dictation.lastTranscript?.text)
+        #expect(fixture.copiedWords == (failCopy ? nil : words))
+        if !failFinish {
+            #expect(notice.row == .d2)
+            #expect(notice.action?.effect == .openLastDictation)
+        } else if failCopy {
+            #expect(notice.row != .d2 && notice.row != .d3)
+            #expect(notice.action?.effect != .openLastDictation)
+            #expect(notice.detail?.contains("Copied") != true)
+        } else {
+            #expect(notice.row == .d3)
+            #expect(notice.action == nil)
+        }
+        try #require(await eventually { link.host.snapshot.lastTranscript?.sessionID == session })
+        let expected =
+            !failFinish
+            ? DialCatalog.Prefix.saved : (failCopy ? DialCatalog.Prefix.notInserted : DialCatalog.Prefix.copied)
+        #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
+    }
+
     enum RetryAudio: CaseIterable, Sendable {
         case missing, unreadable, readable
     }
@@ -414,6 +455,28 @@ import Testing
         }
     }
 
+    private struct NoFocusedElement: AccessibilityClient {
+        func focusedTarget(pid: pid_t) async -> FocusRead { .noFocusedElement }
+        func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
+            false
+        }
+        func readBack(token: ElementToken) async -> TextState? { nil }
+        func readRole(pid: pid_t) async {}
+        func caretContext(token: ElementToken) async -> CaretContext? { nil }
+    }
+
+    private final class RejectingPasteboard: PasteboardStore {
+        let board: NSPasteboard
+        init(_ board: NSPasteboard) { self.board = board }
+        var changeCount: Int { board.changeCount }
+        var accessBehavior: NSPasteboard.AccessBehavior { board.accessBehavior }
+        func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int {
+            board.prepareForNewContents(with: options)
+        }
+        func clearContents() -> Int { board.clearContents() }
+        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { false }
+    }
+
     private final class FullScreenReads {
         private(set) var pending: [CheckedContinuation<IslandFullScreenFact, Never>] = []
         private var finished = false
@@ -441,6 +504,7 @@ import Testing
         let canvas = FakeNotchCanvas()
         let pointer = NotchTestPointer()
         private let pasteboard = NSPasteboard.withUniqueName()
+        var copiedWords: String? { pasteboard.string(forType: .string) }
         private weak var panel: FloatingBarPanel?
         var visibilityAtPresentingAnnouncement: Bool?
         var sizeAtPresentingAnnouncement: CGSize?
@@ -448,15 +512,17 @@ import Testing
         init(
             noticeClock: TestClock? = nil, displays: BarDisplays? = nil,
             history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
-            effects: NoticeCenter.Effects = .init()
+            effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false
         ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
-            let accessibility = LiveAccessibilityClient()
+            let accessibility: any AccessibilityClient = noTextField ? NoFocusedElement() : LiveAccessibilityClient()
+            let scope: @MainActor @Sendable () -> ControlScope = { noTextField ? .full : .notGranted }
+            let destination: any PasteboardStore = failCopy ? RejectingPasteboard(pasteboard) : pasteboard
             let inserter = TextInserter(
-                accessibility: accessibility, pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: ""),
+                accessibility: accessibility, pasteboard: PasteboardWriter(pasteboard: destination, sourceBundleID: ""),
                 snapshotter: ClipboardSnapshotter(name: pasteboard.name), poster: KeyPoster(), clock: clock,
-                scope: { .notGranted }, trusted: { _ in false }, pasteKey: { nil }, inputMode: { false })
+                scope: scope, trusted: { _ in false }, pasteKey: { nil }, inputMode: { false })
             dictation = DictationController(
                 .init(
                     source: KeyEventTap(), hotkeys: { _ in NoSessionKeys() }, shortcuts: .fixed(),
@@ -468,8 +534,11 @@ import Testing
                             prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
                             finish: { _ in historyTranscript("Synthetic words") }, cancel: { _ in }),
                     cleaner: .passThrough, cleanupSettings: CleanupSettings(defaults: defaults), lowPower: { false },
-                    inserter: inserter, accessibility: accessibility, scope: { .notGranted }, trusted: { _ in false },
-                    frontmost: { nil }, isActive: { false }, voiceOverRunning: { false },
+                    inserter: inserter, accessibility: accessibility, scope: scope, trusted: { _ in false },
+                    frontmost: {
+                        guard noTextField else { return nil }
+                        return FrontmostApp(pid: 501, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
+                    }, isActive: { false }, voiceOverRunning: { false },
                     announcer: DictationAnnouncer(
                         post: { _ in }, playTone: {}, isVoiceOverEnabled: { false }, isHeadphones: { false },
                         setting: { .headphonesElseTone }, clock: clock), clock: clock, history: history))
@@ -513,6 +582,7 @@ import Testing
         func liveLink(
             workspace: NotificationCenter, keeps: @escaping @MainActor () -> Bool = { false },
             hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
+            hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
@@ -521,7 +591,7 @@ import Testing
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil,
                     speech: { nil }, keepsDictations: keeps, shortcuts: .fixed(), perform: { _ in },
-                    notices: notices, hasRetryAudio: hasRetryAudio),
+                    notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript),
                 fullScreenSource: .init(workspace: workspace, read: read))
         }
 

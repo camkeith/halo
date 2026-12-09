@@ -89,6 +89,13 @@ public enum NoticeCatalog {
             "Copied. Press \u{2318}V to paste.", nil, home: .menuLine)
     }
 
+    /// No text field, no saved transcript, and the clipboard did not accept the words.
+    public static func noTextFieldUncopied() -> HaloNotice {
+        make(
+            .noTextFieldUncopied, key: "outcome", .p1, .warning, nil, "No text field.",
+            "Couldn't copy.", pasteIntoCurrentApp, home: .menuLine)
+    }
+
     /// D4: `copiedInstead(.typingOff)`.
     public static func d4() -> HaloNotice {
         make(

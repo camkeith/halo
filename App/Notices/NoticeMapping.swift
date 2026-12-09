@@ -16,7 +16,7 @@ enum NoticeMapping {
 
     /// The facts a failure's row needs besides the failure itself.
     struct Context: Equatable {
-        /// History is on and the library open, so a no-field dictation was kept in Dictations.
+        /// The settled session has a committed transcript in Dictations.
         var saved = false
         /// Microphone access is granted; without it a lost microphone is B1, not B2.
         var microphoneAllowed = true
@@ -57,6 +57,8 @@ enum NoticeMapping {
         case .notInserted(.pausedTooLong, _): NoticeCatalog.d7()
         case .notInserted(.interrupted, _): NoticeCatalog.d8()
         case .notInserted(.secureField, _): NoticeCatalog.d9()
+        case .notInserted(.clipboardUnavailable, _):
+            context.saved ? NoticeCatalog.d2() : NoticeCatalog.noTextFieldUncopied()
         case .microphoneUnavailable:
             context.microphoneAllowed ? NoticeCatalog.b2(device: context.device) : NoticeCatalog.b1()
         case .noSpeechEngine:

@@ -65,6 +65,11 @@ During capture the trailing wing SHALL show one reading, and SHALL stay empty un
 - **WHEN** a dictation starts with no focused text field and history on
 - **THEN** the trailing wing shows `tray.and.arrow.down` for 5 s and then the timer
 
+#### Scenario: A dictation settles without a text field
+- **WHEN** a dictation settles with words but no focused text field
+- **THEN** the notice and dial only claim a save if that session's transcript committed to Dictations, and only that notice offers Open in Dictations
+- **AND** if nothing was saved, they only claim a copy if the clipboard accepted the text; if neither succeeded, the notice reports that the copy failed and the words remain available through Paste Last Transcript
+
 #### Scenario: Hover during pause or writing
 - **WHEN** the pointer enters or leaves the capture wings while dictation is paused or Halo is writing
 - **THEN** the frozen elapsed timer stays visible at the same reading

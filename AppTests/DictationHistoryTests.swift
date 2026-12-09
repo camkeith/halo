@@ -15,16 +15,18 @@ import Testing
     final class StoreDouble: DictationHistoryStore {
         let store: LocalStore
         let failAppend: Bool
+        let failFinish: Bool
         let gate: Gate?
         let afterMarkUntranscribed: @Sendable (UUID) async throws -> Void
         let calls = Mutex<[String]>([])
 
         init(
-            _ store: LocalStore, failAppend: Bool = false, gate: Gate? = nil,
+            _ store: LocalStore, failAppend: Bool = false, gate: Gate? = nil, failFinish: Bool = false,
             afterMarkUntranscribed: @escaping @Sendable (UUID) async throws -> Void = { _ in }
         ) {
             self.store = store
             self.failAppend = failAppend
+            self.failFinish = failFinish
             self.gate = gate
             self.afterMarkUntranscribed = afterMarkUntranscribed
         }
@@ -52,6 +54,7 @@ import Testing
 
         func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
             await enter("finish")
+            if failFinish { throw StoreError.fileSystem }
             try await store.finishDictationJournal(id: id, text: text)
         }
 

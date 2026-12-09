@@ -162,7 +162,7 @@ import Testing
         #expect(try #require(rig.canvas.commits.last?.content).trailing == nil)
 
         rig.update {
-            $0.noticeContext.saved = true
+            $0.expectsToKeepDictations = true
             $0.focus = HotkeyFocusSnapshot(hasTextField: hasField, appName: "Notes", isSecure: false)
         }
         let symbol = hasField ? "character.cursor.ibeam" : "tray.and.arrow.down"

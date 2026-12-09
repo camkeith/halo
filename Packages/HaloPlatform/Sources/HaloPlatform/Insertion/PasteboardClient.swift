@@ -50,8 +50,8 @@ public protocol PasteboardWriting: AnyObject {
     /// returns the `changeCount` right after the write.
     func writePromise(_ text: String) -> Int
     /// Writes the text as a plain string; with `markers`, current host only and marked like
-    /// the promise (clipboard-only), without them as a normal copy. Returns the `changeCount`.
-    func writePlain(_ text: String, markers: Bool) -> Int
+    /// the promise (clipboard-only), without them as a normal copy. Returns the `changeCount` on success.
+    func writePlain(_ text: String, markers: Bool) -> Int?
     /// Puts a snapshot's items back.
     func restore(_ snapshot: ClipboardSnapshot)
 }
@@ -85,13 +85,13 @@ public final class PasteboardWriter: PasteboardWriting {
         let item = markedItem()
         item.setDataProvider(provider, forTypes: [.string])
         self.provider = provider
-        return write(item, currentHostOnly: true)
+        return write(item, currentHostOnly: true) ?? pasteboard.changeCount
     }
 
-    public func writePlain(_ text: String, markers: Bool) -> Int {
+    public func writePlain(_ text: String, markers: Bool) -> Int? {
         provider = nil
         let item = markers ? markedItem() : NSPasteboardItem()
-        item.setString(text, forType: .string)
+        guard item.setString(text, forType: .string) else { return nil }
         return write(item, currentHostOnly: markers)
     }
 
@@ -115,13 +115,13 @@ public final class PasteboardWriter: PasteboardWriting {
         return item
     }
 
-    private func write(_ item: NSPasteboardItem, currentHostOnly: Bool) -> Int {
+    private func write(_ item: NSPasteboardItem, currentHostOnly: Bool) -> Int? {
         if currentHostOnly {
             _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
         } else {
             _ = pasteboard.clearContents()
         }
-        _ = pasteboard.writeObjects([item])
+        guard pasteboard.writeObjects([item]) else { return nil }
         return pasteboard.changeCount
     }
 }

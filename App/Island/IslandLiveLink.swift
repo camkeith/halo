@@ -121,6 +121,8 @@ struct IslandFullScreenState {
         var readiness: @MainActor () -> [ModelSpec.ID: ModelReadiness] = { [:] }
         /// Consulted only after a transcription failure, never on key-down or during capture.
         var hasRetryAudio: @MainActor (UUID) async -> Bool = { _ in false }
+        /// Consulted only for a settled no-field dictation.
+        var hasCommittedTranscript: @MainActor (UUID) async -> Bool = { _ in false }
     }
 
     struct FullScreenSource {
@@ -144,6 +146,7 @@ struct IslandFullScreenState {
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var signalsTask: Task<Void, Never>?
     private var failureNoticeTask: Task<Void, Never>?
+    private var savedDictationSession: UUID?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
     private var downloadingIDs: Set<ModelSpec.ID> = []
@@ -218,9 +221,12 @@ struct IslandFullScreenState {
                     self.failureNoticeTask?.cancel()
                     self.failureNoticeTask = nil
                     let context = self.noticeContext(speech: speech)
-                    if case .failed(.transcriptionFailed) = outcome {
+                    switch outcome {
+                    case .failed(.transcriptionFailed):
                         self.checkFailureAudio(session: session, context: context)
-                    } else {
+                    case .failed(.copiedInstead(.noTextField, _)), .failed(.notInserted(.clipboardUnavailable, _)):
+                        self.checkSavedTranscript(session: session, outcome: outcome, context: context)
+                    default:
                         self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
                     }
                 }
@@ -274,6 +280,19 @@ struct IslandFullScreenState {
             // A capture, a newer outcome, or committed deletion can supersede this read.
             guard let self, !Task.isCancelled, sources.controller.canFinishRetry(sessionID: session) else { return }
             sources.notices.dictationEnded(.failed(.transcriptionFailed), sessionID: session, context: context)
+        }
+    }
+
+    private func checkSavedTranscript(session: UUID, outcome: DictationOutcome, context: NoticeMapping.Context) {
+        let read = sources.hasCommittedTranscript
+        failureNoticeTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            var context = context
+            context.saved = await read(session)
+            guard let self, !Task.isCancelled, sources.controller.lastOutcomeSessionID == session else { return }
+            savedDictationSession = context.saved ? session : nil
+            push()
+            sources.notices.dictationEnded(outcome, sessionID: session, context: context)
         }
     }
 
@@ -352,6 +371,8 @@ struct IslandFullScreenState {
         snapshot.focus = controller.hotkeyFocus
         let keeps = sources.keepsDictations()
         snapshot.historyOn = keeps
+        snapshot.expectsToKeepDictations = keeps
+        snapshot.savedDictationSession = savedDictationSession
         snapshot.speech = speechReady ? .ready : .notReady
         snapshot.holdToTalk = settings.keyBehavior == .hold
         snapshot.frontmostApp = Self.frontmostAppName()
@@ -365,17 +386,15 @@ struct IslandFullScreenState {
         snapshot.presentingChord = Self.chord(sources.shortcuts.menuKey(.hideWhilePresenting))
         snapshot.presentingHintShown = settings.presentingHintShown
         snapshot.hallmark = snapshot.lastTranscript?.sessionID == hallmarkSession ? hallmark : nil
-        snapshot.noticeContext = noticeContext()
         host.update(snapshot)
         armSilence(state: snapshot.state, microphone: microphone)
     }
 
     /// The facts a dictation outcome's notice needs, read when it settles.
     private func noticeContext(speech: NoticeMapping.Speech = .serviceFailed) -> NoticeMapping.Context {
-        let keeps = sources.keepsDictations()
         let microphone = sources.settings.microphoneName ?? InputDevice.current()?.name
         return NoticeMapping.Context(
-            saved: keeps, microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
             device: microphone ?? "The microphone", speech: speech)
     }
 

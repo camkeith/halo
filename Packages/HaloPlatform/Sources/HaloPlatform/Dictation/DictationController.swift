@@ -173,7 +173,7 @@ public struct InputEnvironment: Sendable, Equatable {
     public private(set) var state = DictationState.idle
     /// How the last session ended; stays readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
-    @ObservationIgnored private var lastOutcomeSessionID: UUID?
+    @ObservationIgnored public private(set) var lastOutcomeSessionID: UUID?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
     /// The most recent transcript (D9); in memory only.

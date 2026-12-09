@@ -121,6 +121,15 @@ actor DictationHistory {
         await withCheckedContinuation { events.yield(.barrier($0)) }
     }
 
+    /// Confirm the settled session has a completed transcript, not just a recording journal.
+    func hasCommittedTranscript(session: UUID) async -> Bool {
+        await flush()
+        guard !Task.isCancelled, let store,
+            let record = try? await store.dictation(id: Self.key(session))
+        else { return false }
+        return record.state == .done
+    }
+
     /// Only the exact failed session's committed, readable audio earns a Retry notice.
     func hasRetryAudio(session: UUID) async -> Bool {
         guard await isKeeping, !Task.isCancelled else { return false }

@@ -296,7 +296,11 @@ public final class TextInserter {
     }
 
     private func copyInstead(_ text: String, reason: CopyReason, appName: String?, _ result: inout InsertionResult) {
-        _ = pasteboard.writePlain(text, markers: true)
+        let written = pasteboard.writePlain(text, markers: true)
+        if reason == .noTextField, written == nil {
+            result.outcome = .failed(.notInserted(.clipboardUnavailable, appName: appName))
+            return
+        }
         result.restore = .kept
         result.outcome = .failed(.copiedInstead(reason, appName: appName))
     }

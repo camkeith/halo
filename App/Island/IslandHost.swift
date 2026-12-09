@@ -102,8 +102,8 @@ struct NotchEnvironment: Equatable {
         var chords = DialInputs.Chords()
         /// The last dictation's hallmark: "on this Mac · <engine> · <seconds>", the cleanup model in its help.
         var hallmark: NotchContentState.Hallmark?
-        /// The facts a failure's notice needs.
-        var noticeContext = NoticeMapping.Context()
+        var expectsToKeepDictations = false
+        var savedDictationSession: UUID?
         /// The bound Hide While Presenting chord, for the one-time hint; nil when unbound.
         var presentingChord: String?
         /// The one-time presenting hint has shown (D8, `dictation.notch.presentingHintShown`).
@@ -249,7 +249,7 @@ struct NotchEnvironment: Equatable {
         }
         machine.showLatency = next.settings.showLatency
         machine.reduceMotion = next.reduceMotion
-        machine.savesToDictations = next.noticeContext.saved
+        machine.savesToDictations = next.expectsToKeepDictations
         hover.setClickOnly(next.clickOnly || next.settings.openOnClick)
         if next.hide != old.hide { hideChanged(from: old.hide, to: next.hide) }
         if next.state != old.state { drive(from: old.state, to: next.state) }
@@ -1657,7 +1657,7 @@ struct NotchEnvironment: Equatable {
             switch machine.destination {
             case .field: return "Listening \u{00B7} into \(machine.appName ?? NoticeMapping.unknownApp)"
             case .tray:
-                return snapshot.noticeContext.saved
+                return snapshot.expectsToKeepDictations
                     ? "Listening \u{00B7} no text field, saving to Dictations"
                     : "Listening \u{00B7} no text field, copying instead"
             case .noInput: return IslandAnnouncer.noInput(microphone: snapshot.microphone ?? "the microphone").text
@@ -1728,14 +1728,16 @@ struct NotchEnvironment: Equatable {
             return LastDictationInput(
                 status: .deleted, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
         }
+        let saved = snapshot.savedDictationSession == transcript.sessionID
         switch snapshot.lastOutcome {
         case .failed(.notInserted(.secureField, _))?:
             status = .passwordField
         case .failed(.transcriptionFailed)?:
             status = .notTranscribed
         case .failed(.copiedInstead(.noTextField, _))?:
-            status = .pasteable(
-                prefix: snapshot.noticeContext.saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.copied)
+            status = .pasteable(prefix: saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.copied)
+        case .failed(.notInserted(.clipboardUnavailable, _))?:
+            status = .pasteable(prefix: saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.notInserted)
         case .failed(.copiedInstead(_, let app))?:
             status = .pasteable(prefix: DialCatalog.Prefix.copied)
             destination = app
