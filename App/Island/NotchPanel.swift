@@ -117,7 +117,10 @@ final class NotchPanelContent: NSView {
         host.appearance = NSAppearance(named: state.increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
         hull.setIncreaseContrast(state.increaseContrast)
         hull.setLowerEdge(state.lowerEdge, highContrast: state.increaseContrast)
-        hull.apply(target, spring: spring, crossFade: state.reduceMotion, at: time)
+        // Timer and state changes must not interrupt or restart an in-flight hull transition.
+        if target != hull.target || hull.hull.path == nil {
+            hull.apply(target, spring: spring, crossFade: state.reduceMotion, at: time)
+        }
         #if DEBUG
             overlay?.update(metrics: metrics, target: target)
         #endif

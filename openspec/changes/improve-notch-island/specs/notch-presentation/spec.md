@@ -27,6 +27,8 @@ When a pointer slows over the housing, the notch SHALL lean out 10 pt on each si
 ### Requirement: Opening needs fresh intent
 The dial SHALL open on a 300 ms dwell, a slow-pointer rest commit, a click, or the "Show Halo Controls" shortcut. Aware, the dwell and the rest commit SHALL be armed only by pointer motion inside the sensor or a Halo target that arrives after the latest shape or state change; a change not caused by the pointer SHALL disarm them until the pointer leaves and returns. The hub SHALL never open on hover.
 
+While compact capture wings show, the dial SHALL open only on click or shortcut, not on dwell.
+
 #### Scenario: Parked pointer through a dictation
 - **WHEN** the pointer rests at the top centre without moving while a push-to-talk dictation runs through Ready and rest
 - **THEN** no dial opens
@@ -36,7 +38,7 @@ The dial SHALL open on a 300 ms dwell, a slow-pointer rest commit, a click, or t
 - **THEN** the dial opens
 
 ### Requirement: Compact states acknowledge hover
-When an armed pointer enters the housing or the free part of a compact wing, a compact notice SHALL lean out 6 pt per side and deepen to T while its trailing reading cross-fades to `chevron.down`, and compact capture wings SHALL keep their width, deepen to T + 6 and lift their reading from ink-2 to ink. When T equals H, both SHALL draw a 1 pt `border-dark` lower edge. It SHALL reverse 100 ms after the pointer leaves, with no glow, scale or overshoot.
+When an armed pointer enters the housing or the free part of a compact wing, a compact notice SHALL lean out 6 pt per side and deepen to T while its trailing reading cross-fades to `chevron.down`. It SHALL reverse 100 ms after the pointer leaves. Compact capture wings SHALL deepen once to T + 6 on pointer entry into their base silhouette, hold within the grown silhouette, and contract once on exit without following the pointer. The added area SHALL pass clicks through. The trailing reading lifts from ink-2 to ink except the paused timer, which remains dimmed and readable. When T equals H, both SHALL draw a 1 pt `border-dark` lower edge. Neither SHALL glow, scale or overshoot.
 
 #### Scenario: Hover over a compact notice
 - **WHEN** an armed pointer enters the housing while L1 "Recovered 1 dictation." shows compact
@@ -62,6 +64,10 @@ During capture the trailing wing SHALL show one reading, and SHALL stay empty un
 #### Scenario: No text field
 - **WHEN** a dictation starts with no focused text field and history on
 - **THEN** the trailing wing shows `tray.and.arrow.down` for 5 s and then the timer
+
+#### Scenario: Hover during pause or writing
+- **WHEN** the pointer enters or leaves the capture wings while dictation is paused or Halo is writing
+- **THEN** the frozen elapsed timer stays visible at the same reading
 
 #### Scenario: Gold stays in its lane
 - **WHEN** any island state is rendered

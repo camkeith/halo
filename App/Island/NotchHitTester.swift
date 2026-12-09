@@ -16,9 +16,9 @@ struct NotchPointer: Equatable {
     }
 }
 
-/// What you see is what you hit (improve-notch-island D6, report 17 §2.6). While a shape shows, a local and a global
-/// monitor run one point-in-path test per pointer event against the cached target path minus the covered bands,
-/// and flip the panel's `ignoresMouseEvents` only when the answer changes. The same test runs without an event
+/// While a shape shows, a local and a global monitor test the cached click path minus the covered bands.
+/// Capture's hover growth keeps the base click path and uses the larger path only to retain hover. The monitors
+/// flip the panel's `ignoresMouseEvents` only when the answer changes. The same test runs without an event
 /// (`retest`) at every target-shape commit, at settle, when `BodyClickGate` opens and after a gaps refresh; those
 /// re-tests never reach the hover gate. At rest nothing is installed: only the sensor takes events.
 @MainActor final class NotchHitTester {
@@ -67,6 +67,7 @@ struct NotchPointer: Equatable {
     private let monitors: Monitors
     private var tokens: [Any] = []
     private var path: CGPath?
+    private var hoverPath: CGPath?
     private var bands: [CGRect] = []
     private var metrics: NotchMetrics?
     /// Forwards every monitored event to the renderer, after the hit test ran for it.
@@ -91,16 +92,19 @@ struct NotchPointer: Equatable {
 
     /// The shape now targeted, in shape-local coordinates (nil at rest), with its covered bands. Installs or removes
     /// the monitors and re-tests the still pointer.
-    func setShape(_ shape: NotchShape?, bands: [CGRect], metrics: NotchMetrics) {
+    func setShape(_ shape: NotchShape?, bands: [CGRect], metrics: NotchMetrics, clickShape: NotchShape? = nil) {
         self.metrics = metrics
         self.bands = bands
         if let shape {
-            path = SilhouettePath.make(w: shape.w, d: shape.d, e: shape.e, r: shape.r, metrics: metrics)
+            let silhouette = Self.path(shape, metrics: metrics)
+            path = clickShape.map { Self.path($0, metrics: metrics) } ?? silhouette
+            hoverPath = clickShape == nil ? nil : silhouette
             if tokens.isEmpty {
                 tokens = monitors.install { [weak self] event in self?.handle(event) }
             }
         } else {
             path = nil
+            hoverPath = nil
             if !tokens.isEmpty {
                 monitors.remove(tokens)
                 tokens = []
@@ -120,9 +124,19 @@ struct NotchPointer: Equatable {
         apply(contains(pointer().location))
     }
 
-    /// True when a global point is inside the target shape and outside every covered band.
+    private static func path(_ shape: NotchShape, metrics: NotchMetrics) -> CGPath {
+        SilhouettePath.make(w: shape.w, d: shape.d, e: shape.e, r: shape.r, metrics: metrics)
+    }
+
+    /// True when a global point is inside the click target and outside every covered band.
     func contains(_ global: CGPoint) -> Bool {
         guard let path, let local = local(global) else { return false }
+        return SilhouettePath.contains(local, in: path, excluding: bands)
+    }
+
+    /// The grown capture silhouette retains hover without taking clicks in the added area.
+    func retainsCaptureHover(at global: CGPoint) -> Bool {
+        guard let path = hoverPath ?? path, let local = local(global) else { return false }
         return SilhouettePath.contains(local, in: path, excluding: bands)
     }
 

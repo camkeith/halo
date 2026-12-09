@@ -151,6 +151,7 @@ struct NotchEnvironment: Equatable {
     private var deps: Dependencies
     private var machine = IslandMachine()
     private var hover = HoverGate()
+    private var captureHovered = false
     /// The notices, owned by `NoticeCenter`.
     var queue: NoticeQueue { deps.notices.queue }
     private var clickGate = BodyClickGate()
@@ -219,6 +220,7 @@ struct NotchEnvironment: Equatable {
             hideAll()
         }
         if next.metrics != old.metrics, let metrics = next.metrics {
+            captureHovered = false
             canvas?.update(metrics: metrics)
             Self.logMetrics(metrics)
         }
@@ -249,6 +251,7 @@ struct NotchEnvironment: Equatable {
         let now = deps.clock()
         deps.notices.hotkeyDown()
         hover.dismiss(at: now)
+        captureHovered = false
         openedByClick = false
         readyTask?.cancel()
         let step = machine.handle(.hotkey(modelCold: modelCold, microphoneReady: microphoneReady, appName: appName))
@@ -281,6 +284,10 @@ struct NotchEnvironment: Equatable {
         gapR = right
         if let metrics = snapshot.metrics, let shape = committed {
             hitTester?.setBands(NotchLayout.coveredBands(shape, gapL: left, gapR: right, metrics: metrics))
+            if captureHovered, hitTester?.retainsCaptureHover(at: deps.pointer().location) != true {
+                captureHovered = false
+                render()
+            }
             recheckNoticeHover()
         }
     }
@@ -525,6 +532,10 @@ struct NotchEnvironment: Equatable {
         case .moved, .dragged:
             break
         }
+        if case .compactCapture = committed {
+            updateCaptureHover(kind, pointer, at: now)
+            return
+        }
         guard let metrics = snapshot.metrics else { return }
         let before = hover.phase
         let region = region(of: pointer.location)
@@ -540,6 +551,24 @@ struct NotchEnvironment: Equatable {
         syncNoticeHover(inside: region == .target, moved: true)
         armHoverTicks()
         hoverChanged(from: before, at: now)
+    }
+
+    /// Capture uses an entry/exit latch, not the dial's dwell. Growth is visual only outside the base target.
+    private func updateCaptureHover(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, at now: TimeInterval) {
+        let inside = hitTester?.retainsCaptureHover(at: pointer.location) == true
+        if !inside, hover.menuGuardActive, let metrics = snapshot.metrics,
+            metrics.top - pointer.location.y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts
+        {
+            refreshMenuGuard(at: now, point: pointer.location)
+        }
+        guard inside != captureHovered else { return }
+        if inside {
+            guard kind == .moved, pointer.buttons == 0, menuAllowsReveal(at: now, point: pointer.location) else {
+                return
+            }
+        }
+        captureHovered = inside
+        render(cause: .pointer)
     }
 
     /// Motion acquires a pause; the notice owns it even when a dwell disarms the reveal gate.
@@ -956,6 +985,10 @@ struct NotchEnvironment: Equatable {
         let canvas = self.canvas ?? makeCanvas(metrics)
         canvas.sensorActive = env.sensorOn && committed == nil
         let shape = shapeState(env: env, metrics: metrics)
+        switch shape {
+        case .compactCapture: break
+        default: captureHovered = false
+        }
         updatePresentingHint(shape)
         guard shape != .rest else {
             retractToRest(canvas, metrics: metrics, now: now, cause: cause)
@@ -964,15 +997,17 @@ struct NotchEnvironment: Equatable {
         let content = contentState(shape: shape, metrics: metrics, now: now)
         guard shape != committed || content != committedContent else { return }
         let from = committed
-        let spring = springFor(from: from ?? .rest, to: shape, cause: cause)
+        let shapeChanged = from != shape || committedContent?.metrics != metrics
+        let target = NotchLayout.target(shape, metrics: metrics)
+        let spring = shapeChanged ? springFor(from: from ?? .rest, to: shape, cause: cause) : nil
         let open = shape.isExpanded && from?.isExpanded != true
         let signpost =
             open && cause == .pointer
             ? deps.signposter.beginInterval("notchOpen", id: deps.signposter.makeSignpostID()) : nil
         updateClickGate(from: from, to: shape, content: content, now: now)
-        settleTask?.cancel()
+        if shapeChanged { settleTask?.cancel() }
         canvas.sensorActive = false
-        canvas.commit(content, target: NotchLayout.target(shape, metrics: metrics), spring: spring, at: now)
+        canvas.commit(content, target: target, spring: spring, at: now)
         if let signpost { deps.signposter.endInterval("notchOpen", signpost) }
         if open, cause == .pointer { hapticForHoverOpen(shape, now: now) }
         if from != shape {
@@ -982,12 +1017,18 @@ struct NotchEnvironment: Equatable {
         committed = shape
         committedContent = content
         deps.gapsPeriodic(Self.isCompact(shape))
-        hitTester?.setShape(
-            NotchLayout.target(shape, metrics: metrics),
-            bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics), metrics: metrics)
+        if shapeChanged {
+            let clickShape =
+                shape == .compactCapture(hovered: true)
+                ? NotchLayout.target(.compactCapture(hovered: false), metrics: metrics) : nil
+            hitTester?.setShape(
+                target,
+                bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics),
+                metrics: metrics, clickShape: clickShape)
+            armSettle(spring)
+        }
         recheckNoticeHover()
         canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
-        armSettle(spring)
     }
 
     /// The first dial ever opened at rest shows "Presenting? <chord> hides Halo" as its meta row until it closes, once
@@ -1076,6 +1117,7 @@ struct NotchEnvironment: Equatable {
     }
 
     private func hideAll() {
+        captureHovered = false
         settleTask?.cancel()
         deps.gapsPeriodic(false)
         canvas?.acceptsBodyClicks = false
@@ -1197,7 +1239,7 @@ struct NotchEnvironment: Equatable {
             if wingsOut { return .capturingDial }
             return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .aware, .rest:
-            if wingsOut { return .compactCapture(hovered: hover.acknowledging) }
+            if wingsOut { return .compactCapture(hovered: captureHovered) }
             if hover.phase == .aware { return .aware(notice: queue.awareNotice != nil) }
             return .rest
         }

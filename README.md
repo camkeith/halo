@@ -53,6 +53,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 
 - Always-on capture: the separate, opt-in background recording source proposed for the local library. It is not a dictation mode. See [always-on capture and time views](docs/research/15-always-on-timeline.md).
 - On a notched Mac, dictation can use the notch island instead of the floating bar. Settings calls this Show Halo in (Automatic, Notch, or Floating bar). The island shows listening, writing, paused, notices and a dial. Meetings and always-on keep the floating bar. Hide for an hour, until next launch, or while you present, and dragging into the notch, are still planned.
+  In the notch improvement preview, the capture wings grow once on pointer entry and shrink once on exit. The extra area passes clicks through, and the elapsed timer stays visible and frozen while dictation is paused or Halo is writing.
 - A personal dictionary, corrections Halo learns from, and snippets.
 - Command Mode and Transforms: edit selected text by voice, with a preview of the change before it is applied (16 GB Macs and up).
 

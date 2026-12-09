@@ -56,6 +56,41 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    @Test func captureMembraneGrowsOnceAndKeepsNearbyClicksOutside() {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.update { $0.reduceMotion = false }
+        rig.host.setGaps(left: 120, right: 120)
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        let session = UUID()
+        rig.update { $0.state = .listening(.toggle, sessionID: session) }
+
+        let entry = rig.global(x: 0, y: rig.metrics.h / 2)
+        let addedSilhouette = rig.global(x: 0, y: rig.metrics.t + 2)
+        let outside = rig.global(x: 0, y: rig.metrics.t + 11)
+        let start = rig.canvas.commits.count
+        rig.pointer.send(.moved, to: addedSilhouette)
+        #expect(rig.canvas.commits.count == start, "growth must start in the base silhouette")
+        rig.pointer.send(.moved, to: entry)
+        #expect(rig.host.committed == .compactCapture(hovered: true))
+        #expect(rig.canvas.commits.count == start + 1)
+        #expect(rig.canvas.ignoresMouseEvents == false)
+
+        clock.now += 0.5
+        rig.host.hoverTick(at: clock.now)
+        rig.pointer.send(.moved, to: addedSilhouette)
+        #expect(rig.host.committed == .compactCapture(hovered: true), "no second unfold on dwell")
+        #expect(rig.canvas.commits.count == start + 1, "movement must not retarget the hull")
+        #expect(rig.canvas.ignoresMouseEvents, "the added silhouette must not take nearby clicks")
+        rig.pointer.send(.leftDown, to: addedSilhouette)
+        #expect(rig.host.committed == .compactCapture(hovered: true))
+
+        rig.pointer.send(.moved, to: outside)
+        #expect(rig.host.committed == .compactCapture(hovered: false))
+        rig.pointer.send(.moved, to: addedSilhouette)
+        #expect(rig.canvas.commits.count == start + 2, "one contraction and no reentry from the fringe")
+    }
+
     @Test func coldStartWaitsUntilFiveSecondsWhenFocusTimesOut() throws {
         let clock = MenuProbe()
         let rig = NotchRig(clock: { clock.now })
@@ -99,15 +134,20 @@ import Testing
             $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
         }
         #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
+        rig.pointer.send(.moved, to: rig.global(x: 0, y: rig.metrics.h / 2))
 
         clock.now = 12.75
         rig.update {
             $0.state = writes ? .finalizing(sessionID: id) : .paused(.toggle, sessionID: id)
         }
         #expect(try #require(rig.canvas.commits.last?.content).trailing == .text("00:02"))
+        #expect(rig.host.committed == .compactCapture(hovered: true))
 
         clock.now = 20
         rig.update { $0.increaseContrast.toggle() }
+        #expect(rig.canvas.commits.last?.content.trailing == .text("00:02"))
+        rig.pointer.send(.moved, to: rig.global(x: 400, y: 400))
+        #expect(rig.host.committed == .compactCapture(hovered: false))
         #expect(rig.canvas.commits.last?.content.trailing == .text("00:02"))
         if !writes {
             rig.update { $0.state = .finalizing(sessionID: id) }

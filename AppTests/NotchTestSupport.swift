@@ -59,6 +59,7 @@ import Testing
     private(set) var installs = 0
     private(set) var removals = 0
     private(set) var installed = 0
+    private var handler: (@MainActor (NotchHitTester.Event) -> Void)?
 
     var provider: @MainActor () -> NotchPointer {
         { [self] in NotchPointer(location: self.location, buttons: self.buttons) }
@@ -66,15 +67,22 @@ import Testing
 
     var monitors: NotchHitTester.Monitors {
         NotchHitTester.Monitors(
-            install: { [self] _ in
+            install: { [self] handler in
+                self.handler = handler
                 self.installs += 1
                 self.installed += 1
                 return ["global", "local"]
             },
             remove: { [self] _ in
+                self.handler = nil
                 self.removals += 1
                 self.installed -= 1
             })
+    }
+
+    func send(_ kind: NotchHitTester.Event.Kind, to point: CGPoint) {
+        location = point
+        handler?(NotchHitTester.Event(kind: kind, pointer: provider()))
     }
 }
 
