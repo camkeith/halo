@@ -929,6 +929,11 @@ struct NotchEnvironment: Equatable {
         case .notice(let notice):
             deps.notices.act(on: notice)
         case .toggleRecent:
+            guard
+                hover.phase == .hub
+                    || (hover.phase == .open
+                        && dialInputs(now: deps.date().timeIntervalSinceReferenceDate).recentAvailable)
+            else { return }
             let signpost = deps.signposter.beginInterval("notchHubOpen", id: deps.signposter.makeSignpostID())
             hover.recentClicked(at: now)
             render(cause: .pointer)
@@ -1024,6 +1029,16 @@ struct NotchEnvironment: Equatable {
         #endif
         let now = deps.clock()
         defer { scheduleHover(at: now) }
+        if hover.phase == .hub {
+            let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
+            if !inputs.recentAvailable {
+                hover.recentClicked(at: now)
+                hoveredRow = nil
+                if case .shelfRow? = pinnedFocus?.position {
+                    pinnedFocus = PinnedFocus(slots: DialCatalog.slots(for: inputs))
+                }
+            }
+        }
         syncConditions()
         syncPinned(at: now)
         let env = environment
@@ -1038,7 +1053,7 @@ struct NotchEnvironment: Equatable {
         deps.bar?.setPresentation(env.bar)
         let canvas = self.canvas ?? makeCanvas(metrics)
         canvas.sensorActive = env.sensorOn && committed == nil
-        let shape = shapeState(env: env, metrics: metrics)
+        let shape = shapeState(env: env)
         if fadingToRest, cause == .hotkey || !env.notchShowsCapture {
             // A new capture or privacy boundary must not inherit a closing body.
             hideAll()
@@ -1308,7 +1323,7 @@ struct NotchEnvironment: Equatable {
     }
 
     /// The one shape for this frame (report 17 §3): a notice first, then the hub or dial, the capture wings, Aware.
-    private func shapeState(env: NotchEnvironment, metrics: NotchMetrics) -> NotchShapeState {
+    private func shapeState(env: NotchEnvironment) -> NotchShapeState {
         if let notice = notchNotice {
             if notice.form == .expanded { return .notice(width: Self.noticeWidth(notice.notice)) }
             return .compactNotice(hovered: hover.acknowledging)
@@ -1316,9 +1331,8 @@ struct NotchEnvironment: Equatable {
         guard env.notchShowsCapture else { return .rest }
         switch hover.phase {
         case .hub:
-            let available = shelfRows.filter { $0.id != lastDictationID }.count
             return .hub(
-                rows: max(1, min(NotchLayout.shelfRows(metrics: metrics), available)),
+                rows: fittedShelfRowCount,
                 withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .open:
             if wingsOut { return .capturingDial }
@@ -1531,6 +1545,12 @@ struct NotchEnvironment: Equatable {
         return transcript.text
     }
 
+    private var fittedShelfRowCount: Int {
+        guard let metrics = snapshot.metrics else { return 0 }
+        let lastID = lastDictationID
+        return min(NotchLayout.shelfRows(metrics: metrics), shelfRows.count { $0.id != lastID })
+    }
+
     func dialInputs(now: TimeInterval) -> DialInputs {
         let layout: DialInputs.Layout
         switch machine.capture {
@@ -1546,7 +1566,7 @@ struct NotchEnvironment: Equatable {
         return DialInputs(
             layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
             showRecent: snapshot.settings.showRecentDictations,
-            shelfRowCount: shelfRows.filter { $0.id != lastDictationID }.count, hubOpen: hover.phase == .hub,
+            shelfRowCount: fittedShelfRowCount, hubOpen: hover.phase == .hub,
             speech: snapshot.speech, holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
             microphone: snapshot.microphone, copyConfirmed: copiedAt.map { now - $0 < 1 } ?? false,
             chords: snapshot.chords, now: now)

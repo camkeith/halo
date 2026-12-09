@@ -314,6 +314,74 @@ import Testing
         #expect(!off.host.pinned)
     }
 
+    @Test func aShelfThatCannotFitRoutesToDictationsInstead() throws {
+        var actions: [DialAction] = []
+        let rig = NotchRig(perform: { actions.append($0) })
+        let shallow = NotchMetrics(
+            fixture: .init(size: CGSize(width: 1728, height: 700), leftAuxWidth: 771, rightAuxWidth: 772, h: 32, m: 34))
+        rig.update {
+            $0.metrics = shallow
+            $0.settings.showRecentDictations = true
+            $0.historyOn = true
+        }
+        rig.host.setShelf([Self.shelfRow])
+        rig.host.showControls()
+        let slot = try #require(Self.renderedDial(rig)?.slots[4])
+        #expect(slot.id == .dictations)
+        rig.host.perform(slot.action)
+        #expect(actions == [.openDictations])
+        #expect(Self.isDial(Self.shape(rig)))
+
+        rig.host.showControls()
+        #expect(rig.host.committed == nil)
+    }
+
+    @Test(arguments: ["setting", "history", "rows", "resize"])
+    func anOpenShelfFallsBackToTheDialWhenItBecomesUnavailable(cause: String) throws {
+        let rig = NotchRig()
+        rig.update {
+            $0.settings.showRecentDictations = true
+            $0.historyOn = true
+        }
+        rig.host.setShelf([Self.shelfRow])
+        rig.host.showControls()
+        let recent = try #require(Self.renderedDial(rig)?.slots[4])
+        try #require(recent.id == .recent)
+        rig.host.perform(recent.action)
+        #expect(Self.shape(rig) == .hub(rows: 1, withText: false))
+        #expect(Self.renderedDial(rig)?.shelf.map(\.id) == [Self.shelfRow.id])
+        rig.host.dialKey(.down)
+        #expect(rig.canvas.commits.last?.content.focus == .shelfRow(0))
+
+        switch cause {
+        case "setting": rig.update { $0.settings.showRecentDictations = false }
+        case "history": rig.update { $0.historyOn = false }
+        case "rows": rig.host.setShelf([])
+        default:
+            rig.update {
+                $0.metrics?.frame.size.height = 700
+                $0.metrics?.visibleFrame.size.height = 666
+            }
+        }
+        #expect(Self.shape(rig) == .dial(withText: false))
+        #expect(Self.renderedDial(rig)?.slots[4]?.id == .dictations)
+        #expect(Self.renderedDial(rig)?.shelf.isEmpty == true)
+        #expect(rig.host.pinned)
+        #expect(rig.canvas.commits.last?.content.focus == .slot(0))
+        // A rendered Recent callback may arrive after the update; it must no longer reopen the hub.
+        rig.host.perform(recent.action)
+        #expect(Self.shape(rig) == .dial(withText: false))
+    }
+
+    private static var shelfRow: NotchShelfRow {
+        NotchShelfRow(
+            id: "earlier", time: "13:41", app: "Slack", duration: 4, preview: "Earlier words.", outcome: .inserted)
+    }
+
+    private static func renderedDial(_ rig: NotchRig) -> NotchContentState.Dial? {
+        if case .dial(let dial)? = rig.canvas.commits.last?.content.body { dial } else { nil }
+    }
+
     @Test func arrowsMoveTheFocusAndReturnRunsTheFocusedControl() {
         let rig = NotchToolsRig()
         rig.last = Self.transcript()
