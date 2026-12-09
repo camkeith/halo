@@ -223,6 +223,37 @@ import Testing
         #expect(section.scrollRequest == CalendarScrollRequest(minute: 10 * 60, id: 1))
     }
 
+    @Test(arguments: [14, 15])
+    func todaySlidesWithinThePrefetchAndFadesBeyondIt(daysAway: Int) throws {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        let today = section.calendar.startOfDay(for: section.now)
+        let away = try #require(section.calendar.date(byAdding: .day, value: daysAway, to: today))
+        section.show(.day, containing: away)
+
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: away, weekdaysOnly: false, calendar: section.calendar))
+        strip.columnWidth = 100
+        let view = DayStripScrollView(frame: NSRect(x: 0, y: 0, width: 960, height: 400))
+        let coordinator = CalendarStripRepresentable.Coordinator()
+        coordinator.view = view
+        coordinator.calendar = section.calendar
+        coordinator.follow(period: section.model.period, strip: strip, layoutChanged: false)
+
+        section.today()
+        coordinator.follow(period: section.model.period, strip: strip, layoutChanged: false)
+
+        let target = CGFloat(-daysAway) * strip.columnWidth
+        if daysAway == 14 {
+            #expect(view.settleTarget == target)
+            #expect(strip.fades == 0)
+        } else {
+            #expect(view.settleTarget == nil)
+            #expect(strip.offset == target)
+            #expect(strip.fades == 1)
+        }
+    }
+
     @Test func theNowAndNextLineJumpsToItsEvents() async throws {
         let harness = CalendarSectionHarness(events: [
             CalendarModelHarness.event("design", title: "Design review", day: 9, hour: 10, minutes: 90),

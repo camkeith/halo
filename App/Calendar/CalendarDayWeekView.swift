@@ -209,7 +209,10 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             let current = Int(((view.settleTarget ?? view.offset) / strip.columnWidth).rounded())
             let distance = column - current
             guard distance != 0 else { return }
-            if abs(distance) > DayStripSnap.maxDays * 4 {
+            let currentDay = strip.window.date(atColumn: current)
+            let targetDay = strip.window.date(atColumn: column)
+            let dayDistance = calendar.dateComponents([.day], from: currentDay, to: targetDay).day ?? distance
+            if abs(dayDistance) > DayStripSnap.maxDays {
                 view.jump(to: target)
                 strip.offset = target
                 strip.fades += 1
