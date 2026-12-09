@@ -85,6 +85,7 @@ import SwiftUI
         if !shown {
             model.openPopover = nil
             popovers.dismissOverflow()
+            dismissHiddenList()
         }
         if shown && !hasAppeared {
             hasAppeared = true
@@ -101,6 +102,7 @@ import SwiftUI
         if !visible {
             model.openPopover = nil
             popovers.dismissOverflow()
+            dismissHiddenList()
         }
         updateSurfaceVisibility()
     }
@@ -210,13 +212,31 @@ import SwiftUI
 
     var hiddenLabel: String? { CalendarHeaderText.hidden(calendars: hiddenCalendarCount, kinds: hiddenKinds) }
 
-    /// The hidden list's popover is showing (from the header's hidden button).
-    var isHiddenListShown = false
+    /// Keep the opening set of rows while the popover is up. Their check states and the count remain live.
+    private(set) var hiddenListRows: HiddenListRows?
+
+    struct HiddenListRows {
+        let calendarIDs: Set<String>
+        let kinds: Set<CalendarHaloKind>
+    }
 
     func showHiddenList() {
+        if hiddenListRows != nil {
+            dismissHiddenList()
+            return
+        }
+        let hidden = model.hiddenCalendars
+        let ids = model.service.calendars.filter { calendar in hidden.contains { $0.matches(calendar) } }.map(\.id)
+        let kinds = Set(hiddenKinds)
+        guard !ids.isEmpty || !kinds.isEmpty else { return }
+        popovers.dismissOverflow()
+        popovers.dismissEventImmediately()
+        datePicker.closeGoToDate()
         model.openPopover = nil
-        isHiddenListShown = true
+        hiddenListRows = HiddenListRows(calendarIDs: Set(ids), kinds: kinds)
     }
+
+    func dismissHiddenList() { hiddenListRows = nil }
 
     /// The zone the grid shows.
     var displayZone: TimeZone { calendar.timeZone }
@@ -269,7 +289,7 @@ import SwiftUI
     func toggleGoToDate(below anchor: NSView?, restoreTitleFocus: @escaping () -> Void = {}) {
         guard let anchor else { return }
         let day = visibleDays.first ?? yearDateFocus ?? model.period.interval.start
-        isHiddenListShown = false
+        dismissHiddenList()
         popovers.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -498,7 +518,7 @@ struct CalendarSectionView: View {
                     scrollRequest: section.scrollRequest, popovers: section.popovers,
                     openDay: { [weak section] in section?.openDay($0) }
                 ) {
-                    section.isHiddenListShown = false
+                    section.dismissHiddenList()
                 }
                 // Rebuild the strip's day-to-column mapping when entering or leaving a five-day Week.
                 .id(model.period.view == .week && section.settings.weekdaysOnly)

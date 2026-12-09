@@ -142,7 +142,8 @@ struct CalendarSectionHeader: View {
 
     var body: some View {
         let items = CalendarHeaderItem.items(
-            hiddenShown: section.hiddenLabel != nil, timeZoneShown: section.settings.timeZoneSupport)
+            hiddenShown: section.hiddenLabel != nil || section.hiddenListRows != nil,
+            timeZoneShown: section.settings.timeZoneSupport)
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             HStack(spacing: HaloTokens.Spacing.sm) {
                 ForEach(items, id: \.self) { item in
@@ -167,7 +168,9 @@ struct CalendarSectionHeader: View {
         .onDisappear {
             section.activatePeriodTitle = nil
             section.datePicker.closeGoToDate()
+            section.dismissHiddenList()
         }
+        .onChange(of: section.model.period) { _, _ in section.dismissHiddenList() }
     }
 
     @ViewBuilder private func view(for item: CalendarHeaderItem) -> some View {
@@ -215,18 +218,25 @@ struct CalendarSectionHeader: View {
             .accessibilityLabel(section.title)
             .accessibilityHint("Go to Date")
         case .hidden:
-            if let label = section.hiddenLabel {
-                Button(label) { section.showHiddenList() }
-                    .controlSize(.small)
-                    .help("Choose which calendars show")
-                    .popover(isPresented: $section.isHiddenListShown, arrowEdge: .bottom) {
-                        ScrollView {
-                            CalendarListView(section: section).padding(HaloTokens.Spacing.md)
-                        }
-                        .frame(width: 260)
-                        .frame(maxHeight: 420)
+            Button(section.hiddenLabel ?? "Nothing hidden") { section.showHiddenList() }
+                .controlSize(.small)
+                .help("Choose which calendars show")
+                .popover(
+                    isPresented: Binding(
+                        get: { section.hiddenListRows != nil },
+                        set: { if !$0 { section.dismissHiddenList() } }),
+                    arrowEdge: .bottom
+                ) {
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                        Text(section.hiddenLabel ?? "Nothing hidden")
+                            .haloTextStyle(HaloTokens.Typography.callout)
+                            .accessibilityAddTraits(.isHeader)
+                        ScrollView { CalendarListView(section: section) }
                     }
-            }
+                    .padding(HaloTokens.Spacing.md)
+                    .frame(width: 280, alignment: .leading)
+                    .frame(maxHeight: 420)
+                }
         case .timeZone:
             Menu(
                 section.displayZone.localizedName(for: .shortGeneric, locale: .current)

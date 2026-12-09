@@ -78,7 +78,8 @@ struct CalendarListView: View {
                     }
                 }
             }
-            let kinds = section.sourcedKinds.sorted { $0.rawValue < $1.rawValue }
+            let kinds = (inSidebar ? section.sourcedKinds : section.hiddenListRows?.kinds ?? [])
+                .sorted { $0.rawValue < $1.rawValue }
             if !kinds.isEmpty {
                 Text("Halo")
                     .haloTextStyle(HaloTokens.Typography.caption)
@@ -101,6 +102,7 @@ struct CalendarListView: View {
         var order: [String] = []
         var groups: [String: Account] = [:]
         for calendar in section.model.service.calendars {
+            guard inSidebar || section.hiddenListRows?.calendarIDs.contains(calendar.id) == true else { continue }
             if groups[calendar.sourceID] == nil {
                 order.append(calendar.sourceID)
                 groups[calendar.sourceID] = Account(id: calendar.sourceID, title: calendar.accountTitle, calendars: [])
@@ -113,24 +115,33 @@ struct CalendarListView: View {
     @ViewBuilder private func calendarRow(_ calendar: CalendarInfo) -> some View {
         let shown = !section.model.hiddenCalendars.contains { $0.matches(calendar) }
         let swatch = CalendarBlockContent.swatch(calendar.color)
-        let toggle = {
-            CalendarVisibility.click(calendar, CalendarVisibility.click(for: NSApp.currentEvent), in: section)
-        }
-        if inSidebar {
-            HStack(spacing: HaloTokens.Spacing.sm) {
-                CalendarSidebarCheckbox(title: calendar.title, isOn: shown, toggle: toggle)
-                    .fixedSize()
-                CalendarSwatchDot(swatch: swatch)
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            CalendarVisibilityCheckbox(title: calendar.title, isOn: shown) {
+                let click = inSidebar ? CalendarVisibility.click(for: NSApp.currentEvent) : .plain
+                CalendarVisibility.click(calendar, click, in: section)
             }
-        } else {
-            CalendarListRow(isOn: shown, label: calendar.title, toggle: toggle) {
-                CalendarSwatchDot(swatch: swatch)
-            }
-            .help(shown ? "Hide \(calendar.title)" : "Show \(calendar.title)")
+            .fixedSize()
+            CalendarSwatchDot(swatch: swatch)
         }
     }
 
-    private func kindRow(_ kind: CalendarHaloKind) -> some View {
+    @ViewBuilder private func kindRow(_ kind: CalendarHaloKind) -> some View {
+        if !inSidebar {
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                CalendarVisibilityCheckbox(title: kind.pluralTitle, isOn: section.settings.haloKinds.contains(kind)) {
+                    CalendarVisibility.toggle(kind, in: section)
+                }
+                .fixedSize()
+                Image(systemName: kind.symbol)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .accessibilityHidden(true)
+            }
+        } else {
+            sidebarKindRow(kind)
+        }
+    }
+
+    private func sidebarKindRow(_ kind: CalendarHaloKind) -> some View {
         CalendarListRow(
             isOn: section.settings.haloKinds.contains(kind), label: kind.pluralTitle,
             toggle: { CalendarVisibility.toggle(kind, in: section) },
@@ -150,8 +161,8 @@ struct CalendarListView: View {
     }
 }
 
-/// A native checkbox keeps its own focus and Space action inside the sidebar's selection list.
-private struct CalendarSidebarCheckbox: NSViewRepresentable {
+/// A native checkbox keeps its own focus and Space action in a calendar list.
+private struct CalendarVisibilityCheckbox: NSViewRepresentable {
     let title: String
     let isOn: Bool
     let toggle: () -> Void
