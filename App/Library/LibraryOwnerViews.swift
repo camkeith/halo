@@ -15,7 +15,12 @@ enum LibraryOwnerViews {
         -> @MainActor (LibraryItemRef) -> AnyView?
     {
         let actions = dictations.map { Self.actions(library: library, dictations: $0) }
-        let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
+        let focusSearch: @MainActor () -> Void = { [weak library] in
+            guard let library, library.state.destination == .section(.dictations), library.state.path.isEmpty else {
+                return
+            }
+            library.perform(.search)
+        }
         return { ref in
             switch ref {
             case .section(.dictations):

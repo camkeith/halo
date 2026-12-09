@@ -170,8 +170,8 @@ public enum LibraryShortcuts {
         add(KeyChord("i", [.option, .command]), "Show Inspector", "add-notes-editor", .reserved)
         add(KeyChord("n", .command), "New Note", "add-notes-editor", .reserved)
         add(KeyChord("t", .command), "Today Note", "add-notes-editor", .reserved)
-        // The menu item is add-notes-editor's. Until then a list handles ⌘F itself and focuses the toolbar search
-        // (D14); an item view never does, so Find in Note can take the chord there.
+        // The menu item is add-notes-editor's. Calendar and list roots handle ⌘F to focus toolbar search;
+        // an item view never does, so Find in Note can take the chord there.
         add(KeyChord("f", .command), "Find in Note", "add-notes-editor", .reserved)
         add(KeyChord("s", [.option, .command]), "Save Version", "add-notes-editor", .reserved)
         add(KeyChord("n", [.shift, .command]), "New Meeting Note", "add-meeting-capture", .reserved)

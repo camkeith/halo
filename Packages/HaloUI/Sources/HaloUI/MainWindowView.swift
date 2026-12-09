@@ -199,10 +199,12 @@ private struct LibraryDetailRoot: View {
     var body: some View {
         let owned = ownedRoot
         content(owned: owned)
-            // Command-F in a list focuses the toolbar search, as in Dictations (K9); an item view keeps it for
-            // Find in Note (add-notes-editor).
+            // Command-F in Calendar or a list focuses the toolbar search. The root can still receive the key
+            // while an item is pushed; leave it available for Find in Note (add-notes-editor) in that case.
             .onKeyPress(phases: .down) { press in
-                guard press.modifiers == .command, press.characters == "f" else { return .ignored }
+                guard state.path.isEmpty, press.modifiers == .command, press.characters == "f" else {
+                    return .ignored
+                }
                 state.focusSearchRequest += 1
                 return .handled
             }
