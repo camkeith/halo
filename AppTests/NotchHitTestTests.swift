@@ -155,6 +155,46 @@ import Testing
         }
     }
 
+    @Test(arguments: [3.75, 6.75])
+    func resumeKeepsElapsedTimeAcrossCaptureSegments(activeBeforePause: TimeInterval) {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        let id = UUID()
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update {
+            $0.state = .listening(.toggle, sessionID: id)
+            $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+        }
+
+        clock.now += activeBeforePause
+        rig.host.captureElapsedTick()
+        rig.update { $0.state = .paused(.toggle, sessionID: id) }
+        let paused = rig.canvas.commits.last?.content
+        #expect(paused?.trailing == .text(activeBeforePause < 5 ? "00:03" : "00:06"))
+        clock.now = 50
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content == paused)
+
+        rig.update { $0.state = .listening(.toggle, sessionID: id) }
+        clock.now = 51.25
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content.trailing == .text(activeBeforePause < 5 ? "00:05" : "00:08"))
+
+        clock.now = 52.5
+        rig.update { $0.state = .finalizing(sessionID: id) }
+        let writing = rig.canvas.commits.last?.content
+        #expect(writing?.trailing == .text(activeBeforePause < 5 ? "00:06" : "00:09"))
+        clock.now = 80
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content == writing)
+
+        rig.host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+        rig.update { $0.state = .listening(.toggle, sessionID: UUID()) }
+        clock.now = 85
+        rig.host.captureElapsedTick()
+        #expect(rig.canvas.commits.last?.content.trailing == .text("00:05"))
+    }
+
     @Test func dialGateOpeningRetestsStillPointer() async throws {
         let rig = NotchRig()
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)

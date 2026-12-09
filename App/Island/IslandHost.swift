@@ -175,6 +175,7 @@ struct NotchEnvironment: Equatable {
     private var hoverTask: Task<Void, Never>?
     private var elapsedTask: Task<Void, Never>?
     private var elapsedStartedAt: TimeInterval?
+    private var elapsedBeforeSegment: TimeInterval = 0
     private var focusTask: Task<Void, Never>?
     /// C1 is the last frame before Halo hides: the queue learns `hidden` once it has shown and left.
     private var c1Showing = false
@@ -259,7 +260,7 @@ struct NotchEnvironment: Equatable {
         if step.capture == .warming || step.capture == .listening {
             stepWing(.listening(labeled: false))
             armFocus()
-            armElapsed()
+            startElapsed(at: now)
         }
         render(cause: .hotkey)
         deps.flush()
@@ -378,13 +379,15 @@ struct NotchEnvironment: Equatable {
         case .listening:
             if machine.capture == .paused {
                 machine.handle(.resume)
+                machine.handle(.tick(elapsed: elapsedBeforeSegment))
             } else if machine.capture != .listening && machine.capture != .warming {
                 // A start the hotkey path did not paint (a menu start before `beforeCapturePaint`).
                 machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: name))
                 armFocus()
+                startElapsed(at: deps.clock())
             }
             stepWing(.listening(labeled: false))
-            armElapsed()
+            if elapsedStartedAt == nil { armElapsed(at: deps.clock()) }
         case .paused:
             if machine.capture == .listening || machine.capture == .warming {
                 machine.handle(.pause)
@@ -473,10 +476,15 @@ struct NotchEnvironment: Equatable {
         machine.handle(.focusResolved(hasField: focus.hasTextField && !focus.isSecure))
     }
 
-    private func armElapsed() {
-        guard elapsedTask == nil else { return }
-        let started = deps.clock()
-        elapsedStartedAt = started
+    private func startElapsed(at now: TimeInterval) {
+        stopElapsed()
+        elapsedBeforeSegment = 0
+        machine.elapsed = 0
+        armElapsed(at: now)
+    }
+
+    private func armElapsed(at now: TimeInterval) {
+        elapsedStartedAt = now
         elapsedTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -489,14 +497,15 @@ struct NotchEnvironment: Equatable {
 
     func captureElapsedTick() {
         guard let started = elapsedStartedAt else { return }
-        machine.handle(.tick(elapsed: deps.clock() - started))
+        machine.handle(.tick(elapsed: elapsedBeforeSegment + (deps.clock() - started)))
         render()
     }
 
     private func stopElapsed(freeze: Bool = false) {
         // Capture the transition time, not the last one-second display sample.
         if freeze, let started = elapsedStartedAt {
-            machine.handle(.tick(elapsed: deps.clock() - started))
+            elapsedBeforeSegment += deps.clock() - started
+            machine.handle(.tick(elapsed: elapsedBeforeSegment))
         }
         elapsedStartedAt = nil
         elapsedTask?.cancel()
