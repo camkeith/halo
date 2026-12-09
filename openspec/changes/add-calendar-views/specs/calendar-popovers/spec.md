@@ -112,7 +112,7 @@ Popovers SHALL use application-defined behavior with one local mouse-down monito
 
 #### Scenario: Click another block
 - **WHEN** an event popover is open and the user clicks a different block once
-- **THEN** the popover closes and the clicked block is selected
+- **THEN** the popover closes and the clicked block is selected; if it is a timed event in Week, its detail popover opens
 
 #### Scenario: Click the floating bar
 - **WHEN** an event popover is open and the user clicks the floating bar's pause button
@@ -246,7 +246,7 @@ The event popover SHALL be read only and SHALL show, in this order and omitting 
 
 #### Scenario: Own event
 - **WHEN** the user opens a non-repeating event on a writable calendar with a location, a 10-minute alert and notes
-- **THEN** the popover shows the title, location, Date, Calendar "Work · iCloud", Alert "10 minutes before", the notes and a footer with Open in Calendar, and no Repeat, Invitees or Show as row
+- **THEN** the popover shows the title, Date, the location under its own secondary-text "Location" label, Calendar "Work · iCloud", Alert "10 minutes before", the notes and a footer with Open in Calendar, and no Repeat, Invitees or Show as row
 
 ### Requirement: Event popover rows stay in place
 Rows SHALL keep their relative order in every state of the event popover, with a 68 pt label column and fixed row heights. A later change MAY insert a row only at its fixed position in design.md D13 and SHALL NOT reorder rows.

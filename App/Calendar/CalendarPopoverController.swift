@@ -81,16 +81,10 @@ struct CalendarTimedEventInteraction: ViewModifier {
         content
             .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
             .gesture(
-                TapGesture(count: 2).onEnded {
-                    select(target)
-                    open(target)
-                }
-                .exclusively(before: TapGesture().onEnded { select(target) })
+                TapGesture(count: 2).onEnded { activate(target) }
+                    .exclusively(before: TapGesture().onEnded { activate(target) })
             )
-            .accessibilityAction(named: Text("Show Event Details")) {
-                select(target)
-                open(target)
-            }
+            .accessibilityAction(named: Text("Show Event Details")) { activate(target) }
             .onChange(of: model.openPopover == target) { _, shown in
                 if !shown { presenter?.close() }
             }
@@ -100,7 +94,8 @@ struct CalendarTimedEventInteraction: ViewModifier {
             }
     }
 
-    private func open(_ target: CalendarObjectKey) {
+    private func activate(_ target: CalendarObjectKey) {
+        select(target)
         guard model.period.view == .week, model.openPopover != target, let view = anchor.view else { return }
         let presenter = self.presenter ?? CalendarPopoverController()
         self.presenter = presenter
@@ -134,7 +129,6 @@ struct CalendarEventPopoverView: View {
                 .accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                    if let location = event.location, !location.isEmpty { Text(location) }
                     let dateStyle = Date.FormatStyle(date: .complete, calendar: calendar, timeZone: calendar.timeZone)
                     Text(event.start.formatted(dateStyle))
                     if event.isAllDay {
@@ -143,6 +137,12 @@ struct CalendarEventPopoverView: View {
                         Text("\(time(event.start)) to \(time(event.end))")
                     } else {
                         Text("\(time(event.start)) to \(event.end.formatted(dateStyle)), \(time(event.end))")
+                    }
+                    if let location = event.location, !location.isEmpty {
+                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                            Text("Location").foregroundStyle(HaloTokens.Color.ink2.color)
+                            Text(location)
+                        }
                     }
                     if let detail = model.presentedEventDetail, detail.key == event.key {
                         if let organizer = detail.organizerName { Text("From \(organizer).") }

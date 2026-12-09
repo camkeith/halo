@@ -372,12 +372,12 @@ No event column in Day or Week SHALL be narrower than 60 pt. When a cluster need
 - **WHEN** five events overlap from 2:00 to 4:00 PM in a 150 pt wide day
 - **THEN** one event column and a "+4 more" block are drawn, each at least 60 pt wide, and clicking "+4 more" opens a popover listing all five events
 
-### Requirement: Click selects, double-click opens
-A single click on an event block, an all-day or multi-day bar segment, a Month pill or a meeting or recording block SHALL select it and open nothing; a double-click, Return, Space or ⌘I SHALL open its popover (in Day view, its Day ledger detail). A single click on a dictation tick SHALL select it and open its popover, and one on a "+N more" block or label SHALL open the overflow popover.
+### Requirement: Click selects and opens timed event details in Day and Week
+A single click or double-click on a timed event block SHALL select it and show its details in Day's ledger or Week's anchored popover. A single click on an all-day or multi-day bar segment, a Month pill or a meeting or recording block SHALL select it; in Day view the selection fills the ledger, and elsewhere it opens nothing. A double-click, Return, Space or ⌘I SHALL open the corresponding detail surface. A single click on a dictation tick SHALL select it and open its popover, and one on a "+N more" block or label SHALL open the overflow popover.
 
 #### Scenario: Single click on an event
-- **WHEN** the user clicks an event block once in Week
-- **THEN** the block is selected with the graphite outline and no popover opens
+- **WHEN** the user clicks a timed event block once in Week
+- **THEN** the block is selected with the graphite outline and its anchored detail popover opens
 
 #### Scenario: Double-click a Month pill
 - **WHEN** the user double-clicks a pill in Month
