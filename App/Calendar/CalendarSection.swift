@@ -467,7 +467,7 @@ struct CalendarDayLedgerView: View {
     var body: some View {
         Group {
             if let event = model.dayLedgerEvent {
-                CalendarEventPopoverView(model: model, event: event, calendar: calendar) {
+                CalendarEventPopoverView(model: model, source: .ledger(event), calendar: calendar) {
                     model.selection = nil
                 }
             } else {

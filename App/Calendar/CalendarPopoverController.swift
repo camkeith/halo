@@ -73,6 +73,9 @@ import SwiftUI
     private let presenter = CalendarPopoverController()
     private let datePicker: (any CalendarDatePickerProvider)?
     private weak var eventAnchor: NSView?
+    private final class PositioningView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 
     init(datePicker: (any CalendarDatePickerProvider)? = nil) {
         self.datePicker = datePicker
@@ -80,21 +83,30 @@ import SwiftUI
 
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         let target = CalendarObjectKey.event(event.key)
-        guard model.period.view == .week, model.openPopover != target else { return }
+        guard model.period.view == .week, model.service.access == .fullAccess, model.openPopover != target,
+            let root = anchor.window?.contentView, !anchor.visibleRect.isEmpty
+        else { return }
         datePicker?.closeGoToDate()
         presenter.close(immediately: true)
-        let content = CalendarEventPopoverView(model: model, event: event, calendar: calendar) { [weak self] in
+        // The grid drops its block when access is revoked. Keep the popover attached to the window, not that block.
+        let positioning = PositioningView(frame: anchor.convert(anchor.visibleRect, to: root))
+        root.addSubview(positioning)
+        let content = CalendarEventPopoverView(model: model, source: .week(event.key), calendar: calendar) {
+            [weak self] in
             self?.presenter.close()
         }
         if presenter.show(
-            beside: anchor, reduceMotion: model.reduceMotion, content: content,
+            beside: positioning, reduceMotion: model.reduceMotion, content: content,
             onClose: { [weak self, weak model] in
+                positioning.removeFromSuperview()
                 self?.eventAnchor = nil
                 if model?.openPopover == target { model?.openPopover = nil }
             })
         {
             eventAnchor = anchor
             model.openPopover = target
+        } else {
+            positioning.removeFromSuperview()
         }
     }
 
@@ -132,7 +144,10 @@ struct CalendarTimedEventInteraction: ViewModifier {
             .onChange(of: model.openPopover == target) { _, shown in
                 if !shown { popovers.dismissEvent(at: anchor.view) }
             }
-            .onDisappear { popovers.dismissEvent(at: anchor.view) }
+            .onDisappear {
+                // Revocation removes the block, but its open popover must show the access-lost state.
+                if model.service.access == .fullAccess { popovers.dismissEvent(at: anchor.view) }
+            }
     }
 
     private func activate(_ target: CalendarObjectKey) {
@@ -144,50 +159,23 @@ struct CalendarTimedEventInteraction: ViewModifier {
 }
 
 struct CalendarEventPopoverView: View {
+    enum Source {
+        case week(OccurrenceKey)
+        case ledger(CalendarOccurrence)
+    }
+
     let model: CalendarModel
-    let event: CalendarOccurrence
+    let source: Source
     let calendar: Calendar
     let close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            Text(event.title.isEmpty ? "New Event" : event.title)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .textSelection(.enabled)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView {
-                VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                    let dateStyle = Date.FormatStyle(date: .complete, calendar: calendar, timeZone: calendar.timeZone)
-                    Text(event.start.formatted(dateStyle))
-                    if event.isAllDay {
-                        Text("All day")
-                    } else if calendar.isDate(event.start, inSameDayAs: event.end) {
-                        Text("\(time(event.start)) to \(time(event.end))")
-                    } else {
-                        Text("\(time(event.start)) to \(event.end.formatted(dateStyle)), \(time(event.end))")
-                    }
-                    if let location = event.location, !location.isEmpty {
-                        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                            Text("Location").foregroundStyle(HaloTokens.Color.ink2.color)
-                            Text(location)
-                        }
-                    }
-                    if let detail = model.presentedEventDetail, detail.key == event.key {
-                        if let organizer = detail.organizerName { Text("From \(organizer).") }
-                        if !detail.invitees.isEmpty {
-                            Text("Invitees").foregroundStyle(HaloTokens.Color.ink2.color)
-                            ForEach(Array(detail.invitees.enumerated()), id: \.offset) { _, invitee in
-                                Text(invitee.displayName)
-                            }
-                        }
-                        if let notes = detail.notes, !notes.isEmpty { Text(verbatim: notes) }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .haloTextStyle(HaloTokens.Typography.callout)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .textSelection(.enabled)
+            if model.service.access != .fullAccess {
+                Text("Halo can't see your calendar anymore.")
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+            } else if let currentEvent {
+                details(for: currentEvent)
             }
             Button("Close", action: close)
                 .buttonStyle(.plain)
@@ -195,6 +183,63 @@ struct CalendarEventPopoverView: View {
         }
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
+        .onChange(of: isWeekPopoverOpen) { _, shown in
+            if !shown { close() }
+        }
+    }
+
+    private var isWeekPopoverOpen: Bool {
+        guard case .week(let key) = source else { return false }
+        return model.openPopover == .event(key)
+    }
+
+    var currentEvent: CalendarOccurrence? {
+        guard model.service.access == .fullAccess else { return nil }
+        switch source {
+        case .week(let key): return model.weekPopoverEvent(for: key, in: calendar)
+        case .ledger(let event): return event
+        }
+    }
+
+    @ViewBuilder private func details(for event: CalendarOccurrence) -> some View {
+        Text(event.title.isEmpty ? "New Event" : event.title)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .textSelection(.enabled)
+            .accessibilityAddTraits(.isHeader)
+        ScrollView {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                let dateStyle = Date.FormatStyle(date: .complete, calendar: calendar, timeZone: calendar.timeZone)
+                Text(event.start.formatted(dateStyle))
+                if event.isAllDay {
+                    Text("All day")
+                } else if calendar.isDate(event.start, inSameDayAs: event.end) {
+                    Text("\(time(event.start)) to \(time(event.end))")
+                } else {
+                    Text("\(time(event.start)) to \(event.end.formatted(dateStyle)), \(time(event.end))")
+                }
+                if let location = event.location, !location.isEmpty {
+                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                        Text("Location").foregroundStyle(HaloTokens.Color.ink2.color)
+                        Text(location)
+                    }
+                }
+                if let detail = model.presentedEventDetail, detail.key == event.key {
+                    if let organizer = detail.organizerName { Text("From \(organizer).") }
+                    if !detail.invitees.isEmpty {
+                        Text("Invitees").foregroundStyle(HaloTokens.Color.ink2.color)
+                        ForEach(Array(detail.invitees.enumerated()), id: \.offset) { _, invitee in
+                            Text(invitee.displayName)
+                        }
+                    }
+                    if let notes = detail.notes, !notes.isEmpty { Text(verbatim: notes) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .textSelection(.enabled)
+        }
     }
 
     private func time(_ date: Date) -> String {

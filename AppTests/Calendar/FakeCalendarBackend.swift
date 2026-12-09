@@ -80,6 +80,7 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
         var failFetches = false
         var fetchDelay: Duration = .zero
         var afterNextEventSnapshot: (@Sendable () -> Void)?
+        var afterNextParticipantSnapshot: (@Sendable () -> Void)?
     }
 
     let database: FakeCalendarDatabase
@@ -231,8 +232,14 @@ final class FakeEventRecord: CalendarEventRecord {
 
     func participants() -> EventKitParticipants {
         backend.noteRead { $0.attendeeReads += 1 }
-        return backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)?.participants
-            ?? EventKitParticipants(organizer: nil, attendees: [])
+        let participants = backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)?.participants
+        let hook = backend.counters.withLock { counters in
+            let hook = counters.afterNextParticipantSnapshot
+            counters.afterNextParticipantSnapshot = nil
+            return hook
+        }
+        hook?()
+        return participants ?? EventKitParticipants(organizer: nil, attendees: [])
     }
 
     func notes() -> String? {

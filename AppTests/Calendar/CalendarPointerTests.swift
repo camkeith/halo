@@ -58,7 +58,7 @@ import Testing
         try #require(await harness.drawn(["Review"]))
         let event = try #require(harness.model.occurrences[CalendarModelHarness.key("Review")])
         let window = show(
-            CalendarEventPopoverView(model: harness.model, event: event, calendar: .current, close: {}))
+            CalendarEventPopoverView(model: harness.model, source: .ledger(event), calendar: .current, close: {}))
         defer { window.close() }
         let identifier = "calendar-event-location-\(UUID().uuidString)"
         window.setAccessibilityIdentifier(identifier)

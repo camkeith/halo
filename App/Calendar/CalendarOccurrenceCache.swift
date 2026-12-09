@@ -12,6 +12,8 @@ nonisolated struct CalendarOccurrenceCache: Sendable {
     private var applied: [(generation: Int, interval: DateInterval)] = []
     private var writtenBy: [OccurrenceKey: Int] = [:]
 
+    var latestGeneration: Int? { applied.last?.generation }
+
     /// Applies one fetch; false when it was dropped as stale.
     @discardableResult mutating func apply(_ fetch: CalendarFetch) -> Bool {
         let newer = applied.filter { $0.generation > fetch.generation }.map(\.interval)

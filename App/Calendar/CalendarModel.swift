@@ -98,6 +98,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
     @ObservationIgnored private var detailRead: Task<Void, Never>?
     @ObservationIgnored private var detailKey: OccurrenceKey?
+    @ObservationIgnored private var detailGeneration: Int?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
     @ObservationIgnored private let workspaceCenter: NotificationCenter
@@ -170,7 +171,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     /// Applies what the service holds now as a diff over the drawn occurrences (D10). Nothing observable changes for
     /// an unchanged fetch.
     func reload() {
-        defer { if period.view == .day { readPresentedEvent() } }
+        defer { readPresentedEvent() }
         let interval = drawnInterval
         generation += 1
         guard
@@ -200,6 +201,13 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         else { return nil }
         let projected = CalendarWeekGrid.project(event, to: calendar.timeZone)
         return CalendarOccurrenceCache.overlaps(projected, period.interval) ? projected : nil
+    }
+
+    func weekPopoverEvent(for key: OccurrenceKey, in calendar: Calendar) -> CalendarOccurrence? {
+        guard service.access == .fullAccess, openPopover == .event(key), let event = occurrences[key] else {
+            return nil
+        }
+        return CalendarWeekGrid.project(event, to: calendar.timeZone)
     }
 
     /// Reads every Halo item source over the drawn interval; a source that fails keeps the items it had.
@@ -236,17 +244,20 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         } else {
             next = nil
         }
-        guard next != detailKey else { return }
+        let generation = next != nil && period.view == .week ? service.cache.latestGeneration : nil
+        guard next != detailKey || generation != detailGeneration else { return }
+        if next != detailKey { presentedEventDetail = nil }
         detailKey = next
+        detailGeneration = generation
         detailRead?.cancel()
-        presentedEventDetail = nil
         guard let next, let occurrence = occurrences[next] else { return }
         let store = service.store
         detailRead = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let detail = await store.detail(for: occurrence, holdForResolve: false)
-            guard !Task.isCancelled else { return }
-            self?.presentedEventDetail = detail
+            guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
+            // A failed refresh is not proof that the event was deleted. Keep the rows that are already visible.
+            if let detail, detail.key == next, detail != presentedEventDetail { presentedEventDetail = detail }
         }
     }
 
@@ -278,7 +289,6 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             _ = service.access
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                if self?.service.access != .fullAccess { self?.openPopover = nil }
                 self?.reload()
                 self?.observeService()
             }
