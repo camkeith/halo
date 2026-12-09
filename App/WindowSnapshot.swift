@@ -63,6 +63,13 @@
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
             ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
+            // add-date-picker D16
+            ("date-picker-fields", { DatePickerFixtures.fields() }),
+            ("date-picker-date", { DatePickerFixtures.single(mode: .date) }),
+            ("date-picker-date-time", { DatePickerFixtures.single() }),
+            ("date-picker-date-time-24h", { DatePickerFixtures.single(twentyFourHour: true) }),
+            ("date-picker-date-time-remove", { DatePickerFixtures.single(optional: true) }),
+            ("date-picker-empty-optional", { DatePickerFixtures.single(optional: true, empty: true) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
