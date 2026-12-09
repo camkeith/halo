@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -241,6 +242,98 @@ import Testing
         #expect(reply?.text == "Accepted partial")
     }
 
+    @Suite @MainActor struct Attachments {
+        @Test func chooserDraftSurvivesFileGrowthAndReopensAfterRetry() async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            let file = fixture.support.appending(path: "planning.txt")
+            let marker = Data("Synthetic planning attachment.\n".utf8)
+            try marker.write(to: file)
+            let originalSize: UInt64 = 8_000_001
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: originalSize)
+            let attachments = fixture.root.appending(path: "Attachments", directoryHint: .isDirectory)
+            func encryptedFiles() throws -> [URL] {
+                guard FileManager.default.fileExists(atPath: attachments.path) else { return [] }
+                return try FileManager.default.contentsOfDirectory(at: attachments, includingPropertiesForKeys: nil)
+            }
+            let library = LibraryWindowModel(
+                store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+            await library.storeOpened()
+            library.state.select(.section(.ask))
+            let service = RecordingService()
+            let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+            var chooserCount = 0
+            let session = AskSession(
+                store: fixture.store, runner: runner,
+                chooseFiles: { _ in
+                    chooserCount += 1
+                    return [file]
+                })
+            let controller = MainWindowController(model: library, ask: session)
+            let window = controller.window
+            window.setFrameAutosaveName("")
+            defer { window.close() }
+            let content = try #require(window.contentView)
+            func hasDraftCard() -> Bool {
+                content.layoutSubtreeIfNeeded()
+                return allViews(in: content).contains { $0 is NSHostingView<AskPreviewCard> }
+            }
+            func field() -> AskComposerTextView? {
+                content.layoutSubtreeIfNeeded()
+                return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+            }
+            try await AskFirstSendTests.waitForAsk { field() != nil }
+            await session.attachFiles(in: window)
+            try await AskFirstSendTests.waitForAsk { hasDraftCard() }
+            #expect(chooserCount == 1)
+            #expect(try encryptedFiles().isEmpty)
+            #expect(try await fixture.store.recentConversations(limit: 5).isEmpty)
+
+            let composer = try #require(field())
+            let question = "Summarize the plan"
+            composer.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
+            try handle.truncate(atOffset: UInt64(AskAttachmentLimits.maxFileBytes) + 1)
+            composer.keyDown(with: Key.returnKey.event(in: window))
+            try await AskFirstSendTests.waitForAsk { session.notice?.contains("attachment changed") == true }
+            #expect(library.state.path.isEmpty)
+            #expect(composer.string == question)
+            #expect(hasDraftCard())
+            #expect(try encryptedFiles().isEmpty)
+            #expect(try await fixture.store.recentConversations(limit: 5).isEmpty)
+
+            try handle.truncate(atOffset: originalSize)
+            let original = try Data(contentsOf: file)
+            composer.keyDown(with: Key.returnKey.event(in: window))
+            try await AskFirstSendTests.waitForAsk {
+                session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly
+            }
+            let chatID = try #require(session.transcript?.thread.id)
+            let sent = try #require(try await fixture.store.conversation(id: chatID)?.selectedPath().first)
+            #expect(sent.text == question)
+            #expect(sent.attachments.map(\.name) == [file.lastPathComponent])
+            let ref = try #require(sent.attachments.first)
+            let files = try encryptedFiles()
+            try #require(files.count == 1)
+            let encrypted = try #require(files.first)
+            #expect(try Data(contentsOf: encrypted).range(of: marker) == nil)
+            #expect(try await fixture.store.blobData(hash: ref.blobHash) == original)
+            #expect(await service.requests == 0)
+            controller.perform(.back)
+            try await AskFirstSendTests.waitForAsk { !hasDraftCard() }
+            try FileManager.default.removeItem(at: file)
+            library.state.open(.item(.chat, chatID))
+            try await AskFirstSendTests.waitForAsk {
+                session.transcript?.blobs[ref.blobHash]?.kind == "text"
+            }
+            let thread = try #require(session.transcript)
+            #expect(
+                AskViewInputs.message(thread, version: sent, now: .now).cards.map(\.name) == [file.lastPathComponent])
+            #expect(chooserCount == 1)
+        }
+    }
+
     private actor HeldService: AskStreamingService {
         static let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         var role: ModelRole?
@@ -288,11 +381,21 @@ import Testing
     }
 
     private func waitForAsk(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await Self.waitForAsk(condition, sourceLocation: sourceLocation)
+    }
+
+    private static func waitForAsk(
+        _ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
         let ready = try await askIsReady(condition)
         try #require(ready, sourceLocation: sourceLocation)
     }
 
     private func askIsReady(_ condition: () -> Bool) async throws -> Bool {
+        try await Self.askIsReady(condition)
+    }
+
+    private static func askIsReady(_ condition: () -> Bool) async throws -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(4)
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }

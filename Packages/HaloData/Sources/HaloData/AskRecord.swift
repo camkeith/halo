@@ -156,6 +156,15 @@ public struct AskReplyDetails: Equatable, Sendable {
 public struct AskConversationSnapshot: Equatable, Sendable {
     public let thread: AskThread
     public let replies: [String: AskReplyDetails]
+    public let blobs: [String: AskAttachmentCardMetadata]
+}
+
+/// Only what the thread needs to draw a sent card, not the extracted text or file bytes.
+public struct AskAttachmentCardMetadata: Equatable, Sendable {
+    public let kind: String
+    public let pageCount: Int?
+    public let lineCount: Int?
+    public let thumbnail: Data?
 }
 
 /// What `trashRows()` lists.

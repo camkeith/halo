@@ -53,6 +53,7 @@ public struct AskComposerFieldActions {
     public init() {}
 
     public var isFocused: Bool { textView?.isFocused ?? false }
+    public var window: NSWindow? { textView?.window }
 
     /// Inserts at the caret, replacing the selection, as typing would (undoable).
     public func insert(_ text: String) {

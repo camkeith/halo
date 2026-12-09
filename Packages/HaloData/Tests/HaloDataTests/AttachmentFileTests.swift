@@ -36,6 +36,23 @@ import os
         #expect(try AttachmentFile.read(from: url, fileKey: key) == plain)
     }
 
+    @Test func oversizedSourceIsRefusedBeforeCreatingAnEncryptedFile() throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appending(path: "source.bin")
+        try Data().write(to: source)
+        let input = try FileHandle(forWritingTo: source)
+        try input.truncate(atOffset: UInt64(AskAttachmentLimits.maxFileBytes) + 1)
+        try input.close()
+        let destination = directory.appending(path: "out.haloatt")
+
+        #expect(throws: StoreError.invalidAttachment) {
+            try AttachmentFile.write(
+                from: .file(source), to: destination, fileID: UUID(), fileKey: SymmetricKey(size: .bits256))
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+    }
+
     @Test func aFlippedByteATruncationOrAnotherKeyFailsToOpen() throws {
         let directory = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

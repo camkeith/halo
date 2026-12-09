@@ -1,3 +1,4 @@
+import AppKit
 import HaloCore
 import HaloData
 import HaloUI
@@ -5,6 +6,34 @@ import SwiftUI
 
 /// Map stored values into the package's presentation inputs without giving HaloUI access to the library.
 enum AskViewInputs {
+    static func draftCard(_ item: AskSession.DraftFile) -> AskCardInput {
+        let draft = item.file.draft
+        return card(
+            id: item.id, name: item.file.reference.name, kind: draft.kind, pages: draft.pageCount,
+            lines: draft.lineCount, thumbnail: draft.thumbnail)
+    }
+
+    private static func card(
+        id: String, name: String, kind: String, pages: Int?, lines: Int?, thumbnail: Data?
+    ) -> AskCardInput {
+        let type: String
+        switch kind {
+        case "pdf": type = "PDF"
+        case "image": type = "Image"
+        case "markdown": type = "Markdown"
+        case "rtf": type = "Rich text"
+        case "text": type = "Text"
+        default: type = "File"
+        }
+        let detail =
+            pages.map { "\($0) \($0 == 1 ? "page" : "pages")" }
+            ?? lines.map { "\($0) \($0 == 1 ? "line" : "lines")" }
+        return AskCardInput(
+            id: id, kind: kind == "image" ? .image : .file, name: name, typeName: type, detail: detail,
+            unreadable: kind == "file", symbol: kind == "image" ? "photo" : "doc",
+            thumbnail: thumbnail.flatMap(NSImage.init(data:)))
+    }
+
     static func lookIn(_ scope: AskScope) -> AskComposerState.LookIn {
         let all = LookInRowInput(id: "everything", label: "Everything", checked: scope.isEverything)
         let kinds = scope.shipped.map {
@@ -15,6 +44,20 @@ enum AskViewInputs {
             menu: .init(sections: [[all], kinds]))
     }
 
+    static func message(_ transcript: AskSession.Transcript, version: AskVersion, now: Date) -> AskMessageInput {
+        let cards = version.attachments.enumerated().compactMap { index, ref in
+            transcript.blobs[ref.blobHash].map { blob in
+                card(
+                    id: String(index), name: ref.name, kind: blob.kind, pages: blob.pageCount,
+                    lines: blob.lineCount, thumbnail: blob.thumbnail)
+            }
+        }
+        let format = AskTimeFormat()
+        return AskMessageInput(
+            text: version.text, cards: cards, lookIn: lookIn(version.lookIn),
+            time: format.time(version.sentAt, now: now), sentTooltip: format.sentTooltip(version.sentAt))
+    }
+
     static func rows(
         _ transcript: AskSession.Transcript, preview: AskRunner.Preview?, appearance: AskAppearance
     ) -> [AskThreadRow] {
@@ -22,9 +65,7 @@ enum AskViewInputs {
         let format = AskTimeFormat()
         let now = Date.now
         return versions.flatMap { version -> [AskThreadRow] in
-            let message = AskMessageInput(
-                text: version.text, cards: [], lookIn: lookIn(version.lookIn),
-                time: format.time(version.sentAt, now: now), sentTooltip: format.sentTooltip(version.sentAt))
+            let message = message(transcript, version: version, now: now)
             let owner = AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "You") {
                 AskMessageRow(
                     message: message, canSend: false, appearance: appearance, cards: AskCardActions(),

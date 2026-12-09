@@ -93,7 +93,9 @@ struct AskOwnerView: View {
             text: $session.draft,
             state: AskComposerState(
                 placeholder: scope.placeholder(short: false), shortPlaceholder: scope.placeholder(short: true),
-                notice: session.notice.map { .init(text: $0) }, lookIn: AskViewInputs.lookIn(scope),
+                notice: session.notice.map { .init(text: $0) },
+                cards: chatID == nil ? session.draftFiles.map(AskViewInputs.draftCard) : [],
+                lookIn: AskViewInputs.lookIn(scope),
                 model: .init(label: model, family: model, tooltip: model, items: []),
                 sendSlot: activeChat == nil ? .send : .stop,
                 canSend: chatID == nil && session.canSend,
@@ -105,10 +107,16 @@ struct AskOwnerView: View {
                     guard let activeChat else { return }
                     Task { await session.stopReply(in: activeChat) }
                 },
+                attach: {
+                    guard chatID == nil, let window = field.window else { return }
+                    Task { await session.attachFiles(in: window) }
+                },
                 toggleLookIn: { id in
                     session.updateScope(id)
                     return AskViewInputs.lookIn(session.scope).menu
-                }), isLongPaste: { _ in false }, fieldHandle: field
+                },
+                card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
+            isLongPaste: { _ in false }, fieldHandle: field
         )
 
         .task {

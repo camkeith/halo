@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import HaloCore
 
 /// One Ask attachment on disk (add-ask D3, synthesis D15): `Attachments/<file_id>.haloatt`, sealed with AES-256-GCM
 /// under a random per-file key that the library stores wrapped. The content is cut into frames, so a 50 MB file is
@@ -13,7 +14,7 @@ import Foundation
 enum AttachmentFile {
     enum Source: Sendable {
         case data(Data)
-        case file(URL)
+        case file(URL, expectedCount: Int? = nil)
     }
 
     static let defaultFrameBytes = 1 << 20
@@ -22,24 +23,45 @@ enum AttachmentFile {
     private static let frameHeaderLength = 9
     private static let tagLength = 16
 
-    /// Writes `source` to `url` (created or replaced) and forces it to the disk. Returns the plain byte count and the
+    /// Writes `source` to a new `url` and forces it to the disk. Returns the plain byte count and the
     /// SHA-256 of what was written, lowercase hex, so a file that changed since it was hashed is caught.
     @discardableResult
     static func write(
         from source: Source, to url: URL, fileID: UUID, fileKey: SymmetricKey, frameBytes: Int = defaultFrameBytes
     ) throws -> (count: Int, hash: String) {
         precondition(frameBytes > 0)
+        let input: (FileHandle, Int)?
+        switch source {
+        case .data(let data):
+            guard data.count <= AskAttachmentLimits.maxFileBytes else { throw StoreError.invalidAttachment }
+            input = nil
+        case .file(let url, let expectedCount):
+            let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw StoreError.invalidAttachment }
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                info.st_size >= 0, info.st_size <= AskAttachmentLimits.maxFileBytes,
+                expectedCount == nil || expectedCount == Int(info.st_size)
+            else { throw StoreError.invalidAttachment }
+            input = (handle, Int(info.st_size))
+        }
+        defer { try? input?.0.close() }
         let prefix = try randomBytes(4)
-        guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        else { throw StoreError.fileSystem }
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw StoreError.fileSystem }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var complete = false
+        defer {
+            try? handle.close()
+            if !complete { _ = unlink(url.path) }
+        }
         do {
-            let handle = try FileHandle(forWritingTo: url)
-            defer { try? handle.close() }
             try handle.write(contentsOf: header(fileID: fileID, noncePrefix: prefix, frameBytes: frameBytes))
             var index: UInt32 = 0
             var total = 0
             var hasher = SHA256()
-            try chunks(of: source, size: frameBytes) { chunk, isFinal in
+            try chunks(of: source, input: input, size: frameBytes) { chunk, isFinal in
                 try handle.write(
                     contentsOf: try frame(
                         index: index, plain: chunk, final: isFinal, fileID: fileID, noncePrefix: prefix,
@@ -50,6 +72,7 @@ enum AttachmentFile {
             }
             try handle.synchronize()
             _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
+            complete = true
             return (total, hasher.finalize().map { String(format: "%02x", $0) }.joined())
         } catch let error as StoreError {
             throw error
@@ -115,7 +138,9 @@ enum AttachmentFile {
     }
 
     /// Calls `body` with each frame's plain bytes and whether it is the last. Empty content is one empty final frame.
-    private static func chunks(of source: Source, size: Int, _ body: (Data, Bool) throws -> Void) throws {
+    private static func chunks(
+        of source: Source, input: (FileHandle, Int)?, size: Int, _ body: (Data, Bool) throws -> Void
+    ) throws {
         switch source {
         case .data(let data):
             var start = data.startIndex
@@ -124,16 +149,19 @@ enum AttachmentFile {
                 try body(data[start..<end], end == data.endIndex)
                 start = end
             } while start < data.endIndex
-        case .file(let url):
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            var current = try handle.read(upToCount: size) ?? Data()
-            while true {
-                let next = current.count == size ? try handle.read(upToCount: size) ?? Data() : Data()
-                try body(current, next.isEmpty)
-                if next.isEmpty { return }
-                current = next
-            }
+        case .file:
+            guard let (handle, count) = input else { throw StoreError.invalidAttachment }
+            var remaining = count
+            repeat {
+                let length = min(size, remaining)
+                let chunk = length == 0 ? Data() : try handle.read(upToCount: length) ?? Data()
+                guard chunk.count == length else { throw StoreError.invalidAttachment }
+                remaining -= chunk.count
+                if remaining == 0, let extra = try handle.read(upToCount: 1), !extra.isEmpty {
+                    throw StoreError.invalidAttachment
+                }
+                try body(chunk, remaining == 0)
+            } while remaining > 0
         }
     }
 

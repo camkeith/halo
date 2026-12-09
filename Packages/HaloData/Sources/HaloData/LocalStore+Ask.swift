@@ -291,7 +291,29 @@ extension LocalStore {
     public func observeAskConversation(id: String) throws -> AsyncThrowingStream<AskConversationSnapshot?, Error> {
         try observeAsk { db in
             guard let thread = try AskStore.thread(db, id: id) else { return nil }
-            return AskConversationSnapshot(thread: thread, replies: try AskStore.details(db, conversationID: id))
+            let blobs = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT hash, kind, page_count, line_count, thumbnail
+                    FROM ask_blob WHERE hash IN (
+                        SELECT link.blob_hash FROM ask_version_attachment link
+                        JOIN ask_version version ON version.id = link.version_id
+                        JOIN ask_turn turn ON turn.id = version.turn_id
+                        WHERE turn.conversation_id = ?
+                    )
+                    """,
+                arguments: [id]
+            ).map { row in
+                (
+                    row["hash"] as String,
+                    AskAttachmentCardMetadata(
+                        kind: row["kind"], pageCount: row["page_count"], lineCount: row["line_count"],
+                        thumbnail: row["thumbnail"])
+                )
+            }
+            return AskConversationSnapshot(
+                thread: thread, replies: try AskStore.details(db, conversationID: id),
+                blobs: Dictionary(uniqueKeysWithValues: blobs))
         }
     }
 
@@ -343,14 +365,7 @@ extension LocalStore {
                         FROM ask_blob WHERE hash = ?
                         """,
                     arguments: [hash]
-                ).map { row in
-                    let stamp: String = row["created_at"]
-                    return AskBlob(
-                        hash: row["hash"], kind: row["kind"], uti: row["uti"], byteCount: row["byte_count"],
-                        extractedText: row["extracted_text"], pageCount: row["page_count"],
-                        lineCount: row["line_count"], thumbnail: row["thumbnail"],
-                        createdAt: StoreTime.date(from: stamp) ?? .distantPast)
-                }
+                ).map(AskStore.blob)
             }
         }
     }
@@ -641,14 +656,12 @@ extension LocalStore {
                 let source: AttachmentFile.Source =
                     switch draft.content {
                     case .data(let data): .data(data)
-                    case .file(let url): .file(url)
+                    case .file(let url): .file(url, expectedCount: draft.byteCount)
                     }
-                pending.append(
-                    AskStore.PendingBlob(
-                        draft: draft, fileID: name, wrappedKey: try wrap(fileKey: keyData, audioKey: audioKey),
-                        relativePath: relative))
+                let wrapped = try wrap(fileKey: keyData, audioKey: audioKey)
                 let written = try AttachmentFile.write(
                     from: source, to: url, fileID: fileID, fileKey: SymmetricKey(data: keyData))
+                pending.append(.init(draft: draft, fileID: name, wrappedKey: wrapped, relativePath: relative))
                 guard written.count == draft.byteCount, written.hash == draft.hash else {
                     throw StoreError.invalidAttachment
                 }
@@ -744,6 +757,14 @@ enum AskJournal {
 /// Ask's statements, run inside a caller's transaction.
 enum AskStore {
     static let directoryName = "Attachments"
+
+    static func blob(_ row: Row) -> AskBlob {
+        let stamp: String = row["created_at"]
+        return AskBlob(
+            hash: row["hash"], kind: row["kind"], uti: row["uti"], byteCount: row["byte_count"],
+            extractedText: row["extracted_text"], pageCount: row["page_count"], lineCount: row["line_count"],
+            thumbnail: row["thumbnail"], createdAt: StoreTime.date(from: stamp) ?? .distantPast)
+    }
 
     struct PendingBlob: Sendable {
         let draft: AskDraftAttachment
