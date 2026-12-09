@@ -121,6 +121,8 @@ public actor LocalStore {
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
     private let includesAsk: Bool
+    /// Tests only: inject a failure immediately before synchronizing an attachment directory descriptor.
+    let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -148,11 +150,15 @@ public actor LocalStore {
         LocalStore(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
     }
 
-    init(root: URL, keys: any KeyStore, migrationTarget: String?, includesAsk: Bool = false) {
+    init(
+        root: URL, keys: any KeyStore, migrationTarget: String?, includesAsk: Bool = false,
+        beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in }
+    ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
         self.includesAsk = includesAsk
+        self.beforeAskAttachmentDirectorySync = beforeAskAttachmentDirectorySync
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a

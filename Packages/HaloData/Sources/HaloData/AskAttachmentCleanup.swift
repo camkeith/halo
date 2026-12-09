@@ -4,7 +4,32 @@ import Foundation
 /// Access the library's Attachments entry relative to an open store root.
 enum AskAttachmentCleanup {
     static func withDirectory<T>(
-        at root: URL, create: Bool = false, completeProtection: Bool = false, _ body: (Int32) throws -> T
+        at root: URL, _ body: (Int32) throws -> T
+    ) throws -> T? {
+        try withDirectory(at: root, create: false, completeProtection: false) { directory, _ in
+            try body(directory)
+        }
+    }
+
+    /// Flush the files' directory entries and the directory's own entry before publishing any blob rows.
+    static func writeBatch(
+        at root: URL, completeProtection: Bool, beforeSync: (Int32) throws -> Void, _ body: (Int32) throws -> Void
+    ) throws {
+        let synced: Void? = try withDirectory(
+            at: root, create: true, completeProtection: completeProtection
+        ) { dir, parent in
+            try body(dir)
+            // A previous attempt may have created Attachments but failed to sync its parent.
+            for fd in [dir, parent] {
+                try beforeSync(fd)
+                guard fsync(fd) == 0, fcntl(fd, F_FULLFSYNC) == 0 else { throw StoreError.fileSystem }
+            }
+        }
+        guard synced != nil else { throw StoreError.fileSystem }
+    }
+
+    private static func withDirectory<T>(
+        at root: URL, create: Bool, completeProtection: Bool, _ body: (Int32, Int32) throws -> T
     ) throws -> T? {
         let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
         let rootFD = open(root.path, flags)
@@ -26,7 +51,7 @@ enum AskAttachmentCleanup {
             guard fchmod(directory, 0o700) == 0 else { throw StoreError.fileSystem }
         }
         if create && completeProtection { try AttachmentFile.setCompleteProtection(directory) }
-        return try body(directory)
+        return try body(directory, rootFD)
     }
 
     static func names(in directory: Int32) throws -> [String] {

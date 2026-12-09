@@ -664,34 +664,36 @@ extension LocalStore {
                 sql: "SELECT hash FROM ask_blob WHERE hash IN (\(marks))",
                 arguments: StatementArguments(wanted))
         }
+        let newDrafts = try hashes.filter { !stored.contains($0) }.map { hash in
+            guard let draft = drafts.first(where: { $0.hash == hash }) else { throw StoreError.invalidAttachment }
+            return draft
+        }
+        if newDrafts.isEmpty { return [] }
         var pending: [AskStore.PendingBlob] = []
         do {
-            for hash in hashes where !stored.contains(hash) {
-                guard let draft = drafts.first(where: { $0.hash == hash }) else {
-                    throw StoreError.invalidAttachment
-                }
-                let fileID = UUID()
-                let name = fileID.uuidString.lowercased()
-                let relative = AskStore.relativePath(fileID: name)
-                var keyData = try randomBytes(32)
-                defer { keyData.resetBytes(in: 0..<keyData.count) }
-                let source: AttachmentFile.Source =
-                    switch draft.content {
-                    case .data(let data): .data(data)
-                    case .file(let url): .file(url, expectedCount: draft.byteCount)
-                    }
-                let wrapped = try wrap(fileKey: keyData, audioKey: audioKey)
-                let written = try AskAttachmentCleanup.withDirectory(
-                    at: root, create: true, completeProtection: Self.canApplyClassAOnDirectory
-                ) { directory in
-                    try AttachmentFile.write(
+            try AskAttachmentCleanup.writeBatch(
+                at: root, completeProtection: Self.canApplyClassAOnDirectory,
+                beforeSync: beforeAskAttachmentDirectorySync
+            ) { directory in
+                for draft in newDrafts {
+                    let fileID = UUID()
+                    let name = fileID.uuidString.lowercased()
+                    let relative = AskStore.relativePath(fileID: name)
+                    var keyData = try randomBytes(32)
+                    defer { keyData.resetBytes(in: 0..<keyData.count) }
+                    let source: AttachmentFile.Source =
+                        switch draft.content {
+                        case .data(let data): .data(data)
+                        case .file(let url): .file(url, expectedCount: draft.byteCount)
+                        }
+                    let wrapped = try wrap(fileKey: keyData, audioKey: audioKey)
+                    let written = try AttachmentFile.write(
                         from: source, name: "\(name).haloatt", in: directory, fileID: fileID,
                         fileKey: SymmetricKey(data: keyData), completeProtection: Self.canApplyClassA)
-                }
-                guard let written else { throw StoreError.fileSystem }
-                pending.append(.init(draft: draft, fileID: name, wrappedKey: wrapped, relativePath: relative))
-                guard written.count == draft.byteCount, written.hash == draft.hash else {
-                    throw StoreError.invalidAttachment
+                    pending.append(.init(draft: draft, fileID: name, wrappedKey: wrapped, relativePath: relative))
+                    guard written.count == draft.byteCount, written.hash == draft.hash else {
+                        throw StoreError.invalidAttachment
+                    }
                 }
             }
         } catch {

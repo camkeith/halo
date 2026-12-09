@@ -87,7 +87,7 @@ enum AttachmentFile {
             }
             if completeProtection { try setCompleteProtection(fd) }
             try handle.synchronize()
-            _ = fcntl(handle.fileDescriptor, F_FULLFSYNC)
+            guard fcntl(fd, F_FULLFSYNC) == 0 else { throw StoreError.fileSystem }
             complete = true
             return (total, hasher.finalize().map { String(format: "%02x", $0) }.joined())
         } catch let error as StoreError {

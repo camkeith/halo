@@ -1,7 +1,9 @@
 import CryptoKit
+import Darwin
 import Foundation
 import GRDB
 import HaloCore
+import Synchronization
 import Testing
 
 @testable import HaloData
@@ -267,6 +269,66 @@ import Testing
             #expect(try await store.blobData(hash: draft.hash) == Data("draft bytes".utf8))
             #expect(attachmentFiles(fixture).count == 1)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func failedDirectorySyncLeavesNoNewVersionOrBlob(failParent: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let gate = Mutex(false)
+        let syncs = Mutex<[String]>([])
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskAttachmentDirectorySync: { fd in
+                var descriptor = stat()
+                var parent = stat()
+                guard fstat(fd, &descriptor) == 0, lstat(fixture.root.path, &parent) == 0 else {
+                    throw StoreError.fileSystem
+                }
+                let isParent = descriptor.st_dev == parent.st_dev && descriptor.st_ino == parent.st_ino
+                syncs.withLock { $0.append(isParent ? "root" : "attachments") }
+                if gate.withLock({ $0 }) && isParent == failParent {
+                    #expect(attachmentFiles(fixture).count == (failParent ? 2 : 3))
+                    throw StoreError.fileSystem
+                }
+            })
+        try await store.open()
+        let neighbor = askDraft("saved neighbor")
+        if !failParent {
+            try await askChat(store, text: "neighbor", drafts: [(neighbor, "neighbor.txt")])
+        }
+        let before = attachmentFiles(fixture)
+        let drafts = [askDraft("new first"), askDraft("new second")]
+        let thread = AskThread.start(
+            text: "read both files", attachments: drafts.map { askRef($0, "draft.txt") },
+            lookIn: askScope(), at: askEpoch)
+        let version = try #require(thread.selectedPath().first)
+
+        syncs.withLock { $0.removeAll() }
+        gate.withLock { $0 = true }
+        await #expect(throws: StoreError.fileSystem) {
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: drafts, at: askEpoch)
+        }
+        #expect(syncs.withLock { $0 } == (failParent ? ["attachments", "root"] : ["attachments"]))
+        #expect(try await store.conversation(id: thread.id) == nil)
+        #expect(try await askCount(store, "ask_version") == before.count)
+        #expect(try await askCount(store, "ask_blob") == before.count)
+        #expect(attachmentFiles(fixture) == before)
+        if !failParent {
+            #expect(try await store.blobData(hash: neighbor.hash) == Data("saved neighbor".utf8))
+        }
+
+        syncs.withLock { $0.removeAll() }
+        gate.withLock { $0 = false }
+        try await store.createConversation(id: thread.id, firstVersion: version, attachments: drafts, at: askEpoch)
+        #expect(syncs.withLock { $0 } == ["attachments", "root"])
+        #expect(try await store.conversation(id: thread.id)?.selectedPath().first?.attachments == version.attachments)
+        #expect(attachmentFiles(fixture).count == before.count + drafts.count)
+        await store.close()
+        try await store.open()
+        #expect(try await store.blobData(hash: drafts[0].hash) == Data("new first".utf8))
+        #expect(try await store.blobData(hash: drafts[1].hash) == Data("new second".utf8))
+        await store.close()
     }
 
     @Test(arguments: [false, true])
