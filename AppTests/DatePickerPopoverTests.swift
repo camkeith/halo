@@ -86,9 +86,15 @@ import Testing
         try await waitUntil { rig.typedLineIsEditing }
         try await rig.type("tomorrow")
         try await waitUntil { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
-        try await rig.press(.returnKey)
+        try await waitUntil {
+            rig.pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label == "Apply Tomorrow" }
+        }
+        #expect(rig.host.day == D.date(2026, 12, 7))
+        let picker = try #require(rig.pickerWindow)
+        NSApp.postEvent(Key.returnKey.event(in: picker), atStart: false)
         try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.day == D.date(2026, 12, 8))
+        // The window can become invisible before AppKit delivers popoverDidClose and the picker commits.
+        try await waitUntil { rig.host.day == D.date(2026, 12, 8) }
     }
 
     @Test func seededCharacterSettlesWithoutAnotherKey() async throws {
