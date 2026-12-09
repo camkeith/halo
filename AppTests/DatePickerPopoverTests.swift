@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import HaloCore
 import HaloUI
 import SwiftUI
@@ -64,6 +65,18 @@ import Testing
         }
         let native = try #require(anchors.map { $0.convert($0.bounds, to: nil) }.max { $0.midY < $1.midY })
         #expect(native.contains(reported), "click \(reported), native Start anchor \(native)")
+    }
+
+    @Test func appHostedPickerExposesTheApplyButton() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        let apply = try #require(rig.pickerItems.first { $0.id == DatePickerIdentifier.apply })
+        #expect(apply.role == "AXButton")
+        #expect(apply.label == "Apply Today")
+        let window = try #require(rig.pickerWindow)
+        #expect(!apply.frame.isEmpty && window.frame.contains(apply.frame))
     }
 
     @Test func clickThenTypingPreviewsTheDay() async throws {
@@ -802,7 +815,7 @@ import Testing
         return nil
     }
 
-    var pickerItems: [AXItem] { pickerWindow?.contentView.map { AXItem.tree($0) } ?? [] }
+    var pickerItems: [AXItem] { pickerWindow.map { AXItem.picker(in: $0) } ?? [] }
     var windowItems: [AXItem] { AXItem.tree(hosting) }
 
     /// Presses Tab until focus comes back to the typed line, recording each focused element.
@@ -945,6 +958,75 @@ struct AXItem: CustomStringConvertible {
     let children: Int
 
     var description: String { "\(role) [\(label)] {\(id)} = \(value)" }
+
+    /// SwiftUI exposes the popover under its host in the process AX tree, not under the native hosting view.
+    @MainActor static func picker(in window: NSWindow) -> [AXItem] {
+        guard let screenTop = NSScreen.screens.first?.frame.maxY,
+            let host = attribute(AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute),
+            CFGetTypeID(host) == AXUIElementGetTypeID()
+        else { return [] }
+        let root = host as! AXUIElement
+        var result: [AXItem] = []
+        func visit(_ element: AXUIElement, depth: Int) {
+            guard depth < 40, result.isEmpty else { return }
+            let kids = descendants(element)
+            if string(element, kAXRoleAttribute) == "AXPopover" {
+                var items: [AXItem] = []
+                func collect(_ node: AXUIElement, depth: Int) {
+                    guard depth < 40 else { return }
+                    let role = string(node, kAXRoleAttribute)
+                    guard role != "AXPopover" else { return }
+                    let kids = descendants(node)
+                    let value = string(node, kAXValueAttribute)
+                    let description = string(node, kAXDescriptionAttribute)
+                    let title = string(node, kAXTitleAttribute)
+                    let label = [description, title].first { !$0.isEmpty } ?? (role == "AXStaticText" ? value : "")
+                    items.append(
+                        AXItem(
+                            role: role, label: label, id: string(node, kAXIdentifierAttribute), value: value,
+                            hint: string(node, kAXHelpAttribute), frame: frame(node, screenTop: screenTop),
+                            children: kids.count))
+                    for kid in kids { collect(kid, depth: depth + 1) }
+                }
+                for kid in kids { collect(kid, depth: depth + 1) }
+                if items.contains(where: {
+                    $0.id == DatePickerIdentifier.typedLine && !$0.frame.isEmpty && window.frame.contains($0.frame)
+                }) {
+                    result = items
+                    return
+                }
+            }
+            for kid in kids { visit(kid, depth: depth + 1) }
+        }
+        visit(root, depth: 0)
+        return result
+    }
+
+    private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func string(_ element: AXUIElement, _ key: String) -> String {
+        attribute(element, key) as? String ?? ""
+    }
+
+    private static func descendants(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+
+    private static func frame(_ element: AXUIElement, screenTop: CGFloat) -> NSRect {
+        guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
+            CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID()
+        else { return .zero }
+        var point = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position as! AXValue, .cgPoint, &point),
+            AXValueGetValue(size as! AXValue, .cgSize, &extent)
+        else { return .zero }
+        return NSRect(x: point.x, y: screenTop - point.y - extent.height, width: extent.width, height: extent.height)
+    }
 
     @MainActor static func tree(_ root: Any) -> [AXItem] {
         var items: [AXItem] = []
