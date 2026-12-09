@@ -56,6 +56,7 @@ import SwiftUI
         now = clock.now
         model.setHiddenCalendars(settingsStore.loadHiddenCalendars())
         popovers.goToWeekEvent = { [weak self] event in self?.goToMovedWeekEvent(event) }
+        popovers.currentTime = { [weak self] in self?.now ?? .now }
         updateTodayInterval()
         let ticks = clock.ticks()
         tickTask = Task { [weak self] in
@@ -497,7 +498,8 @@ struct CalendarSectionView: View {
                 if model.period.view == .day {
                     Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
                     CalendarDayLedgerView(
-                        model: model, settings: section.settings, calendar: section.calendar, router: section.router
+                        model: model, settings: section.settings, calendar: section.calendar, router: section.router,
+                        currentTime: { section.now }
                     )
                     .frame(width: 280)
                 }
@@ -546,11 +548,14 @@ struct CalendarDayLedgerView: View {
     let settings: CalendarSettings
     let calendar: Calendar
     var router: (any CalendarLinkRouter)? = nil
+    var currentTime: () -> Date = { .now }
 
     var body: some View {
         Group {
             if let event = model.dayLedgerEvent {
-                CalendarEventPopoverView(model: model, source: .ledger(event), calendar: calendar, router: router) {
+                CalendarEventPopoverView(
+                    model: model, source: .ledger(event), calendar: calendar, router: router, currentTime: currentTime
+                ) {
                     model.selection = nil
                 }
             } else {

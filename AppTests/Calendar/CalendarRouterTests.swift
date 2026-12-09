@@ -71,7 +71,8 @@ import Testing
         let router = router
         let lookalike = try #require(URL(string: "https://notzoom.us/j/123"))
         let native = try #require(URL(string: "zoommtg://zoom.us/join?confno=1"))
-        for url in [lookalike, native] {
+        let userInfo = try #require(URL(string: "https://alice:secret@zoom.us/j/123"))
+        for url in [lookalike, native, userInfo] {
             #expect(router.availability(.join(url)) == .hidden)
             await router.perform(.join(url))
         }

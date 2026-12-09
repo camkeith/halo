@@ -93,8 +93,13 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
         case .openCalendarAccessSettings:
             .shown(help: "Opens Privacy & Security › Calendars")
         case .join(let url):
-            CallLinkHost.provider(for: url) == nil
-                ? .hidden : opener(for: url).map { .shown(help: "Opens the call \($0)") } ?? .hidden
+            if CallLinkHost.provider(for: url) != nil, url.user(percentEncoded: true) == nil,
+                url.password(percentEncoded: true) == nil, let destination = opener(for: url)
+            {
+                .shown(help: "Opens the call \(destination)")
+            } else {
+                .hidden
+            }
         case .openURL(let url):
             opener(for: url).map { .shown(help: "Opens \($0)") } ?? .hidden
         case .copyLink:

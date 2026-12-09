@@ -93,6 +93,7 @@ import SwiftUI
     private var eventSpan: DateInterval?
     private var overflowShown = false
     var goToWeekEvent: ((CalendarOccurrence) -> Void)?
+    var currentTime: () -> Date = { .now }
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
@@ -115,7 +116,8 @@ import SwiftUI
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
         root.addSubview(positioning)
         let content = CalendarEventPopoverView(
-            model: model, source: .week(event.key), calendar: calendar, router: router, goThere: goToWeekEvent
+            model: model, source: .week(event.key), calendar: calendar, router: router, goThere: goToWeekEvent,
+            currentTime: currentTime
         ) { [weak self] in
             self?.presenter.close()
         }
@@ -349,6 +351,7 @@ struct CalendarEventPopoverView: View {
     let calendar: Calendar
     var router: (any CalendarLinkRouter)? = nil
     var goThere: ((CalendarOccurrence) -> Void)? = nil
+    var currentTime: () -> Date = { .now }
     let close: () -> Void
 
     var body: some View {
@@ -382,10 +385,25 @@ struct CalendarEventPopoverView: View {
                 } else if let event = currentEvent, isPresenting(event.key), let router,
                     case .shown(let help) = router.availability(.openInCalendar)
                 {
-                    CalendarOpenAppButton(help: help) {
+                    CalendarDetailActionButton(title: "Open in Calendar", help: help) {
                         Task { @MainActor in
                             guard isPresenting(event.key) else { return }
                             await router.perform(.openInCalendar)
+                        }
+                    }
+                    .fixedSize()
+                }
+                if let event = currentEvent, let action = joinAction(for: event), let router,
+                    case .shown(let help) = router.availability(action)
+                {
+                    CalendarDetailActionButton(
+                        title: "Join", help: help, isPrimary: event.start.timeIntervalSince(currentTime()) <= 600
+                    ) {
+                        Task { @MainActor in
+                            let latest = if case .ledger = source { model.dayLedgerEvent } else { currentEvent }
+                            guard let latest, latest.key == event.key, joinAction(for: latest) == action
+                            else { return }
+                            await router.perform(action)
                         }
                     }
                     .fixedSize()
@@ -432,6 +450,13 @@ struct CalendarEventPopoverView: View {
             return model.lastPresentedWeekEvent(for: key, in: calendar)
         case .ledger(let event): return event
         }
+    }
+
+    private func joinAction(for event: CalendarOccurrence) -> CalendarAction? {
+        guard isPresenting(event.key), !event.isAllDay, event.status != .canceled, currentTime() < event.end,
+            let url = event.callLinkURL
+        else { return nil }
+        return .join(url)
     }
 
     @ViewBuilder private func details(for event: CalendarOccurrence) -> some View {
@@ -484,19 +509,23 @@ struct CalendarEventPopoverView: View {
     }
 }
 
-private struct CalendarOpenAppButton: NSViewRepresentable {
+private struct CalendarDetailActionButton: NSViewRepresentable {
+    let title: String
     let help: String
+    var isPrimary = false
     let action: () -> Void
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(
-            title: "Open in Calendar", target: context.coordinator, action: #selector(Coordinator.press))
+            title: title, target: context.coordinator, action: #selector(Coordinator.press))
         button.controlSize = .small
-        button.isBordered = false
         return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
+        button.isBordered = isPrimary
+        button.bezelColor = isPrimary ? HaloTokens.Color.graphite.nsColor : nil
+        button.keyEquivalent = isPrimary ? "\r" : ""
         button.toolTip = help
         button.setAccessibilityHelp(help)
         context.coordinator.action = action

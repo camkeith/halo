@@ -36,34 +36,109 @@ import Testing
         #expect(fixture.workspace.launched.isEmpty)
     }
 
-    private func openButton(in surface: NSView) async -> NSButton? {
-        _ = await eventually {
-            surface.layoutSubtreeIfNeeded()
-            return findOpenButton(in: surface) != nil
-        }
-        return findOpenButton(in: surface)
+    @Test(arguments: [CalendarViewKind.week, .day])
+    func joinLaunchesTheExactCallLinkFromDetails(_ view: CalendarViewKind) async throws {
+        let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink)
+        defer { fixture.closeDetails() }
+        let surface = try await fixture.openDetails(in: view)
+        let join = try #require(await openButton(in: surface, title: "Join"))
+        #expect(join.toolTip == "Opens the call in your browser")
+        #expect(join.keyEquivalent == "\r")
+        #expect(fixture.workspace.opened.isEmpty)
+        let before = fixture.harness.model.occurrences
+
+        join.performClick(nil)
+
+        try #require(await eventually { fixture.workspace.opened == [Fixture.callLink] })
+        #expect(fixture.harness.model.occurrences == before)
+        #expect(fixture.workspace.launched.isEmpty)
     }
 
-    private func findOpenButton(in view: NSView) -> NSButton? {
-        if let button = view as? NSButton, button.title == "Open in Calendar" { return button }
-        return view.subviews.lazy.compactMap { findOpenButton(in: $0) }.first
+    @Test func joinBecomesPrimaryTenMinutesBeforeStartAndLeavesAtEnd() async throws {
+        let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink, now: FakeCalendar.date(9, 10, 49))
+        defer { fixture.closeDetails() }
+        let surface = try await fixture.openDetails(in: .week)
+        let join = try #require(await openButton(in: surface, title: "Join"))
+        #expect(join.keyEquivalent.isEmpty)
+        #expect(!join.isBordered)
+
+        fixture.clock.tick(to: FakeCalendar.date(9, 10, 50))
+        try #require(
+            await eventually {
+                surface.layoutSubtreeIfNeeded()
+                return findOpenButton(in: surface, title: "Join")?.keyEquivalent == "\r"
+            })
+        #expect(findOpenButton(in: surface, title: "Join")?.isBordered == true)
+
+        fixture.clock.tick(to: FakeCalendar.date(9, 12))
+        try #require(
+            await eventually {
+                surface.layoutSubtreeIfNeeded()
+                return findOpenButton(in: surface, title: "Join") == nil
+            })
+        #expect(fixture.workspace.opened.isEmpty)
+    }
+
+    @Test(arguments: ["no handler", "canceled", "all day", "embedded credentials", "wrong host", "wrong scheme"])
+    func weekDoesNotOfferUnavailableJoin(_ reason: String) async throws {
+        let link: String =
+            switch reason {
+            case "embedded credentials": "https://alice:secret@zoom.us/j/123"
+            case "wrong host": "https://notzoom.us/j/123"
+            case "wrong scheme": "zoommtg://zoom.us/join?confno=1"
+            default: Fixture.callLink.absoluteString
+            }
+        let fixture = try Fixture(
+            hasCalendarApp: true, link: URL(string: link)!,
+            canceled: reason == "canceled", allDay: reason == "all day")
+        defer { fixture.closeDetails() }
+        if reason == "no handler" { fixture.workspace.handlers = [:] }
+        fixture.workspace.handlers["zoommtg"] = FakeCalendarWorkspace.browser
+        let surface = try await fixture.openDetails(in: .week)
+        _ = try #require(await openButton(in: surface), "The details footer must be mounted before checking omission.")
+        #expect(findOpenButton(in: surface, title: "Join") == nil)
+        #expect(fixture.workspace.opened.isEmpty)
+    }
+
+    private func openButton(in surface: NSView, title: String = "Open in Calendar") async -> NSButton? {
+        _ = await eventually {
+            surface.layoutSubtreeIfNeeded()
+            return findOpenButton(in: surface, title: title) != nil
+        }
+        return findOpenButton(in: surface, title: title)
+    }
+
+    private func findOpenButton(in view: NSView, title: String = "Open in Calendar") -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        return view.subviews.lazy.compactMap { findOpenButton(in: $0, title: title) }.first
     }
 
     @MainActor private final class Fixture {
-        let harness = CalendarModelHarness(events: [CalendarModelHarness.event("review", day: 9, hour: 11)])
+        static let callLink = URL(string: "https://zoom.us/j/123")!
+        let harness: CalendarModelHarness
+        let clock: FakeCalendarClock
         let key = CalendarModelHarness.key("review")
         let workspace = FakeCalendarWorkspace()
         let section: CalendarSection
         let window: NSWindow
         let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
 
-        init(hasCalendarApp: Bool) throws {
+        init(
+            hasCalendarApp: Bool, link: URL? = nil, now: Date = FakeCalendar.date(9, 11),
+            canceled: Bool = false, allDay: Bool = false
+        ) throws {
             _ = NSApplication.shared
+            let start = allDay ? FakeCalendar.date(9) : FakeCalendar.date(9, 11)
+            let end = allDay ? FakeCalendar.date(10) : FakeCalendar.date(9, 12)
+            var fields = FakeCalendar.fields("review", start: start, end: end, allDay: allDay, url: link)
+            if canceled { fields.status = .canceled }
+            harness = CalendarModelHarness(events: [FakeCalendar.event(fields)])
+            clock = FakeCalendarClock(now: now)
             if !hasCalendarApp { workspace.apps = [:] }
             let defaults = try #require(UserDefaults(suiteName: "CalendarPopoverActionTests.\(UUID())"))
             section = CalendarSection(
                 model: harness.model, settingsStore: CalendarSettingsStore(defaults: defaults),
-                clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)),
+                clock: clock,
                 router: CalendarDefaultRouter(
                     workspace: workspace, library: LibraryWindowModel(store: nil, defaults: defaults)),
                 datePicker: SystemCalendarDatePickerProvider())
