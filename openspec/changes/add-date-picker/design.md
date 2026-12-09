@@ -381,3 +381,9 @@ Readings D6, D7, K1, K2, K9 and K10 leave open, decided while building the prese
 - **Esc** closes through the content's Cancel shortcut and `onExitCommand`, and the hosting controller's `cancelOperation` catches any Esc left over, so it never reaches a parent popover.
 - **Accessibility identifiers** (`DatePickerIdentifier`: the typed line, the grid, the time field, the chips, the month buttons, Remove Date, Cancel, Apply) name the parts for the Tab order test; VoiceOver reads the labels, never the identifiers.
 - **Test keys.** `AppTests/LibraryFocusTests.swift`'s `Key` gains Up, Space, Tab, Delete, Page Down, ⌘Z and a printable character, so the picker tests drive keys the same way the library tests do.
+
+### Snapshot baseline (task 9.1)
+
+The unmodified renderer at `de2e88139be914a24bfbea6d94b5b1b14ecb4515` wrote 392 PNGs (196 light/dark pairs) and ended with `snapshot done` and no `key=false` entries. The sorted `snapshot wrote` lines are in `build/snapshots-baseline.txt`; each filename and size was checked against its PNG. The light and dark `library-shipping-lens-custom` images are both 2100x1360 and show the full picker and arrow inside the existing capture. This fixture does not exercise a picker extending beyond its host window.
+
+The outer `make snapshots` invocation timed out while waiting for the app. The app subsequently finished the capture; the lock was unavailable for a clean rerun. Keep 9.1 unchecked until the full Verify command exits successfully.
