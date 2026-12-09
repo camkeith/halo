@@ -133,11 +133,38 @@ struct CalendarDayColumnView: View {
     let width: CGFloat
     let height: CGFloat
     var nowLine: NowLine? = nil
+    @State private var previousDay: TimedDay?
+    @State private var departures: [Departure] = []
+
+    private struct TimedBlock: Equatable {
+        let event: CalendarOccurrence
+        let frame: CGRect
+    }
+
+    private struct TimedDay: Equatable {
+        let generation: Int
+        let blocks: [TimedBlock]
+    }
+
+    private struct Departure: Identifiable {
+        let block: TimedBlock
+        let generation: Int
+        let animation: Animation
+        var id: OccurrenceKey { block.event.key }
+    }
 
     var body: some View {
         let grid = context.grid
         let day = grid.layout.days[dayIndex]
         let calendar = grid.calendar
+        let canDrawEvents = context.model.service.access == .fullAccess
+        let hiddenCalendars = context.model.service.hiddenCalendarIDs
+        let blocks =
+            canDrawEvents
+            ? day.blocks.compactMap { block in
+                grid.occurrences[block.key].map { TimedBlock(event: $0, frame: block.frame) }
+            } : []
+        let timedDay = TimedDay(generation: context.motionGeneration, blocks: blocks)
         ZStack(alignment: .topLeading) {
             DayColumnGroundView(
                 isToday: calendar.isDate(day.date, inSameDayAs: context.now), dayStart: grid.settings.dayStart,
@@ -148,10 +175,13 @@ struct CalendarDayColumnView: View {
             if context.model.service.skeletonDue, day.blocks.isEmpty, day.more.isEmpty {
                 loadingBlocks(hourHeight: grid.layout.hourHeight)
             }
-            ForEach(day.blocks, id: \.key) { block in
-                if let occurrence = grid.occurrences[block.key] {
-                    timedBlock(occurrence, frame: block.frame, calendar: calendar)
+            if canDrawEvents {
+                ForEach(departures.filter { !hiddenCalendars.contains($0.block.event.calendarID) }) { departure in
+                    departingBlock(departure, calendar: calendar)
                 }
+            }
+            ForEach(blocks, id: \.event.key) { block in
+                timedBlock(block.event, frame: block.frame, calendar: calendar)
             }
             ForEach(day.more, id: \.hidden) { more in
                 CalendarClusterMoreButton(more: more, day: day.date, context: context)
@@ -165,40 +195,84 @@ struct CalendarDayColumnView: View {
         .frame(width: width, height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+        .onChange(of: timedDay, initial: true) {
+            updateDepartures(for: timedDay, canDrawEvents: canDrawEvents, hiddenCalendars: hiddenCalendars)
+        }
+    }
+
+    private func updateDepartures(for day: TimedDay, canDrawEvents: Bool, hiddenCalendars: Set<String>) {
+        defer { previousDay = day }
+        guard canDrawEvents else {
+            departures = []
+            return
+        }
+        let currentKeys = Set(day.blocks.map(\.event.key))
+        departures.removeAll { currentKeys.contains($0.id) || hiddenCalendars.contains($0.block.event.calendarID) }
+        guard let previousDay, previousDay.generation != day.generation else { return }
+        // The live view and its anchor are removed immediately. Only the old face at its old frame fades out.
+        for block in previousDay.blocks where !currentKeys.contains(block.event.key) {
+            guard !hiddenCalendars.contains(block.event.calendarID),
+                let motion = context.blockMotion[block.event.key], motion.change == .leave
+            else { continue }
+            departures.append(Departure(block: block, generation: day.generation, animation: motion.animation))
+        }
+    }
+
+    private func departingBlock(_ departure: Departure, calendar: Calendar) -> some View {
+        let block = departure.block
+        return blockFace(block.event, size: block.frame.size, calendar: calendar)
+            .offset(x: block.frame.minX, y: block.frame.minY)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .modifier(
+                CalendarTimedPresenceFade(
+                    arriving: false, animation: departure.animation,
+                    observe: { observeBlockTransaction?(departure.id, $0, true) },
+                    completion: {
+                        departures.removeAll { $0.id == departure.id && $0.generation == departure.generation }
+                    }))
     }
 
     private func timedBlock(_ event: CalendarOccurrence, frame: CGRect, calendar: Calendar) -> some View {
-        let selected = context.selection == .event(event.key)
-        let showingDetail = context.model.openPopover == .event(event.key)
         let motion = context.blockMotion[event.key]
         let move = motion?.change == .move ? motion : nil
         let fade = move?.fadesOnly == true ? move?.animation : nil
         let slide = move?.fadesOnly == false ? move?.animation : nil
+        let arrives = previousDay.map { $0.generation != context.motionGeneration } == true && motion?.change == .arrive
+        return blockFace(event, size: frame.size, calendar: calendar)
+            .contentShape(Rectangle())
+            .modifier(
+                CalendarTimedEventInteraction(
+                    model: context.model, event: event, calendar: calendar, select: context.select,
+                    popovers: context.popovers, beforeOpen: context.beforeOpenEvent)
+            )
+            .offset(x: frame.minX, y: frame.minY)
+            .modifier(
+                CalendarTimedPresenceFade(
+                    arriving: true, animation: arrives ? motion?.animation : nil,
+                    observe: { observeBlockTransaction?(event.key, $0, true) })
+            )
+            .modifier(
+                CalendarTimedMoveFade(
+                    generation: context.motionGeneration, animation: fade,
+                    observe: { observeBlockTransaction?(event.key, $0, true) })
+            )
+            .transaction(value: context.motionGeneration) { transaction in
+                if let slide { transaction.animation = slide }
+                observeBlockTransaction?(event.key, transaction, false)
+            }
+            .onChange(of: frame, initial: true) { observeBlockLayout?(event.key, frame) }
+    }
+
+    private func blockFace(_ event: CalendarOccurrence, size: CGSize, calendar: Calendar) -> some View {
+        let showingDetail = context.model.openPopover == .event(event.key)
         return EventBlockView(
             content: CalendarBlockContent.content(event, calendar: calendar),
             state: CalendarBlockContent.state(
-                event, now: context.now, selected: selected || showingDetail,
+                event, now: context.now, selected: context.selection == .event(event.key) || showingDetail,
                 focused: context.isFocused || showingDetail),
-            swatch: CalendarBlockContent.swatch(event.color), size: frame.size,
-            titleSize: titleSize, increaseContrast: context.increaseContrast
-        )
-        .contentShape(Rectangle())
-        .modifier(
-            CalendarTimedEventInteraction(
-                model: context.model, event: event, calendar: calendar, select: context.select,
-                popovers: context.popovers, beforeOpen: context.beforeOpenEvent)
-        )
-        .offset(x: frame.minX, y: frame.minY)
-        .modifier(
-            CalendarTimedMoveFade(
-                generation: context.motionGeneration, animation: fade,
-                observe: { observeBlockTransaction?(event.key, $0, true) })
-        )
-        .transaction(value: context.motionGeneration) { transaction in
-            if let slide { transaction.animation = slide }
-            observeBlockTransaction?(event.key, transaction, false)
-        }
-        .onChange(of: frame, initial: true) { observeBlockLayout?(event.key, frame) }
+            swatch: CalendarBlockContent.swatch(event.color), size: size,
+            titleSize: titleSize, increaseContrast: context.increaseContrast)
     }
 
     private func nowMarker(_ line: NowLine) -> some View {
@@ -265,6 +339,28 @@ struct CalendarDayColumnView: View {
                 .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
             }
         }
+    }
+}
+
+/// Fade the face in place. The removal completion releases the paint-only copy.
+private struct CalendarTimedPresenceFade: ViewModifier {
+    let arriving: Bool
+    let animation: Animation?
+    let observe: (Transaction) -> Void
+    var completion: () -> Void = {}
+    @State private var started = false
+
+    func body(content: Content) -> some View {
+        content.opacity(animation == nil && !started || started == arriving ? 1 : 0)
+            .onAppear {
+                guard !started, let animation else { return }
+                withAnimation(animation, completionCriteria: .removed) {
+                    started = true
+                } completion: {
+                    completion()
+                }
+                observe(Transaction(animation: animation))
+            }
     }
 }
 
