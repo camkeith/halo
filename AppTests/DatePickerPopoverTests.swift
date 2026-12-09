@@ -242,6 +242,36 @@ import Testing
         }
     }
 
+    @Test(arguments: ["3:07p", "25:99"])
+    func typingADayAfterLeavingTheTimeFieldKeepsTheTimeDraft(_ draft: String) async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("start")
+        try await requirePickerCondition { rig.typedLineIsEditing }
+        try await rig.clickItem(DatePickerIdentifier.time)
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+        try await rig.replaceEditedText(with: draft)
+        try await rig.clickItem(DatePickerIdentifier.typedLine)
+        try await requirePickerCondition { rig.typedLineIsEditing }
+
+        let error = "Type a time like 2:30 PM."
+        if draft == "25:99" {
+            try await requirePickerCondition { rig.pickerItems.contains { $0.label == error } }
+        }
+        try await rig.type("tomorrow")
+        try await requirePickerCondition { rig.editedText == "tomorrow" }
+        if draft == "25:99" {
+            try await rig.press(.returnKey)
+            #expect(rig.typedLineIsEditing)
+            #expect(rig.pickerItems.contains { $0.label == error })
+            #expect(rig.host.start == D.date(2026, 12, 11, 15))
+        } else {
+            try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Apply Tomorrow, 3:07 PM" } }
+            try await rig.press(.returnKey)
+            try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 8, 15, 7) }
+        }
+    }
+
     @Test(
         arguments: [
             (.up, "3:10 PM", 15, 10),

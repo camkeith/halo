@@ -454,6 +454,38 @@ import Testing
         #expect(state.applyAccessibilityLabel == "Apply Today, 3:07 PM")
     }
 
+    @Test func typingADayKeepsUncommittedTimeOnTheNewDay() {
+        var state = picker(.dateAndTime, F.date(2027, 3, 13, 14, 30))
+        state.timeText = "3:07p"
+        state.type("Mar 14 2027", at: F.editStart)
+
+        let expected = DatePickerState.Value.date(F.date(2027, 3, 14, 15, 7))
+        #expect(state.preview == .resolved("Sun, Mar 14, 2027, 3:07 PM"))
+        #expect(state.applyValue == expected)
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == expected)
+    }
+
+    @Test(arguments: [false, true])
+    func typingADayCannotClearAnUnreadableTime(_ blurred: Bool) {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.timeText = "25:99"
+        if blurred { state.commitTimeText() }
+        state.type("tomorrow", at: F.editStart)
+
+        #expect(state.timeText == "25:99")
+        #expect(state.focusedDay == F.date(2026, 12, 8))
+        #expect(state.applyValue == nil)
+        #expect(state.pressReturn() == .stay)
+        #expect(!state.isApplyEnabled)
+        #expect(state.timeError == "Type a time like 2:30 PM.")
+
+        state.type("tomorrow 4pm", at: F.at(1))
+        #expect(state.timeError == nil)
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2026, 12, 8, 16)))
+    }
+
     @Test func typedDatePreviewMatchesTheEditedTimeAndReturn() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.type("next fri 3pm", at: F.editStart)

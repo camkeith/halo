@@ -514,8 +514,13 @@ public struct DatePickerState: Equatable, Sendable {
     /// repeated hour. Apply's label, submit, blur and stepping all use this same candidate.
     private var pendingTimeValue: Date? {
         guard let value else { return nil }
-        if timeText == DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar) { return value }
+        if !hasTimeDraft { return value }
         return DateResolver(calendar: calendar).resolveTime(timeText).map { time($0, on: value) }
+    }
+
+    private var hasTimeDraft: Bool {
+        guard mode == .dateAndTime, let value else { return false }
+        return timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
     }
 
     /// Up and Down: plus or minus 5 minutes, snapping to the 5-minute grid first (2:32 PM Up is 2:35 PM); a whole
@@ -544,12 +549,12 @@ public struct DatePickerState: Equatable, Sendable {
     /// by the hour-cycle rule), or shows "Type a time like 2:30 PM." and turns Apply off.
     public mutating func commitTimeText() {
         // Committing a time clears the typed date. A blur or submit must not erase an unreadable phrase.
-        guard mode == .dateAndTime, let value, !hasUnresolvedText else { return }
+        guard mode == .dateAndTime, value != nil, !hasUnresolvedText else { return }
         guard let next = pendingTimeValue else {
             markUnreadableTime()
             return
         }
-        if timeError != nil || timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar) {
+        if timeError != nil || hasTimeDraft {
             setTime(next)
         }
     }
@@ -617,12 +622,13 @@ public struct DatePickerState: Equatable, Sendable {
     // MARK: Private
 
     private mutating func resolveTyped() {
+        let preservesTimeDraft = hasTimeDraft || timeError != nil
         if !hasTypedText {
             // Erasing the line puts back the value and grid focus typing started from.
             typedPreview = .none
             lastReadablePreview = nil
             if mode == .range { range = typingBaseRange } else { value = typingBase }
-            if let value, mode == .dateAndTime {
+            if let value, mode == .dateAndTime, !preservesTimeDraft {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
             }
             if let typingBaseFocus {
@@ -638,13 +644,15 @@ public struct DatePickerState: Equatable, Sendable {
             typedPreview = .resolved(DateEntryFormat.rangeText(typed, calendar: calendar, now: now))
             return
         }
-        if mode != .range, let typed = typedValue() {
+        if mode != .range, let (typed, hasTime) = typedValue() {
             value = typed
             focusedDay = localCalendar.startOfDay(for: typed)
             show(focusedDay)
-            if mode == .dateAndTime {
+            // Keep the time editor's draft for a day-only phrase. The candidate interprets it on the new day.
+            if mode == .dateAndTime, hasTime || !preservesTimeDraft {
                 timeText = DateEntryFormat.timeText(typed, timeZone: timeZone, calendar: calendar)
                 timeError = nil
+                timeErrorUnannounced = false
             }
             typedPreview = .resolved(datePreviewText(typed))
             return
@@ -673,7 +681,7 @@ public struct DatePickerState: Equatable, Sendable {
 
     /// The typed text read against the value it started from: a time with no day keeps the pending day unless the
     /// field was empty and no day was chosen (D10); a day with no time keeps the pending time.
-    private func typedValue() -> Date? {
+    private func typedValue() -> (Date, hasTime: Bool)? {
         let local = localCalendar
         let base = typingBase ?? value
         let timeOnlyDay = mode == .dateAndTime && (initialValue != nil || dayChosen) ? base : nil
@@ -682,9 +690,9 @@ public struct DatePickerState: Equatable, Sendable {
         else {
             return nil
         }
-        if mode == .date { return local.startOfDay(for: result.date) }
-        if !result.hasTime { return keepingTime(on: result.date, from: base) }
-        return result.date
+        if mode == .date { return (local.startOfDay(for: result.date), false) }
+        if !result.hasTime { return (keepingTime(on: result.date, from: base), false) }
+        return (result.date, true)
     }
 
     private func typedRange() -> DateInterval? {
