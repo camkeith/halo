@@ -875,6 +875,54 @@ class BuiltLaneTests(unittest.TestCase):
         self.check_lane("Distribution")
 
 
+class LoadedLaneTests(unittest.TestCase):
+    app = Path("/fixture with spaces/Halo.app")
+    executable = app / "Contents/MacOS/Halo"
+    debug_image = app / "Contents/MacOS/Halo.debug.dylib"
+    sparkle = app / "Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+
+    def trace(self, *paths):
+        return "\n".join(f"dyld[123]: <01234567-89AB-CDEF-0123-456789ABCDEF> {path}" for path in paths)
+
+    def problems(self, lane, trace):
+        from release_lane_runtime import loaded_image_problems
+        return loaded_image_problems(self.app, lane, trace)
+
+    def test_clean_loaded_images(self):
+        system = "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit"
+        for lane, local in (("Debug", self.debug_image), ("Distribution", self.sparkle)):
+            with self.subTest(lane=lane):
+                self.assertEqual(self.problems(lane, self.trace(self.executable, local, system)), [])
+
+    def test_static_pass_cannot_hide_runtime_only_loads(self):
+        policy = LanePolicyTests()
+        self.assertEqual(policy.problems("Debug", policy.fixture("Debug")), [])
+        for path in (
+            self.sparkle,
+            "/System/Library/Frameworks/Testing.framework/Versions/A/Testing",
+            "/fixture/libXCTestBundleInject.dylib",
+            "/fixture/Unlisted.dylib",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.problems("Debug", self.trace(self.executable, self.debug_image, path)),
+                                 [f"Debug: unexpected loaded image: {path}"])
+
+    def test_missing_trace_or_wrong_sparkle_location_fails(self):
+        self.assertIn(f"Distribution: missing loaded image: {self.executable}", self.problems("Distribution", ""))
+        other_sparkle = "/other/Sparkle.framework/Versions/B/Sparkle"
+        problems = self.problems("Distribution", self.trace(self.executable, other_sparkle))
+        self.assertIn(f"Distribution: missing loaded image: {self.sparkle}", problems)
+        self.assertIn(f"Distribution: unexpected loaded image: {other_sparkle}", problems)
+
+    def test_debug_loaded_images(self):
+        from release_lane_runtime import verify_startup_images
+        verify_startup_images(ROOT, "Debug")
+
+    def test_distribution_loaded_images_at_maintenance_stop(self):
+        from release_lane_runtime import verify_startup_images
+        verify_startup_images(ROOT, "Distribution")
+
+
 class ExportTests(unittest.TestCase):
     TEAM = "ABCDE12345"
     FEED_URL = "https://updates.example.com/halo/appcast.xml"

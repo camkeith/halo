@@ -67,11 +67,18 @@ SUITES = {
         "test_release_fixtures.LanePolicyTests.test_requires_distribution_link_and_helpers",
         "test_release_fixtures.LanePolicyTests.test_plain_lanes_reject_unlinked_test_runtime_images",
         "test_release_fixtures.LanePolicyTests.test_rejects_debug_entry_points_and_update_metadata",
+        "test_release_fixtures.LoadedLaneTests.test_clean_loaded_images",
+        "test_release_fixtures.LoadedLaneTests.test_static_pass_cannot_hide_runtime_only_loads",
+        "test_release_fixtures.LoadedLaneTests.test_missing_trace_or_wrong_sparkle_location_fails",
     ),
     "lanes": (
         "test_release_fixtures.BuiltLaneTests.test_debug",
         "test_release_fixtures.BuiltLaneTests.test_unsigned_release_layout",
         "test_release_fixtures.BuiltLaneTests.test_unsigned_distribution_archive",
+    ),
+    "lanes-runtime": (
+        "test_release_fixtures.LoadedLaneTests.test_debug_loaded_images",
+        "test_release_fixtures.LoadedLaneTests.test_distribution_loaded_images_at_maintenance_stop",
     ),
     "location-confinement": (
         "test_release_fixtures.LocationConfinementTests.test_app_only_library_key_and_service_model_group_are_allowed",
