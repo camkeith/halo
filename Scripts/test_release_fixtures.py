@@ -781,31 +781,61 @@ class OfflinePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "corrupt extracted input root"):
             verify_extracted(archive, "cache", self.stage)
 
-    def test_offline_entry_points_deny_network_before_reading_source(self):
-        import os
+    def run_sandbox_probe(self, probe, *args):
+        import release_preflight
 
-        # Probe in the first subprocess, before cache verification or any build.
-        fake_git = self.stage / "git"
-        fake_git.write_text(
-            "#!/usr/bin/python3 -I\n"
+        # Keep the real sandbox launch, replacing only its Python child entry point.
+        run = subprocess.run
+
+        def launch_probe(command, **kwargs):
+            if command[0] != "/usr/bin/sandbox-exec":
+                return run(command, **kwargs)
+            entry = command.index("-c") + 1
+            return run([*command[:entry], probe, *args], **kwargs)
+
+        with patch.object(subprocess, "run", side_effect=launch_probe) as launches:
+            release_preflight.sandboxed("release-preflight")
+        self.assertTrue(any(call.args[0][0] == "/usr/bin/sandbox-exec" for call in launches.call_args_list))
+
+    def test_offline_sandbox_denies_network_before_reading_source(self):
+        self.run_sandbox_probe(
             "import socket\n"
-            "try:\n"
-            "    socket.socket().bind(('127.0.0.1', 0))\n"
-            "except PermissionError:\n"
-            "    raise SystemExit('source subprocess: network denied')\n"
-            "raise SystemExit('source subprocess: network allowed')\n"
+            "with socket.socket() as listener:\n"
+            "    try:\n"
+            "        listener.bind(('127.0.0.1', 0))\n"
+            "    except PermissionError:\n"
+            "        pass\n"
+            "    else:\n"
+            "        raise AssertionError('source subprocess: network allowed')\n"
         )
+
+    def test_offline_make_ignores_caller_tool_and_git_overrides(self):
+        fake_git = self.stage / "git"
+        fake_git.write_text("#!/bin/sh\nprintf 'unexpected caller Git\\n' >&2\nexit 1\n")
         fake_git.chmod(0o755)
-        for target in ("release-preflight", "release-offline"):
-            with self.subTest(target=target):
-                result = subprocess.run(
-                    ["make", target, "MODE=offline", "TAG=v0.1.0", "BUILD=1", "COMMIT=" + "0" * 40],
-                    cwd=ROOT, env={**os.environ, "PATH": f"{self.stage}:{os.environ['PATH']}"},
-                    capture_output=True, text=True,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("source subprocess: network denied", result.stderr)
-                self.assertNotIn("source subprocess: network allowed", result.stderr)
+        result = subprocess.run(
+            ["/usr/bin/make", "release-offline", "MODE=offline", "TAG=v0.1.0", "BUILD=1", "COMMIT=" + "0" * 40],
+            cwd=ROOT, env={**os.environ, "PATH": f"{self.stage}:{os.environ['PATH']}",
+                           "GIT_DIR": str(self.stage / "not-a-repository")}, capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("COMMIT must match the current HEAD", result.stderr)
+        self.assertNotIn("unexpected caller Git", result.stderr)
+
+    def test_offline_sandbox_does_not_receive_unlisted_caller_variables(self):
+        with patch.dict(os.environ, HALO_SYNTHETIC_TOKEN="fixture secret", TAG="v0.1.0", BUILD="1",
+                        COMMIT="a" * 40, RELEASE_PLAN="fixture plan.json", USER="fixture-user",
+                        LOGNAME="fixture-user", DEVELOPER_DIR="/fixture/xcode"):
+            self.run_sandbox_probe(
+                "import os, pwd; "
+                "assert 'HALO_SYNTHETIC_TOKEN' not in os.environ; "
+                "assert 'DEVELOPER_DIR' not in os.environ; "
+                "assert os.environ['USER'] == os.environ['LOGNAME'] == pwd.getpwuid(os.getuid()).pw_name; "
+                "assert os.environ['TAG'] == 'v0.1.0'; "
+                "assert os.environ['BUILD'] == '1'; "
+                "assert os.environ['COMMIT'] == 'a' * 40; "
+                "assert os.environ['RELEASE_PLAN'] == 'fixture plan.json'"
+            )
 
     def test_offline_updater_is_present_only_in_the_staged_info(self):
         from base64 import b64decode
@@ -833,31 +863,21 @@ class OfflinePreflightTests(unittest.TestCase):
         self.assertEqual(staged_info["SUSignedFeedFailureExpirationInterval"], 0)
 
     def test_offline_subprocess_cannot_write_shared_inputs(self):
-        import os
-
         sentinel = self.stage / "shared-cache"
         sentinel.write_bytes(b"untouched")
-        fake_git = self.stage / "git"
-        fake_git.write_text(
-            "#!/usr/bin/python3 -I\n"
-            "import os, tempfile\n"
+        self.run_sandbox_probe(
+            "import sys, tempfile\n"
             "from pathlib import Path\n"
             "with tempfile.TemporaryFile() as scratch:\n"
             "    scratch.write(b'private scratch works')\n"
             "try:\n"
-            "    Path(os.environ['OFFLINE_SENTINEL']).write_bytes(b'changed')\n"
+            "    Path(sys.argv[1]).write_bytes(b'changed')\n"
             "except PermissionError:\n"
-            "    raise SystemExit('source subprocess: shared write denied')\n"
-            "raise SystemExit('source subprocess: shared write allowed')\n"
+            "    pass\n"
+            "else:\n"
+            "    raise AssertionError('source subprocess: shared write allowed')\n",
+            str(sentinel),
         )
-        fake_git.chmod(0o755)
-        result = subprocess.run(
-            ["make", "release-offline", "MODE=offline", "TAG=v0.1.0", "BUILD=1", "COMMIT=" + "0" * 40],
-            cwd=ROOT, env={**os.environ, "PATH": f"{self.stage}:{os.environ['PATH']}",
-                           "OFFLINE_SENTINEL": str(sentinel)}, capture_output=True, text=True,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("source subprocess: shared write denied", result.stderr)
         self.assertEqual(sentinel.read_bytes(), b"untouched")
 
     def test_verify_cache_rejects_malformed_workspace_state(self):

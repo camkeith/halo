@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pwd
 import shutil
 import stat
 import subprocess
@@ -75,12 +76,21 @@ def sandboxed(action):
         temp.mkdir()
         home = stage / "home"
         home.mkdir()
+        account = pwd.getpwuid(os.getuid())
         xcode = Path("Library/Developer/Xcode/XcodeToMetalToolchainIndexMapping.plist")
-        if (Path.home() / xcode).is_file():
+        metal_mapping = Path(account.pw_dir) / xcode
+        if metal_mapping.is_file():
             (home / xcode).parent.mkdir(parents=True)
-            shutil.copyfile(Path.home() / xcode, home / xcode)
+            shutil.copyfile(metal_mapping, home / xcode)
+        # Do not forward shell configuration, credentials or tool/build overrides.
+        env = {key: os.environ[key] for key in ("TAG", "BUILD", "COMMIT", "RELEASE_PLAN") if key in os.environ}
+        # XcodeGen needs the current username; use the account record, not the caller's value.
+        env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=str(temp), HOME=str(home),
+                   CFFIXED_USER_HOME=str(home), USER=account.pw_name, LOGNAME=account.pw_name,
+                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
         # Foundation's atomic file replacement uses the OS-managed per-user temporary directory.
-        darwin_temp = Path(output("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").decode().strip()).resolve(strict=True)
+        darwin_temp = Path(subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"],
+                                                  env=env).decode().strip()).resolve(strict=True)
         profile = ('(version 1)(allow default)(deny network*)(deny file-write*)'
                    '(allow file-write* (subpath (param "STAGE")) (subpath (param "DARWIN_TEMP"))'
                    ' (literal "/dev/null"))')
@@ -88,8 +98,7 @@ def sandboxed(action):
                  "from release_preflight import run; run(sys.argv[2], Path(sys.argv[3]))")
         subprocess.run(["/usr/bin/sandbox-exec", "-D", f"STAGE={stage}", "-D", f"DARWIN_TEMP={darwin_temp}", "-p", profile,
                         sys.executable, "-I", "-B", "-c", entry, Path(__file__).parent, action, stage], cwd=ROOT,
-                       env={**os.environ, "TMPDIR": str(temp), "HOME": str(home),
-                            "CFFIXED_USER_HOME": str(home)}, check=True)
+                       env=env, check=True)
         if action == "release-offline":
             archive = stage / "OfflineFixture.xcarchive"
             if not (archive / "NON-PROMOTABLE.json").is_file():
@@ -165,8 +174,8 @@ def verify_cache(lock_bytes, cache=None, *, original=None):
         path = cache / "checkouts" / name
         if Path(name).name != name or not (path / ".git").exists():
             raise ValueError(f"missing pinned checkout: {identity}")
-        if (output("git", "rev-parse", "HEAD", cwd=path).decode().strip() != pin["state"]["revision"]
-                or output("git", "--no-optional-locks", "status", "--porcelain", "--ignored",
+        if (output("/usr/bin/git", "rev-parse", "HEAD", cwd=path).decode().strip() != pin["state"]["revision"]
+                or output("/usr/bin/git", "--no-optional-locks", "status", "--porcelain", "--ignored",
                           "--untracked-files=all", cwd=path)):
             raise ValueError(f"corrupt or dirty checkout: {identity}")
     if artifacts.keys() != ARTIFACTS.keys() or prebuilts:
@@ -219,23 +228,23 @@ def release_inputs():
 
 
 def compiler_inputs(commit):
-    head = output("git", "rev-parse", "HEAD").decode().strip()
+    head = output("/usr/bin/git", "rev-parse", "HEAD").decode().strip()
     if commit != head:
         raise ValueError("COMMIT must match the current HEAD")
-    lock_bytes = output("git", "show", f"{commit}:{LOCK.as_posix()}")
+    lock_bytes = output("/usr/bin/git", "show", f"{commit}:{LOCK.as_posix()}")
     check_lock(local_path(ROOT / LOCK), lock_bytes)
     # Scope the check to the Xcode inputs. The release scripts may be under test.
     inputs = ["project.yml", ".xcode-version", "App", "AppTests", "Services", "Packages", "Design"]
-    if output("git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *inputs):
+    if output("/usr/bin/git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *inputs):
         raise ValueError("Xcode inputs differ from the requested commit")
     return lock_bytes
 
 
 def toolchain():
-    version, build = output("xcodebuild", "-version").decode().splitlines()
+    version, build = output("/usr/bin/xcodebuild", "-version").decode().splitlines()
     if version != f"Xcode {Path('.xcode-version').read_text().strip()}":
         raise ValueError("installed Xcode does not match .xcode-version")
-    metal = output("xcodebuild", "-showComponent", "MetalToolchain").decode().splitlines()
+    metal = output("/usr/bin/xcodebuild", "-showComponent", "MetalToolchain").decode().splitlines()
     if "Status: installed" not in metal:
         raise ValueError("missing installed Metal Toolchain")
     metal_build = next(line for line in metal if line.startswith("Build Version:"))
@@ -244,7 +253,7 @@ def toolchain():
 
 def xcode_command(project, derived, cache):
     # macOS cannot nest the manifest and macro sandboxes inside the outer network-denying sandbox.
-    return ["xcodebuild", "-IDEPackageSupportDisableManifestSandbox=YES",
+    return ["/usr/bin/xcodebuild", "-IDEPackageSupportDisableManifestSandbox=YES",
             "-project", str(project), "-scheme", "Distribution", "-configuration", "Distribution",
             "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", str(derived),
             "-clonedSourcePackagesDirPath", str(cache), "-onlyUsePackageVersionsFromResolvedFile",
@@ -257,7 +266,7 @@ def stage_source(commit, destination):
     destination.mkdir()
     # Materialize the pinned Git tree, not links to the working checkout.
     with tempfile.TemporaryFile() as stream:
-        subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=stream, check=True)
+        subprocess.run(["/usr/bin/git", "archive", commit], cwd=ROOT, stdout=stream, check=True)
         stream.seek(0)
         subprocess.run(["/usr/bin/tar", "-xf", "-", "-C", destination], stdin=stream, check=True)
     path = destination / "App/Info.plist"
