@@ -18,7 +18,7 @@ struct CalendarDayWeekView: View {
 
     init(
         model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool,
-        scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 8 * 60, id: 0)
+        scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0)
     ) {
         self.model = model
         self.settings = settings
@@ -240,7 +240,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         /// Scrolls the hours to the anchor's minute when first shown, then to each new request's minute (Today).
         func applyScrollAnchor(_ anchor: CalendarScrollAnchor, request: CalendarScrollRequest) {
             guard let view, applied != request else { return }
-            let minute = applied == nil && request.id == 0 ? anchor.minute : request.minute
+            let minute = applied == nil ? anchor.minute : request.minute
             applied = request
             let y = min(
                 CGFloat(minute) / 60 * hourHeight,

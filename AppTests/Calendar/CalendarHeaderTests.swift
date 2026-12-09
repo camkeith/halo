@@ -111,6 +111,34 @@ import Testing
         #expect(harness.section.visibleDays == days)
     }
 
+    @Test(arguments: [(FakeCalendar.date(9, 11, 37), 10 * 60 + 37), (FakeCalendar.date(9, 0, 25), 0)])
+    func firstShowScrollsNearNowAndReturningKeepsTheAnchor(date: Date, expectedMinute: Int) {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        let model = harness.model.model
+        // The main window can exist before Calendar is selected, while its clock is not ticking.
+        harness.clock.now = date
+        section.setVisible(true)
+        #expect(model.period.interval.contains(date))
+        #expect(model.scrollAnchor.minute == expectedMinute)
+        #expect(section.scrollRequest == CalendarScrollRequest(minute: expectedMinute, id: 1))
+
+        model.scrollAnchor.minute = 14 * 60
+        section.setVisible(false)
+        harness.clock.now = FakeCalendar.date(9, 18)
+        section.setVisible(true)
+        #expect(model.scrollAnchor.minute == 14 * 60)
+        #expect(section.scrollRequest.id == 1)
+
+        // A remounted strip must restore the anchor, not replay the first-open request.
+        let strip = DayStripScrollView(frame: NSRect(x: 0, y: 0, width: 960, height: 400))
+        let coordinator = CalendarStripRepresentable.Coordinator()
+        coordinator.view = strip
+        coordinator.model = model
+        coordinator.applyScrollAnchor(model.scrollAnchor, request: section.scrollRequest)
+        #expect(model.scrollAnchor.minute == 14 * 60)
+    }
+
     @Test func todayIsAlwaysEnabledAndGoesToTodayOrScrollsToAnHourBeforeNow() {
         let harness = CalendarSectionHarness()
         let section = harness.section

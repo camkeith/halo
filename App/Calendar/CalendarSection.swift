@@ -13,8 +13,8 @@ import SwiftUI
     private(set) var now: Date
     /// The grid has keyboard focus (selection outlines draw graphite only then, D5).
     var isGridFocused = true
-    /// A request to scroll the hours to a minute (Today on today's period); the strip applies each id once.
-    private(set) var scrollRequest = CalendarScrollRequest(minute: 8 * 60, id: 0)
+    /// A request to scroll the hours to a minute; the strip applies each id once.
+    private(set) var scrollRequest = CalendarScrollRequest(minute: 0, id: 0)
     /// The Halo kinds that have a source in this build (D29): only these are listed, drawn or named as hidden.
     var sourcedKinds: Set<CalendarHaloKind> = [.dictation]
     /// The toolbar subtitle changed; the main window shows it.
@@ -26,6 +26,7 @@ import SwiftUI
     @ObservationIgnored private let settingsStore: CalendarSettingsStore
     @ObservationIgnored private let baseCalendar: Calendar
     @ObservationIgnored private var tickTask: Task<Void, Never>?
+    @ObservationIgnored private var hasAppeared = false
     @ObservationIgnored private var sectionShown = false
     @ObservationIgnored private var windowVisible = false
 
@@ -63,6 +64,12 @@ import SwiftUI
     func setVisible(_ shown: Bool) {
         guard shown != sectionShown else { return }
         sectionShown = shown
+        if shown && !hasAppeared {
+            hasAppeared = true
+            now = clock.now
+            updateTodayInterval()
+            if model.period.interval.contains(now) { scrollNearNow() }
+        }
         updateSurfaceVisibility()
     }
 
@@ -168,14 +175,21 @@ import SwiftUI
     /// Today (review M11): always enabled. Away from today's period it goes there; on it, it scrolls the hours to
     /// about an hour before now and selects nothing.
     func today() {
-        let period = model.period
-        if period.interval.contains(now) {
-            let parts = calendar.dateComponents([.hour, .minute], from: now)
-            let minute = max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 60)
-            scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1)
+        if model.period.interval.contains(now) {
+            scrollNearNow()
         } else {
             goToToday()
         }
+    }
+
+    private func scrollNearNow() {
+        let parts = calendar.dateComponents([.hour, .minute], from: now)
+        requestScroll(to: max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 60))
+    }
+
+    private func requestScroll(to minute: Int) {
+        model.scrollAnchor.minute = minute
+        scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1)
     }
 
     /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
@@ -218,7 +232,7 @@ import SwiftUI
         model.selection = .event(key)
         let parts = calendar.dateComponents([.hour, .minute], from: occurrence.start)
         let minute = max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 30)
-        scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1)
+        requestScroll(to: minute)
     }
 
     // MARK: Periods

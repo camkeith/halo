@@ -99,7 +99,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         self.haloSources = haloSources
         self.accessibility = accessibility
         self.workspaceCenter = workspaceCenter
-        scrollAnchor = CalendarScrollAnchor(periodStart: period.interval.start, minute: 8 * 60)
+        scrollAnchor = CalendarScrollAnchor(periodStart: period.interval.start, minute: 0)
         stripPosition = CalendarStripPosition(leadingDay: period.interval.start)
         let options = accessibility()
         reduceMotion = options.reduceMotion
