@@ -327,7 +327,8 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         } else {
             next = nil
         }
-        let generation = next != nil && period.view == .week ? service.cache.latestGeneration : nil
+        // Day and Week both use the full cache. Private rows can change without any change to a drawn occurrence.
+        let generation = next == nil ? nil : service.cache.latestGeneration
         guard next != detailKey || generation != detailGeneration else { return }
         if next != detailKey { presentedEventDetail = nil }
         detailKey = next

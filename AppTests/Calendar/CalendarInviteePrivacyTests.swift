@@ -55,11 +55,13 @@ import Testing
 
         section.setWindowVisible(false)
         #expect(model.presentedEventDetail == nil)
+        #expect(harness.model.backend.counters.withLock { $0.attendeeReads } == 2)
         section.setWindowVisible(true)
         try #require(await eventually { model.presentedEventDetail?.invitees.map(\.displayName) == ["Second guest"] })
+        // The newly visible ledger may also refresh after the appear fetch is accepted.
+        #expect(harness.model.backend.counters.withLock { $0.attendeeReads } >= 3)
         section.openDay(FakeCalendar.date(10))
         #expect(model.presentedEventDetail == nil)
-        #expect(harness.model.backend.counters.withLock { $0.attendeeReads } == 3)
     }
 
     @Test func closingBeforeTheReadStartsDoesNotReadNames() async throws {
