@@ -10,7 +10,7 @@ import Testing
     let work = CalendarEventMapper.calendarInfo(FakeCalendar.work)
 
     private func map(
-        _ fields: EventKitEventFields, calendar: CalendarInfo? = nil, participants: EventKitParticipants? = nil,
+        _ fields: EventKitEventFields, calendar: CalendarInfo? = nil, participants: EventKitParticipantSummary? = nil,
         notes: String? = nil
     ) -> CalendarOccurrence {
         CalendarEventMapper.occurrence(
@@ -75,17 +75,15 @@ import Testing
         #expect(oneDay.end == moment(8, 0))
     }
 
-    @Test func ownStatusComesFromTheCurrentUserParticipant() {
-        let me = FakeCalendar.person("Cam", email: "cam@example.com", me: true, status: .pending)
-        let other = FakeCalendar.person("Alex", email: "alex@example.com", status: .accepted)
+    @Test func mapsTheCurrentUsersReplyStatus() {
         let fields = FakeCalendar.fields("m", start: moment(8, 10), hasAttendees: true)
-        let mine = map(fields, participants: EventKitParticipants(organizer: me, attendees: [other, me]))
+        let mine = map(fields, participants: .init(organizerIsSomeoneElse: false, currentUserStatus: .pending))
         #expect(mine.ownStatus == .needsReply)
         #expect(!mine.isInvitation)
         #expect(mine.readOnlyReason == nil)
         #expect(mine.hasInvitees)
 
-        let notInvited = map(fields, participants: EventKitParticipants(organizer: nil, attendees: [other]))
+        let notInvited = map(fields, participants: .init(organizerIsSomeoneElse: false, currentUserStatus: nil))
         #expect(notInvited.ownStatus == .none)
         #expect(CalendarEventMapper.replyStatus(.accepted) == .accepted)
         #expect(CalendarEventMapper.replyStatus(.tentative) == .tentative)
@@ -94,12 +92,12 @@ import Testing
     }
 
     @Test func organizerIsSomeoneElseMakesAnInvitation() {
-        let me = FakeCalendar.person(nil, email: "cam@example.com", me: true, status: .tentative)
+        let me = FakeCalendar.person(nil, email: "cam@example.com", me: true)
         let boss = FakeCalendar.person("Jordan", email: "jordan@example.com")
         let fields = FakeCalendar.fields(
             "i", start: moment(8, 9), timeZone: zone, occurrenceDate: moment(8, 9), repeats: true, detached: true,
             hasAttendees: true)
-        let invitation = map(fields, participants: EventKitParticipants(organizer: boss, attendees: [boss, me]))
+        let invitation = map(fields, participants: .init(organizerIsSomeoneElse: true, currentUserStatus: .tentative))
         #expect(invitation.isInvitation)
         #expect(invitation.ownStatus == .tentative)
         #expect(invitation.readOnlyReason == .invitation)

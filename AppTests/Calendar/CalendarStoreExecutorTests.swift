@@ -37,7 +37,7 @@ import Testing
         #expect(mainThread == 0)
     }
 
-    @Test func aBulkFetchReadsAttendeesAndNotesOnlyWhenPresentAndNeverAlarms() async throws {
+    @Test func aBulkFetchReadsParticipantSummariesAndNotesOnlyWhenPresentAndNeverAlarms() async throws {
         let database = FakeCalendarDatabase()
         for index in 0..<40 {
             database.add(
@@ -53,17 +53,62 @@ import Testing
         let store = CalendarStore(backend: backend)
         let fetch = try await store.fetch(week, hidden: [], depth: .full)
         #expect(fetch.occurrences.count == 40)
-        var reads = backend.counters.withLock { [$0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        var reads = backend.counters.withLock { [$0.participantSummaryReads, $0.noteReads, $0.alarmReads] }
         #expect(reads == [3, 0, 0])
 
         database.update(itemID: "e5") { $0.fields.hasNotes = true }
         _ = try await store.fetch(week, hidden: [], depth: .full)
-        reads = backend.counters.withLock { [$0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        reads = backend.counters.withLock { [$0.participantSummaryReads, $0.noteReads, $0.alarmReads] }
         #expect(reads == [6, 1, 0])
 
         _ = try await store.fetch(week, hidden: [], depth: .light)
-        reads = backend.counters.withLock { [$0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        reads = backend.counters.withLock { [$0.participantSummaryReads, $0.noteReads, $0.alarmReads] }
         #expect(reads == [6, 1, 0])
+    }
+
+    @Test func onlyExplicitDetailsReadParticipantNames() async throws {
+        let database = FakeCalendarDatabase()
+        let organizer = FakeCalendar.person("Sentinel organizer", email: "organizer@example.com")
+        let peer = FakeCalendar.person(nil, email: "sentinel@example.com")
+        let me = FakeCalendar.person("Current user", email: "me@example.com", me: true)
+        let eventURL = try #require(URL(string: "https://example.com/event"))
+        let callURL = try #require(URL(string: "https://zoom.us/j/123"))
+        let notes = "Private agenda. Join: \(callURL.absoluteString)"
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "sentinel", start: FakeCalendar.date(8, 9), url: eventURL, hasNotes: true, hasAttendees: true),
+                participants: .init(organizer: organizer, attendees: [organizer, peer, me]),
+                currentUserStatus: .pending, notes: notes),
+            FakeCalendar.event(
+                FakeCalendar.fields("neighbor", start: FakeCalendar.date(8, 10), hasAttendees: true),
+                participants: .init(organizer: nil, attendees: [peer])))
+        let backend = FakeCalendarBackend(database: database)
+        let store = CalendarStore(backend: backend)
+
+        let full = try await store.fetch(week, hidden: [], depth: .full)
+        let event = try #require(full.occurrences.first { $0.key.itemID == "sentinel" })
+        #expect(event.isInvitation)
+        #expect(event.ownStatus == .needsReply)
+        #expect(event.url == eventURL)
+        #expect(event.callLinkURL == callURL)
+        #expect(backend.counters.withLock { $0.attendeeReads } == 0)
+        #expect(backend.counters.withLock { $0.noteReads } == 1)
+
+        let light = try await store.fetch(week, hidden: [], depth: .light)
+        let lightEvent = try #require(light.occurrences.first { $0.key == event.key })
+        #expect(lightEvent.url == eventURL)
+        #expect(lightEvent.callLinkURL == nil)
+        #expect(backend.counters.withLock { $0.noteReads } == 1)
+        _ = await store.occurrences(overlapping: week)
+        _ = await store.resolve(event)
+        #expect(backend.counters.withLock { $0.attendeeReads } == 0)
+
+        let detail = try #require(await store.detail(for: event))
+        #expect(backend.counters.withLock { $0.attendeeReads } == 1)
+        #expect(detail.organizerName == "Sentinel organizer")
+        #expect(detail.invitees.map(\.displayName) == ["Sentinel organizer", "sentinel@example.com"])
+        #expect(detail.notes == notes)
     }
 
     @Test func fetchesTakeIncreasingGenerationsAndCoverTheirInterval() async throws {

@@ -142,6 +142,15 @@ nonisolated private final class EventKitRecord: CalendarEventRecord {
             status: Self.status(event.status))
     }
 
+    func participantSummary() -> EventKitParticipantSummary {
+        let organizerIsSomeoneElse = event.organizer.map { !$0.isCurrentUser } ?? false
+        let currentUserStatus = event.attendees?.first(where: \.isCurrentUser).map {
+            Self.replyStatus($0.participantStatus)
+        }
+        return EventKitParticipantSummary(
+            organizerIsSomeoneElse: organizerIsSomeoneElse, currentUserStatus: currentUserStatus)
+    }
+
     func participants() -> EventKitParticipants {
         EventKitParticipants(
             organizer: event.organizer.map(Self.participant), attendees: (event.attendees ?? []).map(Self.participant))
@@ -164,20 +173,24 @@ nonisolated private final class EventKitRecord: CalendarEventRecord {
     }
 
     private static func participant(_ participant: EKParticipant) -> EventKitParticipantFields {
-        let status: EventKitParticipantFields.Status
-        switch participant.participantStatus {
-        case .unknown: status = .unknown
-        case .pending: status = .pending
-        case .accepted: status = .accepted
-        case .declined: status = .declined
-        case .tentative: status = .tentative
-        case .delegated: status = .delegated
-        case .completed: status = .completed
-        case .inProcess: status = .inProcess
-        @unknown default: status = .unknown
-        }
+        let isCurrentUser = participant.isCurrentUser
         return EventKitParticipantFields(
-            name: participant.name, url: participant.url, isCurrentUser: participant.isCurrentUser, status: status)
+            name: isCurrentUser ? nil : participant.name, url: isCurrentUser ? nil : participant.url,
+            isCurrentUser: isCurrentUser)
+    }
+
+    private static func replyStatus(_ status: EKParticipantStatus) -> EventKitParticipantSummary.Status {
+        switch status {
+        case .unknown: return .unknown
+        case .pending: return .pending
+        case .accepted: return .accepted
+        case .declined: return .declined
+        case .tentative: return .tentative
+        case .delegated: return .delegated
+        case .completed: return .completed
+        case .inProcess: return .inProcess
+        @unknown default: return .unknown
+        }
     }
 
     private static func availability(_ value: EKEventAvailability) -> CalendarAvailability {

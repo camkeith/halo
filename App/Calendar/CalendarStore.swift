@@ -19,8 +19,8 @@ nonisolated struct HiddenCalendar: Hashable, Codable, Sendable {
     }
 }
 
-/// How much of each event a fetch reads (review E2): `full` for Day, Week and Month; `light` (no attendees, no notes)
-/// for Year shading and the search list.
+/// How much of each event a fetch reads (review E2): `full` for Day, Week and Month; `light` (no participant summary
+/// or notes) for Year shading and the search list. Neither reads names.
 nonisolated enum CalendarReadDepth: Sendable {
     case full, light
 }
@@ -238,8 +238,8 @@ actor CalendarStore {
             .sorted { $0.start < $1.start }
     }
 
-    /// Bulk read cost (review E2): attendees only with `hasAttendees`, notes only with `hasNotes`, never alarms; a
-    /// light read takes neither.
+    /// Full reads take only the participant summary and scan notes for call links, when present. Light reads skip
+    /// both. Neither reads participant names, addresses or alarms.
     private func map(
         _ record: any CalendarEventRecord, depth: CalendarReadDepth, fetchZone: TimeZone,
         seriesStarts: inout [SeriesIdentity: Date?]
@@ -248,7 +248,7 @@ actor CalendarStore {
         let full = depth == .full
         return CalendarEventMapper.occurrence(
             fields, calendar: calendarsByID[fields.calendarID],
-            participants: full && fields.hasAttendees ? record.participants() : nil,
+            participants: full && fields.hasAttendees ? record.participantSummary() : nil,
             notes: full && fields.hasNotes ? record.notes() : nil, fetchZone: fetchZone,
             seriesStart: full ? seriesStart(for: fields, cached: &seriesStarts) : nil)
     }

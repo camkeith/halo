@@ -37,15 +37,15 @@ nonisolated enum CalendarEventMapper {
             isFloatingOrAllDay: fields.isAllDay || fields.timeZone == nil, fetchZone: fetchZone)
     }
 
-    /// One occurrence. `participants` and `notes` are nil when they were not read (a light read, or the event has
-    /// none); the notes are used only to find the call link and are not kept (review E8).
+    /// One occurrence. A light read skips the participant summary and notes. The notes are used only to find the
+    /// call link and are not kept (review E8).
     static func occurrence(
-        _ fields: EventKitEventFields, calendar: CalendarInfo?, participants: EventKitParticipants?, notes: String?,
-        fetchZone: TimeZone, seriesStart: Date? = nil
+        _ fields: EventKitEventFields, calendar: CalendarInfo?, participants: EventKitParticipantSummary?,
+        notes: String?, fetchZone: TimeZone, seriesStart: Date? = nil
     ) -> CalendarOccurrence {
         let repeats = fields.hasRecurrenceRules || fields.isDetached
-        let organizerIsSomeoneElse = participants?.organizer.map { !$0.isCurrentUser } ?? false
-        let ownStatus = participants?.attendees.first(where: \.isCurrentUser).map { replyStatus($0.status) } ?? .none
+        let organizerIsSomeoneElse = participants?.organizerIsSomeoneElse ?? false
+        let ownStatus = participants?.currentUserStatus.map(replyStatus) ?? .none
         let link = CallLinkHost.find(url: fields.url, location: fields.location, notes: notes)
         return CalendarOccurrence(
             key: key(fields, fetchZone: fetchZone),
@@ -93,7 +93,7 @@ nonisolated enum CalendarEventMapper {
         return nil
     }
 
-    static func replyStatus(_ status: EventKitParticipantFields.Status) -> CalendarReplyStatus {
+    static func replyStatus(_ status: EventKitParticipantSummary.Status) -> CalendarReplyStatus {
         switch status {
         case .pending: return .needsReply
         case .accepted: return .accepted

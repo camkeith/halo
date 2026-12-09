@@ -10,6 +10,7 @@ final class FakeCalendarDatabase: Sendable {
     struct Event: Sendable {
         var fields: EventKitEventFields
         var participants = EventKitParticipants(organizer: nil, attendees: [])
+        var currentUserStatus: EventKitParticipantSummary.Status?
         var notes: String?
         var alarms: [CalendarAlert] = []
     }
@@ -67,6 +68,7 @@ final class FakeCalendarBackend: CalendarBackend, Sendable {
         var identifierReads = 0
         var calendarReads = 0
         var attendeeReads = 0
+        var participantSummaryReads = 0
         var noteReads = 0
         var alarmReads = 0
         var resets = 0
@@ -215,6 +217,14 @@ final class FakeEventRecord: CalendarEventRecord {
         self.fields = fields
     }
 
+    func participantSummary() -> EventKitParticipantSummary {
+        backend.noteRead { $0.participantSummaryReads += 1 }
+        let event = backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)
+        return EventKitParticipantSummary(
+            organizerIsSomeoneElse: event?.participants.organizer.map { !$0.isCurrentUser } ?? false,
+            currentUserStatus: event?.currentUserStatus)
+    }
+
     func participants() -> EventKitParticipants {
         backend.noteRead { $0.attendeeReads += 1 }
         return backend.stored(fields.itemID, occurrenceDate: fields.occurrenceDate)?.participants
@@ -283,9 +293,11 @@ enum FakeCalendar {
 
     static func event(
         _ fields: EventKitEventFields, participants: EventKitParticipants = .init(organizer: nil, attendees: []),
-        notes: String? = nil, alarms: [CalendarAlert] = []
+        currentUserStatus: EventKitParticipantSummary.Status? = nil, notes: String? = nil, alarms: [CalendarAlert] = []
     ) -> FakeCalendarDatabase.Event {
-        FakeCalendarDatabase.Event(fields: fields, participants: participants, notes: notes, alarms: alarms)
+        FakeCalendarDatabase.Event(
+            fields: fields, participants: participants, currentUserStatus: currentUserStatus, notes: notes,
+            alarms: alarms)
     }
 
     /// A weekly series: one stored occurrence per start, each keyed by its own original date.
@@ -295,11 +307,7 @@ enum FakeCalendar {
         starts.map { event(fields(itemID, title: title, start: $0, minutes: minutes, repeats: true)) }
     }
 
-    static func person(
-        _ name: String?, email: String, me: Bool = false, status: EventKitParticipantFields.Status = .accepted
-    )
-        -> EventKitParticipantFields
-    {
-        EventKitParticipantFields(name: name, url: URL(string: "mailto:\(email)"), isCurrentUser: me, status: status)
+    static func person(_ name: String?, email: String, me: Bool = false) -> EventKitParticipantFields {
+        EventKitParticipantFields(name: name, url: URL(string: "mailto:\(email)"), isCurrentUser: me)
     }
 }

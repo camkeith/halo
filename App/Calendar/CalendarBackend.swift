@@ -25,7 +25,9 @@ nonisolated protocol CalendarBackend: AnyObject, Sendable {
 nonisolated protocol CalendarEventRecord: AnyObject {
     /// The fields every read copies; cheap to read.
     var fields: EventKitEventFields { get }
-    /// The organizer and attendees. The store asks only when `fields.hasAttendees` (review E2).
+    /// Only the user's own reply status and whether someone else organized the event. No names or addresses.
+    func participantSummary() -> EventKitParticipantSummary
+    /// Organizer and invitee identities, with no reply statuses. Only for an explicit detail read.
     func participants() -> EventKitParticipants
     /// The notes. The store asks only when `fields.hasNotes`.
     func notes() -> String?
@@ -90,17 +92,22 @@ nonisolated struct EventKitEventFields: Hashable, Sendable {
     var status: CalendarEventStatus
 }
 
-/// One participant's EventKit fields, copied.
-nonisolated struct EventKitParticipantFields: Hashable, Sendable {
+/// The only participant fields a bulk read may copy.
+nonisolated struct EventKitParticipantSummary: Hashable, Sendable {
     enum Status: Hashable, Sendable {
         case unknown, pending, accepted, declined, tentative, delegated, completed, inProcess
     }
 
+    var organizerIsSomeoneElse: Bool
+    var currentUserStatus: Status?
+}
+
+/// A participant's identity for event details, without a reply status.
+nonisolated struct EventKitParticipantFields: Hashable, Sendable {
     var name: String?
     /// The participant's URL, usually `mailto:`.
     var url: URL?
     var isCurrentUser: Bool
-    var status: Status
 }
 
 /// An event's organizer and attendees.
