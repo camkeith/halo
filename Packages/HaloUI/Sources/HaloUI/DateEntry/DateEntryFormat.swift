@@ -131,14 +131,14 @@ public enum DateEntryFormat {
     }
 
     private static func relativeWord(_ date: Date, calendar: Calendar, now: Date) -> String? {
-        let today = calendar.startOfDay(for: now)
-        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day
-        switch days {
-        case 0: return "Today"
-        case 1: return "Tomorrow"
-        case -1: return "Yesterday"
-        default: return nil
+        let day = calendar.startOfDay(for: date)
+        guard let today = calendar.dateInterval(of: .day, for: now) else { return nil }
+        if day == today.start { return "Today" }
+        if day == today.end { return "Tomorrow" }
+        if let interval = calendar.dateInterval(of: .day, for: day), interval.end == today.start {
+            return "Yesterday"
         }
+        return nil
     }
 
     /// The zone's name on the value's own date when it differs from the Mac's: short ("PST", "PDT", "GMT-8" on

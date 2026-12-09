@@ -31,6 +31,25 @@ import Testing
         #expect(DateEntryFormat.text(tomorrow, hasTime: false, timeZone: ny, calendar: us, now: now) == "Tomorrow")
     }
 
+    @Test func relativeWordsCountCivilDaysAfterASkippedMidnight() {
+        let zone = "America/Sao_Paulo"
+        let calendar = PickerFixture.calendar(zone)
+        let sunday = PickerFixture.date(2018, 11, 4, 12, in: zone)
+        let monday = PickerFixture.date(2018, 11, 5, 12, in: zone)
+        let tuesday = PickerFixture.date(2018, 11, 6, 12, in: zone)
+
+        #expect(
+            DateEntryFormat.previewText(
+                monday, hasTime: false, timeZone: calendar.timeZone, calendar: calendar, now: sunday)
+                == "Tomorrow, Mon, Nov 5")
+        #expect(
+            DateEntryFormat.text(sunday, hasTime: false, timeZone: calendar.timeZone, calendar: calendar, now: monday)
+                == "Yesterday")
+        #expect(
+            DateEntryFormat.text(tuesday, hasTime: false, timeZone: calendar.timeZone, calendar: calendar, now: sunday)
+                == "Tue, Nov 6")
+    }
+
     @Test func anotherYear() {
         let value = PickerFixture.date(2025, 12, 4)
         #expect(DateEntryFormat.text(value, hasTime: false, timeZone: ny, calendar: us, now: now) == "Thu, Dec 4, 2025")
