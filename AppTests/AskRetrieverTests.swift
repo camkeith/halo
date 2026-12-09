@@ -78,6 +78,43 @@ import Testing
         #expect(result.sources.map(\.kind) == ["chat"])
     }
 
+    @Test func dateOnlyChatEvidenceUsesOtherLiveChatsByMessageTime() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let scope = AskScope(shipped: [.chats])
+        let today = calendar.startOfDay(for: now)
+        let yesterday = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        var ids: [String: String] = [:]
+        for (text, sentAt) in [
+            ("Earlier owner words.", yesterday),
+            ("Later owner words.", today.addingTimeInterval(-1)),
+            ("Current chat words.", yesterday),
+            ("Trashed chat words.", yesterday),
+            ("Older chat with a fresh answer.", yesterday.addingTimeInterval(-1)),
+            ("Today's chat words.", today),
+        ] {
+            let chat = AskThread.start(text: text, lookIn: scope, at: sentAt)
+            let version = try #require(chat.selectedPath().first)
+            try await store.createConversation(id: chat.id, firstVersion: version, attachments: [], at: sentAt)
+            let reply = try await store.beginReply(versionID: version.id, at: today)
+            try await store.finishReply(
+                id: reply, state: .done, text: "Halo reply sentinel.", modelID: nil, durationMs: nil,
+                sources: [], at: today)
+            ids[text] = chat.id
+        }
+        try await store.trashConversation(id: try #require(ids["Trashed chat words."]), at: today)
+        let current = try #require(ids["Current chat words."])
+        let result = try await AskRetriever(store: store).retrieve(
+            "Summarize yesterday's chats", scope: scope, excluding: current,
+            now: now, calendar: calendar)
+
+        #expect(result.passages.map(\.text) == ["Later owner words.", "Earlier owner words."])
+        #expect(result.sources.map(\.itemID) == [ids["Later owner words."], ids["Earlier owner words."]])
+        #expect(result.sources.map(\.itemDate) == [today.addingTimeInterval(-1), yesterday])
+        #expect(result.evidence.items == 2)
+    }
+
     @Test func aFolderScopeFollowsItsNestedPath() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

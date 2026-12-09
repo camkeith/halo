@@ -80,7 +80,7 @@ nonisolated struct AskRetriever: Sendable {
                 hits += scoped.filter { seen.insert($0.id).inserted }
             }
         }
-        if scope.kinds.contains(.chats), !query.dateOnly {
+        if scope.kinds.contains(.chats) {
             hits += try await store.searchAskOwnWords(
                 search, excluding: conversationID, range: query.range, limit: Self.searchLimit)
         }

@@ -428,14 +428,22 @@ extension LocalStore {
 
     /// Ask's evidence over other chats (D8, D14): the owner's own messages and chat titles, never Halo's replies.
     /// One hit per matching message, best first: the chat id, its title, the message's sent time, the excerpt and
-    /// the message version id. Trashed chats and `excluding` are left out. A query with no positive text finds nothing.
+    /// the message version id. Trashed chats and `excluding` are left out. A date-only range skips FTS and returns
+    /// messages newest first, using the message's sent time rather than the chat's last activity.
     public func searchAskOwnWords(
         _ query: SearchQuery, excluding conversationID: String?, range: DateInterval? = nil, limit: Int
     ) async throws -> [SearchHit] {
-        guard let plan = query.plan(for: .chat), let match = plan.match else { return [] }
+        guard let plan = query.plan(for: .chat) else { return [] }
+        let match = plan.match
+        guard match != nil || (range != nil && query.positive == nil && query.negations.isEmpty && !query.isEmpty)
+        else { return [] }
         let started = ContinuousClock.now
         var clauses = ["ask_conversation.trashed_at IS NULL"]
-        var arguments: [(any DatabaseValueConvertible)?] = ["{title your_words} : (\(match))"]
+        var arguments: [(any DatabaseValueConvertible)?] = []
+        if let match {
+            clauses.append("ask_fts MATCH ?")
+            arguments.append("{title your_words} : (\(match))")
+        }
         if let conversationID {
             clauses.append("ask_conversation.id != ?")
             arguments.append(conversationID)
@@ -449,15 +457,17 @@ extension LocalStore {
             arguments.append("{title your_words} : (\(negation))")
         }
         arguments.append(limit)
+        let excerpt = match == nil ? "NULL" : "snippet(ask_fts, 1, char(57344), char(57345), '…', 12)"
+        let rank = match == nil ? "NULL" : "bm25(ask_fts)"
+        let fts = match == nil ? "" : "JOIN ask_fts ON ask_fts.rowid = ask_version.rowid"
         let sql = """
             SELECT ask_conversation.id AS id, ask_version.sent_at AS created_at, ask_conversation.title AS title,
-              snippet(ask_fts, 1, char(57344), char(57345), '…', 12) AS excerpt, ask_version.id AS version_id,
-              bm25(ask_fts) AS rank
-            FROM ask_fts
-            JOIN ask_version ON ask_version.rowid = ask_fts.rowid
+              \(excerpt) AS excerpt, ask_version.id AS version_id, \(rank) AS rank
+            FROM ask_version
+            \(fts)
             JOIN ask_turn ON ask_turn.id = ask_version.turn_id
             JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
-            WHERE ask_fts MATCH ? AND \(clauses.joined(separator: " AND "))
+            WHERE \(clauses.joined(separator: " AND "))
             ORDER BY rank, ask_version.sent_at DESC, ask_version.id DESC
             LIMIT ?
             """
