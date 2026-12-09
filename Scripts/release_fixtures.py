@@ -145,6 +145,7 @@ SUITES = {
         "test_release_fixtures.OfflinePreflightTests.test_corrupt_cache",
         "test_release_fixtures.OfflinePreflightTests.test_changed_lock",
         "test_release_fixtures.OfflinePreflightTests.test_wrong_build",
+        "test_release_fixtures.OfflinePreflightTests.test_offline_rejects_positive_build_different_from_distribution_settings",
         "test_release_fixtures.OfflinePreflightTests.test_live_modes_cannot_pass_on_offline_evidence",
     ),
     "export": (

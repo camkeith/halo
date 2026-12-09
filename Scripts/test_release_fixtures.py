@@ -1041,6 +1041,61 @@ class OfflinePreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "HaloSpeech: wrong TAG or BUILD"):
             check_build(inputs, "HaloSpeech", "0.1.0", "2")
 
+    def test_offline_rejects_positive_build_different_from_distribution_settings(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import release_preflight as offline
+
+        commit = subprocess.check_output(["/usr/bin/git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        lock = (ROOT / offline.LOCK).read_bytes()
+        destination = self.stage / "offline"
+        stdout = StringIO()
+        settings_reads = []
+        run = subprocess.run
+        output = offline.output
+
+        def show_settings(*command, cwd=ROOT):
+            if command[0] != "/usr/bin/xcodebuild":
+                return output(*command, cwd=cwd)
+            self.assertEqual(command[command.index("-scheme") + 1], "Distribution")
+            self.assertEqual(command[command.index("-configuration") + 1], "Distribution")
+            self.assertEqual(command[-2:], ("-showBuildSettings", "-json"))
+            self.assertFalse(any(arg.startswith(("CURRENT_PROJECT_VERSION=", "MARKETING_VERSION="))
+                                 for arg in command))
+            settings_reads.append(cwd)
+            return json.dumps([{"target": "HaloDistribution", "buildSettings": {
+                "MARKETING_VERSION": "0.1.0", "CURRENT_PROJECT_VERSION": "1",
+            }}]).encode()
+
+        def invoke(command, **kwargs):
+            executable = Path(command[0]).name
+            if executable == "sandbox-exec":
+                # Exercise both dispatchers and real retention, but never launch Xcode in this fixture.
+                offline.run(command[-2], Path(command[-1]))
+                return subprocess.CompletedProcess(command, 0)
+            if executable == "xcodegen":
+                (kwargs["cwd"] / "Halo.xcodeproj/project.pbxproj").write_text("")
+                return subprocess.CompletedProcess(command, 0)
+            if executable == "xcodebuild":
+                self.fail("wrong build must stop before invoking any archive")
+            return run(command, **kwargs)
+
+        with patch.dict(os.environ, TAG="v0.1.0", BUILD="2", COMMIT=commit, MODE="offline", RELEASE_PLAN="",
+                        XCODE_XCCONFIG_FILE=""), patch.object(offline, "OFFLINE", destination), \
+                patch.object(offline, "stage_cache"), patch.object(offline, "verify_cache"), \
+                patch.object(offline, "toolchain", return_value={"xcode": "fixture", "metal": "fixture"}), \
+                patch.object(offline, "output", side_effect=show_settings), \
+                patch.object(subprocess, "run", side_effect=invoke), redirect_stdout(stdout):
+            with self.assertRaises(SystemExit) as error:
+                offline.run("release-offline")
+
+        self.assertEqual(error.exception.code,
+                         "error: HaloDistribution: wrong TAG or BUILD; expected 0.1.0 / 2, got 0.1.0 / 1")
+        self.assertEqual(len(settings_reads), 1)
+        self.assertEqual(list(destination.iterdir()), [])
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual((ROOT / offline.LOCK).read_bytes(), lock)
+
     def test_live_modes_cannot_pass_on_offline_evidence(self):
         for mode in ("authorized", "promotion"):
             with self.subTest(mode=mode):
