@@ -302,6 +302,7 @@ actor AskRunner {
         let clock = ContinuousClock()
         let started = clock.now
         var evidence = AskEvidenceRecord(kinds: [], passages: 0, items: 0)
+        var refreshedEvidence: AskEvidenceRecord?
         var allowedSources: [AskSourceRecord] = []
         var state: AskReplyState = .failed
         var failure: AskLogLine.FailureReason?
@@ -324,65 +325,75 @@ actor AskRunner {
             if let model = run.model {
                 let system = AskPrompt.systemText(
                     now: version.sentAt, locale: .current, timeZone: calendar.timeZone)
-                let prompt = AskPrompt.build(
-                    system: system, turns: Self.earlierTurns(thread, versionID: version.id),
-                    message: version.text, attachments: result.attachments, passages: result.passages,
-                    contextTokens: model.contextTokens)
-                switch prompt {
-                case .tooLong:
+                let turns = Self.earlierTurns(thread, versionID: version.id)
+                func prompt(_ passages: [AskPrompt.Passage]) -> AskPrompt.Result {
+                    AskPrompt.build(
+                        system: system, turns: turns, message: version.text, attachments: result.attachments,
+                        passages: passages, contextTokens: model.contextTokens)
+                }
+                if model.waitUntilReady != nil, case .tooLong = prompt(result.passages) {
                     failure = .tooLong
-                case .ready(let messages, let passageNumbers, _):
-                    allowedSources = result.sources.filter { passageNumbers.contains($0.number) }
-                    let observation = try await store.observeAskSources(
-                        model.waitUntilReady == nil ? allowedSources : result.sources)
-                    var updates = observation.makeAsyncIterator()
-                    guard let initialSources = try await updates.next() else { throw CancellationError() }
-                    runs[chatID]?.preview.sources = initialSources
-                    if model.waitUntilReady != nil {
-                        runs[chatID]?.preview.waitingForModelID = model.id
-                    }
-                    publishPreview(in: chatID)
-                    sourceWatch = Task {
-                        do {
-                            while let sources = try await updates.next(), !Task.isCancelled {
-                                let waiting = runs[chatID]?.preview.waitingForModelID != nil
-                                runs[chatID]?.preview.sources =
-                                    waiting ? sources : sources.filter { passageNumbers.contains($0.number) }
-                                publishPreview(in: chatID)
-                            }
-                        } catch {
-                            guard !Task.isCancelled else { return }
-                            runs[chatID]?.preview.sources = []
-                            publishPreview(in: chatID)
-                        }
-                    }
-
+                } else {
+                    var ready = true
                     if let wait = model.waitUntilReady {
-                        let ready = await wait()
-                        try Task.checkCancellation()
-                        guard ready else {
-                            state = .searchOnly
-                            allowedSources = result.sources
-                            break
-                        }
-                        runs[chatID]?.preview.waitingForModelID = nil
-                        runs[chatID]?.preview.sources.removeAll { !passageNumbers.contains($0.number) }
+                        let observation = try await store.observeAskSources(result.sources)
+                        var updates = observation.makeAsyncIterator()
+                        guard let sources = try await updates.next() else { throw CancellationError() }
+                        runs[chatID]?.preview.sources = sources
+                        runs[chatID]?.preview.waitingForModelID = model.id
                         publishPreview(in: chatID)
+                        sourceWatch = watchSources(updates, in: chatID)
+                        ready = await wait()
+                        try Task.checkCancellation()
+                        sourceWatch?.cancel()
                     }
-                    try Task.checkCancellation()
-                    try await store.updateReplyText(id: replyID, text: "")
-                    try Task.checkCancellation()
-                    var request = LLMRequest(
-                        id: run.requestID, role: .agent, messages: messages, maxTokens: AskPrompt.replyTokens)
-                    request.expectedModelID = model.id
-                    let output = try await stream(request, chatID: chatID, replyID: replyID)
-                    if output.finish == .cancelled {
-                        failure = .serviceQuit
+                    if ready {
+                        try await store.updateReplyText(id: replyID, text: "")
+                        // Take a new store snapshot, not the potentially lagging preview from before readiness.
+                        let observation = try await store.observeAskSources(result.sources)
+                        var updates = observation.makeAsyncIterator()
+                        guard let sources = try await updates.next() else { throw CancellationError() }
+                        try Task.checkCancellation()
+                        let surviving = sources.filter { !$0.excerptRemoved }
+                        let passages = zip(sources, result.passages).compactMap { source, passage in
+                            source.excerptRemoved ? nil : passage
+                        }
+                        if surviving.count != sources.count {
+                            evidence.passages = surviving.count
+                            evidence.items = Dictionary(grouping: surviving, by: \.kind).values.reduce(0) {
+                                $0 + Set($1.map(\.itemID)).count
+                            }
+                            refreshedEvidence = evidence
+                            runs[chatID]?.preview.evidenceLine = AskPassages.evidenceLine(
+                                kinds: evidence.kinds.compactMap(AskScope.Kind.init(rawValue:)),
+                                passages: evidence.passages, items: evidence.items)
+                        }
+                        if case .ready(let messages, let passageNumbers, _) = prompt(passages) {
+                            let numbers = Dictionary(
+                                uniqueKeysWithValues: zip(surviving.map(\.number), passageNumbers))
+                            allowedSources = Self.renumberedSources(sources, using: numbers)
+                            runs[chatID]?.preview.waitingForModelID = nil
+                            runs[chatID]?.preview.sources = allowedSources
+                            publishPreview(in: chatID)
+                            sourceWatch = watchSources(updates, in: chatID, numbers: numbers)
+                            var request = LLMRequest(
+                                id: run.requestID, role: .agent, messages: messages, maxTokens: AskPrompt.replyTokens)
+                            request.expectedModelID = model.id
+                            let output = try await stream(request, chatID: chatID, replyID: replyID)
+                            if output.finish == .cancelled {
+                                failure = .serviceQuit
+                            } else {
+                                state = .done
+                                finalText = output.text
+                                modelID = output.stats.modelID
+                                firstToken = output.stats.timeToFirstTokenMilliseconds
+                            }
+                        } else {
+                            failure = .tooLong
+                        }
                     } else {
-                        state = .done
-                        finalText = output.text
-                        modelID = output.stats.modelID
-                        firstToken = output.stats.timeToFirstTokenMilliseconds
+                        state = .searchOnly
+                        allowedSources = result.sources
                     }
                 }
             } else {
@@ -413,10 +424,10 @@ actor AskRunner {
         let elapsed = Int(started.duration(to: clock.now) / .milliseconds(1))
         // Stop cancels the producer task; persist the terminal state in a fresh task that is not cancelled.
         let store = self.store
-        let terminal = Task { [state, modelID, failure] in
+        let terminal = Task { [state, modelID, failure, refreshedEvidence] in
             try await store.finishReply(
                 id: replyID, state: state, text: text, modelID: modelID, durationMs: elapsed,
-                sources: sources, failure: failure?.rawValue, at: .now)
+                sources: sources, failure: failure?.rawValue, evidence: refreshedEvidence, at: .now)
         }
         do {
             try await terminal.value
@@ -430,6 +441,36 @@ actor AskRunner {
         } catch {
             log(AskLogLine.failed(.libraryUnavailable))
             return false
+        }
+    }
+
+    private func watchSources(
+        _ updates: AsyncThrowingStream<[AskSourceRecord], Error>.Iterator, in chatID: String,
+        numbers: [Int: Int]? = nil
+    ) -> Task<Void, Never> {
+        Task {
+            var updates = updates
+            do {
+                while let sources = try await updates.next(), !Task.isCancelled {
+                    runs[chatID]?.preview.sources =
+                        numbers.map { Self.renumberedSources(sources, using: $0) } ?? sources
+                    publishPreview(in: chatID)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                runs[chatID]?.preview.sources = []
+                publishPreview(in: chatID)
+            }
+        }
+    }
+
+    private static func renumberedSources(_ sources: [AskSourceRecord], using numbers: [Int: Int]) -> [AskSourceRecord]
+    {
+        sources.compactMap { source in
+            guard let number = numbers[source.number] else { return nil }
+            var source = source
+            source.number = number
+            return source
         }
     }
 

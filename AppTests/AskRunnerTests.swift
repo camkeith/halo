@@ -113,6 +113,55 @@ import Testing
         #expect(await service.requests.map(\.expectedModelID) == [model.id])
     }
 
+    @Test func readinessRechecksPurgedPassagesBeforeDispatchAndRenumbersTheSurvivor() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let removedQuote = "We promised Dev the obsolete prototype."
+        let keptQuote = "We promised Dev the updated deck."
+        let survivor = try await store.insertDictation(
+            rawText: keptQuote, cleanedText: nil, bundleID: nil, createdAt: date.addingTimeInterval(-60))
+        let removed = try await store.insertDictation(
+            rawText: removedQuote, cleanedText: nil, bundleID: nil, createdAt: date)
+        let (chatID, versionID) = try await savedQuestion(in: store, text: "What did we promise Dev?")
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) {
+            await updates.first { _ in true } ?? false
+        }
+        let service = Service(finalText: "The updated deck [1], not [2].")
+        let runner = AskRunner(store: store, service: service, tier: .gigabytes16)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: pending)
+        try #require(
+            try await eventually {
+                let preview = await runner.preview(in: chatID)
+                return preview?.waitingForModelID == pending.id && preview?.sources.count == 2
+            })
+        let initial = try #require(await runner.preview(in: chatID)?.sources)
+        #expect(initial.first { $0.itemID == removed }?.number == 1)
+        #expect(initial.first { $0.itemID == survivor }?.number == 2)
+        #expect(await service.requests.isEmpty)
+
+        try await store.deleteDictation(id: removed)
+        // Do not wait for the asynchronous preview observation to catch up before releasing readiness.
+        readiness.yield(true)
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        #expect(requests.count == 1)
+        let prompt = try #require(requests.first?.messages.last?.content)
+        #expect(!prompt.contains(removedQuote))
+        #expect(prompt.contains(keptQuote))
+        #expect(prompt.contains("<passage n=\"1\""))
+        #expect(!prompt.contains("<passage n=\"2\""))
+        let details = try #require(try await store.replyDetails(conversationID: chatID)[versionID])
+        #expect(details.sources.map(\.itemID) == [survivor])
+        #expect(details.sources.map(\.number) == [1])
+        #expect(details.sources.map(\.excerpt) == [keptQuote])
+        #expect(details.evidence?.passages == 1)
+        #expect(details.evidence?.items == 1)
+    }
+
     @Test func stopKeepsTheReplacedPreviewEvenIfTheServiceReturnsSuccess() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

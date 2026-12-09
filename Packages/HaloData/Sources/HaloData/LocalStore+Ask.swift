@@ -204,10 +204,11 @@ extension LocalStore {
     }
 
     /// Ends a waiting or writing reply with its text, model, duration and cited sources in one transaction, and
-    /// marks the chat's last activity. An already-final reply throws `invalidChat` without changing the chat.
+    /// marks the chat's last activity. Fresh evidence counts can replace the counts shown while waiting.
+    /// An already-final reply throws `invalidChat` without changing the chat.
     public func finishReply(
         id: String, state: AskReplyState, text: String, modelID: String?, durationMs: Int?,
-        sources: [AskSourceRecord], failure: String? = nil, at time: Date
+        sources: [AskSourceRecord], failure: String? = nil, evidence: AskEvidenceRecord? = nil, at time: Date
     ) async throws {
         guard state.isFinal else { throw StoreError.invalidChat }
         let stamp = StoreTime.string(from: time)
@@ -227,10 +228,16 @@ extension LocalStore {
                 try db.execute(
                     sql: """
                         UPDATE ask_reply
-                        SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?
+                        SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?,
+                            evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
+                            evidence_items = COALESCE(?, evidence_items)
                         WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
-                    arguments: [text, state.rawValue, stamp, modelID, durationMs, failure, id])
+                    arguments: [
+                        text, state.rawValue, stamp, modelID, durationMs, failure,
+                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items, id,
+                    ]
+                )
                 guard db.changesCount == 1 else { throw StoreError.invalidChat }
                 try db.execute(sql: "DELETE FROM ask_source WHERE reply_id = ?", arguments: [id])
                 for source in sources {
