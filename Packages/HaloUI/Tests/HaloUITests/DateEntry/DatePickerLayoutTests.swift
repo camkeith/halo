@@ -113,6 +113,64 @@ import Testing
         #expect(contrast.strokesFills)
     }
 
+    @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func todayRingSurvivesSingleSelectionAndRangeEnds(scheme: ColorScheme, increaseContrast: Bool) throws {
+        let calendar = F.calendar()
+        let day = F.date(2026, 12, 7)
+        let grid = CalendarGrid.month(containing: day, calendar: calendar)
+        let index = try #require(grid.days.firstIndex { $0.date == day })
+        let x = (CGFloat(index % 7) + 0.5) * DatePickerLayout.cellWidth
+        let cellTop =
+            DatePickerLayout.headerHeight + DatePickerLayout.gap + DatePickerLayout.weekdayHeight
+            + CGFloat(index / 7) * DatePickerLayout.cellHeight
+        let scale: CGFloat = 4
+
+        func render(today: Date, selection: DateInterval?) throws -> CGImage {
+            let model = MonthGridModel(
+                grid: grid, today: today, selection: selection, increaseContrast: increaseContrast, reduceMotion: true)
+            let renderer = ImageRenderer(
+                content: DatePickerMonthGrid(model: model, select: { _, _ in }, page: { _ in })
+                    .environment(\.colorScheme, scheme))
+            renderer.scale = scale
+            return try #require(renderer.cgImage)
+        }
+
+        func sample(_ image: CGImage, at offset: CGFloat) throws -> [UInt8] {
+            let sample = try #require(
+                image.cropping(to: CGRect(x: x * scale, y: (cellTop + offset) * scale, width: 1, height: 1)))
+            let pixel = try #require(
+                CGContext(
+                    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            pixel.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let bytes = try #require(pixel.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: bytes, count: 4))
+        }
+
+        let unselected = try render(today: day, selection: nil)
+        let unselectedRing = try sample(unselected, at: 2.25)
+        #expect(unselectedRing[3] == 255)
+        #expect(try sample(unselected, at: 4.25)[3] == 0)
+
+        let next = F.date(2026, 12, 8)
+        let selections = [
+            DateInterval(start: day, end: next),
+            DateInterval(start: day, end: F.date(2026, 12, 11)),
+            DateInterval(start: F.date(2026, 12, 5), end: next),
+        ]
+        for selection in selections {
+            let ordinarySelection = try render(today: next, selection: selection)
+            let selectedToday = try render(today: day, selection: selection)
+            let fill = try sample(ordinarySelection, at: 4.25)
+            #expect(fill[3] == 255)
+            let ring = try sample(selectedToday, at: 4.25)
+            #expect(ring[0] > fill[0], "Today's ring must remain visible against the graphite fill")
+            let nearInnerEdge = try sample(selectedToday, at: 5.75)
+            #expect(nearInnerEdge == (increaseContrast ? ring : fill))
+            #expect(try sample(selectedToday, at: 6.25) == fill)
+        }
+    }
+
     /// NO TRUNCATION (D12): in a container narrower than "Thu, Dec 4, 2025, 11:30 AM PST" the field wraps to a
     /// second line and grows past its 28 pt minimum, rather than cutting its words.
     @MainActor @Test func narrowFieldWrapsToTwoLines() throws {

@@ -242,8 +242,12 @@ private struct DayCell: View {
             if model.strokesFills && !isEnd && hovered {
                 shape.strokeBorder(colors(HaloTokens.Color.border), lineWidth: 1).padding(2)
             }
-            if model.isToday(day.date) && !isEnd {
-                shape.strokeBorder(colors(HaloTokens.Color.graphite), lineWidth: model.todayRingWidth).padding(2)
+            if model.isToday(day.date) {
+                // An inset ring stays distinct from the fill and the outside keyboard focus ring.
+                let ringColor = isEnd ? HaloTokens.Color.onGraphite : HaloTokens.Color.graphite
+                shape.inset(by: isEnd ? 2 : 0)
+                    .strokeBorder(colors(ringColor), lineWidth: model.todayRingWidth)
+                    .padding(2)
             }
             if model.isFocused(day.date) {
                 shape.strokeBorder(colors(HaloTokens.Color.graphite).opacity(0.5), lineWidth: 3)
