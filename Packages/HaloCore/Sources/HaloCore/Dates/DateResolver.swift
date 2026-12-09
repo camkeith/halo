@@ -50,15 +50,23 @@ public struct DateResolver: Sendable {
         case recent
     }
 
-    /// The Gregorian calendar every result is built in (`Calendar.gregorian(matching:)`).
+    /// The Gregorian calendar every result is built in. An absent or empty locale uses `en_US`.
     public let calendar: Calendar
     private let twelveHour: Bool
     private let dayBeforeMonth: Bool
 
     public init(calendar: Calendar) {
-        let gregorian = Calendar.gregorian(matching: calendar)
+        var gregorian = Calendar.gregorian(matching: calendar)
+        let locale: Locale
+        if let supplied = calendar.locale, !supplied.identifier.isEmpty {
+            locale = supplied
+        } else {
+            locale = Locale(identifier: "en_US")
+            gregorian.locale = locale
+            gregorian.firstWeekday = calendar.firstWeekday
+            gregorian.minimumDaysInFirstWeek = calendar.minimumDaysInFirstWeek
+        }
         self.calendar = gregorian
-        let locale = gregorian.locale ?? .current
         switch locale.hourCycle {
         case .oneToTwelve, .zeroToEleven: twelveHour = true
         default: twelveHour = false
@@ -421,7 +429,9 @@ public struct DateResolver: Sendable {
             }
         }
         if numbers[0].digits == 4 {
-            guard numbers.count == 3, numbers[1].digits <= 2, numbers[2].digits <= 2 else { return nil }
+            guard separator == "-", numbers.count == 3, numbers[1].digits == 2, numbers[2].digits == 2 else {
+                return nil
+            }
             return .monthDay(month: numbers[1].value, day: numbers[2].value, year: numbers[0].value)
         }
         guard numbers[0].digits <= 2, numbers[1].digits <= 2 else { return nil }

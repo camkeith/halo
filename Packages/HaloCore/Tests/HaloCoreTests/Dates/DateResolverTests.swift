@@ -142,6 +142,34 @@ import Testing
         #expect(upcoming("13/9") == nil)
     }
 
+    @Test(arguments: ["2026/12/09", "2026.12.09", "2026.12.09.", "2026-12-9", "2027-1-09", "2027-1-9"])
+    func yearFirstNumericDatesRequireISO(_ phrase: String) {
+        let british = DateResolver(calendar: DateFixture.calendar(locale: "en_GB"))
+        for resolver in [us, british] {
+            #expect(upcoming(phrase, resolver) == nil)
+            #expect(upcoming("\(phrase) at 3pm", resolver) == nil)
+            #expect(resolver.resolveRange(phrase, now: now, preference: .recent) == nil)
+            #expect(upcoming("2027-01-09", resolver) == day(2027, 1, 9))
+        }
+        #expect(upcoming("1-9-2027") == day(2027, 1, 9))
+        #expect(upcoming("9-1-2027", british) == day(2027, 1, 9))
+    }
+
+    @Test func missingLocaleUsesUSNumericOrderAndBareHours() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = DateFixture.calendar().timeZone
+        calendar.firstWeekday = 2
+        calendar.minimumDaysInFirstWeek = 4
+        let localeIdentifier = calendar.locale?.identifier ?? ""
+        try #require(localeIdentifier.isEmpty)
+        let resolver = DateResolver(calendar: calendar)
+        #expect(resolver.calendar.locale?.identifier == "en_US")
+        #expect(resolver.calendar.firstWeekday == 2)
+        #expect(resolver.calendar.minimumDaysInFirstWeek == 4)
+        #expect(upcoming("1/9/2027", resolver) == day(2027, 1, 9))
+        #expect(resolver.resolveTime("6") == TimeOfDay(hour: 18, minute: 0))
+    }
+
     @Test func dayAndTime() {
         #expect(upcoming("next fri 3pm") == at(2026, 12, 11, 15))
         #expect(upcoming("tomorrow noon") == at(2026, 12, 8, 12))

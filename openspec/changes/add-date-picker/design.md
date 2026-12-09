@@ -225,7 +225,7 @@ Nothing in this change logs. A typed phrase, a preview, a chosen date and the fi
 
 ### D18. Settings and the calendar
 
-- No setting. The first weekday comes from the calendar (System Settings › General › Language & Region › First day of week) and the hour cycle from the locale (the 24-hour switch), read through `Calendar.autoupdatingCurrent` by `DatePickerContext.system`; no Halo setting duplicates them (DESIGN rule: no pane for nothing).
+- No setting. The first weekday comes from the calendar (System Settings › General › Language & Region › First day of week) and the hour cycle from the locale (the 24-hour switch), read through `Calendar.autoupdatingCurrent` by `DatePickerContext.system`; no Halo setting duplicates them (DESIGN rule: no pane for nothing). A calendar with no locale or an empty locale identifier uses `en_US` in `DateResolver`, without changing its time zone or week rules.
 - **Always Gregorian.** macOS lets a user choose the Japanese, Buddhist, Islamic, Hebrew and other calendars, and the same year, month and day components name different days in them (Context). Halo's words, typed years, ISO dates, numeric dates and the "December 2026" header are Gregorian. `HaloCore` adds `Calendar.gregorian(matching: Calendar) -> Calendar`: `Calendar(identifier: .gregorian)` with the given calendar's `timeZone`, `locale`, `firstWeekday` and `minimumDaysInFirstWeek`. `DateResolver.init`, `DatePreset`, `DateRangePreset`, `DateDefaults` and `DatePickerState` all derive it once from the calendar they are given, so the first weekday and the hour cycle still follow the user, and nothing else changes for a Gregorian Mac.
 
 ### D19. Integration with in-flight changes
