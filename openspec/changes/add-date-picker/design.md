@@ -383,6 +383,12 @@ Readings D6, D7, K1, K2, K9 and K10 leave open, decided while building the prese
 - **Accessibility identifiers** (`DatePickerIdentifier`: the typed line, the grid, the time field, the chips, the month buttons, Remove Date, Cancel, Apply) name the parts for the Tab order test; VoiceOver reads the labels, never the identifiers.
 - **Test keys.** `AppTests/LibraryFocusTests.swift`'s `Key` gains Up, Space, Tab, Delete, Page Down, ⌘Z and a printable character, so the picker tests drive keys the same way the library tests do.
 
+#### Native keyboard verification (task 6.2)
+
+At `e2a2a333` the hosted build succeeded. With capture skips unset and Full Keyboard Access off, the filtered `DatePickerPopoverTests` run ended `** TEST FAILED **`; xcresult reports 1 passed, 31 failed and 0 skipped. Click-driven cases timed out waiting for the picker or its typed-line focus, and the Tab test reported `["nil"]` instead of the expected order. Some diagnostics show a key window with no focused accessibility identifier; this does not identify the cause or establish that the time steppers are a Tab stop. The logs are `build/date-picker-72-hosted-build.log` and `build/date-picker-72-hosted-1.log`.
+
+`DatePickerStateTests` passed all 57 tests in each of three sequential package runs. They verify state transitions, not native key delivery. Leave 6.2 open: the next native check needs to establish that the click opens a key picker and that its accessibility identifiers are available before interpreting the Tab and time-arrow results. Full Keyboard Access on was not exercised. Do not change the expected order or gate these cases on capture skips.
+
 ### Snapshot baseline (task 9.1)
 
 The unmodified renderer at `de2e88139be914a24bfbea6d94b5b1b14ecb4515` wrote 392 PNGs (196 light/dark pairs) and ended with `snapshot done` and no `key=false` entries. The sorted `snapshot wrote` lines are in `build/snapshots-baseline.txt`; each filename and size was checked against its PNG. The light and dark `library-shipping-lens-custom` images are both 2100x1360 and show the full picker and arrow inside the existing capture. This fixture does not exercise a picker extending beyond its host window.
