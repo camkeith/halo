@@ -256,10 +256,10 @@ import Testing
     }
 
     @Test func forcedDarkUsesLyditeColours() throws {
-        let writing = FloatingBarModel(kind: .writing(labeled: false), showStreak: true, startedAt: t0)
+        let ready = FloatingBarModel(kind: .ready(labeled: false), startedAt: t0)
         let hosting = NSHostingView(
             rootView: LiveMarkView(
-                model: writing, level: { FloatingBarMotion.stoppedLevelDBFS }, ribbonHeight: plate
+                model: ready, level: { FloatingBarMotion.stoppedLevelDBFS }, ribbonHeight: plate
             )
             .frame(width: 96, height: 96)
             .environment(\.colorScheme, .dark))
@@ -277,6 +277,12 @@ import Testing
         let light = resolved(HaloTokens.Color.ink3, in: .aqua)
         #expect(dark != light)
         #expect(mark.ink.fillColor == dark)
+        let goldTokens = [HaloTokens.Color.markLight, HaloTokens.Color.markShadow]
+        let darkGold = try goldTokens.map { try #require(resolved($0, in: .darkAqua)) }
+        let lightGold = try goldTokens.map { try #require(resolved($0, in: .aqua)) }
+        #expect(darkGold != lightGold)
+        #expect(mark.gold.opacity == 1)
+        #expect((mark.gold.colors as? [CGColor]) == darkGold)
     }
 
     // MARK: Helpers
