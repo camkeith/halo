@@ -687,8 +687,8 @@ import Testing
             window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.minY + 8))
         }
         defer { rig.close() }
-        let field = try rig.screenFrame("edge")
-        #expect(field.minY - visible.minY < 100, "the field is within 100 pt of the bottom")
+        let field = try rig.visibleEdgeField(in: visible)
+        try #require((0..<100).contains(field.minY - visible.minY), "the field is within 100 pt of the bottom")
         try await rig.click("edge")
         try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
@@ -703,8 +703,8 @@ import Testing
             window.setFrameOrigin(NSPoint(x: visible.maxX - window.frame.width, y: visible.midY))
         }
         defer { rig.close() }
-        let field = try rig.screenFrame("edge")
-        #expect(visible.maxX - field.maxX < 40, "the field is within 40 pt of the right edge")
+        let field = try rig.visibleEdgeField(in: visible)
+        try #require((0..<40).contains(visible.maxX - field.maxX), "the field is within 40 pt of the right edge")
         try await rig.click("edge")
         try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
@@ -718,8 +718,8 @@ import Testing
             window.setFrameOrigin(NSPoint(x: visible.minX, y: visible.midY))
         }
         defer { rig.close() }
-        let field = try rig.screenFrame("edge")
-        #expect(field.minX - visible.minX < 40, "the field is within 40 pt of the left edge")
+        let field = try rig.visibleEdgeField(in: visible)
+        try #require((0..<40).contains(field.minX - visible.minX), "the field is within 40 pt of the left edge")
         try await rig.click("edge")
         try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
@@ -733,6 +733,9 @@ import Testing
             window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.midY))
         }
         defer { rig.close() }
+        let field = try rig.visibleEdgeField(in: visible)
+        try #require(
+            (0..<100).contains(field.minY - rig.window.frame.minY), "the field is near the bottom of its host")
         try await rig.click("edge")
         try await requirePickerCondition { rig.typedLineIsEditing }
         let popover = try #require(rig.pickerWindow?.frame)
@@ -915,6 +918,12 @@ import Testing
     func screenFrame(_ key: String) throws -> NSRect {
         let rect = try #require(host.frames[key], "no frame for \(key)")
         return window.convertToScreen(hosting.convert(rect, to: nil))
+    }
+
+    func visibleEdgeField(in visible: NSRect) throws -> NSRect {
+        let field = try screenFrame("edge")
+        try #require(!field.isEmpty && visible.contains(field), "the field must be on-screen: \(field) in \(visible)")
+        return field
     }
 
     func point(_ key: String) throws -> NSPoint {
