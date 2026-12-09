@@ -58,181 +58,155 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
 
-    static func runLaunch(distribution: Bool, start: () -> Void) -> Bool {
-        // Remove this stop only once protected storage and the shared startup gates are wired.
-        guard !distribution else {
-            HaloLog.app.error("distribution startup blocked: protected storage unavailable")
-            return false
-        }
-        start()
-        return true
-    }
-
-    #if DEBUG || HALO_DISTRIBUTION
-        static func requireDistributionPeerSigning(
-            _ policy: PeerSigningPolicy?, quit: () -> Void
-        ) -> PeerSigningPolicy? {
-            guard let policy else {
-                HaloLog.xpc.error("peer configuration invalid")
-                quit()
-                return nil
+    // The shipping entry point has a separate composition; it cannot start interim writers.
+    #if !HALO_DISTRIBUTION
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            do {
+                try HaloFonts.registerBundledFonts()
+            } catch {
+                HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
             }
-            return policy
-        }
-    #endif
+            #if DEBUG
+                // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
+                if WindowSnapshot.runIfRequested() { return }
+                // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
+                if PermissionProbe.runIfRequested() { return }
+                // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
+                if G0Runner.runIfRequested() { return }
+            #endif
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        do {
-            try HaloFonts.registerBundledFonts()
-        } catch {
-            HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
-        }
-        #if DEBUG
-            // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
-            if WindowSnapshot.runIfRequested() { return }
-            // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
-            if PermissionProbe.runIfRequested() { return }
-            // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
-            if G0Runner.runIfRequested() { return }
-        #endif
-        #if HALO_DISTRIBUTION
-            let policy = Self.requireDistributionPeerSigning(PeerSigningPolicy.distribution()) { NSApp.terminate(nil) }
-            guard let peerSigning = policy else { return }
-        #else
-            let peerSigning: PeerSigningPolicy? = nil
-        #endif
+            statusItemController = StatusItemController(
+                openWindow: { [weak self] in self?.showMainWindow() },
+                openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
+                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                menuWillShow: { [weak self] in
+                    self?.updateStatusItem()
+                    self?.refreshSpeechStatusIfNotReady()
+                }
+            )
 
-        statusItemController = StatusItemController(
-            openWindow: { [weak self] in self?.showMainWindow() },
-            openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
-            openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
-            menuWillShow: { [weak self] in
-                self?.updateStatusItem()
-                self?.refreshSpeechStatusIfNotReady()
+            // Launch diagnostic: a failed ping is logged and contained (design.md D6).
+            Task {
+                _ = await ServicePingCheck.run([
+                    .embedded(.speech), .embedded(.llm),
+                ])
             }
-        )
 
-        // Launch diagnostic: a failed ping is logged and contained (design.md D6).
-        Task {
-            _ = await ServicePingCheck.run([
-                .embedded(.speech, peerSigning: peerSigning), .embedded(.llm, peerSigning: peerSigning),
-            ])
-        }
-
-        #if !HALO_DISTRIBUTION
             // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
             guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
                 showMainWindow()
                 return
             }
-        #endif
-        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
-        localStore = LocalStore(
-            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
-        // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
-        let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
-        healthMonitor = monitor
-        HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
-        let coordinator = ResourceCoordinator(store: .live(), defaults: .standard)
-        resourceCoordinator = coordinator
-        let installs = OnboardingInstalls(installer: coordinator, progress: progress)
-        onboardingInstalls = installs
-        // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
-        let speech = SpeechServiceClient.embedded(peerSigning: peerSigning)
-        speechClient = speech
-        // History and replay exist before the controller, so its first session is journaled (D3).
-        let player = DictationPlayer()
-        self.player = player
-        let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
-        self.history = history
-        retry = DictationRetry.live(speech)
-        // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
-        let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
-        dictation = wiring
-        if let retry {
-            makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
-        }
-        attachDictation(wiring)
-        observeLibraryInputs()
-        // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
-        let signals = wiring.controller.signals()
-        Task {
-            for await signal in signals {
-                switch signal {
-                case .keyDown(let session, _): coordinator.keyDown(session: session)
-                case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
-                }
+            let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
+            localStore = LocalStore(
+                root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
+            // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
+            let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
+            healthMonitor = monitor
+            HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
+            let coordinator = ResourceCoordinator(store: .live(), defaults: .standard)
+            resourceCoordinator = coordinator
+            let installs = OnboardingInstalls(installer: coordinator, progress: progress)
+            onboardingInstalls = installs
+            // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
+            let speech = SpeechServiceClient.embedded()
+            speechClient = speech
+            // History and replay exist before the controller, so its first session is journaled (D3).
+            let player = DictationPlayer()
+            self.player = player
+            let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
+            self.history = history
+            retry = DictationRetry.live(speech)
+            // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
+            let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
+            dictation = wiring
+            if let retry {
+                makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
             }
-        }
-        let llmClient = LLMServiceClient.embedded(peerSigning: peerSigning)
-        let llm = LanguageModelCoordinator(
-            client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
-            defaults: .standard)
-        languageModels = llm
-
-        // Onboarding replaces the main window until it is complete, at the saved step (D12).
-        let launch = LaunchRoute.decide(progress: progress)
-        switch launch.route {
-        case .mainWindow:
-            showMainWindow()
-        case .onboarding:
-            let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech, dictation: wiring)
-            onboarding.show()
-        }
-        updateStatusItem()
-
-        Task {
-            await coordinator.refresh()
-            llm.start()
-            // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
-            // resuming from the bytes kept in staging (D8). A model the user removed stays out.
-            if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
-            #if DEBUG
-                // Debug trigger: launch arguments only, so a persisted default never starts a download.
-                let arguments = ProcessInfo.processInfo.arguments
-                if let index = arguments.firstIndex(of: "-HaloInstallOnboardingModels"),
-                    arguments.indices.contains(index + 1), arguments[index + 1] == "YES"
-                {
-                    // One at a time, in order, so each install's disk space check sees the one before it.
-                    for spec in ModelRegistry.onboarding { await coordinator.install(spec.id)?.value }
-                }
-                if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1) {
-                    let id = arguments[index + 1]
-                    if (ModelRegistry.all + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
-                        await coordinator.install(id)?.value
-                    } else {
-                        HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")
+            attachDictation(wiring)
+            observeLibraryInputs()
+            // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
+            let signals = wiring.controller.signals()
+            Task {
+                for await signal in signals {
+                    switch signal {
+                    case .keyDown(let session, _): coordinator.keyDown(session: session)
+                    case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
                     }
                 }
-            #endif
-            // Loads the installed speech models, including one installed just above (add-speech-service D11).
-            do {
-                let status = try await speech.prepare()
-                speechStatus = status
-                await retry?.noteStatus(status)
-                updateDictationStatus()
-                let engines = SpeechEngineID.allCases.compactMap { id in
-                    status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
-                }
-                let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
-                let line = "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
-                HaloLog.speech.notice("speech status \(line, privacy: .public)")
-            } catch {
-                HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
             }
-            observeCleanupModel(coordinator: coordinator, speech: speech)
-            #if DEBUG
-                // Runs beside the speech path: the load conditions loop until the app quits (D18, D20).
-                Task { await LLMDebugTrigger.runIfRequested(client: llmClient, installs: coordinator) }
-                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
-            #endif
-        }
+            let llmClient = LLMServiceClient.embedded()
+            let llm = LanguageModelCoordinator(
+                client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
+                defaults: .standard)
+            languageModels = llm
 
-        // The store opens off the main actor. A test host returned above and does not create one (add-local-store D10).
-        Task {
-            await self.openStore()
+            // Onboarding replaces the main window until it is complete, at the saved step (D12).
+            let launch = LaunchRoute.decide(progress: progress)
+            switch launch.route {
+            case .mainWindow:
+                showMainWindow()
+            case .onboarding:
+                let onboarding = makeOnboarding(monitor: monitor, installs: installs, speech: speech, dictation: wiring)
+                onboarding.show()
+            }
+            updateStatusItem()
+
+            Task {
+                await coordinator.refresh()
+                llm.start()
+                // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
+                // resuming from the bytes kept in staging (D8). A model the user removed stays out.
+                if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
+                #if DEBUG
+                    // Debug trigger: launch arguments only, so a persisted default never starts a download.
+                    let arguments = ProcessInfo.processInfo.arguments
+                    if let index = arguments.firstIndex(of: "-HaloInstallOnboardingModels"),
+                        arguments.indices.contains(index + 1), arguments[index + 1] == "YES"
+                    {
+                        // One at a time, in order, so each install's disk space check sees the one before it.
+                        for spec in ModelRegistry.onboarding { await coordinator.install(spec.id)?.value }
+                    }
+                    if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1)
+                    {
+                        let id = arguments[index + 1]
+                        if (ModelRegistry.all + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
+                            await coordinator.install(id)?.value
+                        } else {
+                            HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")
+                        }
+                    }
+                #endif
+                // Loads the installed speech models, including one installed just above (add-speech-service D11).
+                do {
+                    let status = try await speech.prepare()
+                    speechStatus = status
+                    await retry?.noteStatus(status)
+                    updateDictationStatus()
+                    let engines = SpeechEngineID.allCases.compactMap { id in
+                        status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
+                    }
+                    let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
+                    let line =
+                        "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
+                    HaloLog.speech.notice("speech status \(line, privacy: .public)")
+                } catch {
+                    HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
+                }
+                observeCleanupModel(coordinator: coordinator, speech: speech)
+                #if DEBUG
+                    // Runs beside the speech path: the load conditions loop until the app quits (D18, D20).
+                    Task { await LLMDebugTrigger.runIfRequested(client: llmClient, installs: coordinator) }
+                    await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
+                #endif
+            }
+
+            // The store opens off the main actor. A test host returned above and does not create one (add-local-store D10).
+            Task {
+                await self.openStore()
+            }
         }
-    }
+    #endif
 
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     private func openStore() async {

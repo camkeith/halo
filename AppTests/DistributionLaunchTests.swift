@@ -1,41 +1,29 @@
-import HaloCore
 import Testing
 
 @testable import Halo
 
 @Suite @MainActor struct DistributionLaunchTests {
-    @Test func distributionDoesNotEnterAppKitStartup() {
-        var startupCalls = 0
-        let started = AppDelegate.runLaunch(distribution: true) { startupCalls += 1 }
+    @Test(arguments: [false, true]) func shippingStartupRequiresPreparation(authorized: Bool) {
+        var events: [String] = []
+        let launch = AppLaunch.distribution {
+            events.append("prepare")
+            guard authorized else { return .unavailable }
+            return .ready { events += ["library", "models", "capture", "network"] }
+        }
 
-        #expect(!started)
-        #expect(startupCalls == 0)
+        #expect(launch.run() == authorized)
+        #expect(events == (authorized ? ["prepare", "library", "models", "capture", "network"] : ["prepare"]))
+    }
+
+    @Test func liveShippingProviderRemainsUnavailable() {
+        #expect(!AppLaunch.distribution(prepare: AppLaunch.prepareShipping).run())
     }
 
     @Test func developmentEntersAppKitStartup() {
         var startupCalls = 0
-        let started = AppDelegate.runLaunch(distribution: false) { startupCalls += 1 }
+        let launch = AppLaunch.development { startupCalls += 1 }
 
-        #expect(started)
+        #expect(launch.run())
         #expect(startupCalls == 1)
-    }
-
-    @Test func missingPeerSigningPolicyQuitsBeforeStartup() {
-        var quitRequests = 0
-
-        let policy = AppDelegate.requireDistributionPeerSigning(nil) { quitRequests += 1 }
-
-        #expect(policy == nil)
-        #expect(quitRequests == 1)
-    }
-
-    @Test func validPeerSigningPolicyPassesIdentityCheck() throws {
-        let configured = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
-        var quitRequests = 0
-
-        let policy = AppDelegate.requireDistributionPeerSigning(configured) { quitRequests += 1 }
-
-        #expect(policy != nil)
-        #expect(quitRequests == 0)
     }
 }
