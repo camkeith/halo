@@ -502,7 +502,9 @@ struct CalendarEventPopoverView: View {
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Spacer(minLength: 0)
-                if isDeleted {
+                if model.service.access != .fullAccess {
+                    accessLostActions
+                } else if isDeleted {
                     CalendarBannerButton(title: "Close", keyEquivalent: "\r", action: close)
                         .fixedSize()
                 } else if movedEvent != nil, let goThere {
@@ -535,7 +537,9 @@ struct CalendarEventPopoverView: View {
                     }
                     .fixedSize()
                 }
-                if !isDeleted { Button("Close", action: close).buttonStyle(.plain) }
+                if model.service.access == .fullAccess, !isDeleted {
+                    Button("Close", action: close).buttonStyle(.plain)
+                }
             }
         }
         .padding(HaloTokens.Spacing.lg)
@@ -549,6 +553,22 @@ struct CalendarEventPopoverView: View {
             guard let confirmation else { return }
             try? await Task.sleep(for: .seconds(1))
             if !Task.isCancelled, copyConfirmation == confirmation { copyConfirmation = nil }
+        }
+    }
+
+    @ViewBuilder private var accessLostActions: some View {
+        let action = CalendarAction.openCalendarAccessSettings
+        if isWeekPopoverOpen, let router, case .shown(let help) = router.availability(action) {
+            CalendarDetailActionButton(title: "Open System Settings", help: help, isPrimary: true) {
+                Task { @MainActor in
+                    guard model.service.access != .fullAccess, isWeekPopoverOpen else { return }
+                    await router.perform(action)
+                }
+            }
+            .fixedSize()
+            CalendarBannerButton(title: "Close", action: close).fixedSize()
+        } else {
+            CalendarBannerButton(title: "Close", keyEquivalent: "\r", action: close).fixedSize()
         }
     }
 

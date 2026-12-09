@@ -217,6 +217,76 @@ import Testing
         #expect(await eventually { findButton("Open in Calendar", in: body) == nil })
     }
 
+    @Test(arguments: [true, false])
+    func accessLossOffersSettingsOnlyWithAHandler(hasHandler: Bool) async throws {
+        let harness = CalendarModelHarness(events: [fixture()])
+        try #require(await harness.drawn(["review"]))
+        let model = harness.model
+        let key = CalendarModelHarness.key("review")
+        let workspace = FakeCalendarWorkspace()
+        let defaults = try #require(UserDefaults(suiteName: "CalendarPopoverLiveTests.\(UUID())"))
+        let library = LibraryWindowModel(store: nil, defaults: defaults)
+        let router = CalendarDefaultRouter(workspace: workspace, library: library)
+        let coordinator = CalendarPopoverCoordinator(router: hasHandler ? router : nil)
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 320, height: 300), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
+        try #require(window.contentView).addSubview(anchor)
+        window.orderFront(nil)
+        defer {
+            coordinator.dismissEventImmediately()
+            window.close()
+        }
+        harness.setAccessibility(reduceMotion: true)
+        coordinator.openWeekEvent(try #require(model.occurrences[key]), in: model, calendar: .current, at: anchor)
+        let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let body = try #require(child.contentView)
+        let projection = CalendarEventPopoverView(model: model, source: .week(key), calendar: .current, close: {})
+        try #require(await eventually { guests(in: model) == ["First guest"] })
+        #expect(projection.currentEvent?.title == "Original review")
+        #expect(findButton("Open System Settings", in: body) == nil)
+
+        harness.database.setAuthorization(.denied)
+        await harness.service.checkAccess()
+        try #require(await eventually { model.occurrences.isEmpty && model.presentedEventDetail == nil })
+        anchor.removeFromSuperview()
+        #expect(projection.currentEvent == nil)
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+        try #require(
+            await eventually {
+                body.layoutSubtreeIfNeeded()
+                return findButton("Close", in: body) != nil
+            })
+        if hasHandler {
+            try #require(
+                await eventually {
+                    body.layoutSubtreeIfNeeded()
+                    return findButton("Open System Settings", in: body) != nil
+                }, "The retained child needs a Calendars recovery action.")
+            let settings = try #require(findButton("Open System Settings", in: body))
+            #expect(settings.keyEquivalent == "\r")
+            #expect(settings.toolTip == "Opens Privacy & Security › Calendars")
+            settings.performClick(nil)
+            try #require(await eventually { !workspace.opened.isEmpty })
+            #expect(
+                workspace.opened.map(\.absoluteString) == [
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+                ])
+        } else {
+            #expect(findButton("Open System Settings", in: body) == nil)
+            #expect(workspace.opened.isEmpty)
+        }
+        #expect(harness.backend.counters.withLock { $0.accessRequests } == 0)
+        #expect(findButton("Open in Calendar", in: body) == nil)
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+        let close = try #require(findButton("Close", in: body))
+        #expect(close.keyEquivalent == (hasHandler ? "" : "\r"))
+        close.performClick(nil)
+        #expect(await eventually { !child.isVisible && model.openPopover == nil })
+    }
+
     @Test func onlyConfirmedDeletionChangesTheNativePopoverAndForgetsTheExactIntent() async throws {
         let harness = CalendarModelHarness(events: [fixture()])
         try #require(await harness.drawn(["review"]))
