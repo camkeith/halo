@@ -342,6 +342,33 @@ import Testing
         #expect(rig.pickerWindow?.frame == frame)
     }
 
+    @Test func releasingARangeDragOutsideKeepsTheHighlightedDays() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        rig.host.rangeOpen = true
+        try await waitUntil { rig.typedLineIsEditing }
+        let picker = try #require(rig.pickerWindow)
+        let start = try rig.pickerDayPoint("Wednesday, December 2")
+        let end = try rig.pickerDayPoint("Saturday, December 5")
+        let outside = NSPoint(x: end.x + DatePickerLayout.cellWidth / 2 + 4, y: end.y)
+        let expected = DateInterval(start: D.date(2026, 12, 2), end: D.date(2026, 12, 6))
+
+        try await rig.postMouse(.leftMouseDown, at: start, in: picker)
+        try await rig.postMouse(.leftMouseDragged, at: end, in: picker)
+        try await waitUntil { rig.host.rangeState.range == expected }
+        #expect(rig.host.rangeState.dragging)
+        #expect(rig.host.rangeState.gridModel.position(of: D.date(2026, 12, 4)) == .inRange)
+        try await rig.postMouse(.leftMouseDragged, at: outside, in: picker)
+        try await rig.postMouse(.leftMouseUp, at: outside, in: picker)
+        try await waitUntil { !rig.host.rangeState.dragging }
+        #expect(rig.host.rangeState.rangeLine == "Dec 2 to 5 · 4 days")
+        #expect(rig.host.range == nil)
+
+        try await rig.press(.returnKey)
+        try await waitUntil { rig.pickerWindow == nil }
+        #expect(rig.host.range == expected)
+    }
+
     @Test func aNewNowAndNewMarksWhileOpenRedrawWithoutResizing() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -710,17 +737,28 @@ import Testing
     }
 
     func click(at point: NSPoint, in window: NSWindow) async throws {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.postEvent(event, atStart: false)
-            try await Task.sleep(for: .milliseconds(60))
-        }
-        eventNumber += 1
+        try await postMouse(.leftMouseDown, at: point, in: window)
+        try await postMouse(.leftMouseUp, at: point, in: window)
         try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func postMouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) async throws {
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber, clickCount: 1,
+                pressure: type == .leftMouseUp ? 0 : 1))
+        NSApp.postEvent(event, atStart: false)
+        if type == .leftMouseUp { eventNumber += 1 }
+        try await Task.sleep(for: .milliseconds(60))
+    }
+
+    func pickerDayPoint(_ label: String) throws -> NSPoint {
+        let picker = try #require(pickerWindow)
+        let item = try #require(
+            pickerItems.first { $0.label == label || $0.label.hasPrefix(label + ",") }, "no day labeled \(label)")
+        try #require(!item.frame.isEmpty)
+        return picker.convertPoint(fromScreen: NSPoint(x: item.frame.midX, y: item.frame.midY))
     }
 
     /// Clicks the picker element with this identifier or label, at the middle of its frame.

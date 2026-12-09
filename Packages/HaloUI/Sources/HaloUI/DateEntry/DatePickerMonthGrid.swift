@@ -18,8 +18,24 @@ public struct DatePickerMonthGrid: View {
     private let focus: FocusState<Bool>.Binding?
     private let onKey: ((KeyPress) -> KeyPress.Result)?
 
-    /// Where the pointer went down, and whether it has left that day (then it is a drag, not a click).
-    @State private var press: (day: Date, moved: Bool)?
+    /// The press day and the last day highlighted once the pointer has started a range drag.
+    struct Press {
+        let day: Date
+        private var lastDragDay: Date?
+        var moved: Bool { lastDragDay != nil }
+
+        init(day: Date) { self.day = day }
+
+        mutating func move(to day: Date) -> Bool {
+            guard day != self.day || moved else { return false }
+            lastDragDay = day
+            return true
+        }
+
+        func release(over day: Date?) -> Date { day ?? lastDragDay ?? self.day }
+    }
+
+    @State private var press: Press?
     /// The month shown before the current one, for the direction of the month change.
     @State private var shownMonth: Date?
 
@@ -160,22 +176,21 @@ public struct DatePickerMonthGrid: View {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 guard let day = day(at: value.location) else { return }
-                guard let current = press else {
-                    press = (day, false)
+                guard var current = press else {
+                    press = Press(day: day)
                     return
                 }
-                guard let drag, day != current.day || current.moved else { return }
-                if !current.moved {
-                    drag(.began, current.day)
-                    press = (current.day, true)
-                }
+                let wasDragging = current.moved
+                guard let drag, current.move(to: day) else { return }
+                if !wasDragging { drag(.began, current.day) }
+                press = current
                 drag(.changed, day)
             }
             .onEnded { value in
                 defer { press = nil }
                 guard let current = press else { return }
                 if current.moved, let drag {
-                    drag(.ended, day(at: value.location) ?? current.day)
+                    drag(.ended, current.release(over: day(at: value.location)))
                 } else {
                     select(current.day, Self.modifiers())
                 }
