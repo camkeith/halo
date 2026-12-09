@@ -73,6 +73,8 @@ final class LibraryWindowModel {
     /// The wall clock the window's `state.clock` follows (D13); tests inject one.
     @ObservationIgnored private let currentDate: @MainActor () -> Date
     @ObservationIgnored private let notificationCenter: NotificationCenter
+    @ObservationIgnored private let workspaceNotificationCenter: NotificationCenter
+    @ObservationIgnored private let minuteClock: any Clock<Duration>
     @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
     /// Moves the clock at each minute boundary while the main window is visible.
     @ObservationIgnored private var minuteTask: Task<Void, Never>?
@@ -82,11 +84,15 @@ final class LibraryWindowModel {
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
         defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current,
-        currentDate: @escaping @MainActor () -> Date = { Date() }, notificationCenter: NotificationCenter = .default
+        currentDate: @escaping @MainActor () -> Date = { Date() }, notificationCenter: NotificationCenter = .default,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        minuteClock: any Clock<Duration> = ContinuousClock()
     ) {
         self.store = store
         self.currentDate = currentDate
         self.notificationCenter = notificationCenter
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        self.minuteClock = minuteClock
         self.search =
             search ?? { query, kinds, range, calendar in
                 guard let store else { return SearchResults(groups: [], problems: query.problems) }
@@ -113,14 +119,14 @@ final class LibraryWindowModel {
     /// Moves the clock on a day change and a system clock change (on the injected center), and on wake; follows
     /// Reduce Motion. Each is a state change, not motion.
     private func observeClockAndMotion() {
-        let workspace = NSWorkspace.shared.notificationCenter
+        let workspace = workspaceNotificationCenter
         let names: [(NotificationCenter, Notification.Name)] = [
             (notificationCenter, .NSCalendarDayChanged), (notificationCenter, .NSSystemClockDidChange),
             (workspace, NSWorkspace.didWakeNotification),
         ]
         for (center, name) in names {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
+                MainActor.assumeIsolated { self?.resyncClock() }
             }
             observers.append((center, token))
         }
@@ -140,6 +146,12 @@ final class LibraryWindowModel {
         if state.clock != now { state.clock = now }
     }
 
+    private func resyncClock() {
+        tick()
+        // A pending monotonic sleep still targets the boundary from before wake or a wall-clock change.
+        if minuteTask != nil { scheduleMinuteTicks() }
+    }
+
     /// The main window became visible or stopped being visible (shown, covered, minimized, closed). While visible
     /// the clock moves at each minute boundary, with 1 s tolerance; hidden, the timer stops.
     func setWindowVisible(_ visible: Bool) {
@@ -150,10 +162,16 @@ final class LibraryWindowModel {
         }
         guard minuteTask == nil else { return }
         tick()
-        minuteTask = Task { [weak self] in
+        scheduleMinuteTicks()
+    }
+
+    private func scheduleMinuteTicks() {
+        minuteTask?.cancel()
+        minuteTask = Task { [weak self, minuteClock] in
             while !Task.isCancelled {
                 guard let seconds = self?.secondsToNextMinute() else { return }
-                do { try await Task.sleep(for: .seconds(seconds), tolerance: .seconds(1)) } catch { return }
+                do { try await minuteClock.sleep(for: .seconds(seconds), tolerance: .seconds(1)) } catch { return }
+                guard !Task.isCancelled else { return }
                 self?.tick()
             }
         }

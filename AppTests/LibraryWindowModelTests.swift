@@ -461,6 +461,40 @@ import Testing
         #expect(Self.railRevision(model.state) != revision)
     }
 
+    @Test(arguments: [NSWorkspace.didWakeNotification, .NSSystemClockDidChange])
+    func visibleClockRealignsAfterTimeResync(_ notice: Notification.Name) async throws {
+        let start = Date(timeIntervalSinceReferenceDate: 600)
+        let wall = WallClock(start.addingTimeInterval(10))
+        let clock = TestClock()
+        let center = NotificationCenter()
+        let workspace = NotificationCenter()
+        let model = LibraryWindowModel(
+            store: nil, defaults: LibraryTestStore.defaults(), currentDate: { wall.now },
+            notificationCenter: center, workspaceNotificationCenter: workspace,
+            minuteClock: clock)
+        model.setWindowVisible(true)
+        defer { model.setWindowVisible(false) }
+        try #require(await eventually { clock.sleepers == 1 })
+
+        // The original sleep has 50 seconds left, but the resynced wall clock is five seconds from a boundary.
+        wall.now = start.addingTimeInterval(175)
+        let sender = notice == NSWorkspace.didWakeNotification ? workspace : center
+        sender.post(name: notice, object: nil)
+        #expect(model.state.now == wall.now)
+        try #require(await eventually { clock.sleepers == 1 })
+
+        wall.now = start.addingTimeInterval(179)
+        clock.advance(by: .seconds(4))
+        #expect(clock.sleepers == 1)
+        #expect(model.state.now == start.addingTimeInterval(175))
+        wall.now = start.addingTimeInterval(180)
+        clock.advance(by: .seconds(1))
+        #expect(await eventually { model.state.now == wall.now })
+
+        model.setWindowVisible(false)
+        #expect(await eventually { clock.sleepers == 0 })
+    }
+
     /// A dictation new since the last load arrives with motion and leaves `arrivals` once its 370 ms are over,
     /// including a five-minute hands-free one; the first load and a recovered dictation never arrive.
     @Test func newDictationsArriveAndLeave() async throws {
