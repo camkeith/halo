@@ -158,6 +158,10 @@ final class DayStripScrollView: NSScrollView {
     private(set) var fadeCount = 0
     /// True from the first horizontal movement until the strip settles.
     private(set) var isMoving = false
+    private(set) var isUserMoving = false
+
+    /// Where a complete viewport is loaded. Explicit date jumps are not limited to the cache.
+    var loadedOffsets: (() -> ClosedRange<CGFloat>?)?
 
     /// The offset changed (every frame while moving).
     var onOffset: ((CGFloat) -> Void)?
@@ -170,6 +174,7 @@ final class DayStripScrollView: NSScrollView {
 
     private var gesture = DayStripGesture()
     private var spring: DayStripSpring?
+    private var springBounds: ClosedRange<CGFloat>?
     private var link: CADisplayLink?
 
     override init(frame frameRect: NSRect) {
@@ -202,23 +207,24 @@ final class DayStripScrollView: NSScrollView {
             break
         case .move(let delta):
             // A new gesture, or fingers landing on a settle in flight, takes the strip from where it is.
-            if sample.phase.contains(.began) || !isMoving || spring != nil { beginMoving() }
+            if sample.phase.contains(.began) || !isMoving || spring != nil { beginMoving(userInput: true) }
             if configuration.reduceMotion {
                 // The columns stay still; the target is computed from the distance the finger asked for.
                 pendingReduceMotion += delta
             } else {
-                setOffset(offset + delta)
+                setOffset(Self.clamp(offset + delta, to: loadedOffsets?()))
             }
         case .release(let velocity):
             releaseVelocity = velocity
             let current = configuration.reduceMotion ? gestureOrigin + pendingReduceMotion : offset
             let target = snapTarget(from: current, velocity: velocity)
             pendingReduceMotion = 0
-            settle(to: target, velocity: velocity)
+            settle(to: target, velocity: velocity, loaded: loadedOffsets?())
         case .notch(let units):
-            if !isMoving { beginMoving() }
+            if !isUserMoving { beginMoving(userInput: true) }
             let base = settleTarget ?? snapped(offset)
-            settle(to: base + CGFloat(units * configuration.unit.columns) * configuration.columnWidth, velocity: 0)
+            let target = base + CGFloat(units * configuration.unit.columns) * configuration.columnWidth
+            settle(to: target, velocity: 0, loaded: loadedOffsets?())
         }
         return output
     }
@@ -231,14 +237,16 @@ final class DayStripScrollView: NSScrollView {
     /// Right, VoiceOver). Reduce Motion fades instead.
     func move(byColumns columns: Int) {
         guard columns != 0 else { return }
-        if !isMoving { beginMoving() }
         let base = settleTarget ?? snapped(offset)
+        if !isMoving || isUserMoving { beginMoving(userInput: false) }
         settle(to: base + CGFloat(columns) * configuration.columnWidth, velocity: 0)
     }
 
     /// Puts the strip at `newOffset` at once, with no motion (a rebase, a jump beyond the prefetch, a layout change).
     func jump(to newOffset: CGFloat) {
         stopSpring()
+        settleTarget = nil
+        isUserMoving = false
         setOffset(newOffset)
         if isMoving {
             isMoving = false
@@ -277,7 +285,7 @@ final class DayStripScrollView: NSScrollView {
             setOffset(spring.target)
             finishSettle()
         } else {
-            setOffset(spring.value(at: time))
+            setOffset(Self.clamp(spring.value(at: time), to: springBounds))
         }
     }
 
@@ -287,7 +295,8 @@ final class DayStripScrollView: NSScrollView {
         advanceSpring(to: spring.startTime + 2)
     }
 
-    private func settle(to target: CGFloat, velocity: CGFloat) {
+    private func settle(to requested: CGFloat, velocity: CGFloat, loaded: ClosedRange<CGFloat>? = nil) {
+        let target = snapWithinLoadedOffsets(requested, bounds: loaded)
         settleTarget = target
         if configuration.reduceMotion {
             stopSpring()
@@ -297,6 +306,7 @@ final class DayStripScrollView: NSScrollView {
             finishSettle()
             return
         }
+        springBounds = loaded
         spring = DayStripSpring(from: offset, velocity: velocity, to: target, at: clock())
         startLink()
     }
@@ -305,17 +315,19 @@ final class DayStripScrollView: NSScrollView {
         stopSpring()
         settleTarget = nil
         gestureOrigin = offset
+        isUserMoving = false
         if isMoving {
             isMoving = false
             onMoving?(false)
         }
     }
 
-    private func beginMoving() {
+    private func beginMoving(userInput: Bool) {
         stopSpring()
         settleTarget = nil
         gestureOrigin = offset
         pendingReduceMotion = 0
+        isUserMoving = userInput
         guard !isMoving else { return }
         isMoving = true
         onMoving?(true)
@@ -323,6 +335,7 @@ final class DayStripScrollView: NSScrollView {
 
     private func stopSpring() {
         spring = nil
+        springBounds = nil
         link?.invalidate()
         link = nil
     }
@@ -350,6 +363,23 @@ final class DayStripScrollView: NSScrollView {
         let unit = CGFloat(configuration.unit.columns) * configuration.columnWidth
         let phase = CGFloat(configuration.unit.phase) * configuration.columnWidth
         return phase + ((value - phase) / unit).rounded() * unit
+    }
+
+    private static func clamp(_ offset: CGFloat, to bounds: ClosedRange<CGFloat>?) -> CGFloat {
+        guard let bounds else { return offset }
+        return min(bounds.upperBound, max(bounds.lowerBound, offset))
+    }
+
+    private func snapWithinLoadedOffsets(_ offset: CGFloat, bounds: ClosedRange<CGFloat>?) -> CGFloat {
+        guard let bounds else { return offset }
+        let width = configuration.columnWidth
+        let unit = CGFloat(configuration.unit.columns)
+        let phase = CGFloat(configuration.unit.phase)
+        let first = (bounds.lowerBound / width).rounded()
+        let last = (bounds.upperBound / width).rounded()
+        let lower = (phase + ((first - phase) / unit).rounded(.up) * unit) * width
+        let upper = (phase + ((last - phase) / unit).rounded(.down) * unit) * width
+        return Self.clamp(offset, to: lower <= upper ? lower...upper : bounds)
     }
 
     private func snapTarget(from current: CGFloat, velocity: CGFloat) -> CGFloat {

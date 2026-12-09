@@ -42,7 +42,7 @@ struct CalendarDayWeekView: View {
     var body: some View {
         GeometryReader { proxy in
             let area = max(1, proxy.size.width - TimeGutterView.width)
-            let columnWidth = (area / CGFloat(periodColumns)).rounded(.down)
+            let columnWidth = area / CGFloat(periodColumns)
             let context = gridContext(columnWidth: columnWidth)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -129,6 +129,10 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             if !moving, let strip { coordinator.settled(strip: strip) }
         }
         view.onFade = { [weak strip] in strip?.fades += 1 }
+        view.loadedOffsets = { [weak strip] in
+            guard let strip else { return nil }
+            return coordinator.loadedOffsets(strip: strip)
+        }
         coordinator.view = view
         view.contentView.postsBoundsChangedNotifications = true
         coordinator.boundsObserver = NotificationCenter.default.addObserver(
@@ -179,6 +183,33 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         private var applied: CalendarScrollRequest?
         var hourHeight = TimeGridLayout<String>.defaultHourHeight
         var boundsObserver: (any NSObjectProtocol)?
+
+        /// The complete viewports in the contiguous loaded interval containing the current day. The one-day
+        /// fetch padding on each edge is for floating and all-day projection, not for additional viewports.
+        func loadedOffsets(strip: CalendarStripState) -> ClosedRange<CGFloat>? {
+            guard let model, model.service.access == .fullAccess, !model.service.fetchFailed else { return nil }
+            let width = strip.columnWidth
+            let current = Int((strip.offset / width).rounded())
+            let day = strip.window.date(atColumn: current)
+            let here = CGFloat(current) * width
+            let cache = model.service.cache
+            let drawn = model.drawnInterval
+            guard let start = cache.loadedStart(from: day), let end = cache.loadedEnd(from: day),
+                let firstDay = calendar.date(byAdding: .day, value: 1, to: max(start, drawn.start)),
+                let edge = calendar.date(byAdding: .day, value: -1, to: min(end, drawn.end))
+            else { return here...here }
+            var first = max(strip.window.columns.lowerBound, strip.window.column(of: firstDay))
+            if strip.window.date(atColumn: first) < firstDay { first += 1 }
+            var last = min(strip.window.columns.upperBound, strip.window.column(of: edge))
+            while last >= first,
+                (calendar.dateInterval(of: .day, for: strip.window.date(atColumn: last))?.end ?? .distantFuture) > edge
+            {
+                last -= 1
+            }
+            last -= periodColumns - 1
+            guard first <= current, current <= last else { return here...here }
+            return (CGFloat(first) * width)...(CGFloat(last) * width)
+        }
 
         isolated deinit {
             if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
@@ -242,18 +273,24 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             model?.stripPosition = CalendarStripPosition(
                 leadingDay: strip.window.date(atColumn: column),
                 fraction: Double(offset / max(1, strip.columnWidth)) - Double(column))
+            if view?.isUserMoving == true {
+                model?.service.show(periodInterval(at: column, strip: strip), scale: .days)
+            }
         }
 
         /// The strip stopped: the section's period becomes the days it shows.
         func settled(strip: CalendarStripState) {
             guard let model else { return }
             let column = Int((strip.offset / max(1, strip.columnWidth)).rounded())
-            let days = (column..<(column + periodColumns)).map { strip.window.date(atColumn: $0) }
-            let period = CalendarPeriod(
-                view: model.period.view, interval: CalendarWeekGrid.interval(of: days, calendar: calendar))
-            model.stripPosition = CalendarStripPosition(leadingDay: days[0])
+            let period = CalendarPeriod(view: model.period.view, interval: periodInterval(at: column, strip: strip))
+            model.stripPosition = CalendarStripPosition(leadingDay: strip.window.date(atColumn: column))
             shownPeriod = period
             model.show(period)
+        }
+
+        private func periodInterval(at column: Int, strip: CalendarStripState) -> DateInterval {
+            CalendarWeekGrid.interval(
+                of: (column..<(column + periodColumns)).map { strip.window.date(atColumn: $0) }, calendar: calendar)
         }
 
         /// Scrolls the hours to the anchor's minute when first shown, then to each new request's minute (Today).

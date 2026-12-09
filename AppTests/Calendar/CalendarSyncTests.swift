@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloCore
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -297,31 +298,80 @@ import Testing
         #expect(await eventually { fetches == base + 1 })
     }
 
-    @Test func twoFlicksDuringSlowFetchesNeverShowAnEmptyColumnOrDropAResult() async {
-        for day in -30...80 {
-            let start = Calendar.current.date(byAdding: .day, value: day, to: FakeCalendar.date(7, 10))!
+    @Test(arguments: [-1, 1])
+    func twoFlicksDuringSlowFetchesNeverShowAnEmptyColumnOrDropAResult(direction: Int) async throws {
+        _ = NSApplication.shared
+        let calendar = Calendar.current
+        for day in -40...40 {
+            let start = calendar.date(byAdding: .day, value: day, to: FakeCalendar.date(7, 10))!
             database.add(FakeCalendar.event(FakeCalendar.fields("d\(day)", start: start)))
         }
-        backend.counters.withLock { $0.fetchDelay = .milliseconds(200) }
+        let model = CalendarModel(
+            service: service, period: CalendarPeriod(view: .week, interval: week),
+            accessibility: { CalendarAccessibility(reduceMotion: false, increaseContrast: false) })
         await appear()
-        var visible = week
-        for _ in 0..<2 {
-            // The strip snaps at most to the loaded edge (D27): the target is capped by what is loaded.
-            let edge = service.cache.loadedEnd(from: visible.start)!
-            let wanted = days(14, from: visible)
-            let room = Calendar.current.dateComponents([.day], from: visible.end, to: edge).day!
-            visible = days(min(14, max(0, room)), from: visible)
-            #expect(visible == wanted || room < 14)
-            #expect(service.cache.covers(visible))
-            #expect(service.cache.occurrences(in: visible).count == 7)
-            service.show(visible, scale: .days)
-            // The settle spring takes about 250 ms.
-            try? await Task.sleep(for: .milliseconds(250))
+        try #require(await eventually { model.occurrences.count >= 35 })
+        let host = NSHostingView(
+            rootView: CalendarDayWeekView(
+                model: model, settings: CalendarSettings(), calendar: calendar, now: week.start, isFocused: true))
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        host.layoutSubtreeIfNeeded()
+        let strip = try #require(findDayStrip(in: host))
+        let width = strip.configuration.columnWidth
+        let origin = strip.offset
+        let delta = CGFloat(-direction) * width
+        let held = holdNextEventSnapshot()
+        defer { held.release.signal() }
+
+        strip.handle(DayStripScrollSample(dx: delta, dy: 0, phase: .began, time: 1))
+        strip.handle(DayStripScrollSample(dx: 6 * delta, dy: 0, phase: .changed, time: 1.02))
+        try #require(await eventually { held.entered.withLock { $0 } }, "Fetch starts before the gesture settles")
+        #expect(model.period.interval == week)
+        strip.handle(DayStripScrollSample(dx: 0, dy: 0, phase: .ended, time: 1.03))
+        strip.finishSpring()
+        #expect(abs(strip.offset - (origin - 14 * delta)) < 0.001)
+        expectEveryDayHasItsEvent(model: model)
+        let edge = strip.offset
+        strip.handle(DayStripScrollSample(dx: delta, dy: 0, phase: .began, time: 2))
+        strip.handle(DayStripScrollSample(dx: 8 * delta, dy: 0, phase: .changed, time: 2.02))
+        #expect(strip.offset == edge)
+        strip.handle(DayStripScrollSample(dx: 0, dy: 0, phase: .ended, time: 2.03))
+        strip.finishSpring()
+        #expect(strip.offset == edge)
+        expectEveryDayHasItsEvent(model: model)
+        held.release.signal()
+
+        let next = days(direction * 21, from: week)
+        let nextLastDay = direction > 0 ? 27 : -21
+        let nextKey = OccurrenceKey(itemID: "d\(nextLastDay)", instance: .single)
+        try #require(await eventually { service.cache.covers(next) && model.occurrences[nextKey] != nil })
+        host.layoutSubtreeIfNeeded()
+        strip.handle(DayStripScrollSample(dx: delta, dy: 0, phase: .began, time: 3))
+        strip.handle(DayStripScrollSample(dx: 6 * delta, dy: 0, phase: .changed, time: 3.02))
+        strip.handle(DayStripScrollSample(dx: 0, dy: 0, phase: .ended, time: 3.03))
+        strip.finishSpring()
+        let traveled = calendar.dateComponents([.day], from: week.start, to: model.period.interval.start).day!
+        #expect(direction * traveled >= 21)
+        expectEveryDayHasItsEvent(model: model)
+    }
+
+    private func expectEveryDayHasItsEvent(model: CalendarModel) {
+        let calendar = Calendar.current
+        let start = model.period.interval.start
+        let covered = service.cache.covers(model.period.interval)
+        #expect(covered)
+        for column in 0..<7 {
+            let day = calendar.date(byAdding: .day, value: column, to: start)!
+            let offset = calendar.dateComponents([.day], from: week.start, to: day).day!
+            let key = OccurrenceKey(itemID: "d\(offset)", instance: .single)
+            #expect(model.occurrences[key] != nil)
         }
-        #expect(await eventually { !backend.counters.withLock { $0.fetches.isEmpty } })
-        let intervals = backend.counters.withLock { $0.fetches.map(\.interval) }
-        #expect(await eventually { intervals.allSatisfy { service.cache.covers($0) } })
-        #expect(service.cache.covers(visible))
+    }
+
+    private func findDayStrip(in view: NSView) -> DayStripScrollView? {
+        if let strip = view as? DayStripScrollView { return strip }
+        for subview in view.subviews { if let strip = findDayStrip(in: subview) { return strip } }
+        return nil
     }
 
     // MARK: Generations
