@@ -7,6 +7,55 @@ import Testing
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct QuickAskPanelTests {
+    @Test func appCompositionKeepsOwnerAndAskPreviewLibrariesSeparate() async throws {
+        let support = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let identifier = "io.github.camkeith.halo.test"
+        let root = StoreLocation.root(applicationSupport: support, bundleIdentifier: identifier)
+        let ownerKeys = MemoryKeyStore()
+        let previewKeys = MemoryKeyStore()
+        var namespaces: [String] = []
+        let keys: (String) -> any KeyStore = { name in
+            namespaces.append(name)
+            return name == identifier ? ownerKeys : previewKeys
+        }
+        let ordinary = AppDelegate.admitsAskPreview(arguments: ["Halo"])
+        let preview = AppDelegate.admitsAskPreview(arguments: ["Halo", "-HaloQuickAskPreview"])
+        #expect(!ordinary)
+        try #require(preview)
+        #expect(!LibraryOwnerViews.liveRegistry.shipped.contains(.ask))
+        let owner = AppDelegate.makeLibraryStore(preview: ordinary, root: root, identifier: identifier, keys: keys)
+        try await owner.open()
+        let now = Date()
+        let marker = try await owner.insertDictation(
+            rawText: "Owner library only", cleanedText: nil, bundleID: nil, createdAt: now)
+        let store = AppDelegate.makeLibraryStore(preview: preview, root: root, identifier: identifier, keys: keys)
+        try await store.open()
+        #expect(try await store.migrationIdentifiers().last == "v6-ask")
+        #expect(try await store.dictationRawText(id: marker) == nil)
+        let runner = AskRunner(store: store, service: SearchOnlyService(), tier: .essentials)
+        _ = try await runner.start()
+        let session = AskSession(store: store, runner: runner)
+        session.draft = "Preview question"
+        var savedChat: String?
+        await session.sendFirst { savedChat = $0 }
+        let chatID = try #require(savedChat)
+        await runner.waitForReply(in: chatID)
+        await store.close()
+
+        let reopened = AppDelegate.makeLibraryStore(preview: preview, root: root, identifier: identifier, keys: keys)
+        try await reopened.open()
+        let thread = try #require(try await reopened.conversation(id: chatID))
+        #expect(thread.selectedPath().first?.text == "Preview question")
+        #expect(thread.selectedPath().first?.reply?.state == .searchOnly)
+        #expect(try await owner.migrationIdentifiers() == ["v1", "v2", "v3", "v4-library-views", "v5-personalization"])
+        #expect(try await owner.dictationRawText(id: marker) == "Owner library only")
+        #expect(try await owner.libraryRows(.chat).isEmpty)
+        #expect(namespaces == [identifier, identifier + ".ask-preview", identifier + ".ask-preview"])
+        await reopened.close()
+        await owner.close()
+    }
+
     @Test func hiddenDraftReopensAndMovesToHaloWithoutMovingTheBottomEdge() async throws {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()

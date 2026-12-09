@@ -16,9 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
-    private(set) var askRunner: AskRunner?
-    private var askSession: AskSession?
+    private let previewsAsk = AppDelegate.admitsAskPreview(arguments: ProcessInfo.processInfo.arguments)
     #if DEBUG
+        private var askRunner: AskRunner?
+        private var askSession: AskSession?
         private var quickAsk: QuickAskController?
     #endif
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
@@ -97,9 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMainWindow()
             return
         }
-        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
-        localStore = LocalStore(
-            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
+        localStore = Self.makeLibraryStore(preview: previewsAsk)
         // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
@@ -140,14 +139,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
             defaults: .standard)
         languageModels = llm
-        if let localStore {
-            let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
-            let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
-            askRunner = runner
-            askSession = AskSession(
-                store: localStore, runner: runner, languageModels: llm, defaults: .standard,
-                openModels: { [weak self] in self?.showSettings(tab: "Models") })
-        }
+        #if DEBUG
+            if previewsAsk, let localStore {
+                let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+                let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
+                askRunner = runner
+                askSession = AskSession(
+                    store: localStore, runner: runner, languageModels: llm, defaults: .standard,
+                    openModels: { [weak self] in self?.showSettings(tab: "Models") })
+            }
+        #endif
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
         let launch = LaunchRoute.decide(progress: progress)
@@ -213,6 +214,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    static func admitsAskPreview(arguments: [String]) -> Bool {
+        #if DEBUG
+            arguments.contains("-HaloQuickAskPreview")
+        #else
+            false
+        #endif
+    }
+
+    /// The preview uses its own Application Support and keychain namespaces for the entire library session.
+    /// Injectable roots and keys let hosted tests exercise the same composition without touching user data.
+    static func makeLibraryStore(
+        preview: Bool, root: URL = StoreLocation.defaultRoot(),
+        identifier: String = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo",
+        keys: (String) -> any KeyStore = { LoginKeychainStore(bundleIdentifier: $0) }
+    ) -> LocalStore {
+        #if DEBUG
+            if preview {
+                let previewIdentifier = identifier + ".ask-preview"
+                let support = root.deletingLastPathComponent().deletingLastPathComponent()
+                return LocalStore.askPreview(
+                    root: StoreLocation.root(applicationSupport: support, bundleIdentifier: previewIdentifier),
+                    keys: keys(previewIdentifier))
+            }
+        #endif
+        return LocalStore(root: root, keys: keys(identifier))
+    }
+
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     private func openStore() async {
         guard let store = localStore else { return }
@@ -240,26 +268,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
     /// section use it (add-dictation-history D3, D10).
     private func storeDidOpen(_ store: LocalStore) async {
-        do {
-            try await askRunner?.start()
-        } catch {
-            HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
-        }
         startHistory(store)
         startPersonalization(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
         #if DEBUG
-            installQuickAskPreview(store)
+            await installQuickAskPreview(store)
         #endif
     }
 
     #if DEBUG
         /// Explicit preview only. Do not register a shortcut or change the shipping library registry.
-        private func installQuickAskPreview(_ store: LocalStore) {
-            guard ProcessInfo.processInfo.arguments.contains("-HaloQuickAskPreview"),
-                quickAsk == nil, let askRunner
-            else { return }
+        private func installQuickAskPreview(_ store: LocalStore) async {
+            guard previewsAsk, quickAsk == nil, let askRunner else { return }
+            do {
+                try await askRunner.start()
+            } catch {
+                HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
+                return
+            }
+            guard quickAsk == nil else { return }
             let session = AskSession(store: store, runner: askRunner)
             quickAsk = QuickAskController(
                 session: session,
@@ -889,8 +917,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
+        #if DEBUG
+            let ask = askSession
+        #else
+            let ask: AskSession? = nil
+        #endif
         let controller =
-            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations, ask: askSession)
+            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations, ask: ask)
         mainWindowController = controller
         controller.show()
         NSApp.activate()

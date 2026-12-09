@@ -17,7 +17,7 @@ struct StoreFixture {
     }
 
     func store() -> LocalStore {
-        LocalStore(root: root, keys: keys)
+        LocalStore.askPreview(root: root, keys: keys)
     }
 
     func remove() {

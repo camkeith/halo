@@ -78,6 +78,8 @@ Rules (pure in `AskThread`, enforced again in the store):
 
 2026-12-09 (desk review follow-up): Send creates each new encrypted file with no replacement relative to a no-follow `Attachments/` directory descriptor. Read opens the saved UUID leaf relative to the same kind of descriptor and requires a regular file with a matching authenticated UUID. A refused Send commits no version or blob, and failed-send cleanup uses the same ownership check as the startup sweep. The file format and migration are unchanged.
 
+2026-12-09 (preview isolation): Ordinary launch does not register or apply the provisional `v6-ask` migration. The Debug `-HaloQuickAskPreview` launch opens a separate empty-by-default encrypted library and keychain namespace (`<bundle id>.ask-preview`) for both the panel and its main-window handoff. No owner data is copied. Release ignores that argument. Existing provisional rows and files in an older owner database are not moved or reset by this change. The final migration identifier, earlier provisional data recovery and shared attachment integration remain with the data owner.
+
 The brief's tests map to `AskStoreTests` (task group 3): edit removes one of two files, resend, switch back shows both files and the first answer; edit adds a file, switch back does not show it; Trash then Undo restores all versions with their attachments; purging the chat leaves a blob that another chat references.
 
 ### D4. LLM seam 1: streaming events (recorded seam)

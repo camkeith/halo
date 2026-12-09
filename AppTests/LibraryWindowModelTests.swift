@@ -63,7 +63,8 @@ import Testing
     }
 
     @Test func moveToTrashActsOnTheOpenChat() async throws {
-        let fixture = try await LibraryTestStore()
+        let fixture = try await LibraryTestStore(previewAsk: true)
+        defer { fixture.remove() }
         let now = Date()
         let draft = AskThread.start(text: "A fixture question", lookIn: AskScope(shipped: [.chats]), at: now)
         let version = try #require(draft.selectedPath().first)
@@ -424,11 +425,11 @@ struct LibraryTestStore {
     let support: URL
     let store: LocalStore
 
-    init(keys: any KeyStore = MemoryKeyStore(), open: Bool = true) async throws {
+    init(keys: any KeyStore = MemoryKeyStore(), open: Bool = true, previewAsk: Bool = false) async throws {
         support = FileManager.default.temporaryDirectory.appending(
             path: "halo-library-\(UUID().uuidString)", directoryHint: .isDirectory)
         let root = StoreLocation.root(applicationSupport: support, bundleIdentifier: "io.github.camkeith.halo.dev")
-        store = LocalStore(root: root, keys: keys)
+        store = previewAsk ? LocalStore.askPreview(root: root, keys: keys) : LocalStore(root: root, keys: keys)
         if open { try await store.open() }
     }
 

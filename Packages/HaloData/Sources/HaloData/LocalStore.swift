@@ -120,6 +120,7 @@ public actor LocalStore {
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
+    private let includesAsk: Bool
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -139,13 +140,19 @@ public actor LocalStore {
     private(set) var searchStatementCount = 0
 
     public init(root: URL, keys: any KeyStore) {
-        self.init(root: root, keys: keys, migrationTarget: nil)
+        self.init(root: root, keys: keys, migrationTarget: nil, includesAsk: false)
     }
 
-    init(root: URL, keys: any KeyStore, migrationTarget: String?) {
+    /// The provisional Ask migration is only for an isolated preview or test database, never the owner library.
+    public static func askPreview(root: URL, keys: any KeyStore) -> LocalStore {
+        LocalStore(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
+    }
+
+    init(root: URL, keys: any KeyStore, migrationTarget: String?, includesAsk: Bool = false) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
+        self.includesAsk = includesAsk
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
@@ -287,7 +294,16 @@ public actor LocalStore {
     /// Trashed notes and chats, newest trash first. An empty title is Note or Chat. No body or message is read.
     public func trashRows() async throws -> [TrashRow] {
         try await exclusive {
-            try await self.read { db in
+            let chats =
+                self.includesAsk
+                ? """
+                UNION ALL
+                SELECT id, 'chat' AS kind, trashed_at,
+                  CASE WHEN trim(title) = '' THEN 'Chat' ELSE title END AS title
+                FROM ask_conversation
+                WHERE trashed_at IS NOT NULL
+                """ : ""
+            return try await self.read { db in
                 let rows = try Row.fetchAll(
                     db,
                     sql: """
@@ -295,11 +311,7 @@ public actor LocalStore {
                           CASE WHEN title IS NULL OR trim(title) = '' THEN 'Note' ELSE title END AS title
                         FROM note
                         WHERE trashed_at IS NOT NULL
-                        UNION ALL
-                        SELECT id, 'chat' AS kind, trashed_at,
-                          CASE WHEN trim(title) = '' THEN 'Chat' ELSE title END AS title
-                        FROM ask_conversation
-                        WHERE trashed_at IS NOT NULL
+                        \(chats)
                         ORDER BY trashed_at DESC, id DESC
                         """)
                 return try rows.map { row in
@@ -324,11 +336,14 @@ public actor LocalStore {
             for id in ids {
                 try await self.purgeNoteNow(id: id)
             }
-            let paths = try await self.write { db in
-                try AskStore.purge(
-                    db,
-                    conversationIDs: try String.fetchAll(
-                        db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL"))
+            var paths: [String] = []
+            if self.includesAsk {
+                paths = try await self.write { db in
+                    try AskStore.purge(
+                        db,
+                        conversationIDs: try String.fetchAll(
+                            db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL"))
+                }
             }
             try await self.requireFullTruncate()
             try self.removePurgedAskAttachments(paths)
@@ -816,6 +831,8 @@ public actor LocalStore {
     }
 
     func searchNow(_ scope: SearchScope, query: String) async throws -> [String] {
+        guard pool != nil else { throw StoreError.notOpen }
+        if scope == .chat, !includesAsk { return [] }
         let sql: String
         switch scope {
         case .dictation:
@@ -866,6 +883,7 @@ public actor LocalStore {
         var groups: [SearchGroup] = []
         for kind in SearchQuery.orderedKinds(kinds) {
             if Task.isCancelled { return .cancelled }
+            if kind == .chat, !includesAsk { continue }
             guard let plan = query.plan(for: kind) else { continue }
             let (hitsStatement, countStatement) = LibrarySearch.statements(
                 kind: kind, plan: plan, range: range, calendar: calendar, limit: limit)
@@ -910,6 +928,8 @@ public actor LocalStore {
     }
 
     private func libraryRowsNow(_ scope: SearchScope) async throws -> [LibraryRow] {
+        guard pool != nil else { throw StoreError.notOpen }
+        if scope == .chat, !includesAsk { return [] }
         let sql: String
         switch scope {
         case .dictation:
@@ -1095,6 +1115,7 @@ public actor LocalStore {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
         let handlers = derivedHandlers
+        let includesAsk = includesAsk
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let (paths, askPaths, deleted, shredded) = try await write { db -> ([String], [String], Int, Int) in
@@ -1160,11 +1181,14 @@ public actor LocalStore {
             for noteID in trashedNotes {
                 try ChangeJournal.purge(db, noteID: noteID, handlers: handlers)
             }
-            let askPaths = try AskStore.purge(
-                db,
-                conversationIDs: try String.fetchAll(
-                    db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
-                    arguments: [trashCutoff]))
+            var askPaths: [String] = []
+            if includesAsk {
+                askPaths = try AskStore.purge(
+                    db,
+                    conversationIDs: try String.fetchAll(
+                        db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+                        arguments: [trashCutoff]))
+            }
             try ChangeJournal.expireDeletedNames(db, cutoff: trashCutoff)
             return (paths, askPaths, dictationIDs.count, dictationAudio.count)
         }
@@ -1233,7 +1257,7 @@ public actor LocalStore {
         // can still hold a wrapped file key in a freed page or the WAL.
         try await deleteUnreferenced(directory: stagingURL, prefix: "Staging")
         try await deleteUnreferenced(directory: audioURL, prefix: "Audio")
-        try await sweepAttachments()
+        if includesAsk { try await sweepAttachments() }
         let version = try await read { db in
             try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         }
@@ -1314,17 +1338,17 @@ public actor LocalStore {
         let v3 = try migrationSQL(name: "v3")
         let v4 = try migrationSQL(name: "v4-library-views")
         let v5 = try migrationSQL(name: "v5-personalization")
-        let v6 = try migrationSQL(name: "v6-ask")
+
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
         let v4Digest = SHA256.hash(data: Data(v4.utf8)).map { String(format: "%02x", $0) }.joined()
         let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
-        let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
+
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
-            v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest
+            v5Digest == Self.migrationV5Digest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1345,8 +1369,13 @@ public actor LocalStore {
         migrator.registerMigration("v5-personalization") { db in
             try db.execute(sql: v5)
         }
-        migrator.registerMigration("v6-ask") { db in
-            try db.execute(sql: v6)
+        if includesAsk {
+            let v6 = try migrationSQL(name: "v6-ask")
+            let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
+            guard v6Digest == Self.migrationV6Digest else { throw StoreError.cipherMismatch }
+            migrator.registerMigration("v6-ask") { db in
+                try db.execute(sql: v6)
+            }
         }
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)
@@ -1381,7 +1410,7 @@ public actor LocalStore {
     private func registerJournalHandler() {
         if journalHandlerReady { return }
         derivedHandlers.append(JournalDerivedData())
-        derivedHandlers.append(AskExcerptHandler())
+        if includesAsk { derivedHandlers.append(AskExcerptHandler()) }
         journalHandlerReady = true
     }
 

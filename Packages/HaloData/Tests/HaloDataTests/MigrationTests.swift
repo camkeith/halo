@@ -71,6 +71,32 @@ import Testing
         #expect(text.contains("INSERT INTO ask_fts(ask_fts, rank) VALUES('secure-delete', 1);"))
     }
 
+    @Test func ordinaryLibraryOpensWithoutTheProvisionalAskSchema() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let hasAskTables = try await store.withDatabase { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name GLOB 'ask_*')")
+        }
+        #expect(hasAskTables == false)
+        let now = Date()
+        let dictation = try await store.insertDictation(
+            rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
+        let note = try await store.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
+        try await store.trashNote(id: note, at: now)
+        await store.close()
+
+        let reopened = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await reopened.open()
+        #expect(try await reopened.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        #expect(try await reopened.dictationRawText(id: dictation) == "owner library marker")
+        #expect(try await reopened.trashRows().map(\.id) == [note])
+        try await reopened.emptyTrash()
+        #expect(try await reopened.trashRows().isEmpty)
+    }
+
     @Test func aV5StoreRunsV6AskOnceAndKeepsItsRows() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
