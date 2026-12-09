@@ -81,6 +81,7 @@ struct AskOwnerView: View {
                                     $0, session: session, appearance: appearance,
                                     canChangeVersion: target?.versionID == nil,
                                     moveToTrash: { if chatID == id { library.moveChatToTrash(id) } },
+                                    branch: { library.branchChat(id, through: $0) },
                                     showCitation: { record, source, anchor in
                                         showCitation(record, source: source, anchor: anchor, chat: id)
                                     }) + queuedRows(in: id, transcript: $0, appearance: appearance)

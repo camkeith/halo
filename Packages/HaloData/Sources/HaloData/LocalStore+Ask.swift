@@ -111,10 +111,18 @@ extension LocalStore {
     /// One `branched-chat` change set; undoing it moves the new chat to Trash. Returns the new chat's id.
     @discardableResult
     public func branchConversation(throughVersionID: String, at time: Date) async throws -> String {
+        try await branchConversationWithUndo(throughVersionID: throughVersionID, at: time).chatID
+    }
+
+    /// Returns the branch and its change set from the same transaction for the window's Undo command.
+    public func branchConversationWithUndo(throughVersionID: String, at time: Date) async throws
+        -> (chatID: String, changeSetID: String)
+    {
         let stamp = StoreTime.string(from: time)
         return try await exclusive {
             try await self.write { db in
                 guard let source = try AskStore.conversationID(db, versionID: throughVersionID),
+                    try AskStore.activeConversation(db, id: source),
                     let thread = try AskStore.thread(db, id: source)
                 else { throw StoreError.invalidChat }
                 let path = thread.selectedPath()
@@ -146,10 +154,10 @@ extension LocalStore {
                           SELECT last_model_id FROM ask_conversation WHERE id = ?) WHERE id = ?
                         """,
                     arguments: [source, chatID])
-                _ = try AskJournal.record(
+                let changeSetID = try AskJournal.record(
                     db, chatID: chatID, key: "branched-chat", field: "trashed_at", before: stamp, after: nil,
                     createdAt: stamp)
-                return chatID
+                return (chatID, changeSetID)
             }
         }
     }

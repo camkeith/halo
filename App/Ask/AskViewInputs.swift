@@ -86,6 +86,7 @@ enum AskViewInputs {
     static func rows(
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,
+        branch: (@MainActor (String) -> Void)? = nil,
         showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
@@ -176,7 +177,7 @@ enum AskViewInputs {
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,
                 retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
                     && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
-                copyAvailable: !text.isEmpty)
+                copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil)
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo", accessibilityStatus: pause,
                 finished: result != .working
@@ -194,6 +195,7 @@ enum AskViewInputs {
                     perform: { action in
                         switch action {
                         case .retry: Task { await session.retry(version.id) }
+                        case .branch: if input.branchAvailable { branch?(version.id) }
                         case .trash: moveToTrash?()
                         default: break
                         }

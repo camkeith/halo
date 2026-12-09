@@ -84,7 +84,7 @@ public enum AskReplyAction: String, Sendable {
     case markdown = "Copy as Markdown"
     case branch = "Branch into New Chat"
     case trash = "Move Chat to Trash"
-    static let moreItems: [Self] = [.showWork, .markdown, .branch, .trash]
+
     var symbol: String {
         switch self {
         case .copy: "doc.on.doc"
@@ -117,6 +117,7 @@ public struct AskReplyInput {
     public var reading: Bool
     public var retryAvailable: Bool
     public var copyAvailable: Bool
+    public var branchAvailable: Bool
     public var ordinal: Int
     public var count: Int
 
@@ -125,7 +126,8 @@ public struct AskReplyInput {
         result: AskReplyResult,
         workLine: String, evidence: [String], time: String, timeTooltip: String, spokenText: String,
         spokenValue: String, last: Bool, readAloudAvailable: Bool, reading: Bool = false,
-        ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true, copyAvailable: Bool = true
+        ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true, copyAvailable: Bool = true,
+        branchAvailable: Bool = false
     ) {
         self.versionID = versionID
         self.completed = completed
@@ -145,12 +147,14 @@ public struct AskReplyInput {
         self.count = count
         self.retryAvailable = retryAvailable
         self.copyAvailable = copyAvailable
+        self.branchAvailable = branchAvailable
     }
 
     var actions: [AskReplyAction] {
         (copyAvailable ? [.copy] : []) + (retryAvailable ? [.retry] : [])
             + (readAloudAvailable ? [reading ? .stopReading : .readAloud] : []) + [.showWork, .more]
     }
+    var moreItems: [AskReplyAction] { [.showWork, .markdown] + (branchAvailable ? [.branch] : []) + [.trash] }
     var timeLabel: String { result.isStopped ? "Stopped \(time)" : time }
     var visibleHallmark: String? { last ? result.provenance : nil }
 }
@@ -314,10 +318,11 @@ private struct VersionReplyView: View {
         case .more:
             guard let anchor = moreAnchor.view else { return }
             let menu = NSMenu()
-            for item in AskReplyAction.moreItems {
+            let items = reply.moreItems
+            for item in items {
                 menu.addItem(withTitle: item.rawValue, action: nil, keyEquivalent: "").isEnabled = true
             }
-            let target = ReplyMenuTarget { index in invoke(AskReplyAction.moreItems[index]) }
+            let target = ReplyMenuTarget { index in invoke(items[index]) }
             for (index, item) in menu.items.enumerated() {
                 item.tag = index
                 item.target = target

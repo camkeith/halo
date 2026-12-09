@@ -403,6 +403,25 @@ final class LibraryWindowModel {
 
     // MARK: Organization and Trash (D6, D12, D13)
 
+    func branchChat(_ id: String, through versionID: String) {
+        guard state.destination == .section(.ask), state.path.last == .item(.chat, id),
+            state.askSearchVersionID == nil, let store
+        else { return }
+        let sourcePath = state.path
+        Task {
+            do {
+                let branch = try await store.branchConversationWithUndo(throughVersionID: versionID, at: .now)
+                registerUndo(name: "Branch into New Chat") { [branch.changeSetID] }
+                if state.destination == .section(.ask), state.path == sourcePath, state.askSearchVersionID == nil {
+                    state.open(.item(.chat, branch.chatID))
+                }
+            } catch {
+                HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                state.alert = .changeNotMade(Self.refusal(error))
+            }
+        }
+    }
+
     func moveChatToTrash(_ id: String) {
         guard state.registry.shipped.contains(.ask) else { return }
         let didTrash: @MainActor () -> Void = { [weak self] in
@@ -619,6 +638,12 @@ final class LibraryWindowModel {
                 HaloLog.store.notice("library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
             }
             await reload()
+            if let index = state.path.firstIndex(where: { route in
+                guard case .item(.chat, let id) = route else { return false }
+                return state.trash.contains { $0.kind == .chat && $0.id == id }
+            }) {
+                while state.path.count > index { state.back() }
+            }
         }
     }
 

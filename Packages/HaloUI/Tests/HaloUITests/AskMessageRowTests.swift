@@ -17,7 +17,12 @@ import Testing
         var input = reply()
         #expect(input.actions.map(\.rawValue) == ["Copy", "Retry", "Read Aloud", "Show Work", "More"])
         #expect(
-            AskReplyAction.moreItems.map(\.rawValue) == [
+            input.moreItems.map(\.rawValue) == [
+                "Show Work", "Copy as Markdown", "Move Chat to Trash",
+            ])
+        input.branchAvailable = true
+        #expect(
+            input.moreItems.map(\.rawValue) == [
                 "Show Work", "Copy as Markdown", "Branch into New Chat", "Move Chat to Trash",
             ])
         #expect(input.visibleHallmark == nil)
