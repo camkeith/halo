@@ -48,6 +48,65 @@ import Testing
         #expect(CalendarWeekGrid.days(for: day, settings: settings, calendar: calendar) == [FakeCalendar.date(9)])
     }
 
+    @Test func goToDateReachesSaturdayInDayWithAFiveDayWeek() async throws {
+        _ = NSApplication.shared
+        let harness = CalendarSectionHarness {
+            $0.daysPerWeek = 5
+            $0.firstWeekday = 2
+            $0.swipeByWeek = true
+        }
+        let section = harness.section
+        let friday = FakeCalendar.date(11)
+        let saturday = FakeCalendar.date(12)
+        let sunday = FakeCalendar.date(13)
+        section.show(.week, containing: friday)
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        func currentStrip(columns: Int) async throws -> DayStripScrollView {
+            try #require(
+                await eventually {
+                    host.layoutSubtreeIfNeeded()
+                    return findStrip(in: host)?.configuration.periodColumns == columns
+                })
+            return try #require(findStrip(in: host))
+        }
+        let week = try await currentStrip(columns: 5)
+        #expect(week.configuration.unit.columns == 5)
+
+        section.openDay(friday)
+        let day = try await currentStrip(columns: 1)
+        #expect(day.configuration.unit.columns == 1)
+        #expect(day.configuration.maxColumns == DayStripSnap.maxDays)
+        let fridayOffset = day.offset
+        let anchor = NSView()
+        section.toggleGoToDate(below: anchor)
+        let provider = try #require(section.datePicker as? SystemCalendarDatePickerProvider)
+        let picker = try #require(provider.goToDateContent)
+        picker.picker.dateValue = saturday
+        picker.go()
+        #expect(section.model.period.interval.start == saturday)
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return day.settleTarget != nil || day.offset != fridayOffset
+            })
+        day.finishSpring()
+        #expect(abs(day.offset - fridayOffset - day.configuration.columnWidth) < 0.001)
+        #expect(section.model.period.interval.start == saturday)
+
+        // Move one actual strip column, then back. The settled days come from the grid, not the picker value.
+        day.accessibilityScroll(towardLaterDays: true)
+        day.finishSpring()
+        #expect(section.model.period.interval.start == sunday)
+        day.accessibilityScroll(towardLaterDays: false)
+        day.finishSpring()
+        #expect(section.model.period.interval.start == saturday)
+
+        section.show(.week, containing: friday)
+        let restoredWeek = try await currentStrip(columns: 5)
+        #expect(restoredWeek.configuration.unit.columns == 5)
+    }
+
     @Test func todaysColumnIsSurfaceInsideWorkingHoursOnly() {
         let settings = CalendarSettings()
         let days = (7...13).map { FakeCalendar.date($0) }

@@ -32,7 +32,8 @@ struct CalendarDayWeekView: View {
         _strip = State(
             initialValue: CalendarStripState(
                 window: DayStripWindow(
-                    around: model.period.interval.start, weekdaysOnly: settings.weekdaysOnly, calendar: calendar)))
+                    around: model.period.interval.start,
+                    weekdaysOnly: model.period.view == .week && settings.weekdaysOnly, calendar: calendar)))
     }
 
     private var periodColumns: Int {
@@ -154,7 +155,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             unit: DayStripSnap.unit(
                 dayView: model.period.view == .day, swipeByWeek: settings.swipeByWeek, window: strip.window,
                 firstWeekday: calendar.firstWeekday),
-            maxColumns: DayStripSnap.maxColumns(weekdaysOnly: settings.weekdaysOnly), periodColumns: periodColumns,
+            maxColumns: DayStripSnap.maxColumns(weekdaysOnly: strip.window.weekdaysOnly), periodColumns: periodColumns,
             reduceMotion: model.reduceMotion)
         let layoutChanged = strip.columnWidth != columnWidth || strip.viewport != viewport
         strip.columnWidth = columnWidth

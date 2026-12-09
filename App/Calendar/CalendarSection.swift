@@ -394,7 +394,8 @@ struct CalendarSectionView: View {
                     section.datePicker.closeGoToDate()
                     section.isHiddenListShown = false
                 }
-                .id(section.settings.weekdaysOnly)
+                // Rebuild the strip's day-to-column mapping when entering or leaving a five-day Week.
+                .id(model.period.view == .week && section.settings.weekdaysOnly)
                 if model.period.view == .day {
                     Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
                     CalendarDayLedgerView(model: model, settings: section.settings, calendar: section.calendar)
