@@ -46,7 +46,7 @@ import SwiftUI
         self.clock = clock
         self.router = router
         self.datePicker = datePicker
-        popovers = CalendarPopoverCoordinator(datePicker: datePicker)
+        popovers = CalendarPopoverCoordinator(datePicker: datePicker, router: router)
         baseCalendar = calendar
         settings = settingsStore.load()
         now = clock.now
@@ -419,8 +419,10 @@ struct CalendarSectionView: View {
                 .id(model.period.view == .week && section.settings.weekdaysOnly)
                 if model.period.view == .day {
                     Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
-                    CalendarDayLedgerView(model: model, settings: section.settings, calendar: section.calendar)
-                        .frame(width: 280)
+                    CalendarDayLedgerView(
+                        model: model, settings: section.settings, calendar: section.calendar, router: section.router
+                    )
+                    .frame(width: 280)
                 }
             }
         case .month:
@@ -463,11 +465,12 @@ struct CalendarDayLedgerView: View {
     let model: CalendarModel
     let settings: CalendarSettings
     let calendar: Calendar
+    var router: (any CalendarLinkRouter)? = nil
 
     var body: some View {
         Group {
             if let event = model.dayLedgerEvent {
-                CalendarEventPopoverView(model: model, source: .ledger(event), calendar: calendar) {
+                CalendarEventPopoverView(model: model, source: .ledger(event), calendar: calendar, router: router) {
                     model.selection = nil
                 }
             } else {

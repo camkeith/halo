@@ -72,13 +72,15 @@ import SwiftUI
 @MainActor final class CalendarPopoverCoordinator {
     private let presenter = CalendarPopoverController()
     private let datePicker: (any CalendarDatePickerProvider)?
+    private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    init(datePicker: (any CalendarDatePickerProvider)? = nil) {
+    init(datePicker: (any CalendarDatePickerProvider)? = nil, router: (any CalendarLinkRouter)? = nil) {
         self.datePicker = datePicker
+        self.router = router
     }
 
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
@@ -91,8 +93,9 @@ import SwiftUI
         // The grid drops its block when access is revoked. Keep the popover attached to the window, not that block.
         let positioning = PositioningView(frame: anchor.convert(anchor.visibleRect, to: root))
         root.addSubview(positioning)
-        let content = CalendarEventPopoverView(model: model, source: .week(event.key), calendar: calendar) {
-            [weak self] in
+        let content = CalendarEventPopoverView(
+            model: model, source: .week(event.key), calendar: calendar, router: router
+        ) { [weak self] in
             self?.presenter.close()
         }
         if presenter.show(
@@ -167,6 +170,7 @@ struct CalendarEventPopoverView: View {
     let model: CalendarModel
     let source: Source
     let calendar: Calendar
+    var router: (any CalendarLinkRouter)? = nil
     let close: () -> Void
 
     var body: some View {
@@ -177,9 +181,21 @@ struct CalendarEventPopoverView: View {
             } else if let currentEvent {
                 details(for: currentEvent)
             }
-            Button("Close", action: close)
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                Spacer(minLength: 0)
+                if let event = currentEvent, let router,
+                    case .shown(let help) = router.availability(.openInCalendar)
+                {
+                    CalendarOpenAppButton(help: help) {
+                        Task { @MainActor in
+                            guard isPresenting(event.key) else { return }
+                            await router.perform(.openInCalendar)
+                        }
+                    }
+                    .fixedSize()
+                }
+                Button("Close", action: close).buttonStyle(.plain)
+            }
         }
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
@@ -191,6 +207,13 @@ struct CalendarEventPopoverView: View {
     private var isWeekPopoverOpen: Bool {
         guard case .week(let key) = source else { return false }
         return model.openPopover == .event(key)
+    }
+
+    private func isPresenting(_ key: OccurrenceKey) -> Bool {
+        switch source {
+        case .week: currentEvent?.key == key
+        case .ledger: model.dayLedgerEvent?.key == key
+        }
     }
 
     var currentEvent: CalendarOccurrence? {
@@ -245,5 +268,31 @@ struct CalendarEventPopoverView: View {
     private func time(_ date: Date) -> String {
         date.formatted(
             Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+    }
+}
+
+private struct CalendarOpenAppButton: NSViewRepresentable {
+    let help: String
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: "Open in Calendar", target: context.coordinator, action: #selector(Coordinator.press))
+        button.controlSize = .small
+        button.isBordered = false
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.toolTip = help
+        button.setAccessibilityHelp(help)
+        context.coordinator.action = action
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject {
+        var action: (() -> Void)?
+        @objc func press() { action?() }
     }
 }
