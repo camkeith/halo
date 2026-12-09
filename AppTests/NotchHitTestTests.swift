@@ -28,6 +28,33 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents == false)
     }
 
+    @Test(arguments: [false, true])
+    func noticeHoverTracksRightAlignedButtons(wide: Bool) throws {
+        let rig = NotchRig(clock: { 10 })
+        let app = wide ? String(repeating: "Wide App ", count: 12) : "Notes"
+        let notice = NoticeCatalog.d1(app: app)
+        rig.host.post(notice)
+        let width: CGFloat = wide ? 400 : 320
+        try #require(rig.host.committed == .notice(width: width))
+        try #require(rig.canvas.commits.last?.content.body == .notice(notice))
+        try #require(rig.pointer.installed == 1)
+        let y = rig.metrics.t + NotchContentState.rowTop + 14
+        let rightEdge = width / 2 - 12
+
+        rig.pointer.send(.moved, to: rig.global(x: rightEdge - 46, y: y))
+        #expect(rig.canvas.commits.last?.content.hoveredControl == .noticeAction)
+        rig.pointer.send(.moved, to: rig.global(x: rightEdge - 14, y: y))
+        #expect(rig.canvas.commits.last?.content.hoveredControl == .close)
+
+        if wide {
+            let oldRightEdge = rightEdge - 80
+            rig.pointer.send(.moved, to: rig.global(x: oldRightEdge - 46, y: y))
+            #expect(rig.canvas.commits.last?.content.hoveredControl == nil)
+            rig.pointer.send(.moved, to: rig.global(x: oldRightEdge - 14, y: y))
+            #expect(rig.canvas.commits.last?.content.hoveredControl == nil)
+        }
+    }
+
     @Test func noticeRetractsAway() async {
         let rig = NotchRig()
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.t + 12)

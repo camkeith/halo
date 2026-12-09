@@ -714,7 +714,7 @@ struct NotchEnvironment: Equatable {
         guard y >= 0, y <= 28 else { return nil }
         for (index, slot) in slots.enumerated() {
             guard let slot else { continue }
-            let frame = DialCatalog.slotFrame(index)
+            let frame = content.controlSlotFrame(index)
             if x >= frame.x, x <= frame.x + frame.width { return slot.id }
         }
         return nil

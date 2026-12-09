@@ -160,6 +160,15 @@ public struct NotchContentState: Sendable, Equatable {
         return DialCatalog.slots(for: DialInputs(layout: .notice(notice)))
     }
 
+    /// Slot geometry relative to the controls row. Notice buttons follow the trailing edge of the measured column.
+    public func controlSlotFrame(_ index: Int) -> (x: CGFloat, width: CGFloat) {
+        let frame = DialCatalog.slotFrame(index)
+        if case .notice = body {
+            return (frame.x + column.width - NotchLayout.contentWidth, frame.width)
+        }
+        return frame
+    }
+
     /// The slot whose caption replaces the meta row: the hovered one, else the focused one.
     public var captionSlot: DialSlot? {
         guard case .dial(let dial) = body else { return nil }
@@ -395,7 +404,7 @@ public struct NotchContentView: View {
             ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
                 if let slot {
                     iconButton(slot, focused: state.focus == .slot(index))
-                        .offset(x: DialCatalog.slotFrame(index).x)
+                        .offset(x: state.controlSlotFrame(index).x)
                 }
             }
         }
@@ -517,7 +526,7 @@ public struct NotchContentView: View {
             ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
                 if let slot {
                     iconButton(slot, focused: state.focus == .slot(index))
-                        .offset(x: width - (index == 6 ? 60 : 28))
+                        .offset(x: state.controlSlotFrame(index).x)
                 }
             }
         }
