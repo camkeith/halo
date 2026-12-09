@@ -85,6 +85,8 @@
             ("date-picker-edge-shifted", { DatePickerFixtures.edge(.right) }),
             ("date-picker-edge-left", { DatePickerFixtures.edge(.left) }),
             ("date-picker-nested", { DatePickerFixtures.nested() }),
+            ("date-picker-contrast", { DatePickerFixtures.contrast() }),
+            ("date-picker-range-contrast", { DatePickerFixtures.rangeContrast() }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),

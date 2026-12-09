@@ -92,6 +92,29 @@
             }
         }
 
+        static func contrast() -> NSWindow {
+            let dates = FixtureDates()
+            let context = DatePickerContext.fixed(now: dates.now, calendar: dates.calendar, increaseContrast: true)
+            var picker = DatePickerState(
+                mode: .date, value: dates.date(9), now: dates.now, calendar: dates.calendar)
+            picker.hoveredDay = dates.date(12)
+            picker.hoveredChip = .day(.tomorrow)
+            return window(width: 440, height: 200) {
+                SinglePicker(dates: dates, picker: picker, timeZone: nil, context: context)
+            }
+        }
+
+        static func rangeContrast() -> NSWindow {
+            let dates = FixtureDates()
+            let context = DatePickerContext.fixed(now: dates.now, calendar: dates.calendar, increaseContrast: true)
+            let range = DateInterval(start: dates.date(2), end: dates.date(6))
+            var picker = DatePickerState(range: range, now: dates.now, calendar: dates.calendar)
+            picker.hoveredDay = dates.date(4)
+            return window(width: 440, height: 200) {
+                RangePicker(dates: dates, picker: picker, context: context)
+            }
+        }
+
         enum Placement {
             case bottom, right, left
 
@@ -263,6 +286,7 @@
 
         struct SinglePicker: View {
             let dates: FixtureDates
+            let context: DatePickerContext
             let mode: DatePickerState.Mode
             let optional: Bool
             let timeZone: TimeZone?
@@ -270,8 +294,11 @@
             @State private(set) var picker: DatePickerState
             @State private var presented = true
 
-            init(dates: FixtureDates, picker: DatePickerState, timeZone: TimeZone?) {
+            init(
+                dates: FixtureDates, picker: DatePickerState, timeZone: TimeZone?, context: DatePickerContext? = nil
+            ) {
                 self.dates = dates
+                self.context = context ?? dates.context
                 mode = picker.mode
                 optional = picker.isOptional
                 self.timeZone = timeZone
@@ -283,18 +310,45 @@
                 Group {
                     if optional {
                         DateField(
-                            "Due date", selection: $value, mode: mode, timeZone: timeZone, context: dates.context,
+                            "Due date", selection: $value, mode: mode, timeZone: timeZone, context: context,
                             marks: dates.marks)
                     } else if let value = Binding($value) {
                         DateField(
-                            "Date", selection: value, mode: mode, timeZone: timeZone, context: dates.context,
+                            "Date", selection: value, mode: mode, timeZone: timeZone, context: context,
                             marks: dates.marks)
                     }
                 }
-                .datePickerPopover(isPresented: $presented, state: $picker, context: dates.context, marks: dates.marks)
-                {
+                .datePickerPopover(isPresented: $presented, state: $picker, context: context, marks: dates.marks) {
                     value = $0
                 }
+            }
+        }
+
+        struct RangePicker: View {
+            let dates: FixtureDates
+            let context: DatePickerContext
+            @State private var range: DateInterval?
+            @State private(set) var picker: DatePickerState
+            @State private var presented = true
+
+            init(dates: FixtureDates, picker: DatePickerState, context: DatePickerContext) {
+                self.dates = dates
+                self.context = context
+                _range = State(initialValue: picker.range)
+                _picker = State(initialValue: picker)
+            }
+
+            var body: some View {
+                let title = range.map { DateEntryFormat.rangeText($0, calendar: dates.calendar, now: dates.now) }
+                Button {
+                    presented = true
+                } label: {
+                    Label(title ?? "Choose range", systemImage: "calendar")
+                }
+                .buttonStyle(HaloButtonStyle(.secondary))
+                .dateRangePickerPopover(
+                    isPresented: $presented, state: $picker, context: context, marks: dates.marks
+                ) { range = $0 }
             }
         }
     }

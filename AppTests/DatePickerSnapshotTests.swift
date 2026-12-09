@@ -81,6 +81,37 @@
             #expect(button.action != nil)
         }
 
+        @Test(arguments: ["date-picker-contrast", "date-picker-range-contrast"])
+        func contrastPickerFixturesAreDistinct(_ name: String) throws {
+            let window = try makeRegisteredWindow(name)
+            defer { window.close() }
+            let dates = DatePickerFixtures.FixtureDates()
+            if name == "date-picker-contrast" {
+                typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.SinglePicker>
+                let host = try #require(window.contentView as? NSHostingView<Root>)
+                let fixture = host.rootView.content
+                let picker = fixture.picker
+                #expect(fixture.context.increaseContrast())
+                #expect(picker.mode == .date)
+                #expect(picker.gridModel.isToday(dates.date(7)))
+                #expect(picker.gridModel.position(of: dates.date(9)) == .selected)
+                #expect(picker.gridModel.isHovered(dates.date(12)))
+                #expect(picker.hoveredChip == .day(.tomorrow))
+            } else {
+                typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.RangePicker>
+                let host = try #require(window.contentView as? NSHostingView<Root>)
+                let fixture = host.rootView.content
+                let picker = fixture.picker
+                #expect(fixture.context.increaseContrast())
+                #expect(picker.mode == .range)
+                #expect(picker.gridModel.position(of: dates.date(2)) == .start)
+                #expect(picker.gridModel.position(of: dates.date(5)) == .end)
+                #expect(picker.gridModel.position(of: dates.date(4)) == .inRange)
+                #expect(picker.gridModel.isHovered(dates.date(4)))
+                #expect(picker.hoveredChip == nil)
+            }
+        }
+
         private func checkRegistration(_ name: String) throws {
             let window = try makeRegisteredWindow(name)
             window.close()
