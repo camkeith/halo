@@ -25,6 +25,14 @@ import SwiftUI
 
     var realizedDays: [Date] { realized.map { window.date(atColumn: $0) } }
 
+    var visibleDays: [Date] {
+        realized.compactMap { column in
+            let leading = x(ofColumn: column)
+            guard leading < viewport, leading + columnWidth > 0 else { return nil }
+            return window.date(atColumn: column)
+        }
+    }
+
     /// The x of a realized column's leading edge, in the column area.
     func x(ofColumn column: Int) -> CGFloat { CGFloat(column) * columnWidth - offset }
 }

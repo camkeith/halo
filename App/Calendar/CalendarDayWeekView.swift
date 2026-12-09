@@ -162,6 +162,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
     func updateNSView(_ view: DayStripScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.model = model
+        model.weekStrip = model.period.view == .week ? strip : nil
         coordinator.popovers = self.context.popovers
         coordinator.periodColumns = periodColumns
         coordinator.calendar = calendar

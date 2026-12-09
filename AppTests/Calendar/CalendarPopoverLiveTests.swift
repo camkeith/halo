@@ -9,9 +9,25 @@ import Testing
 
 @MainActor @Suite(.serialized) struct CalendarPopoverLiveTests {
     @Test(arguments: [9, 10, 17, 31]) func movedEventKeepsItsNativeChildAtTheNewWeekBlock(day: Int) async throws {
+        try await checkMovedEvent(day: day, repeating: false)
+    }
+
+    @Test func movedSeriesKeepsItsNativeChildAtTheResolvedOccurrence() async throws {
+        try await checkMovedEvent(day: 9, repeating: true)
+    }
+
+    private func checkMovedEvent(day: Int, repeating: Bool) async throws {
         _ = NSApplication.shared
+        var initial = fixture(repeating: repeating)
+        if repeating {
+            // Make the open occurrence different from the first in the series.
+            initial.fields.start = FakeCalendar.date(2, 10)
+            initial.fields.end = FakeCalendar.date(2, 11)
+            initial.fields.occurrenceDate = initial.fields.start
+        }
+        let events = repeating ? [initial, fixture(repeating: true)] : [initial]
         let fixture = CalendarSectionHarness(
-            events: [fixture()],
+            events: events,
             configure: {
                 $0.firstWeekday = 2
                 $0.hourHeight = 64
@@ -20,7 +36,7 @@ import Testing
         let harness = fixture.model
         try #require(await harness.drawn(["review"]))
         let model = harness.model
-        let key = CalendarModelHarness.key("review")
+        let key = eventKey(at: FakeCalendar.date(9, 10), repeating: repeating)
         harness.setAccessibility(reduceMotion: true)
         let popovers = section.popovers
         let host = NSHostingView(rootView: CalendarSectionView(section: section))
@@ -74,8 +90,14 @@ import Testing
             // A pending detail read cannot see new invitees before the snapshot is held.
             $0.beforeNextEventSnapshot = {
                 database.update(itemID: "review") {
-                    $0.fields.start = start
-                    $0.fields.end = end
+                    if repeating {
+                        $0.fields.start = $0.fields.start.addingTimeInterval(3600)
+                        $0.fields.end = $0.fields.end.addingTimeInterval(3600)
+                        $0.fields.occurrenceDate = $0.fields.start
+                    } else {
+                        $0.fields.start = start
+                        $0.fields.end = end
+                    }
                     $0.participants.attendees = [guest]
                 }
             }
@@ -99,7 +121,12 @@ import Testing
             try #require(await eventually { section.visibleDays.contains(section.calendar.startOfDay(for: start)) })
         }
 
-        try #require(await eventually { model.occurrences[key]?.start == start })
+        let resolvedKey = eventKey(at: start, repeating: repeating)
+        try #require(await eventually { model.occurrences[resolvedKey]?.start == start })
+        if repeating {
+            #expect(model.occurrences[key] == nil)
+            try #require(await eventually { model.openPopover == .event(resolvedKey) })
+        }
         let followed = await eventually {
             host.layoutSubtreeIfNeeded()
             let column = section.visibleDays.firstIndex { section.calendar.isDate($0, inSameDayAs: start) }
@@ -114,11 +141,26 @@ import Testing
                 && child.frame != original && gap < 35
         }
         #expect(followed, "Native child frame: \(original) to \(child.frame); visible: \(child.isVisible)")
-        #expect(model.openPopover == .event(key))
-        #expect(model.weekPopoverEvent(for: key, in: .current)?.start == start)
+        #expect(model.openPopover == .event(resolvedKey))
+        #expect(model.selection == .event(resolvedKey))
+        #expect(model.weekPopoverEvent(for: resolvedKey, in: .current)?.start == start)
         #expect(await eventually { guests(in: model) == ["New guest"] })
+        #expect(model.presentedEventDetail?.key == resolvedKey)
+        #expect(fixture.router.performed.isEmpty)
         if day < 17 { #expect(strip.contentView.bounds.minY == y) }
         #expect(child.contentView.flatMap { findButton("Go There", in: $0) } == nil)
+
+        if repeating {
+            database.remove(itemID: "review")
+            harness.refetch()
+            try #require(await eventually { fixture.router.performed == [.forgetRecordIntent(resolvedKey)] })
+            #expect(window.childWindows?.first(where: \.isVisible) === child)
+            let body = try #require(child.contentView)
+            try #require(await eventually { findButton("Close", in: body)?.keyEquivalent == "\r" })
+            try #require(findButton("Close", in: body)).performClick(nil)
+            #expect(await eventually { model.openPopover == nil && !child.isVisible })
+            #expect(model.presentedEventDetail == nil)
+        }
     }
 
     @Test func verticalWeekScrollReanchorsTheSameEventPopover() async throws {
@@ -489,10 +531,15 @@ import Testing
         await #expect(throws: CalendarReadNotAuthorized.self) { try await read.value }
     }
 
-    private func fixture() -> FakeCalendarDatabase.Event {
+    private func eventKey(at date: Date, repeating: Bool) -> OccurrenceKey {
+        OccurrenceKey(itemID: "review", instance: repeating ? .occurrence(date) : .single)
+    }
+
+    private func fixture(repeating: Bool = false) -> FakeCalendarDatabase.Event {
         FakeCalendar.event(
             FakeCalendar.fields(
-                "review", title: "Original review", start: FakeCalendar.date(9, 10), hasAttendees: true),
+                "review", title: "Original review", start: FakeCalendar.date(9, 10), repeats: repeating,
+                hasAttendees: true),
             participants: .init(
                 organizer: nil, attendees: [FakeCalendar.person("First guest", email: "first@example.com")]))
     }

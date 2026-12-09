@@ -72,22 +72,26 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     }
     /// The object whose popover is open; a reload never closes it (D14).
     var openPopover: CalendarObjectKey? {
-        didSet {
-            if oldValue != openPopover {
-                if let weekPresentation {
-                    let store = service.store
-                    Task { await store.forget(weekPresentation) }
-                }
-                weekPresentation = nil
-                lastWeekEvent = nil
-                resolvedWeekMove = nil
-                deletedWeekEvent = nil
-                weekPopoverNavigation = nil
-                if openPopover == nil { weekEventRouter = nil }
-                readPresentedEvent()
+        get { popoverTarget }
+        set {
+            guard newValue != popoverTarget else { return }
+            if let weekPresentation {
+                let store = service.store
+                Task { await store.forget(weekPresentation) }
             }
+            weekPresentation = nil
+            lastWeekEvent = nil
+            resolvedWeekMove = nil
+            deletedWeekEvent = nil
+            weekPopoverNavigation = nil
+            if case .event(let key)? = newValue { weekPopoverOrigin = key } else { weekPopoverOrigin = nil }
+            if newValue == nil { weekEventRouter = nil }
+            popoverTarget = newValue
+            readPresentedEvent()
         }
     }
+    private var popoverTarget: CalendarObjectKey?
+    private var weekPopoverOrigin: OccurrenceKey?
     private(set) var resolvedWeekMove: CalendarOccurrence?
     private(set) var deletedWeekEvent: OccurrenceKey?
     var weekPopoverNavigation: OccurrenceKey?
@@ -117,6 +121,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private var lastWeekEvent: CalendarOccurrence?
     @ObservationIgnored private var weekPresentation: UUID?
     @ObservationIgnored private var weekEventRouter: (any CalendarLinkRouter)?
+    @ObservationIgnored weak var weekStrip: CalendarStripState?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
     @ObservationIgnored private let workspaceCenter: NotificationCenter
@@ -245,11 +250,23 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     func weekPopoverMove(for key: OccurrenceKey, in calendar: Calendar) -> CalendarOccurrence? {
         guard service.access == .fullAccess, period.view == .week, openPopover == .event(key) else { return nil }
-        if let event = weekPopoverEvent(for: key, in: calendar) {
-            return CalendarOccurrenceCache.overlaps(event, period.interval) ? nil : event
+        let drawn = weekPopoverEvent(for: key, in: calendar)
+        guard let event = drawn ?? resolvedWeekMove.map({ CalendarWeekGrid.project($0, to: calendar.timeZone) })
+        else { return nil }
+        if let weekStrip {
+            let isVisible = weekStrip.visibleDays.contains { day in
+                guard let interval = calendar.dateInterval(of: .day, for: day) else { return false }
+                return CalendarOccurrenceCache.overlaps(event, interval)
+            }
+            return isVisible && drawn != nil ? nil : event
         }
-        guard let resolvedWeekMove, resolvedWeekMove.key == key else { return nil }
-        return CalendarWeekGrid.project(resolvedWeekMove, to: calendar.timeZone)
+        return drawn != nil && CalendarOccurrenceCache.overlaps(event, period.interval) ? nil : event
+    }
+
+    /// The native child keeps its opening key even when EventKit changes the occurrence's identity.
+    func weekPopoverKey(openedAt origin: OccurrenceKey) -> OccurrenceKey? {
+        guard weekPopoverOrigin == origin, case .event(let key)? = popoverTarget else { return nil }
+        return key
     }
 
     func beginWeekPopover(for key: OccurrenceKey, router: (any CalendarLinkRouter)?) {
@@ -324,15 +341,23 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
                     await weekEventRouter?.perform(.forgetRecordIntent(next))
                     return
                 }
-                let move: CalendarOccurrence?
-                if case .moved(let moved) = result, moved.key == next,
-                    !service.hiddenCalendarIDs.contains(moved.calendarID)
-                {
-                    move = moved
-                } else {
-                    move = nil
+                guard case .moved(let moved) = result else { return }
+                if moved.key != next {
+                    guard next.instance != .single, moved.key.instance != .single,
+                        moved.key.itemID == next.itemID, moved.externalID == previous.externalID
+                    else { return }
                 }
-                if resolvedWeekMove != move { resolvedWeekMove = move }
+                if service.hiddenCalendarIDs.contains(moved.calendarID) {
+                    openPopover = nil
+                    return
+                }
+                if resolvedWeekMove != moved { resolvedWeekMove = moved }
+                if moved.key != next {
+                    if selection == .event(next) { selection = .event(moved.key) }
+                    lastWeekEvent = moved
+                    popoverTarget = .event(moved.key)
+                    readPresentedEvent()
+                }
             }
             return
         }

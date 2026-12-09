@@ -221,6 +221,7 @@ actor CalendarStore {
         guard last.refresh() else { return .deleted }
         try requireReadAccess()
         let record = sameDayOccurrence(of: occurrence, fetchZone: fetchZone) ?? last
+        held[presentation] = record
         return .moved(map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts))
     }
 
