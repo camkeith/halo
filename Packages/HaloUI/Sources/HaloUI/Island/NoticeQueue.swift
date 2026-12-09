@@ -70,6 +70,8 @@ public struct NoticeQueue: Sendable {
         var notice: HaloNotice
         var surface: Surface
         var returnShow: Bool
+        /// Retraction does not make a previously announced notice new.
+        var announced = false
     }
 
     private struct Held: Sendable {
@@ -143,7 +145,7 @@ public struct NoticeQueue: Sendable {
             visible = nil
         }
         if let index = pending.firstIndex(where: { $0.notice.key == notice.key }) {
-            pending[index] = entry
+            if !pending[index].announced || pending[index].notice != notice { pending[index] = entry }
         } else {
             pending.append(entry)
         }
@@ -390,7 +392,7 @@ public struct NoticeQueue: Sendable {
             case .drop:
                 continue
             case .route:
-                route(entry.notice, at: time, announce: true)
+                route(entry.notice, at: time, announce: !entry.announced)
             case .wait:
                 keep.append(entry)
             case .draw:
@@ -421,7 +423,7 @@ public struct NoticeQueue: Sendable {
             returnShow: entry.returnShow, openedFromStatusFigure: fromStatusFigure)
         if notice.row == .t1 { tipShown = true }
         if notice.tier == .p3 && !notice.neverExpands { lastP3At = time }
-        outbox.append(notice.announce)
+        if !entry.announced { outbox.append(notice.announce) }
     }
 
     private func deadline(for notice: HaloNotice, form: Form, from time: TimeInterval) -> TimeInterval? {
@@ -454,7 +456,9 @@ public struct NoticeQueue: Sendable {
                 list.insert(Entry(notice: shown.notice, surface: shown.surface, returnShow: false), at: 0)
             }
         case .p2, .p3:
-            list.insert(Entry(notice: shown.notice, surface: shown.surface, returnShow: shown.returnShow), at: 0)
+            list.insert(
+                Entry(notice: shown.notice, surface: shown.surface, returnShow: shown.returnShow, announced: true),
+                at: 0)
         }
     }
 

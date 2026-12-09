@@ -184,6 +184,50 @@ import Testing
         #expect(queue.visible?.notice.row == .m2)
     }
 
+    @Test(arguments: [false, true])
+    func aPreemptedAttentionNoticeDoesNotAnnounceAgain(routeToMenu: Bool) {
+        var queue = restingQueue()
+        let attention = C.h3()
+        let blocker = C.b1()
+        queue.post(attention, at: 10)
+        #expect(queue.visible?.notice == attention)
+        #expect(queue.takeAnnouncements() == [attention.announce])
+
+        queue.post(blocker, at: 11)
+        #expect(queue.visible?.notice == blocker)
+        #expect(queue.takeAnnouncements() == [blocker.announce])
+        if routeToMenu {
+            queue.update(with(queue) { $0.attentionNotices = false }, at: 12)
+            #expect(queue.menuLine(at: 12) == attention)
+        } else {
+            queue.close(at: 12)
+            #expect(queue.visible == nil)
+            queue.tick(at: 13.5)
+            #expect(queue.visible?.notice == attention)
+            #expect(queue.visible?.form == .compact)
+        }
+        #expect(queue.takeAnnouncements().isEmpty)
+    }
+
+    @Test(arguments: [1, 2])
+    func aRepostedAttentionNoticeAnnouncesOnlyIfChanged(count: Int) {
+        var queue = restingQueue()
+        let original = C.l1(count: 1)
+        let replacement = C.l1(count: count)
+        let blocker = C.b1()
+        queue.post(original, at: 10)
+        #expect(queue.takeAnnouncements() == [original.announce])
+        queue.post(blocker, at: 11)
+        #expect(queue.takeAnnouncements() == [blocker.announce])
+        queue.post(replacement, at: 12)
+        #expect(queue.takeAnnouncements().isEmpty)
+
+        queue.close(at: 13)
+        queue.tick(at: 14.5)
+        #expect(queue.visible?.notice == replacement)
+        #expect(queue.takeAnnouncements() == (count == 1 ? [] : [replacement.announce]))
+    }
+
     @Test func theNewestReplacesInPlaceWithinAKey() {
         var queue = restingQueue()
         queue.post(C.d6(), at: 10)
@@ -351,18 +395,23 @@ import Testing
 
     @Test func anIdleShowDoesNotCountAndTheReturnRepostDoes() {
         var queue = restingQueue()
-        queue.post(C.h1(), at: 10)
+        let attention = C.h1()
+        queue.post(attention, at: 10)
+        #expect(queue.takeAnnouncements() == [attention.announce])
         #expect(queue.needsIdlePolling)
         queue.tick(at: 16, idleSeconds: 100)
         #expect(queue.visible == nil)
         #expect(queue.needsIdlePolling)
         queue.tick(at: 17, idleSeconds: 101)
         #expect(queue.visible == nil)
+        #expect(queue.takeAnnouncements().isEmpty)
         queue.tick(at: 40, idleSeconds: 0.4)
-        #expect(queue.visible?.notice.row == .h1)
+        #expect(queue.visible?.notice == attention)
+        #expect(queue.takeAnnouncements() == [attention.announce])
         queue.tick(at: 46, idleSeconds: 0)
         #expect(queue.visible == nil)
         #expect(!queue.needsIdlePolling)
+        #expect(queue.takeAnnouncements().isEmpty)
         queue.post(C.h1(), at: 60)
         #expect(queue.visible == nil)
     }
