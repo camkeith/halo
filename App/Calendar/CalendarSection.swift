@@ -29,6 +29,8 @@ import SwiftUI
     @ObservationIgnored private var hasAppeared = false
     @ObservationIgnored private var sectionShown = false
     @ObservationIgnored private var windowVisible = false
+    private var dismissedAccessPrompt = false
+    private(set) var requestingCalendarAccess = false
 
     init(
         model: CalendarModel, settingsStore: CalendarSettingsStore, clock: any CalendarClock,
@@ -105,6 +107,23 @@ import SwiftUI
     private func updateTodayInterval() {
         let displayCalendar = calendar
         model.service.showToday(displayCalendar.dateInterval(of: .day, for: now), in: displayCalendar.timeZone)
+    }
+
+    // MARK: Access
+
+    var showsCalendarAccessPrompt: Bool {
+        model.service.access == .notDetermined && !dismissedAccessPrompt
+    }
+
+    func dismissCalendarAccessPrompt() {
+        dismissedAccessPrompt = true
+    }
+
+    func requestCalendarAccess() async {
+        guard showsCalendarAccessPrompt, !requestingCalendarAccess else { return }
+        requestingCalendarAccess = true
+        defer { requestingCalendarAccess = false }
+        await model.service.requestFullAccess()
     }
 
     // MARK: Header
@@ -336,11 +355,31 @@ struct CalendarSectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             CalendarSectionHeader(section: section)
+            if section.showsCalendarAccessPrompt {
+                accessPrompt
+            }
             content
         }
         .onAppear { section.setVisible(true) }
         .onDisappear { section.setVisible(false) }
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
+    }
+
+    private var accessPrompt: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            Text("See your calendar here. Halo shows your events next to your dictations.")
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            CalendarAccessRequestButton(section: section)
+                .fixedSize()
+            Button("Not Now") { section.dismissCalendarAccessPrompt() }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                .disabled(section.requestingCalendarAccess)
+        }
+        .padding(.horizontal, HaloTokens.Spacing.lg)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .background(HaloTokens.Color.surface.color)
     }
 
     @ViewBuilder private var content: some View {
@@ -366,6 +405,34 @@ struct CalendarSectionView: View {
             CalendarMonthView(section: section)
         case .year:
             CalendarYearView(section: section)
+        }
+    }
+}
+
+private struct CalendarAccessRequestButton: NSViewRepresentable {
+    let section: CalendarSection
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            title: "Show My Calendar", target: context.coordinator, action: #selector(Coordinator.press))
+        button.controlSize = .small
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.section = section
+        button.isEnabled = !section.requestingCalendarAccess
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(section: section) }
+
+    final class Coordinator: NSObject {
+        weak var section: CalendarSection?
+
+        init(section: CalendarSection) { self.section = section }
+
+        @objc func press() {
+            Task { [weak section] in await section?.requestCalendarAccess() }
         }
     }
 }
