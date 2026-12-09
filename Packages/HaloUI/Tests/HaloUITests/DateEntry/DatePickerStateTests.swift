@@ -344,6 +344,39 @@ import Testing
         #expect(state.applyAccessibilityLabel == "Apply Today, 3:07 PM")
     }
 
+    @Test func typedDatePreviewMatchesTheEditedTimeAndReturn() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("next fri 3pm", at: F.editStart)
+        #expect(state.preview == .resolved("Fri, Dec 11, 3:00 PM"))
+
+        state.timeText = "3:07 PM"
+        let expected = DatePickerState.Value.date(F.date(2026, 12, 11, 15, 7))
+        #expect(state.preview == .resolved("Fri, Dec 11, 3:07 PM"))
+        #expect(state.applyAccessibilityLabel == "Apply Fri, Dec 11, 3:07 PM")
+        #expect(state.announcement(at: F.at(0.5)) == "Fri, Dec 11, 3:07 PM")
+        #expect(state.applyValue == expected)
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == expected)
+    }
+
+    @Test func invalidTimeHidesTheTypedDateCandidateUntilCorrected() {
+        var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
+        state.type("next fri 3pm", at: F.editStart)
+        state.timeText = "25:99"
+        #expect(state.preview == .none)
+        #expect(state.applyAccessibilityLabel == "Apply")
+        #expect(state.announcement(at: F.at(0.5)) == nil)
+        #expect(state.applyValue == nil)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.timeError == "Type a time like 2:30 PM.")
+        #expect(state.typedText == "next fri 3pm")
+
+        state.timeText = "3:07 PM"
+        #expect(state.preview == .resolved("Fri, Dec 11, 3:07 PM"))
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .date(F.date(2026, 12, 11, 15, 7)))
+    }
+
     @Test func steppingUsesTheUncommittedEditRatherThanTheOldTime() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.timeText = "3:07 PM"

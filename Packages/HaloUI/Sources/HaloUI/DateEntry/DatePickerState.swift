@@ -82,7 +82,12 @@ public struct DatePickerState: Equatable, Sendable {
         @_spi(DatePickerSnapshots) public var showsFixtureGridFocus = false
     #endif
     public private(set) var typedText = ""
-    public private(set) var preview = Preview.none
+    private var typedPreview = Preview.none
+    public var preview: Preview {
+        guard mode == .dateAndTime, case .resolved = typedPreview else { return typedPreview }
+        // The time row can change the candidate without changing whether the date phrase is readable.
+        return pendingTimeValue.map { .resolved(datePreviewText($0)) } ?? .none
+    }
     /// When the typed line last changed.
     public private(set) var lastEdit: ContinuousClock.Instant?
     /// The edit whose settled preview or message was last announced.
@@ -218,7 +223,7 @@ public struct DatePickerState: Equatable, Sendable {
     public var hasTypedText: Bool { !typedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var hasUnresolvedText: Bool {
-        if case .resolved = preview { return false }
+        if case .resolved = typedPreview { return false }
         return hasTypedText
     }
 
@@ -293,8 +298,11 @@ public struct DatePickerState: Equatable, Sendable {
         guard let lastEdit, lastEdit != announcedEdit, hasTypedText,
             submittedUnreadableEdit || Self.announcementDue(lastEdit: lastEdit, announced: announcedEdit, at: time)
         else { return nil }
-        if case .resolved(let text) = preview { return text }
-        return unreadableMessage
+        switch preview {
+        case .resolved(let text): return text
+        case .pending, .unreadable: return unreadableMessage
+        case .none: return nil
+        }
     }
 
     /// `announcement(at:)`, recorded so the same edit is not announced twice.
@@ -334,10 +342,10 @@ public struct DatePickerState: Equatable, Sendable {
 
     /// After a 500 ms pause, unreadable non-empty text shows its message and Apply turns off.
     public mutating func settle(at time: ContinuousClock.Instant) {
-        guard case .pending = preview, let lastEdit, lastEdit.duration(to: time) >= Self.settleDelay else {
+        guard case .pending = typedPreview, let lastEdit, lastEdit.duration(to: time) >= Self.settleDelay else {
             return
         }
-        preview = .unreadable(unreadableMessage)
+        typedPreview = .unreadable(unreadableMessage)
     }
 
     #if DEBUG
@@ -353,7 +361,7 @@ public struct DatePickerState: Equatable, Sendable {
         commitTimeText()
         if applyValue != nil { return .apply }
         if hasUnresolvedText {
-            preview = .unreadable(unreadableMessage)
+            typedPreview = .unreadable(unreadableMessage)
             submittedUnreadableEdit = true
         }
         return .stay
@@ -573,7 +581,7 @@ public struct DatePickerState: Equatable, Sendable {
             displayedMonth = CalendarGrid.month(containing: first, calendar: local)
         }
         // Reword the selection against the new clock, but do not reinterpret a phrase until it is edited.
-        if case .resolved = preview, let text = selectionPreviewText() { preview = .resolved(text) }
+        if case .resolved = typedPreview, let text = selectionPreviewText() { typedPreview = .resolved(text) }
     }
 
     /// The days with items in the shown grid, from the caller's marks provider.
@@ -587,7 +595,7 @@ public struct DatePickerState: Equatable, Sendable {
     private mutating func resolveTyped() {
         if !hasTypedText {
             // Erasing the line puts back the value typing started from.
-            preview = .none
+            typedPreview = .none
             if mode == .range { range = typingBaseRange } else { value = typingBase }
             if let value, mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
@@ -600,7 +608,7 @@ public struct DatePickerState: Equatable, Sendable {
         if mode == .range, let typed = typedRange() {
             range = typed
             show(typed.start)
-            preview = .resolved(DateEntryFormat.rangeText(typed, calendar: calendar, now: now))
+            typedPreview = .resolved(DateEntryFormat.rangeText(typed, calendar: calendar, now: now))
             return
         }
         if mode != .range, let typed = typedValue() {
@@ -610,14 +618,14 @@ public struct DatePickerState: Equatable, Sendable {
                 timeText = DateEntryFormat.timeText(typed, timeZone: timeZone, calendar: calendar)
                 timeError = nil
             }
-            preview = .resolved(datePreviewText(typed))
+            typedPreview = .resolved(datePreviewText(typed))
             return
         }
         switch preview {
         case .unreadable: break
-        case .pending(let last): preview = .pending(lastResolved: last)
-        case .resolved(let last): preview = .pending(lastResolved: last)
-        case .none: preview = .pending(lastResolved: nil)
+        case .pending(let last): typedPreview = .pending(lastResolved: last)
+        case .resolved(let last): typedPreview = .pending(lastResolved: last)
+        case .none: typedPreview = .pending(lastResolved: nil)
         }
     }
 
@@ -660,7 +668,7 @@ public struct DatePickerState: Equatable, Sendable {
         typedText = ""
         lastEdit = nil
         submittedUnreadableEdit = false
-        preview = .none
+        typedPreview = .none
         typingBase = nil
         typingBaseRange = nil
     }
