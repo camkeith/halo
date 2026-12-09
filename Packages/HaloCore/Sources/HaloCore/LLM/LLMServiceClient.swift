@@ -63,11 +63,10 @@ public actor LLMServiceClient {
         }
     }
 
-    /// `generate` with stream events (add-ask D4). `onEvent` gets this request's events in order, on XPC's queue,
-    /// each once, and none after this returns; it should only hand them on. NSXPC delivers replies on another
-    /// queue than incoming messages, so the reply can overtake the last events, which are then dropped: the
-    /// returned result is authoritative and holds the full text. Returns finish `.cancelled` when the call is
-    /// cancelled or the connection drops while it runs.
+    /// `generate` with stream events (add-ask D4). `onEvent` gets this request's events in order and none after
+    /// this returns; it should only hand them on. NSXPC can deliver the reply ahead of the last events. On `.stop`,
+    /// the client delivers any missing suffix from the result before returning, on the client's executor rather
+    /// than the XPC queue. The result remains authoritative. Cancellation or connection loss returns `.cancelled`.
     public func generateStreaming(
         _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
     ) async throws -> LLMResult {
@@ -75,7 +74,11 @@ public actor LLMServiceClient {
         sink.open(generation.id, handler: onEvent)
         defer { sink.close(generation.id) }
         do {
-            return try await request { service, reply in service.generateStreaming(data, withReply: reply) }
+            let result: LLMResult = try await request { service, reply in
+                service.generateStreaming(data, withReply: reply)
+            }
+            if result.finish == .stop { sink.close(generation.id, finalText: result.text) }
+            return result
         } catch LLMServiceError.cancelled {
             return .cancelled()
         }
@@ -200,11 +203,12 @@ public actor LLMServiceClient {
 /// goes to its request's handler only while that request's call runs, and only when its sequence is newer than the
 /// last one delivered, so a repeated or stale event is dropped. A handler is never called after `close` returns.
 final class LLMStreamSink: NSObject, HaloLLMStreamSinkXPC, Sendable {
-    private final class Route: @unchecked Sendable {  // `last` and `open` are guarded by `lock`.
+    private final class Route: @unchecked Sendable {  // Mutable route state is guarded by `lock`.
         let lock = NSLock()
         let handler: @Sendable (LLMStreamEvent) -> Void
         var last = Int.min
         var open = true
+        var deliveredText = ""
 
         init(handler: @escaping @Sendable (LLMStreamEvent) -> Void) {
             self.handler = handler
@@ -217,11 +221,18 @@ final class LLMStreamSink: NSObject, HaloLLMStreamSinkXPC, Sendable {
         routes.withLock { $0[requestID] = Route(handler: handler) }
     }
 
-    func close(_ requestID: UUID) {
+    func close(_ requestID: UUID, finalText: String? = nil) {
         guard let route = routes.withLock({ $0.removeValue(forKey: requestID) }) else { return }
         route.lock.lock()
+        defer { route.lock.unlock() }
         route.open = false
-        route.lock.unlock()
+        // Compare scalars, not Characters: a final combining mark can extend the last displayed grapheme.
+        let prefix = route.deliveredText.unicodeScalars
+        guard let finalText, finalText.unicodeScalars.starts(with: prefix), route.last < Int.max else { return }
+        let tail = String(finalText.unicodeScalars.dropFirst(prefix.count))
+        guard !tail.isEmpty else { return }
+        let sequence = route.last == Int.min ? 1 : route.last + 1
+        route.handler(LLMStreamEvent(requestID: requestID, sequence: sequence, kind: .text(tail)))
     }
 
     func deliver(_ event: Data) {
@@ -232,6 +243,7 @@ final class LLMStreamSink: NSObject, HaloLLMStreamSinkXPC, Sendable {
         defer { route.lock.unlock() }
         guard route.open, event.sequence > route.last else { return }
         route.last = event.sequence
+        if case .text(let text) = event.kind { route.deliveredText += text }
         route.handler(event)
     }
 }

@@ -15,6 +15,7 @@ private enum LLMEvent: Equatable, Sendable {
 /// Answers the LLM interface from fixed data and records what arrives on its connection.
 private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable {
     static let hang = "hang"
+    static let replyBeforeTail = "reply before tail"
     static let status = LLMServiceStatus(
         memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000)
 
@@ -102,7 +103,9 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
         send(1, .phase(.prefill))
         send(2, .text("Hel"))
         send(2, .text("stale"))
-        send(3, .text("lo"))
+        if request.messages.first?.content != Self.replyBeforeTail {
+            send(3, .text("lo"))
+        }
         let result = LLMResult(text: "Hello", finish: .stop, stats: LLMStats(modelID: "fake", generatedTokens: 2))
         let ready = streamReplyWhen ?? { true }
         DispatchQueue.global().async {
@@ -341,6 +344,27 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel"), .text("lo")])
         #expect(result.text == "Hello")
         #expect(result.finish == .stop)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func stopReplyCompletesTextBeforeAnOvertakenTailCanArrive() async throws {
+        let log = EventLog()
+        let (delegate, listener) = Self.serveStreaming(replyWhen: { log.all.last?.sequence == 2 })
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let request = LLMRequest(
+            role: .agent, messages: [LLMMessage(role: .user, content: RecordingLLMResponder.replyBeforeTail)],
+            maxTokens: 8)
+
+        let result = try await client.generateStreaming(request, onEvent: log.handler)
+
+        #expect(result.finish == .stop)
+        #expect(log.all.map(\.kind) == [.phase(.prefill), .text("Hel"), .text("lo")])
+        #expect(log.all.map(\.sequence) == [1, 2, 3])
+        #expect(log.all.allSatisfy { $0.requestID == request.id })
+        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 3, kind: .text("lo"))
+        client.sink.deliver(try lateTail.jsonData())
+        #expect(log.all.count == 3)
         withExtendedLifetime(delegate) {}
     }
 

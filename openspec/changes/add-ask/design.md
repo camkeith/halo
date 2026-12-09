@@ -97,6 +97,8 @@ Why a sink and not polling: one-way XPC messages arrive in order on one connecti
 
 - 2026-12-08 (task 4.2): NSXPC runs a client's incoming messages and its reply blocks on different queues, so a reply sent right after events can overtake the last of them (seen in `LLMServiceClientTests` with a fake that replies at once). Events stay in order among themselves; `generateStreaming` closes its route when the reply arrives and drops anything later, and the app treats the reply's `LLMResult.text` as the whole text (D7 writes the final text from it). The client does not wait for in-flight events: the reply is authoritative and a wait would need a timeout. The client tests hold the fake's reply until the handler saw the events, so they check routing, ordering and duplicate drops, not that race.
 
+- 2026-12-08 (desk review follow-up): on `.stop`, the client uses the authoritative result to deliver any missing suffix before closing the stream. The close is serialized with incoming events, so an overtaken tail cannot be delivered twice. No wait or wire change is needed. If the tokenizer rewrites an already delivered prefix, it cannot be repaired by appending; the final result still supplies the full text.
+
 ### D5. LLM seam 2: fair share between interactive jobs (recorded seam)
 
 Today an interactive job holds the scheduler token for its whole generation, so a second chat would wait for the first to finish. Three changes in `ModelManager`, all inside the interactive path:
