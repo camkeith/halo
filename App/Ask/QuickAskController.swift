@@ -71,11 +71,17 @@ import SwiftUI
     }
 
     func send() {
-        guard isPresented, chatID == nil else { return }
+        let id = chatID
         Task {
-            await session.sendFirst { id in
-                chatID = id
-                applyFrame()
+            guard isPresented, chatID == id else { return }
+            if let id {
+                guard session.canSendFollowUp(in: id) else { return }
+                await session.sendFollowUp(in: id)
+            } else {
+                await session.sendFirst { id in
+                    chatID = id
+                    applyFrame()
+                }
             }
         }
     }
@@ -122,6 +128,7 @@ private struct QuickAskContent: View {
                 AskSessionComposer(
                     session: session, field: controller.field, chatID: id, appearance: appearance,
                     dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
+                    canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
                     placeholder: controller.summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil,
                     escape: { [weak controller] in controller?.hide() },
                     openInHalo: { [weak controller] in controller?.openInHalo() },

@@ -132,6 +132,51 @@ import Testing
         #expect(panel.frame.minY == bottom)
     }
 
+    @Test func returnInIdlePanelSavesFollowUpInSameChat() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let runner = AskRunner(store: store, service: SearchOnlyService(), tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        controller.summon()
+        let panel = controller.panel
+        let composer = try await field(in: panel)
+        let bottom = panel.frame.minY
+        composer.insertText("What did we plan?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let chatID = try #require(controller.chatID)
+        await runner.waitForReply(in: chatID)
+        try await wait(in: panel) { session.preview == nil && composer.string.isEmpty }
+        let parent = try #require(session.transcript?.thread.selectedPath().first)
+
+        composer.insertText("When did we plan it?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) {
+            guard let path = session.transcript?.thread.selectedPath() else { return false }
+            return path.count == 2 && path.last?.reply?.state == .searchOnly
+        }
+        await runner.waitForReply(in: chatID)
+        #expect(controller.chatID == chatID)
+        #expect(panel.frame.minY == bottom)
+        #expect(try await field(in: panel) === composer)
+        try await wait(in: panel) { composer.string.isEmpty }
+
+        let reopened = try await fixture.reopened()
+        let saved = try #require(try await reopened.conversation(id: chatID))
+        #expect(saved.turns.count == 2)
+        #expect(saved.turns.last?.parentVersionID == parent.id)
+        #expect(saved.selectedPath().map(\.text) == ["What did we plan?", "When did we plan it?"])
+        #expect(saved.selectedPath().allSatisfy { $0.reply?.state == .searchOnly })
+        #expect(try await reopened.recentConversations(limit: 5).map(\.id) == [chatID])
+        await reopened.close()
+    }
+
     private func key(
         _ text: String, code: UInt16, flags: NSEvent.ModifierFlags = [], in window: NSWindow
     ) -> NSEvent {
