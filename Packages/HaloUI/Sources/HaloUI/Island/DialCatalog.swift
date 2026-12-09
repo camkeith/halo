@@ -28,7 +28,7 @@ public enum DialAction: Sendable, Equatable {
     case chooseMicrophone
     case showMore
     case closeNotice
-    case notice(HaloNotice.Action.Effect)
+    case notice(HaloNotice)
     /// Swap the status figure's notice in place.
     case showPendingNotice
 }
@@ -253,7 +253,7 @@ public enum DialCatalog {
         case .notice(let notice):
             if let action = notice.action {
                 row[6] = DialSlot(
-                    id: .noticeAction, symbol: action.symbol, label: action.verb, action: .notice(action.effect))
+                    id: .noticeAction, symbol: action.symbol, label: action.verb, action: .notice(notice))
             }
             row[7] = DialSlot(id: .close, symbol: "xmark", label: "Close", action: .closeNotice)
         }

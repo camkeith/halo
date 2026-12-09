@@ -876,8 +876,8 @@ struct NotchEnvironment: Equatable {
         switch action {
         case .closeNotice:
             deps.notices.close()
-        case .notice:
-            if let notice = queue.visible?.notice { deps.notices.act(on: notice) }
+        case .notice(let notice):
+            deps.notices.act(on: notice)
         case .toggleRecent:
             let signpost = deps.signposter.beginInterval("notchHubOpen", id: deps.signposter.makeSignpostID())
             hover.recentClicked(at: now)

@@ -30,9 +30,9 @@ import Testing
             effects.downloadModel = { [self] in calls.append("downloadModel \($0)") }
             effects.quitAndReopen = { [self] in calls.append("quitAndReopen") }
             effects.chooseMicrophone = { [self] in calls.append("chooseMicrophone") }
-            effects.pasteLast = { [self] in
+            effects.pasteLast = { [self] session in
                 calls.append("pasteLast")
-                if let adopted { inserted.append(adopted.text) }
+                if let adopted, adopted.sessionID == session { inserted.append(adopted.text) }
             }
             effects.showHalo = { [self] in calls.append("showHalo") }
             effects.retry = { [self] _ in
@@ -54,11 +54,11 @@ import Testing
 
     /// The visible notice's action button, as the dial sends it.
     private static func chooseAction(_ rig: NotchRig) {
-        guard let effect = rig.host.queue.visible?.notice.action?.effect else {
+        guard let notice = rig.host.queue.visible?.notice, notice.action != nil else {
             Issue.record("no visible notice with an action")
             return
         }
-        rig.host.perform(.notice(effect))
+        rig.host.perform(.notice(notice))
     }
     private static let ultra = ModelRegistry.parakeetUltra.id
     private static let cleanup = ModelRegistry.s1MiniQ4KM.id
@@ -100,12 +100,15 @@ import Testing
     }
 
     @Test func everyRowsActionRunsItsEffect() async {
-        for (notice, expected) in Self.actionRows {
+        for (var notice, expected) in Self.actionRows {
             let log = EffectLog()
             let rig = NotchRig(effects: log.effects)
             // The dictation an Open selects: the transcription that failed (D10) and the newest recovered one.
             rig.notices.dictationEnded(
                 .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
+            if notice.action?.effect == .pasteLast || notice.action?.effect == .openLastDictation {
+                notice.sourceSessionID = Self.session
+            }
             rig.notices.recovered(count: 2, newestID: "newest")
             rig.notices.act(on: notice)
             #expect(log.calls == [expected], "row \(notice.row.rawValue)")
@@ -133,11 +136,47 @@ import Testing
     @Test func choosingTheVisibleNoticesActionClosesIt() {
         let log = EffectLog()
         let rig = NotchRig(effects: log.effects)
-        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        rig.notices.dictationEnded(
+            .failed(.copiedInstead(.couldNotType, appName: "Notes")), sessionID: Self.session, context: .init())
         #expect(rig.host.queue.visible?.notice.row == .d1)
         Self.chooseAction(rig)
         #expect(log.calls == ["pasteLast"])
         #expect(rig.host.queue.visible == nil)
+    }
+
+    @Test func anUnseenPasteNoticeDoesNotPasteTheNextDictation() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { 10 })
+        let outcome = DictationOutcome.failed(.copiedInstead(.couldNotType, appName: "Notes"))
+        rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init())
+        let old = try #require(rig.notices.queue.visible?.notice)
+        rig.notices.hotkeyDown()
+        #expect(rig.notices.queue.statusFigure(at: 10) == old)
+
+        let next = UUID()
+        log.adopted = LastTranscript(text: "New words.", language: .en, time: Date(), cancelled: false, sessionID: next)
+        rig.notices.dictationEnded(.inserted(.verified), sessionID: next, context: .init())
+        #expect(rig.notices.queue.statusFigure(at: 10) == nil)
+        #expect(rig.notices.queue.menuLine(at: 10) == nil)
+        rig.host.perform(.notice(old))
+        #expect(log.calls.isEmpty)
+        #expect(log.inserted.isEmpty)
+    }
+
+    @Test func savedNoticeOpensOnlyItsOwnDictation() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        let outcome = DictationOutcome.failed(.copiedInstead(.noTextField, appName: "Notes"))
+        rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init(saved: true))
+        let old = try #require(rig.notices.queue.visible?.notice)
+
+        let next = UUID()
+        rig.notices.dictationEnded(outcome, sessionID: next, context: .init(saved: true))
+        rig.host.perform(.notice(old))
+        #expect(!log.calls.contains("openDictations \(DictationHistory.key(next))"))
+        log.calls.removeAll()
+        Self.chooseAction(rig)
+        #expect(log.calls == ["openDictations \(DictationHistory.key(next))"])
     }
 
     @Test func retrySucceedsInPlaceAndPasteInsertsTheNewWords() async {
@@ -161,6 +200,14 @@ import Testing
         Self.chooseAction(rig)
         #expect(log.inserted == ["Retried words."])
         #expect(log.calls == ["retry", "pasteLast"])
+        #expect(d13?.sourceSessionID == Self.session)
+
+        let next = UUID()
+        log.adopted = LastTranscript(text: "New words.", language: .en, time: Date(), cancelled: false, sessionID: next)
+        rig.notices.dictationEnded(.inserted(.verified), sessionID: next, context: .init())
+        if let d13 { rig.host.perform(.notice(d13)) }
+        #expect(log.calls == ["retry", "pasteLast"])
+        #expect(log.inserted == ["Retried words."])
     }
 
     @Test func retryFailureOffersOpenInDictations() async {
@@ -170,7 +217,9 @@ import Testing
             .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
         Self.chooseAction(rig)
         #expect(await eventually { rig.host.queue.visible?.notice.action?.effect == .openLastDictation })
-        #expect(rig.host.queue.visible?.notice == NoticeCatalog.d10(retried: true))
+        var failedNotice = NoticeCatalog.d10(retried: true)
+        failedNotice.sourceSessionID = Self.session
+        #expect(rig.host.queue.visible?.notice == failedNotice)
         #expect(log.adopted == nil)
         Self.chooseAction(rig)
         #expect(log.calls == ["retry", "openDictations \(DictationHistory.key(Self.session))"])
@@ -183,7 +232,7 @@ import Testing
         rig.notices.dictationEnded(
             .failed(.transcriptionFailed), sessionID: Self.session, context: .init(audioKept: true))
         rig.notices.dictationEnded(.inserted(.verified), sessionID: UUID(), context: .init())
-        await rig.notices.retry()
+        await rig.notices.retry(session: Self.session)
         #expect(log.adopted == nil)
         #expect(rig.host.queue.visible?.notice.row != .d13)
     }

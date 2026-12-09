@@ -763,7 +763,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         effects.downloadModel = { [weak self] id in self?.resourceCoordinator?.install(id) }
         effects.quitAndReopen = { Relaunch.quitAndReopen() }
         effects.chooseMicrophone = { [weak self] in self?.showMicrophoneMenu() }
-        effects.pasteLast = { controller.pasteLast() }
+        effects.pasteLast = { session in
+            guard controller.lastTranscript?.sessionID == session else { return }
+            controller.pasteLast()
+        }
         effects.showHalo = { controller.setHideState(.shown) }
         effects.retry = { [weak self] session in await self?.retryInPlace(session) }
         effects.adopt = { controller.adoptRetriedTranscript($0) }

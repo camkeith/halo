@@ -30,7 +30,7 @@ import QuartzCore
         var quitAndReopen: @MainActor () -> Void = {}
         /// The microphone menu (D12) at the pointer.
         var chooseMicrophone: @MainActor () -> Void = {}
-        var pasteLast: @MainActor () -> Void = {}
+        var pasteLast: @MainActor (UUID) -> Void = { _ in }
         var showHalo: @MainActor () -> Void = {}
         /// D10's in-place history retry of a dictation; the new last transcript on success, nil on failure. Never
         /// activates Halo.
@@ -106,8 +106,16 @@ import QuartzCore
     /// A dictation settled: its outcome's row, if any (D1 to D12, B1, B2, B4, B5).
     func dictationEnded(_ outcome: DictationOutcome, sessionID: UUID, context: NoticeMapping.Context) {
         latestSession = sessionID
-        if outcome == .failed(.transcriptionFailed) { failedSession = sessionID }
-        guard let notice = NoticeMapping.notice(for: outcome, context: context) else { return }
+        failedSession = outcome == .failed(.transcriptionFailed) ? sessionID : nil
+        queue.retireDictationActions(except: sessionID, at: deps.clock())
+        guard var notice = NoticeMapping.notice(for: outcome, context: context) else {
+            changed()
+            return
+        }
+        switch notice.action?.effect {
+        case .pasteLast, .openLastDictation, .retryTranscription: notice.sourceSessionID = sessionID
+        default: break
+        }
         post(notice)
     }
 
@@ -220,13 +228,17 @@ import QuartzCore
         case .openModels: deps.effects.openModels()
         case .chooseMicrophone: deps.effects.chooseMicrophone()
         case .restartSpeech: deps.effects.restartSpeech()
-        case .pasteLast: deps.effects.pasteLast()
+        case .pasteLast:
+            guard let session = notice.sourceSessionID, session == latestSession else { return }
+            deps.effects.pasteLast(session)
         case .openLastDictation:
-            let session = notice.row == .d10 ? failedSession : latestSession
-            deps.effects.openDictations(session.map(DictationHistory.key))
+            guard let session = notice.sourceSessionID, session == latestSession else { return }
+            deps.effects.openDictations(DictationHistory.key(session))
         case .openDictations: deps.effects.openDictations(nil)
         case .openRecovered: deps.effects.openDictations(recoveredID)
-        case .retryTranscription: Task { await self.retry() }
+        case .retryTranscription:
+            guard let session = notice.sourceSessionID else { return }
+            Task { await self.retry(session: session) }
         case .showHalo: deps.effects.showHalo()
         case .quitAndReopen: deps.effects.quitAndReopen()
         case .downloadModel:
@@ -239,16 +251,21 @@ import QuartzCore
     /// D10's Retry: the history pass in place. Success posts D13 with Paste; failure posts D10's `retried` form,
     /// whose action opens the dictation in Dictations. A dictation settled since keeps the retried words in
     /// Dictations only.
-    func retry() async {
-        guard let session = failedSession else { return }
-        guard let words = await deps.effects.retry(session) else {
-            post(NoticeCatalog.d10(retried: true))
+    func retry(session: UUID) async {
+        guard session == failedSession, session == latestSession else { return }
+        let words = await deps.effects.retry(session)
+        guard session == failedSession, session == latestSession else { return }
+        guard let words else {
+            var notice = NoticeCatalog.d10(retried: true)
+            notice.sourceSessionID = session
+            post(notice)
             return
         }
-        guard latestSession == session else { return }
         failedSession = nil
         deps.effects.adopt(words)
-        post(NoticeCatalog.d13(app: deps.effects.frontmostApp() ?? "the current app"))
+        var notice = NoticeCatalog.d13(app: deps.effects.frontmostApp() ?? "the current app")
+        notice.sourceSessionID = session
+        post(notice)
     }
 
     /// The Privacy & Security pane each Open Privacy & Security row needs.

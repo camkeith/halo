@@ -177,7 +177,7 @@ enum FloatingBarStateMap {
                 level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
                 pause: { [weak self] in self?.dictation.togglePause() },
                 hide: { [weak self] in self?.hideCurrent() },
-                open: { [weak self] in self?.runNoticeAction() })
+                open: {})
             panel?.dismiss(reduceMotion: model.reduceMotion)
             return
         }
@@ -188,7 +188,10 @@ enum FloatingBarStateMap {
             level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
-            open: { [weak self] in self?.runNoticeAction() })
+            open: { [weak self] in
+                guard case .notice(let notice) = model.kind else { return }
+                self?.notices.act(on: notice)
+            })
         panel.place(model: model)
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion)
@@ -206,12 +209,6 @@ enum FloatingBarStateMap {
             at: input.at)
     }
 
-    /// The notice's action, through `NoticeCenter`, which closes the notice and runs its effect.
-    private func runNoticeAction() {
-        guard case .notice(let notice) = model.kind else { return }
-        notices.act(on: notice)
-    }
-
     private func hideCurrent() {
         hide.hide(session: FloatingBarStateMap.sessionID(dictation.state))
         var hidden = FloatingBarModel.hidden
@@ -224,7 +221,7 @@ enum FloatingBarStateMap {
             level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
-            open: { [weak self] in self?.runNoticeAction() })
+            open: {})
     }
 }
 

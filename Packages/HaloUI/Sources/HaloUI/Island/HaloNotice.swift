@@ -122,6 +122,8 @@ public struct HaloNotice: Sendable, Equatable {
     /// One line, SF 12.
     public var detail: String?
     public var action: Action?
+    /// The source of an outcome action, attached by the app when the dictation settles.
+    public var sourceSessionID: UUID?
     /// Seconds at the Standard setting of "Keep notices on screen".
     public var life: TimeInterval
     public var home: Home

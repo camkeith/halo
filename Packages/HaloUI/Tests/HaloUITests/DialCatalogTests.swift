@@ -82,8 +82,8 @@ import Testing
                     case .more: [.showMore]
                     case .close: [.closeNotice]
                     case .noticeAction:
-                        if case .notice(let notice) = inputs.layout, let action = notice.action {
-                            [.notice(action.effect)]
+                        if case .notice(let notice) = inputs.layout, notice.action != nil {
+                            [.notice(notice)]
                         } else {
                             []
                         }

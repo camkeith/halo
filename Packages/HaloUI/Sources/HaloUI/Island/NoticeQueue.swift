@@ -276,6 +276,19 @@ public struct NoticeQueue: Sendable {
         promote(at: time)
     }
 
+    /// A newer dictation supersedes actions from older sessions, including the status figure and menu line.
+    public mutating func retireDictationActions(except session: UUID, at time: TimeInterval) {
+        func retired(_ notice: HaloNotice) -> Bool {
+            guard let source = notice.sourceSessionID else { return false }
+            return source != session
+        }
+        pending.removeAll { retired($0.notice) }
+        if let unseen, retired(unseen.notice) { self.unseen = nil }
+        if let menu, retired(menu.notice) { self.menu = nil }
+        if let visible, retired(visible.notice) { self.visible = nil }
+        promote(at: time)
+    }
+
     /// After a wake the same P2 key may show once more.
     public mutating func wake() {
         countedP2 = [:]
