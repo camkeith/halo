@@ -20,7 +20,7 @@ struct LibraryTimelineView: View {
     /// The list's visible area in window coordinates, under the top inset.
     @State private var visibleArea: CGRect = .zero
     @State private var nowHeight: CGFloat = 0
-    /// The latest opening scroll; a newer one cancels it, so a stale one never shows the list or ends a draw-in.
+    /// The latest opening scroll; a newer one cancels its remaining scrolls and draw-in.
     @State private var positionTask: Task<Void, Never>?
     @AccessibilityFocusState private var nowFocused: Bool
 
@@ -159,9 +159,7 @@ struct LibraryTimelineView: View {
         positionTask = Task { @MainActor in
             let rail = state.timelineRail
             let restore = state.timelineTopID.flatMap { id in rail.entries.contains { $0.id == id } ? id : nil }
-            // Twice: the first scroll lays out the rows it passes at their real heights, which moves the target, so
-            // the second lands exactly (K3). The list is hidden until then.
-            for _ in 0..<2 {
+            await Self.applyOpeningScroll {
                 withTransaction(Self.still) {
                     if let restore {
                         proxy.scrollTo(restore, anchor: .top)
@@ -171,8 +169,6 @@ struct LibraryTimelineView: View {
                         proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
-                // One more turn, so the scroll has applied before any row shows or pages.
-                await Task.yield()
             }
             guard !Task.isCancelled else { return }
             // `.top` puts the row under the pinned day, which covers the band below the Lens bar (D7).
@@ -191,6 +187,16 @@ struct LibraryTimelineView: View {
                 guard !Task.isCancelled else { return }
                 drawIn = [:]
             }
+        }
+    }
+
+    /// The first scroll lays out the rows it passes at their real heights, so the second lands exactly (K3).
+    static func applyOpeningScroll(_ scroll: () -> Void) async {
+        for _ in 0..<2 {
+            guard !Task.isCancelled else { return }
+            scroll()
+            // Let the scroll apply before any row shows or pages.
+            await Task.yield()
         }
     }
 
