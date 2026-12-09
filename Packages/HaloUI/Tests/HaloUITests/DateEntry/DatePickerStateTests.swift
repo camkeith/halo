@@ -444,6 +444,36 @@ import Testing
         #expect(state.applyValue == .range(F.days((2026, 3, 1), (2026, 3, 31))))
     }
 
+    @Test func midnightDoesNotChangeTheTypedLensRangeUntilAnotherEdit() {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        let selected = F.days((2026, 12, 1), (2026, 12, 7))
+        state.type("last 7 days", at: now)
+        #expect(state.applyValue == .range(selected))
+
+        let midnight = F.date(2026, 12, 8, 0, 1)
+        state.refresh(now: midnight, calendar: us)
+        #expect(state.today == F.date(2026, 12, 8))
+        #expect(!state.isSelected(.range(.last7Days)))
+        #expect(state.preview == .resolved("Dec 1 to 7 · 7 days"))
+        #expect(state.announcement(at: midnight) == "Dec 1 to 7 · 7 days")
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == .range(selected))
+
+        state.type("last 7 days ", at: midnight)
+        #expect(state.applyValue == .range(F.days((2026, 12, 2), (2026, 12, 8))))
+    }
+
+    @Test func midnightKeepsTheTypedDateButUpdatesItsPreviewWording() {
+        var state = picker(.date, F.date(2026, 12, 7))
+        state.type("tomorrow", at: now)
+        #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8"))
+
+        let midnight = F.date(2026, 12, 8, 0, 1)
+        state.refresh(now: midnight, calendar: us)
+        #expect(state.preview == .resolved("Today, Tue, Dec 8"))
+        #expect(state.applyValue == .date(F.date(2026, 12, 8)))
+    }
+
     @Test func marksIntervalFollowsTheShownGrid() {
         var state = picker(.date, F.date(2026, 12, 7))
         #expect(state.marksInterval == DateInterval(start: F.date(2026, 11, 29), end: F.date(2027, 1, 10)))

@@ -176,16 +176,10 @@ public struct DatePickerState: Equatable, Sendable {
     public var today: Date { localCalendar.startOfDay(for: now) }
 
     /// What Apply would set, or nil while Apply is off: unreadable non-empty typed text (settled or not), an
-    /// unreadable time, or no range yet. Always computed from the current text, so nothing stale is applied.
+    /// unreadable time, or no range yet. Uses the selection shown in the preview and grid.
     public var applyValue: Value? {
         if isRemoved { return .date(nil) }
-        if timeError != nil { return nil }
-        if hasTypedText {
-            switch mode {
-            case .range: return typedRange().map(Value.range)
-            case .date, .dateAndTime: return typedValue().map(Value.date)
-            }
-        }
+        if timeError != nil || hasUnresolvedText { return nil }
         switch mode {
         case .range: return range.map(Value.range)
         case .date, .dateAndTime: return value.map { Value.date($0) }
@@ -207,6 +201,11 @@ public struct DatePickerState: Equatable, Sendable {
 
     /// The typed line holds more than spaces.
     public var hasTypedText: Bool { !typedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var hasUnresolvedText: Bool {
+        if case .resolved = preview { return false }
+        return hasTypedText
+    }
 
     public var typedPlaceholder: String { mode == .range ? Self.rangePlaceholder : Self.datePlaceholder }
 
@@ -278,7 +277,8 @@ public struct DatePickerState: Equatable, Sendable {
         if timeErrorUnannounced, let timeError { return timeError }
         guard Self.announcementDue(lastEdit: lastEdit, announced: announcedEdit, at: time), hasTypedText
         else { return nil }
-        return previewText() ?? unreadableMessage
+        if case .resolved(let text) = preview { return text }
+        return unreadableMessage
     }
 
     /// `announcement(at:)`, recorded so the same edit is not announced twice.
@@ -479,7 +479,7 @@ public struct DatePickerState: Equatable, Sendable {
             timeError != nil || timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
         else { return }
         // Committing a time clears the typed date. A blur or submit must not erase an unreadable phrase.
-        guard !hasTypedText || typedValue() != nil else { return }
+        guard !hasUnresolvedText else { return }
         guard let time = DateResolver(calendar: calendar).resolveTime(timeText) else {
             timeError = "Type a time like \(DateEntryFormat.timeExample(calendar: calendar))."
             timeErrorUnannounced = true
@@ -515,7 +515,8 @@ public struct DatePickerState: Equatable, Sendable {
         if let value, timeError == nil {
             timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: mac)
         }
-        if !typedText.isEmpty { resolveTyped(followResult: false) }
+        // Reword the selection against the new clock, but do not reinterpret a phrase until it is edited.
+        if case .resolved = preview, let text = selectionPreviewText() { preview = .resolved(text) }
     }
 
     /// The days with items in the shown grid, from the caller's marks provider.
@@ -526,7 +527,7 @@ public struct DatePickerState: Equatable, Sendable {
 
     // MARK: Private
 
-    private mutating func resolveTyped(followResult: Bool = true) {
+    private mutating func resolveTyped() {
         if !hasTypedText {
             // Erasing the line puts back the value typing started from.
             preview = .none
@@ -534,25 +535,25 @@ public struct DatePickerState: Equatable, Sendable {
             if let value, mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
             }
-            if followResult, let shown = mode == .range ? range?.start : value {
+            if let shown = mode == .range ? range?.start : value {
                 show(localCalendar.startOfDay(for: shown))
             }
             return
         }
-        if let text = previewText() {
-            switch mode {
-            case .range:
-                range = typedRange()
-                if followResult, let range { show(range.start) }
-            case .date, .dateAndTime:
-                value = typedValue()
-                if followResult, let value { show(localCalendar.startOfDay(for: value)) }
-            }
-            if let value, mode == .dateAndTime {
-                timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
+        if mode == .range, let typed = typedRange() {
+            range = typed
+            show(typed.start)
+            preview = .resolved(DateEntryFormat.rangeText(typed, calendar: calendar, now: now))
+            return
+        }
+        if mode != .range, let typed = typedValue() {
+            value = typed
+            show(localCalendar.startOfDay(for: typed))
+            if mode == .dateAndTime {
+                timeText = DateEntryFormat.timeText(typed, timeZone: timeZone, calendar: calendar)
                 timeError = nil
             }
-            preview = .resolved(text)
+            preview = .resolved(datePreviewText(typed))
             return
         }
         switch preview {
@@ -563,16 +564,18 @@ public struct DatePickerState: Equatable, Sendable {
         }
     }
 
-    /// The current typed text's preview words, or nil when it does not resolve.
-    private func previewText() -> String? {
+    private func selectionPreviewText() -> String? {
         switch mode {
         case .range:
-            return typedRange().map { DateEntryFormat.rangeText($0, calendar: calendar, now: now) }
+            range.map { DateEntryFormat.rangeText($0, calendar: calendar, now: now) }
         case .date, .dateAndTime:
-            guard let typed = typedValue() else { return nil }
-            return DateEntryFormat.previewText(
-                typed, hasTime: mode == .dateAndTime, timeZone: timeZone, calendar: calendar, now: now)
+            value.map(datePreviewText)
         }
+    }
+
+    private func datePreviewText(_ date: Date) -> String {
+        DateEntryFormat.previewText(
+            date, hasTime: mode == .dateAndTime, timeZone: timeZone, calendar: calendar, now: now)
     }
 
     /// The typed text read against the value it started from: a time with no day keeps the pending day unless the
