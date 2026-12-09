@@ -45,9 +45,13 @@ public actor GPUGate {
     }
 
     /// Ignore messages older than the last accepted sequence on this connection.
-    func setGuard(held: Bool, sequence: UInt64, session: UUID? = nil) {
+    func setGuard(
+        held: Bool, sequence: UInt64, session: UUID? = nil, isCurrent: @Sendable () -> Bool = { true }
+    ) {
         guard sequence >= (holds[session]?.sequence ?? 0) else { return }
-        holds[session] = Hold(sequence: sequence, held: held, lastMessage: now())
+        let instant = now()
+        guard isCurrent() else { return }
+        holds[session] = Hold(sequence: sequence, held: held, lastMessage: instant)
         refreshHeldState()
     }
 

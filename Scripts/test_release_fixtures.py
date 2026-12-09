@@ -212,12 +212,39 @@ class FixtureGateTests(unittest.TestCase):
 
 
 class HostedPeerGateTests(unittest.TestCase):
+    def test_peer_gate_requires_guard_admission_and_cleanup_cases(self):
+        cases = {
+            "LLMServiceResponderTests/firstActivationWaitsForAppliedGuard(retire:)",
+            "LLMServiceResponderTests/closingAnUnrelatedConnectionDoesNotReleaseTheGuard()",
+            "LLMServiceResponderTests/refusedPeerCannotReleaseTheGuard()",
+            "GPUGateTests/replacementHoldSurvivesOldOwnerTeardown()",
+            "GPUGateTests/replacementHoldIgnoresItsOwnStaleRelease()",
+            "GPUGateTests/aDifferentConnectionCannotRenewAnExpiredHold()",
+        }
+        expected = {f"HaloLLMEngineTests.{case}" for case in cases}
+        self.assertLessEqual(expected, set(release_fixtures.SUITES["peers"]))
+        report = self.passing_report()
+        result = release_fixtures.complete_hosted_report(json.dumps(report))
+        self.assertLessEqual(expected, {case for case, state in result.items() if state == "passed"})
+        engine = next(bundle for bundle in report["testNodes"][0]["children"]
+                      if bundle["name"] == "HaloLLMEngineTests")
+        admission = next(case for suite in engine["children"] for case in suite["children"]
+                         if "firstActivationWaitsForAppliedGuard" in case["nodeIdentifier"])
+        admission["children"].pop()
+        with self.assertRaisesRegex(ValueError, "missing passing cases or arguments"):
+            release_fixtures.complete_hosted_report(json.dumps(report))
+
     def passing_report(self):
         cases = [{"nodeType": "Test Case", "nodeIdentifier": case, "result": "Passed", "children": [
             {"nodeType": "Arguments", "name": arm, "result": "Passed"} for arm in ("true", "false")
         ] if "checkOnClient:" in case else []} for case in release_fixtures.HOSTED_PEER_CASES]
         bundle = {"name": "HaloAppTests", "nodeType": "Unit test bundle", "children": [{"children": cases}]}
-        return {"testNodes": [{"children": [bundle]}]}
+        engine_cases = [{"nodeType": "Test Case", "nodeIdentifier": case, "result": "Passed", "children": [
+            {"nodeType": "Arguments", "name": arm, "result": "Passed"} for arm in ("false", "true")
+        ] if "(retire:)" in case else []} for case in release_fixtures.ENGINE_PEER_CASES]
+        engine = {"name": "HaloLLMEngineTests", "nodeType": "Unit test bundle",
+                  "children": [{"children": engine_cases}]}
+        return {"testNodes": [{"children": [bundle, engine]}]}
 
     def products(self, stage):
         products = stage / "DerivedData/Build/Products"
@@ -225,7 +252,8 @@ class HostedPeerGateTests(unittest.TestCase):
         bundle = app / "Contents/PlugIns/HaloAppTests.xctest"
         host_file = app / "Contents/MacOS/Halo"
         test_file = bundle / "Contents/MacOS/HaloAppTests"
-        for file in (host_file, test_file):
+        engine_file = products / "Debug/HaloLLMEngineTests.xctest/Contents/MacOS/HaloLLMEngineTests"
+        for file in (host_file, test_file, engine_file):
             file.parent.mkdir(parents=True)
             file.write_bytes(file.name.encode())
         plan = products / "Halo_macosx26.0-arm64.xctestrun"
@@ -234,8 +262,11 @@ class HostedPeerGateTests(unittest.TestCase):
             "HaloAppTests": {"BlueprintName": "HaloAppTests", "IsAppHostedTestBundle": True,
                              "TestHostPath": "__TESTROOT__/Debug/Halo.app",
                              "TestBundlePath": "__TESTHOST__/Contents/PlugIns/HaloAppTests.xctest"},
+            "HaloLLMEngineTests": {"BlueprintName": "HaloLLMEngineTests",
+                                   "TestHostPath": "__PLATFORMS__/MacOSX.platform/Developer/Library/Xcode/Agents/xctest",
+                                   "TestBundlePath": "__TESTROOT__/Debug/HaloLLMEngineTests.xctest"},
         }))
-        return plan, host_file, test_file
+        return plan, host_file, test_file, engine_file
 
     def test_package_success_cannot_substitute_for_a_hosted_peer_run(self):
         package_results = {case: "passed" for case in release_fixtures.SUITES["peers"]
@@ -378,7 +409,8 @@ class HostedPeerGateTests(unittest.TestCase):
             ] if "checkOnClient:" in case else []} for case in identifiers
         ]
         bundle = {"name": "HaloAppTests", "nodeType": "Unit test bundle", "children": [{"children": cases}]}
-        report = {"testNodes": [{"children": [bundle]}]}
+        report = self.passing_report()
+        report["testNodes"][0]["children"][0] = bundle
         package_results = {case: "passed" for case in release_fixtures.SUITES["peers"]
                            if case.startswith("HaloCoreTests.")}
 

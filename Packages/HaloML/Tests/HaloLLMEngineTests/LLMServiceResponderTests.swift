@@ -105,6 +105,94 @@ import Testing
         await eventually("a dropped connection did not release the gate") { !(await gate.isHeld) }
     }
 
+    @Test(arguments: [false, true]) func firstActivationWaitsForAppliedGuard(retire: Bool) async throws {
+        let entered = Recorder<Bool>()
+        let release = DispatchSemaphore(value: 0)
+        let harness = try await Harness(guardNow: {
+            let first = entered.all.isEmpty
+            entered.append(true)
+            if first {
+                if release.wait(timeout: .now() + 15) != .success {
+                    Issue.record("fixture did not release the initial guard application")
+                }
+            }
+            return .now
+        })
+        defer { release.signal() }
+        let manager = harness.manager
+        let gate = harness.gate
+        let ping = PingResponder(kind: .llm, version: "1", build: "1")
+        let responders = Recorder<LLMServiceResponder>()
+        let cleanup = Recorder<Bool>()
+        let delegate = ServiceListenerDelegate(
+            makeResponder: {
+                let responder = LLMServiceResponder(ping: ping, manager: manager, gate: gate) {
+                    cleanup.append(true)
+                }
+                responders.append(responder)
+                return responder
+            },
+            makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = delegate
+        listener.resume()
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: HaloLLMServiceXPC.self)
+        connection.activate()
+        defer { connection.invalidate() }
+        let proxy = try #require(connection.remoteObjectProxy as? any HaloLLMServiceXPC)
+        let activation = try ActivateRequest(spec: spec4B).jsonData()
+        let (replies, reply) = AsyncStream<Data>.makeStream()
+
+        proxy.setDictationGuard(held: true, sequence: 1)
+        await eventually("initial guard application did not reach the gate") { !entered.all.isEmpty }
+        proxy.activate(activation) {
+            reply.yield($0)
+            reply.finish()
+        }
+        // Ping bypasses the GPU guard. Its reply witnesses that this connection delivered the preceding RPC.
+        await withCheckedContinuation { continuation in
+            proxy.ping { _ in continuation.resume() }
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(harness.loader.architectureChecks.all.isEmpty, "manager entered before the guard was applied")
+        #expect(!gate.flag.isHeld)
+
+        if retire {
+            // Call the same callback as invalidation, but keep the transport open to read the queued result.
+            let responder = try #require(responders.all.first)
+            responder.setDictationGuard(held: true, sequence: 2)
+            responder.connectionEnded()
+            responder.setDictationGuard(held: true, sequence: 3)
+        }
+        release.signal()
+        var iterator = replies.makeAsyncIterator()
+        let data = try #require(await iterator.next())
+        let result = try LLMReply<SwitchOutcome>(jsonData: data)
+        if retire {
+            guard case .failure(.cancelled) = result else {
+                Issue.record("retired connection admitted activation")
+                return
+            }
+            await eventually("retired responder did not clean up") { cleanup.all == [true] }
+            #expect(!gate.flag.isHeld)
+            #expect(entered.all == [true], "a buffered hold reached the retired gate")
+            #expect(harness.loader.architectureChecks.all.isEmpty)
+        } else {
+            guard case .value(.selected) = result else {
+                Issue.record("activation did not run after guard admission")
+                return
+            }
+            #expect(gate.flag.isHeld)
+            #expect(harness.loader.architectureChecks.all == [spec4B.id])
+        }
+        #expect(harness.loader.loads.withLock { $0 }.isEmpty)
+    }
+
     @Test func closingAnUnrelatedConnectionDoesNotReleaseTheGuard() async throws {
         let owner = NSXPCConnection(listenerEndpoint: listener.endpoint)
         owner.remoteObjectInterface = NSXPCInterface(with: HaloLLMServiceXPC.self)

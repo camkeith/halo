@@ -19,6 +19,15 @@ HOSTED_PEER_CASES = (
     "LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
     "LLMPeerAdmissionTests/delayedInterruptionLeavesReplacementAndItsGuardIntact()",
 )
+ENGINE_PEER_CASES = (
+    "LLMServiceResponderTests/firstActivationWaitsForAppliedGuard(retire:)",
+    "LLMServiceResponderTests/closingAnUnrelatedConnectionDoesNotReleaseTheGuard()",
+    "LLMServiceResponderTests/refusedPeerCannotReleaseTheGuard()",
+    "GPUGateTests/replacementHoldSurvivesOldOwnerTeardown()",
+    "GPUGateTests/replacementHoldIgnoresItsOwnStaleRelease()",
+    "GPUGateTests/aDifferentConnectionCannotRenewAnExpiredHold()",
+)
+XCODE_PEER_CASES = {"HaloAppTests": HOSTED_PEER_CASES, "HaloLLMEngineTests": ENGINE_PEER_CASES}
 BOOL_ARMS = {"true", "false"}
 PACKAGE_ONLY_CASES = {
     'PeerSigningPolicyTests/rejectsMalformedTeam(_:)': {'""', '"ABC123"', '"ABCDEFGHIJK"', '"abcdef1234"',
@@ -37,6 +46,7 @@ SUITES = {
         "test_release_fixtures.FixtureGateTests.test_complete_passing_suite",
         "test_release_fixtures.HostedPeerGateTests.test_package_success_cannot_substitute_for_a_hosted_peer_run",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_result_requires_each_case_to_pass",
+        "test_release_fixtures.HostedPeerGateTests.test_peer_gate_requires_guard_admission_and_cleanup_cases",
         "test_release_fixtures.HostedPeerGateTests.test_hosted_receipt_binds_commit_and_result",
         "test_release_fixtures.HostedPeerGateTests.test_fresh_hosted_result_cannot_relabel_stale_products",
         "test_release_fixtures.HostedPeerGateTests.test_build_receipt_fingerprints_the_plan_host_and_test_bundle",
@@ -100,7 +110,7 @@ SUITES = {
         "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
         "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
         "HaloCoreTests.LLMPeerAdmissionTests/delayedInterruptionLeavesReplacementAndItsGuardIntact()",
-        *(f"HaloAppTests.{case}" for case in HOSTED_PEER_CASES),
+        *(f"{bundle}.{case}" for bundle, selected in XCODE_PEER_CASES.items() for case in selected),
     ),
     "peer-boundary": (
         "test_release_peer_boundary.PeerBoundaryTests.test_distribution_module_removes_development_constructors",
@@ -286,7 +296,7 @@ def run_peers():
 def expected_arms(identifier):
     if identifier in PACKAGE_ONLY_CASES:
         return PACKAGE_ONLY_CASES[identifier]
-    return BOOL_ARMS if identifier.endswith("(checkOnClient:)") else set()
+    return BOOL_ARMS if identifier.endswith(("(checkOnClient:)", "(retire:)")) else set()
 
 
 def complete_arms(actual, expected):
@@ -329,15 +339,16 @@ def hosted_peer_statuses(report):
 
     for plan in report.get("testNodes", []):
         for bundle in plan.get("children", []):
-            if bundle.get("name") != "HaloAppTests" or bundle.get("nodeType") != "Unit test bundle":
+            name = bundle.get("name")
+            if name not in XCODE_PEER_CASES or bundle.get("nodeType") != "Unit test bundle":
                 continue
             for suite in bundle.get("children", []):
                 for case in suite.get("children", []):
                     identifier = case.get("nodeIdentifier")
-                    if identifier in HOSTED_PEER_CASES and case.get("nodeType") == "Test Case":
-                        key = f"HaloAppTests.{identifier}"
+                    if identifier in XCODE_PEER_CASES[name] and case.get("nodeType") == "Test Case":
+                        key = f"{name}.{identifier}"
                         children = case.get("children", [])
-                        arms = [child["name"].removeprefix("checkOnClient: ") for child in children
+                        arms = [child["name"].removeprefix("checkOnClient: ").removeprefix("retire: ") for child in children
                                 if child.get("nodeType") == "Arguments"]
                         valid = (key not in statuses and passed(case) and len(arms) == len(children)
                                  and complete_arms(arms, expected_arms(identifier)))
@@ -352,7 +363,7 @@ def main(suite):
     if suite == "peers":
         hosted_result = os.environ.get("PEER_HOSTED_XCRESULT")
         if not hosted_result:
-            print("release-fixtures: set PEER_HOSTED_XCRESULT to the filtered HaloAppTests result bundle",
+            print("release-fixtures: set PEER_HOSTED_XCRESULT to the filtered Xcode peer result bundle",
                   file=sys.stderr)
             return 1
         try:
@@ -400,7 +411,9 @@ def hosted_receipt_path(result):
 HOSTED_PRODUCTS = Path("DerivedData/Build/Products")
 HOSTED_APP = Path("Debug/Halo.app")
 HOSTED_BUNDLE = Path("Contents/PlugIns/HaloAppTests.xctest")
-HOSTED_SUITES = ("PeerSigningPolicyTests", "SpeechServiceClientTests", "LLMPeerAdmissionTests")
+ENGINE_BUNDLE = Path("Debug/HaloLLMEngineTests.xctest")
+XCODE_PEER_FILTERS = tuple(dict.fromkeys(f"{bundle}/{case.split('/', 1)[0]}"
+                                         for bundle, cases in XCODE_PEER_CASES.items() for case in cases))
 
 
 def hosted_products(stage):
@@ -414,22 +427,29 @@ def hosted_products(stage):
     config = plistlib.loads(plan.read_bytes())
     version = config.get("__xctestrun_metadata__", {}).get("FormatVersion")
     if version == 1:
-        targets = [config.get("HaloAppTests", {})]
+        targets = [config.get(name, {}) for name in XCODE_PEER_CASES]
     elif version == 2:
-        targets = [target for item in config["TestConfigurations"] for target in item["TestTargets"]
-                   if target.get("BlueprintName") == "HaloAppTests"]
+        targets = [target for item in config["TestConfigurations"] for target in item["TestTargets"]]
     else:
         raise ValueError("unsupported hosted test plan format")
-    if len(targets) != 1 or not (
-        targets[0].get("BlueprintName") == "HaloAppTests"
-        and targets[0].get("IsAppHostedTestBundle") is True
-        and targets[0].get("TestHostPath") == f"__TESTROOT__/{HOSTED_APP}"
-        and targets[0].get("TestBundlePath") == f"__TESTHOST__/{HOSTED_BUNDLE}"
+    app_targets = [target for target in targets if target.get("BlueprintName") == "HaloAppTests"]
+    engine_targets = [target for target in targets if target.get("BlueprintName") == "HaloLLMEngineTests"]
+    if len(app_targets) != 1 or not (
+        app_targets[0].get("IsAppHostedTestBundle") is True
+        and app_targets[0].get("TestHostPath") == f"__TESTROOT__/{HOSTED_APP}"
+        and app_targets[0].get("TestBundlePath") == f"__TESTHOST__/{HOSTED_BUNDLE}"
     ):
         raise ValueError("test plan does not select the built HaloAppTests host and bundle")
+    if len(engine_targets) != 1 or not (
+        not engine_targets[0].get("IsAppHostedTestBundle")
+        and engine_targets[0].get("TestHostPath") == "__PLATFORMS__/MacOSX.platform/Developer/Library/Xcode/Agents/xctest"
+        and engine_targets[0].get("TestBundlePath") == f"__TESTROOT__/{ENGINE_BUNDLE}"
+    ):
+        raise ValueError("test plan does not select the built HaloLLMEngineTests bundle")
     app = products / HOSTED_APP
     return {"plan": str(plan.relative_to(stage)), "plan_sha256": sha256(plan),
-            "host_sha256": app_fingerprint(app), "test_bundle_sha256": app_fingerprint(app / HOSTED_BUNDLE)}
+            "host_sha256": app_fingerprint(app), "test_bundle_sha256": app_fingerprint(app / HOSTED_BUNDLE),
+            "engine_bundle_sha256": app_fingerprint(products / ENGINE_BUNDLE)}
 
 
 def build_hosted(stage):
@@ -467,7 +487,8 @@ def verify_hosted_build(stage, commit):
 
 def complete_hosted_report(report):
     statuses = hosted_peer_statuses(json.loads(report))
-    if any(statuses.get(f"HaloAppTests.{case}") != "passed" for case in HOSTED_PEER_CASES):
+    if any(statuses.get(f"{bundle}.{case}") != "passed"
+           for bundle, cases in XCODE_PEER_CASES.items() for case in cases):
         raise ValueError("hosted peer report is missing passing cases or arguments")
     return statuses
 
@@ -484,7 +505,7 @@ def run_hosted(result):
                     "/tmp/halo-hermes-snapshots.lock", "/usr/bin/xcrun", "xcodebuild", "test-without-building",
                     "-xctestrun", str(plan), "-destination", "platform=macOS,arch=arm64",
                     "-resultBundlePath", str(result), "-parallel-testing-enabled", "NO",
-                    *(f"-only-testing:HaloAppTests/{suite}" for suite in HOSTED_SUITES)], check=True)
+                    *(f"-only-testing:{selected}" for selected in XCODE_PEER_FILTERS)], check=True)
     if clean_source() != commit or verify_hosted_build(result.parent, commit) != (plan, build_digest):
         raise ValueError("source or build receipt changed during the hosted peer run")
     report = hosted_report(result)
