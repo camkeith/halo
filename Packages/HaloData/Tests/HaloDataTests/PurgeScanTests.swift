@@ -44,6 +44,41 @@ import Testing
         #expect(tombstones > 0)
     }
 
+    /// The same scan for a dictation with a corrected text and a replacement log: every copy goes with the delete,
+    /// including `dictation_replacement` and the rebuilt `dictation_fts`.
+    @Test func purgedDictationTokenIsAbsentFromTablesAndPages() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let tables = Set(try await applicationTables(store))
+        for table in [
+            "dictation_replacement", "dictionary_entry", "dictionary_alias", "vocabulary_tombstone",
+            "learn_candidate", "snippet",
+        ] {
+            #expect(tables.contains(table), "the scan walks \(table)")
+        }
+        let token = purgeToken()
+        let id = UUID()
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: sineSamples(16_000))
+        var fields = textFields("said \(token)")
+        fields.replacements = [
+            StoredReplacement(original: token, replacement: "Siobhan", occurrence: 0, kind: .alias, source: .dictionary)
+        ]
+        try await store.finishDictationJournal(id: id, text: fields)
+        let key = LocalStore.key(id)
+        try await store.setCorrectedText(id: key, text: "corrected \(token)")
+        #expect(try await textHit(store, token: token) != nil)
+
+        try await store.deleteDictation(id: key)
+        await store.close()
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await textHit(reopened, token: token) == nil)
+        #expect(!contains(Data(token.utf8), in: try await decryptedPages(reopened)))
+    }
+
     @Test func deleteNowOfAFiledAndTaggedNoteLeavesNoTokenAndNoTagRows() async throws {
         try await withStore { store in
             let when = try at("2026-11-01T00:00:00Z")
@@ -157,6 +192,14 @@ private func tokensRemain(_ store: LocalStore, _ tokens: [String]) async throws 
         if contains(Data(token.utf8), in: pages) { return true }
     }
     return false
+}
+
+/// Every application table the scan reads, from `sqlite_master`.
+private func applicationTables(_ store: LocalStore) async throws -> [String] {
+    try await store.withDatabase { db in
+        try String.fetchAll(
+            db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+    }
 }
 
 private func purgeToken() -> String {

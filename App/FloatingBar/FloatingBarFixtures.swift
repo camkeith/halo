@@ -7,6 +7,21 @@
     @MainActor enum FloatingBarFixtures {
         enum Sample {
             case listening, writing, ready, paused, notice, savedToDictations, recovered
+            /// A learning or Teach Halo notice (add-personalization D17).
+            case personal(FloatingBarNotice)
+        }
+
+        /// The learning and Teach Halo notices, by snapshot name, for the bar and the island (D19).
+        static let personalNotices: [(name: String, notice: FloatingBarNotice)] = [
+            ("learned", .learned(term: "Siobhan", alias: "Shivon")),
+            ("teach-confirm", .teachHaloConfirm(text: "Mairéad")),
+            ("teach-needs-selection", .teachHaloNeedsSelection),
+            ("teach-needs-copy", .teachHaloNeedsCopy),
+            ("teach-too-long", .teachHaloTooLong),
+        ]
+
+        static func personal(_ name: String) -> FloatingBarNotice {
+            personalNotices.first { $0.name == name }?.notice ?? .teachHaloNeedsSelection
         }
 
         static func window(_ sample: Sample) -> NSWindow {
@@ -44,6 +59,8 @@
                 return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
             case .recovered:
                 return FloatingBarModel(kind: .notice(.recovered(count: 2)))
+            case .personal(let notice):
+                return FloatingBarModel(kind: .notice(notice))
             }
         }
 

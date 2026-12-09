@@ -74,4 +74,24 @@ import Testing
         #expect(laidOut < 1_000)
         #expect(scroll.textView.textLayoutManager != nil)
     }
+
+    /// add-personalization D10: a replacement's words carry a dotted underline in `ink-3`, the letters stay `ink`, and
+    /// the rest of the text has no underline.
+    @Test func replacementWordsHaveADottedInkThreeUnderline() throws {
+        let text = "send it to Siobhan"
+        let input = DictationDetailInput(
+            id: "a", createdAt: Date(timeIntervalSince1970: 1_796_306_520), rawText: text,
+            replacements: [
+                DictationReplacementInput(
+                    ordinal: 0, original: "Shivon", replacement: "Siobhan", kind: .alias, source: .dictionary)
+            ])
+        let detail = DictationsViewState.detail(input, showFineness: true, clock: Self.clock)
+        let reading = DictationDetailScrollView.reading(text, markers: detail.markers)
+        let range = try #require(detail.markers.first?.range)
+        let style = reading.attribute(.underlineStyle, at: range.location, effectiveRange: nil) as? Int
+        #expect(style == NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue)
+        let color = reading.attribute(.underlineColor, at: range.location, effectiveRange: nil) as? NSColor
+        #expect(color?.usingColorSpace(.sRGB) == HaloTokens.Color.ink3.nsColor.usingColorSpace(.sRGB))
+        #expect(reading.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil)
+    }
 }

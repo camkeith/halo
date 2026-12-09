@@ -75,6 +75,31 @@ struct DictationCleanupTests {
             cleaner: fake.cleaner, lowPower: lowPower, clock: clock)
     }
 
+    // MARK: Glossary (add-personalization D7)
+
+    @Test func theGlossaryRestoresATermAndKeepsTheRuleText() async {
+        let fake = FakeCleaner(.text("We index it with PG vector."))
+        let cleaned = await DictationCleanup.run(
+            text: "um we index it with pgvector", language: .en, bundleID: Self.notes, context: nil,
+            settings: settings, cleaner: fake.cleaner, lowPower: false, clock: clock,
+            glossary: Glossary(entries: [GlossaryEntry(canonical: "pgvector")]))
+        #expect(cleaned.route == .model)
+        #expect(cleaned.text == "We index it with pgvector.")
+        #expect(cleaned.ruleText == "we index it with pgvector")
+        #expect(fake.requests.map(\.text) == ["we index it with pgvector"])
+    }
+
+    @Test func aDroppedTermFallsBackToTheRules() async {
+        let fake = FakeCleaner(.text("Send the build to Mark."))
+        let cleaned = await DictationCleanup.run(
+            text: "send the build to Siobhan no wait send the build to Mark", language: .en, bundleID: Self.notes,
+            context: nil, settings: settings, cleaner: fake.cleaner, lowPower: false, clock: clock,
+            glossary: Glossary(entries: [GlossaryEntry(canonical: "Siobhan")]))
+        #expect(cleaned.trip == .glossaryLock)
+        #expect(cleaned.route == .rules)
+        #expect(cleaned.text == cleaned.ruleText)
+    }
+
     // MARK: Routes and reasons
 
     @Test func theModelRouteUsesTheModelText() async {
