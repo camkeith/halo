@@ -264,6 +264,39 @@ import Testing
         #expect(harness.model.model.selection == .event(CalendarModelHarness.key("sam")))
     }
 
+    @Test func nowAndNextFindsFloatingEventsOnTheDisplayDayAndJumpsToTheirWallTime() async throws {
+        let sourceDay = FakeCalendar.date(9)
+        let shiftsBack = TimeZone.current.secondsFromGMT(for: sourceDay) >= 0
+        let zone = shiftsBack ? "Etc/GMT+2" : "Etc/GMT-2"
+        let hour = shiftsBack ? 0 : 23
+        let start = FakeCalendar.date(9, hour, 40)
+        let harness = CalendarSectionHarness(events: [
+            FakeCalendar.event(FakeCalendar.fields("floating", start: start, minutes: 15, timeZone: nil)),
+            FakeCalendar.event(FakeCalendar.fields("zoned", start: start, minutes: 15)),
+        ]) {
+            $0.timeZoneSupport = true
+            $0.displayZoneID = zone
+        }
+        let section = harness.section
+        let displayedStart = try #require(
+            section.calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: hour, minute: 40)))
+        let now = displayedStart.addingTimeInterval(-15 * 60)
+        let today = try #require(section.calendar.dateInterval(of: .day, for: now))
+        try #require(!today.contains(start))
+        harness.clock.now = now
+        section.show(.month, containing: FakeCalendar.date(1, month: 3))
+        section.setWindowVisible(true)
+        section.setVisible(true)
+        defer { section.setVisible(false) }
+        try #require(await eventually { section.nowNext != nil })
+
+        let key = CalendarModelHarness.key("floating")
+        #expect(section.nowNext?.next == key)
+        section.jump(to: key)
+        #expect(harness.model.model.selection == .event(key))
+        #expect(section.scrollRequest.minute == hour * 60 + 10)
+    }
+
     @Test func theHiddenButtonNamesWhatIsHidden() {
         #expect(CalendarHeaderText.hidden(calendars: 0, kinds: []) == nil)
         #expect(CalendarHeaderText.hidden(calendars: 2, kinds: []) == "2 calendars hidden")

@@ -103,7 +103,8 @@ import SwiftUI
     }
 
     private func updateTodayInterval() {
-        model.service.showToday(calendar.dateInterval(of: .day, for: now))
+        let displayCalendar = calendar
+        model.service.showToday(displayCalendar.dateInterval(of: .day, for: now), in: displayCalendar.timeZone)
     }
 
     // MARK: Header

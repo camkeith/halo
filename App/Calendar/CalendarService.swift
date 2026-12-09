@@ -41,7 +41,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     private(set) var cache = CalendarOccurrenceCache()
     /// Year's light occurrences.
     private(set) var yearCache = CalendarOccurrenceCache()
-    /// Today's visible events, independent of the displayed period. Nil until read successfully.
+    /// Today's visible events in display time, independent of the displayed period. Nil until read successfully.
     private(set) var todayOccurrences: [CalendarOccurrence]?
     private(set) var calendars: [CalendarInfo] = []
     private(set) var hidden: Set<HiddenCalendar> = []
@@ -52,7 +52,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     @ObservationIgnored let store: CalendarStore
     @ObservationIgnored private let clock: CalendarSyncClock
     @ObservationIgnored private var period: (interval: DateInterval, scale: Scale)?
-    @ObservationIgnored private var todayInterval: DateInterval?
+    @ObservationIgnored private var today: DisplayDay?
     @ObservationIgnored private var observation: (any CalendarChangeObservation)?
     @ObservationIgnored private var coalescing: (count: Int, first: Duration, task: Task<Void, Never>)?
     @ObservationIgnored private var fetching = false
@@ -133,9 +133,15 @@ nonisolated struct CalendarSyncClock: Sendable {
         refetch()
     }
 
-    func showToday(_ interval: DateInterval?) {
-        guard todayInterval != interval else { return }
-        todayInterval = interval
+    private struct DisplayDay: Equatable {
+        let interval: DateInterval
+        let zone: TimeZone
+    }
+
+    func showToday(_ interval: DateInterval?, in zone: TimeZone) {
+        let day = interval.map { DisplayDay(interval: $0, zone: zone) }
+        guard today != day else { return }
+        today = day
         todayOccurrences = nil
         refetch()
     }
@@ -284,20 +290,22 @@ nonisolated struct CalendarSyncClock: Sendable {
         if period.scale == .days { lastFetchCenter = Self.center(period.interval) }
         let scale = period.scale
         let hidden = self.hidden
-        let today = todayInterval
+        let today = self.today
         fetchedSinceAppear = true
         Task { [weak self, store] in
             let result = try? await store.fetch(interval, hidden: hidden, depth: scale == .year ? .light : .full)
             if let today, self?.canPublishToday(today, hidden: hidden) == true {
+                let todayRange = CalendarTimeRules.fetchInterval(for: today.interval, in: .current)
                 let todayResult: CalendarFetch?
-                if interval.start <= today.start, today.end <= interval.end {
+                if interval.start <= todayRange.start, todayRange.end <= interval.end {
                     todayResult = result
                 } else {
-                    todayResult = try? await store.fetch(
-                        CalendarTimeRules.fetchInterval(for: today, in: .current), hidden: hidden, depth: .light)
+                    todayResult = try? await store.fetch(todayRange, hidden: hidden, depth: .light)
                 }
                 if let self, let todayResult, canPublishToday(today, hidden: hidden) {
-                    let occurrences = todayResult.occurrences.filter { CalendarOccurrenceCache.overlaps($0, today) }
+                    let occurrences = todayResult.occurrences
+                        .map { CalendarWeekGrid.project($0, to: today.zone) }
+                        .filter { CalendarOccurrenceCache.overlaps($0, today.interval) }
                     if todayOccurrences != occurrences { todayOccurrences = occurrences }
                 }
             }
@@ -305,8 +313,8 @@ nonisolated struct CalendarSyncClock: Sendable {
         }
     }
 
-    private func canPublishToday(_ interval: DateInterval, hidden: Set<HiddenCalendar>) -> Bool {
-        isVisible && access == .fullAccess && todayInterval == interval && self.hidden == hidden
+    private func canPublishToday(_ day: DisplayDay, hidden: Set<HiddenCalendar>) -> Bool {
+        isVisible && access == .fullAccess && today == day && self.hidden == hidden
     }
 
     private func finishFetch(_ result: CalendarFetch?, scale: Scale) {
