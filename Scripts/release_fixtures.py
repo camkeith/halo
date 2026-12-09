@@ -178,6 +178,7 @@ SUITES = {
         "test_release_fixtures.PackageTests.test_package_writers_refuse_shared_or_replaced_candidate_root",
         "test_release_fixtures.PackageTests.test_readback_refuses_scratch_inside_candidate",
         "test_release_fixtures.PackageTests.test_local_verify_dispatches_without_notary_authorization",
+        "test_release_fixtures.PackageTests.test_make_local_verify_refuses_reservation_mismatches_before_mount",
         "test_release_fixtures.PackageTests.test_two_notarizations_and_final_stapled_digest",
         "test_release_fixtures.PackageTests.test_app_retry_finishes_same_stapled_bundle_after_receipt_interruption",
         "test_release_fixtures.PackageTests.test_app_retry_refuses_same_bytes_from_another_bundle",

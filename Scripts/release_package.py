@@ -19,8 +19,11 @@ import tempfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from release_approval import read_object, source_receipt
 from release_export import check_export, developer_id_requirement, tool_output
-from release_inputs import digest
+from release_inputs import ReleaseInputs, check_bundle_builds, digest
+from release_lanes import HALO_BUNDLES
+from release_plan import fixture_plan
 from release_published import verify_published_fixture
 
 
@@ -112,6 +115,38 @@ def read_receipt(path):
     if not isinstance(receipt, dict):
         raise ValueError(f"invalid {path.name}")
     return receipt
+
+
+def package_inputs(directory, plan_path, commit):
+    plan = read_receipt(plan_path)
+    try:
+        inputs = ReleaseInputs(plan["tag"], plan["build"], commit)
+    except (KeyError, TypeError):
+        raise ValueError("invalid fixture release plan") from None
+    if plan.get("commit") != commit:
+        raise ValueError("fixture plan does not match requested COMMIT")
+    if plan != fixture_plan(inputs) or plan["promotable"] is not False:
+        raise ValueError("invalid fixture release plan")
+    try:
+        source = source_receipt(read_receipt(directory / "source-receipt.json"))
+    except (KeyError, TypeError, AttributeError):
+        raise ValueError("invalid source-receipt.json") from None
+    if source.inputs != inputs:
+        raise ValueError("source receipt does not match the release plan")
+    return inputs
+
+
+def check_package_builds(app, inputs):
+    metadata = {}
+    for name, (location, _) in HALO_BUNDLES.items():
+        info = app / location / "Contents/Info.plist"
+        for path in (info, *info.parents):
+            if path.is_symlink():
+                raise ValueError(f"{name}: bundle metadata path must not traverse symlinks")
+            if path == app:
+                break
+        metadata[name] = read_object(info, plistlib.loads)[0]
+    check_bundle_builds(inputs, metadata)
 
 
 def stage_receipt(path, receipt):
@@ -305,11 +340,13 @@ class PackageRelease:
             ready.rename(pending)
             sync_path(self.directory, os.O_RDONLY | os.O_DIRECTORY)
 
-    def verified_app_receipt(self):
+    def verified_app_receipt(self, *, inputs=None):
         receipt = read_receipt(self.app_receipt)
         read_log(receipt)
         if app_fingerprint(self.app) != receipt.get("app_sha256"):
             raise ValueError("stapled app differs from app notarization receipt")
+        if inputs is not None:
+            check_package_builds(self.app, inputs)
         self.check_stapled_app(self.app)
         return receipt
 
@@ -430,9 +467,10 @@ class PackageRelease:
             raise ValueError("DMG differs from its final stapled receipt")
         return job
 
-    def verify(self, *, commit):
-        canonical = canonical_legal_hashes(commit)
-        app = self.verified_app_receipt()
+    def verify(self, *, commit, plan_path):
+        inputs = package_inputs(self.directory, plan_path, commit)
+        canonical = canonical_legal_hashes(inputs.commit)
+        app = self.verified_app_receipt(inputs=inputs)
         image = read_receipt(self.dmg_receipt)
         job = self.check_dmg_binding(self.dmg, image, app)
         legal_hashes = self.readback(self.dmg, app["app_sha256"], image.get("notices_sha256"),
@@ -440,8 +478,9 @@ class PackageRelease:
         if sha256(self.dmg) != image["dmg_sha256"]:
             raise ValueError("DMG changed during readback")
         return {"app_submission_id": app["submission_id"], "dmg_submission_id": job,
+                "app_sha256": app["app_sha256"], "promotable": False,
                 "dmg_sha256": image["dmg_sha256"], "dmg_bytes": image["dmg_bytes"],
-                "commit": commit, "legal_hashes": legal_hashes}
+                "tag": inputs.tag, "build": inputs.build, "commit": inputs.commit, "legal_hashes": legal_hashes}
 
 
 def main():
@@ -472,7 +511,10 @@ def main():
             raise ValueError("RELEASE_FEED_URL and RELEASE_PUBLIC_ED_KEY are required for local package verification")
         release = PackageRelease(Path(directory), os.environ.get("TEAM_ID", ""),
                                  feed_url=feed_url, public_key=public_key)
-        print(json.dumps(release.verify(commit=os.environ.get("COMMIT", "")), sort_keys=True))
+        plan = os.environ.get("RELEASE_PLAN")
+        if not plan:
+            raise ValueError("RELEASE_PLAN is required for local package verification")
+        print(json.dumps(release.verify(commit=os.environ.get("COMMIT", ""), plan_path=Path(plan)), sort_keys=True))
         print("ok release-verify: local package only; no release approval or publication")
     except (OSError, ValueError, plistlib.InvalidFileException) as error:
         parser.exit(1, f"{args.stage}: {error}\n")

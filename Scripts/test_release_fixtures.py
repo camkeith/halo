@@ -1579,6 +1579,55 @@ class PackageTests(unittest.TestCase):
     def canonical_document(self, commit, name):
         return subprocess.check_output(["/usr/bin/git", "show", f"{commit}:docs/legal/{name}"], cwd=ROOT)
 
+    def write_package_binding(self, directory, *, wrong_build=None):
+        from release_inputs import ReleaseInputs
+        from release_lanes import HALO_BUNDLES
+        from release_plan import fixture_plan
+
+        inputs = ReleaseInputs("v0.1.0", "9", self.candidate_commit())
+        for name, (location, _) in HALO_BUNDLES.items():
+            plist = directory / "Halo.app" / location / "Contents/Info.plist"
+            plist.parent.mkdir(parents=True, exist_ok=True)
+            plist.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.1.0",
+                                             "CFBundleVersion": "8" if name == wrong_build else "9"}))
+        source = directory / "source-receipt.json"
+        source.write_text(json.dumps({"inputs": {"tag": "v0.1.0", "build": "9", "commit": inputs.commit},
+                                      "lock_sha256": "0" * 64, "xcode": "fixture", "metal": "fixture"}))
+        # The expectation lives outside the candidate and is not derived from its receipt.
+        temporary = tempfile.TemporaryDirectory(dir=directory.parent)
+        self.addCleanup(temporary.cleanup)
+        plan = Path(temporary.name) / "plan.json"
+        plan.write_text(json.dumps(fixture_plan(inputs)))
+        return plan
+
+    def test_make_local_verify_refuses_reservation_mismatches_before_mount(self):
+        for mismatch, diagnostic in (
+                ("build", "HaloSpeech: wrong TAG or BUILD; expected 0.1.0 / 9, got 0.1.0 / 8"),
+                ("source", "source receipt does not match the release plan"),
+                ("plan", "fixture plan does not match requested COMMIT"),
+                ("missing plan", "RELEASE_PLAN is required for local package verification")):
+            with self.subTest(mismatch=mismatch):
+                release, path, _ = self.fixture()
+                plan = self.write_package_binding(path, wrong_build="HaloSpeech" if mismatch == "build" else None)
+                if mismatch in ("source", "plan"):
+                    record = path / "source-receipt.json" if mismatch == "source" else plan
+                    payload = json.loads(record.read_text())
+                    inputs = payload["inputs"] if mismatch == "source" else payload
+                    inputs["commit"] = "f" * 40
+                    record.write_text(json.dumps(payload))
+                release.notarize_app()
+                release.package_dmg()
+                result = subprocess.run(
+                    ["/usr/bin/make", "-s", "release-verify", "MODE=local", f"RELEASE_DIR={path}",
+                     "TEAM_ID=ABCDE12345", f"COMMIT={self.candidate_commit()}",
+                     f"RELEASE_PLAN={'' if mismatch == 'missing plan' else plan}",
+                     f"RELEASE_FEED_URL={ExportTests.FEED_URL}", f"RELEASE_PUBLIC_ED_KEY={ExportTests.PUBLIC_KEY}"],
+                    cwd=ROOT, capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"release-verify: {diagnostic}", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def fixture(self, failure=None, *, native_image=False):
         from release_package import PackageRelease, tool_output
 
@@ -1733,26 +1782,28 @@ class PackageTests(unittest.TestCase):
 
     def test_readback_refuses_scratch_inside_candidate(self):
         release, path, calls = self.fixture()
+        plan = self.write_package_binding(path)
         release.notarize_app()
         release.package_dmg()
         calls.clear()
         entries = set(path.iterdir())
         with patch("release_package.tempfile.gettempdir", return_value=str(path)):
             with self.assertRaisesRegex(ValueError, "mount scratch must be outside RELEASE_DIR"):
-                release.verify(commit=self.candidate_commit())
+                release.verify(commit=self.candidate_commit(), plan_path=plan)
         self.assertFalse(any(call[:2] == ("/usr/bin/hdiutil", "attach") for call in calls))
         self.assertEqual(set(path.iterdir()), entries)
 
     def test_local_verify_dispatches_without_notary_authorization(self):
-        from release_package import main
+        from release_package import app_fingerprint, main
 
         release, path, calls = self.fixture()
+        plan = self.write_package_binding(path)
         release.notarize_app()
         release.package_dmg()
         calls.clear()
         stdout = io.StringIO()
         with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345",
-                                     "COMMIT": self.candidate_commit(),
+                                     "COMMIT": self.candidate_commit(), "RELEASE_PLAN": str(plan),
                                      "RELEASE_FEED_URL": ExportTests.FEED_URL,
                                      "RELEASE_PUBLIC_ED_KEY": ExportTests.PUBLIC_KEY}, clear=True), \
                 patch.object(sys, "argv", ["release_package.py", "release-verify"]), \
@@ -1772,6 +1823,10 @@ class PackageTests(unittest.TestCase):
         self.assertIn("ok release-verify: local package only", stdout.getvalue())
         receipt = json.loads(stdout.getvalue().splitlines()[0])
         self.assertEqual(receipt["commit"], self.candidate_commit())
+        self.assertEqual((receipt["tag"], receipt["build"]), ("v0.1.0", "9"))
+        self.assertIs(receipt["promotable"], False)
+        self.assertEqual(receipt["app_sha256"], app_fingerprint(release.app))
+        self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(release.dmg.read_bytes()).hexdigest())
         expected = {name: hashlib.sha256(self.canonical_document(receipt["commit"], name)).hexdigest()
                     for name in ("privacy.md", "terms.md")}
         self.assertEqual(receipt["legal_hashes"], {"canonical": expected, "mounted": expected})
@@ -1780,9 +1835,10 @@ class PackageTests(unittest.TestCase):
 
     def test_two_notarizations_and_final_stapled_digest(self):
         release, path, calls = self.fixture()
+        plan = self.write_package_binding(path)
         release.notarize_app()
         release.package_dmg()
-        receipt = release.verify(commit=self.candidate_commit())
+        receipt = release.verify(commit=self.candidate_commit(), plan_path=plan)
         self.assertEqual(receipt["app_submission_id"], self.APP_ID)
         self.assertEqual(receipt["dmg_submission_id"], self.DMG_ID)
         self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(b"image+signature+dmg ticket").hexdigest())
@@ -1902,6 +1958,7 @@ class PackageTests(unittest.TestCase):
         from release_package import main
 
         release, path, calls = self.fixture(native_image=True)
+        plan = self.write_package_binding(path)
         commit = self.candidate_commit()
         resources = path / "Halo.app/Contents/Resources"
         # The app and mounted copy agree, but both have the wrong Terms.
@@ -1911,6 +1968,7 @@ class PackageTests(unittest.TestCase):
         calls.clear()
         stderr = io.StringIO()
         with patch.dict(os.environ, {"RELEASE_DIR": str(path), "TEAM_ID": "ABCDE12345", "COMMIT": commit,
+                                     "RELEASE_PLAN": str(plan),
                                      "RELEASE_FEED_URL": ExportTests.FEED_URL,
                                      "RELEASE_PUBLIC_ED_KEY": ExportTests.PUBLIC_KEY}, clear=True), \
                 patch.object(sys, "argv", ["release_package.py", "release-verify"]), \
@@ -1924,18 +1982,20 @@ class PackageTests(unittest.TestCase):
 
     def test_verify_rejects_changed_dmg_without_renotarizing(self):
         release, path, calls = self.fixture()
+        plan = self.write_package_binding(path)
         release.notarize_app()
         release.package_dmg()
         (path / "Halo.dmg").write_bytes(b"another payload")
         calls.clear()
         with self.assertRaisesRegex(ValueError, "DMG differs from"):
-            release.verify(commit=self.candidate_commit())
+            release.verify(commit=self.candidate_commit(), plan_path=plan)
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
 
     def test_native_image_retry_finishes_the_same_verified_bytes(self):
         from release_package import PackageRelease
 
-        release, _, calls = self.fixture(native_image=True)
+        release, path, calls = self.fixture(native_image=True)
+        plan = self.write_package_binding(path)
         release.notarize_app()
         link = os.link
 
@@ -1952,7 +2012,7 @@ class PackageTests(unittest.TestCase):
         inode = release.dmg.stat().st_ino
         self.assertFalse(release.dmg_receipt.exists())
         with self.assertRaisesRegex(ValueError, "missing dmg-notary.json"):
-            release.verify(commit=self.candidate_commit())
+            release.verify(commit=self.candidate_commit(), plan_path=plan)
         calls.clear()
         release = PackageRelease(release.directory, release.team, feed_url=release.feed_url,
                                  public_key=release.public_key, profile=release.profile,
@@ -1961,7 +2021,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(release.dmg.read_bytes(), original)
         self.assertEqual(release.dmg.stat().st_ino, inode)
         self.assertEqual(receipt["dmg_sha256"], hashlib.sha256(original).hexdigest())
-        verified = release.verify(commit=self.candidate_commit())
+        verified = release.verify(commit=self.candidate_commit(), plan_path=plan)
         self.assertEqual(verified["dmg_sha256"], receipt["dmg_sha256"])
         self.assertFalse((release.directory / ".dmg-pending").exists())
         self.assertFalse(any(call[1:2] in (("create",), ("--sign",), ("notarytool",))
