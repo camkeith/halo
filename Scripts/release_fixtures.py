@@ -134,6 +134,7 @@ SUITES = {
         "test_release_fixtures.ExportTests.test_rejects_inconsistent_xpc_team_metadata",
         "test_release_fixtures.ExportTests.test_rejects_forbidden_entitlements_on_every_slice",
         "test_release_fixtures.ExportTests.test_rejects_missing_helper_and_wrong_architecture",
+        "test_release_fixtures.ExportTests.test_export_checks_real_payload_inventory",
     ),
     "package": (
         "test_release_fixtures.PackageTests.test_make_targets_require_explicit_candidate_directory",

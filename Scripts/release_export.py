@@ -1,9 +1,11 @@
 """Read-only Distribution export identity checks. Not a release authorization."""
 
 import argparse
+import os
 from pathlib import Path
 import plistlib
 import re
+import stat
 import subprocess
 import sys
 
@@ -29,6 +31,42 @@ FORBIDDEN = {
     "com.apple.security.cs.allow-dyld-environment-variables", "com.apple.security.automation.apple-events",
 }
 AUDIO_INPUT = "com.apple.security.device.audio-input"
+PAYLOAD_MANIFEST = Path(__file__).with_name("release_export_payload.txt")
+SPARKLE_ALIASES = {
+    f"{SPARKLE}/Versions/Current": "B",
+    **{f"{SPARKLE}/{name}": f"Versions/Current/{name}"
+       for name in ("Autoupdate", "Resources", "Sparkle", "Updater.app", "XPCServices")},
+}
+
+
+def check_payload(app):
+    """Reject unexpected on-disk entries before running any tool on the bundle."""
+    if not stat.S_ISDIR(app.lstat().st_mode):
+        raise ValueError("expected a real Halo.app directory")
+    allowed_files = {line for line in PAYLOAD_MANIFEST.read_text().splitlines()
+                     if line and not line.startswith("#")}
+    allowed_dirs = {parent.as_posix() for path in allowed_files for parent in Path(path).parents}
+    aliases = []
+
+    def walk(directory):
+        for entry in sorted(directory.iterdir()):
+            relative = entry.relative_to(app).as_posix()
+            mode = entry.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                if os.readlink(entry) != SPARKLE_ALIASES.get(relative):
+                    raise ValueError(f"Distribution layout: unexpected symlink: {relative}")
+                aliases.append(entry)
+            elif stat.S_ISDIR(mode) and relative in allowed_dirs:
+                walk(entry)
+            elif not (stat.S_ISREG(mode) and relative in allowed_files):
+                raise ValueError(f"Distribution layout: unexpected payload: {relative}")
+
+    walk(app)
+    # The exact relative targets above can only lead to known paths in the
+    # inspected tree. Confirm they exist after checking every on-disk link.
+    for entry in aliases:
+        if not entry.exists():
+            raise ValueError(f"Distribution layout: dangling symlink: {entry.relative_to(app)}")
 
 
 def tool_output(tool, *args):
@@ -79,6 +117,7 @@ def check_export(app, team, *, feed_url, public_key, inspect=inspect_lane, tool=
     """Check known layout and signing invariants, not the pending OD6 profile matrix."""
     if not re.fullmatch(r"[A-Z0-9]{10}", team):
         raise ValueError("TEAM_ID must be exactly ten uppercase ASCII letters or digits")
+    check_payload(app)
     layout = inspect(app)
     problems = lane_problems("Distribution", *layout, updater_profile="shipping",
                              feed_url=feed_url, public_key=public_key)
@@ -118,7 +157,7 @@ def main():
         check_export(args.app, args.team, feed_url=args.feed_url, public_key=args.public_ed_key)
     except (ValueError, OSError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
         parser.exit(1, f"release-export-check: {error}\n")
-    print("ok release-export-check: layout and signing invariants only; profiles and release approval unverified")
+    print("ok release-export-check: layout, payload paths and signing invariants only; profiles and approval unverified")
 
 
 if __name__ == "__main__":

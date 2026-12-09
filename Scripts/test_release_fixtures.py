@@ -1001,11 +1001,14 @@ class ExportTests(unittest.TestCase):
         }
 
     def check_export(self, *, mutation=None, bad_layout=None, peer_team_override=None, updater=None,
-                     feed_url=FEED_URL, public_key=PUBLIC_KEY):
+                     feed_url=FEED_URL, public_key=PUBLIC_KEY, payload=None):
         from release_export import check_export
-        from release_lanes import SERVICE_DIR, SPARKLE_VERSION
+        from release_lanes import HALO_BUNDLES, SERVICE_DIR, SPARKLE, SPARKLE_IMAGES, SPARKLE_VERSION, inspect_lane
 
-        app = Path("/fixture/Halo.app")
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        app = Path(temporary.name) / "Halo.app"
+        app.mkdir()
         layout = LanePolicyTests().fixture("Distribution")
         layout[0]["Halo"].update(self.shipping_info() if updater is None else updater)
         for info in layout[0].values():
@@ -1019,6 +1022,40 @@ class ExportTests(unittest.TestCase):
         helper = f"{SPARKLE_VERSION}/XPCServices/Installer.xpc"
         if bad_layout == "missing helper":
             layout[1].remove(helper)
+
+        def write(relative, data):
+            path = app / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+        # Exercise the real filesystem inventory and static inspection for the payload cases.
+        if payload is not None:
+            for name, (location, _) in HALO_BUNDLES.items():
+                write(Path(location) / "Contents/Info.plist",
+                      plistlib.dumps({**layout[0][name], "CFBundleExecutable": name}))
+                write(Path(location) / "Contents/MacOS" / name, bytes.fromhex("cffaedfe"))
+            for path in SPARKLE_IMAGES:
+                write(path, bytes.fromhex("cffaedfe"))
+            write("Contents/Resources/ModelCatalog.json", b"{}")
+            write(f"{SPARKLE_VERSION}/Resources/Base.lproj/Sparkle.strings", b"strings")
+            write("Contents/XPCServices/HaloSpeech.xpc/Contents/Resources/LICENSE", b"notice")
+            (app / SPARKLE / "Versions/Current").symlink_to("B")
+            (app / SPARKLE / "Resources").symlink_to("Versions/Current/Resources")
+            (app / SPARKLE / "Updater.app").symlink_to("Versions/Current/Updater.app")
+            if payload == "weights":
+                write("Contents/Resources/weights.gguf", b"GGUF fixture, not a Mach-O")
+            elif payload == "development":
+                write(f"{SPARKLE_VERSION}/Resources/Base.lproj/debug.txt", b"development fixture")
+            elif payload == "escaping alias":
+                outside = Path(temporary.name) / "outside"
+                outside.mkdir()
+                alias = app / SPARKLE / "Resources"
+                alias.unlink()
+                alias.symlink_to(outside)
+            elif payload == "resource substitution":
+                resource = app / "Contents/Resources/ModelCatalog.json"
+                resource.unlink()
+                resource.symlink_to("../Info.plist")
         speech = f"{SERVICE_DIR}/HaloSpeech.xpc"
         calls = []
 
@@ -1046,7 +1083,17 @@ class ExportTests(unittest.TestCase):
             return (f"TeamIdentifier={self.TEAM}\nCodeDirectory v=20500 flags=0x10000(runtime)\n"
                     "Timestamp=Dec 8, 2026 at 10:00:00 AM\n")
 
-        check_export(app, self.TEAM, feed_url=feed_url, public_key=public_key, inspect=lambda _: layout, tool=tool)
+        def inspect_tool(executable, *args):
+            if executable == "/usr/bin/lipo":
+                return "arm64"
+            if executable == "/usr/bin/otool" and args[-1] == app / "Contents/MacOS/Halo":
+                return "\t@rpath/Sparkle.framework/Versions/B/Sparkle (compatibility version 1.0.0)\n"
+            self.assertIn(executable, ("/usr/bin/otool", "/usr/bin/strings"))
+            return ""
+
+        with patch("release_lanes.tool_output", side_effect=inspect_tool):
+            check_export(app, self.TEAM, feed_url=feed_url, public_key=public_key,
+                         inspect=inspect_lane if payload is not None else lambda _: layout, tool=tool)
         return calls
 
     def test_export_identity_and_layout_pass(self):
@@ -1127,6 +1174,17 @@ class ExportTests(unittest.TestCase):
         for mutation, diagnostic in (("missing helper", "missing bundle"), ("architecture", "expected arm64")):
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, diagnostic):
                 self.check_export(bad_layout=mutation)
+
+    def test_export_checks_real_payload_inventory(self):
+        self.assertEqual(sum("-R" in call for call in self.check_export(payload="approved")), 8)
+        for payload, diagnostic in (
+            ("weights", "unexpected payload.*weights.gguf"),
+            ("development", "unexpected payload.*debug.txt"),
+            ("escaping alias", "unexpected symlink.*Sparkle.framework/Resources"),
+            ("resource substitution", "unexpected symlink.*ModelCatalog.json"),
+        ):
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, diagnostic):
+                self.check_export(payload=payload)
 
 
 class PackageTests(unittest.TestCase):
