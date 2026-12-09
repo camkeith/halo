@@ -122,6 +122,9 @@ public struct MainWindowView: View {
             } else {
                 Ground()
             }
+        case .askChatList:
+            // The Ask owner draws this route inside its own stack.
+            Ground()
         }
     }
 

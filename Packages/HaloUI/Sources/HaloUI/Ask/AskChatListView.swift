@@ -52,12 +52,12 @@ public struct AskChatListView: View {
     private let format: AskTimeFormat
     private let now: Date
     private let open: (String) -> Void
-    private let rename: (String) -> Void
+    private let rename: ((String) -> Void)?
     private let moveToTrash: (String) -> Void
 
     public init(
         chats: [AskChatRowInput], format: AskTimeFormat = AskTimeFormat(), now: Date = .now,
-        open: @escaping (String) -> Void, rename: @escaping (String) -> Void, moveToTrash: @escaping (String) -> Void
+        open: @escaping (String) -> Void, rename: ((String) -> Void)? = nil, moveToTrash: @escaping (String) -> Void
     ) {
         self.chats = chats
         self.format = format
@@ -80,7 +80,7 @@ public struct AskChatListView: View {
                             AskChatRow(chat: chat, format: format, now: now, open: open)
                                 .contextMenu {
                                     Button("Open") { open(chat.id) }
-                                    Button("Rename…") { rename(chat.id) }
+                                    if let rename { Button("Rename…") { rename(chat.id) } }
                                     Button("Move to Trash", role: .destructive) { moveToTrash(chat.id) }
                                         .keyboardShortcut(.delete, modifiers: .command)
                                 }
@@ -103,7 +103,18 @@ struct AskChatRow: View {
     let open: (String) -> Void
 
     var body: some View {
-        AskLedgerButton {
+        if case .writing(let since) = chat.state {
+            SwiftUI.TimelineView(.periodic(from: since, by: 1)) { context in row(at: context.date) }
+        } else {
+            row(at: now)
+        }
+    }
+
+    private func row(at date: Date) -> some View {
+        let time = format.time(chat.updatedAt, now: now)
+        let status = chat.state.status(at: date)
+        let details = [time, status].compactMap { $0 }.joined(separator: ", ")
+        return AskLedgerButton(labelText: chat.title, details: details) {
             open(chat.id)
         } label: {
             HStack(spacing: HaloTokens.Spacing.sm) {
@@ -112,8 +123,8 @@ struct AskChatRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xxs) {
-                    Text(format.time(chat.updatedAt, now: now))
-                    rowStatus
+                    Text(time)
+                    rowStatus(status)
                 }
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -122,16 +133,12 @@ struct AskChatRow: View {
         }
     }
 
-    @ViewBuilder private var rowStatus: some View {
+    @ViewBuilder private func rowStatus(_ status: String?) -> some View {
         switch chat.state {
         case .idle:
             EmptyView()
-        case .writing(let since):
-            SwiftUI.TimelineView(.periodic(from: since, by: 1)) { context in
-                Text(chat.state.status(at: context.date) ?? "")
-            }
-        case .waiting:
-            Text(chat.state.status(at: now) ?? "")
+        case .writing, .waiting:
+            Text(status ?? "")
         case .unread:
             Circle()
                 .fill(HaloTokens.Color.graphite.color)
@@ -143,28 +150,25 @@ struct AskChatRow: View {
 
 /// Compact, wrapping rows shared by Recent, the full list and the quiet starter suggestions.
 struct AskLedgerButton<Label: View>: View {
+    let labelText: String
+    let details: String
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
-            label()
-                .padding(.horizontal, HaloTokens.Spacing.sm)
-                .padding(.vertical, HaloTokens.Spacing.xs)
-                .frame(maxWidth: .infinity, minHeight: HaloTokens.Layout.compactRow, alignment: .leading)
-                .background {
-                    if hovered {
-                        RoundedRectangle(cornerRadius: HaloTokens.Radius.lg).fill(HaloTokens.Color.sunken.color)
-                    }
+        label()
+            .padding(.horizontal, HaloTokens.Spacing.sm)
+            .padding(.vertical, HaloTokens.Spacing.xs)
+            .frame(maxWidth: .infinity, minHeight: HaloTokens.Layout.compactRow, alignment: .leading)
+            .background {
+                if hovered {
+                    RoundedRectangle(cornerRadius: HaloTokens.Radius.lg).fill(HaloTokens.Color.sunken.color)
                 }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .onKeyPress(.return) {
-            action()
-            return .handled
-        }
+            }
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+            .overlay { AskPressControl(label: labelText, value: details, activate: action) }
+            .onHover { hovered = $0 }
     }
 }

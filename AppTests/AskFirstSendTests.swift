@@ -8,6 +8,74 @@ import Testing
 
 @testable import Halo
 
+@Suite @MainActor struct AskSectionTests {
+    @Test func showAllOpensSixthChatAndBackReturnsToTheList() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        var ids: [String] = []
+        let titles = (1...6).map { "Orchard conversation \($0)" }
+        for (index, title) in titles.enumerated() {
+            let date = now.addingTimeInterval(-Double(index) * 60)
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: title, sentAt: date,
+                lookIn: .init(shipped: [.dictations]))
+            let id = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+            ids.append(id)
+        }
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = AskFirstSendTests.RecordingService()
+        let session = AskSession(store: store, runner: AskRunner(store: store, service: service, tier: .essentials))
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+
+        try await AskFirstSendTests.waitForAsk { session.recent.map(\.id) == Array(ids.prefix(5)) }
+        try await AskFirstSendTests.waitForAsk {
+            button("Show All", in: content) != nil && titles.prefix(5).allSatisfy { button($0, in: content) != nil }
+        }
+        let showAll = try #require(button("Show All", in: content))
+        #expect(button(titles[5], in: content) == nil)
+        #expect(showAll.accessibilityPerformPress())
+        try await AskFirstSendTests.waitForAsk { titles.allSatisfy { button($0, in: content) != nil } }
+        let sixth = try #require(button(titles[5], in: content))
+        #expect(sixth.accessibilityPerformPress())
+        try await AskFirstSendTests.waitForAsk {
+            session.transcript?.thread.id == ids[5] && allViews(in: content).contains { $0 is AskThreadView }
+        }
+        #expect(session.transcript?.thread.selectedPath().first?.text == titles[5])
+        library.perform(.back)
+        try await AskFirstSendTests.waitForAsk { button(titles[5], in: content) != nil }
+        library.perform(.back)
+        try await AskFirstSendTests.waitForAsk { button("Show All", in: content) != nil }
+        #expect(library.state.path.isEmpty)
+        #expect(button(titles[5], in: content) == nil)
+        #expect(await service.requests == 0)
+    }
+
+    private func button(_ label: String, in content: NSView) -> (any NSAccessibilityProtocol)? {
+        content.layoutSubtreeIfNeeded()
+        var pending: [Any] = [content]
+        var visited = Set<ObjectIdentifier>()
+        while let next = pending.popLast() {
+            guard let element = next as? any NSAccessibilityProtocol,
+                visited.insert(ObjectIdentifier(element)).inserted
+            else { continue }
+            if element.accessibilityRole() == .button, element.accessibilityLabel() == label {
+                return element
+            }
+            pending.append(contentsOf: element.accessibilityChildren() ?? [])
+            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
+        }
+        return nil
+    }
+}
+
 @Suite(.serialized) @MainActor struct AskLandingStarterTests {
     @Test(arguments: [false, true]) func landingStarterFillsTheComposerWithoutSending(hasDictations: Bool) async throws
     {

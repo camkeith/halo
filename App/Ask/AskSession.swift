@@ -234,6 +234,10 @@ import Observation
         if let rows = try? await store.recentConversations(limit: 5), !Task.isCancelled { recent = rows }
     }
 
+    func allChats() async throws -> [AskConversationRow] {
+        try await store.allConversations(before: nil, limit: Int.max)
+    }
+
     func landingStarters(facts: AskStarters.Facts, recentDictationIDs: [String], now: Date, calendar: Calendar)
         async -> [String]
     {

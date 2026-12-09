@@ -3,6 +3,7 @@ import Foundation
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
     case item(ItemKind, String)
+    case askChatList
 }
 
 /// What the App may supply a view for (D3): an item, or a section's collection root. HaloUI never imports another

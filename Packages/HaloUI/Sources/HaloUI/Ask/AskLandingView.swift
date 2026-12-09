@@ -147,6 +147,9 @@ public struct AskLandingView<Composer: View>: View {
                 if let showAll {
                     Button("Show All", action: showAll)
                         .buttonStyle(HaloButtonStyle(.plain))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .overlay { AskPressControl(label: "Show All", activate: showAll) }
                 }
             }
         }
@@ -179,13 +182,15 @@ private struct AskStarterRow: View {
                 if hovered { RoundedRectangle(cornerRadius: HaloTokens.Radius.lg).fill(HaloTokens.Color.sunken.color) }
             }
             .accessibilityHidden(true)
-            .overlay { StarterButton(label: question, activate: activate) }
+            .overlay { AskPressControl(label: question, activate: activate) }
             .onHover { hovered = $0 }
     }
 }
 
-private struct StarterButton: NSViewRepresentable {
+/// An AppKit focus target that leaves the SwiftUI ledger styling unchanged.
+struct AskPressControl: NSViewRepresentable {
     let label: String
+    var value: String? = nil
     let activate: () -> Void
 
     func makeNSView(context: Context) -> Control {
@@ -199,6 +204,7 @@ private struct StarterButton: NSViewRepresentable {
 
     func updateNSView(_ control: Control, context: Context) {
         control.setAccessibilityLabel(label)
+        control.setAccessibilityValue(value)
         control.activate = activate
     }
 

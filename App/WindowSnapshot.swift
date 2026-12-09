@@ -23,6 +23,7 @@
             ),
             ("main-window", { MainWindowController.makeWindow() }),
             ("ask-model-check-failed", { askModelCheckFailedWindow() }),
+            ("ask-all-chats", { askAllChatsWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
@@ -273,6 +274,32 @@
                                 selectVersion: { _ in }, citation: { _, _ in }
                             ).padding(24)
                         }.background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+                })
+        }
+
+        private static func askAllChatsWindow() -> NSWindow {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+            state.open(.askChatList)
+            let titles = [
+                "What did I dictate about the orchard?", "Summarize the greenhouse plan",
+                "What changed in the planting schedule?", "Find my notes about pruning",
+                "When did we discuss the irrigation plan?", "What did I say about the harvest?",
+            ]
+            let chats = titles.enumerated().map { index, title in
+                AskChatRowInput(
+                    id: String(index), title: title, updatedAt: now.addingTimeInterval(Double(-index) * 3600))
+            }
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        AskChatListView(chats: chats, now: now, open: { _ in }, moveToTrash: { _ in })
+                            .toolbar {
+                                ToolbarItem(placement: .navigation) { Button("Back", systemImage: "chevron.left") {} }
+                            })
                 })
         }
 

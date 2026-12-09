@@ -45,10 +45,28 @@ struct AskOwnerView: View {
     }
 
     var body: some View {
+        Group {
+            if library.state.path.last == .askChatList {
+                AskAllChatsView(session: session, library: library, open: open)
+            } else {
+                conversation
+            }
+        }
+        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+        .toolbar {
+            if library.state.canGoBack {
+                ToolbarItem(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.left") { library.state.back() }
+                }
+            }
+        }
+    }
+
+    private var conversation: some View {
         let appearance = AskAppearance.system
         let id = chatID
         let target = id.map { ChatTarget(id: $0, versionID: library.state.askSearchVersionID) }
-        GeometryReader { column in
+        return GeometryReader { column in
             let width = min(
                 HaloTokens.Layout.readingMeasure, max(0, column.size.width - 2 * HaloTokens.Layout.contentInset))
             ZStack(alignment: .top) {
@@ -81,7 +99,6 @@ struct AskOwnerView: View {
             }
             .coordinateSpace(.named("askColumn"))
         }
-        .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .task(id: target) {
             if let target {
                 await session.watchChat(target.id, revealing: target.versionID)
@@ -89,13 +106,6 @@ struct AskOwnerView: View {
         }
         .task(id: id == nil ? library.state.trash.filter { $0.kind == .chat }.map(\.id) : nil) {
             if id == nil { await session.refreshRecent() }
-        }
-        .toolbar {
-            if id != nil {
-                ToolbarItem(placement: .navigation) {
-                    Button("Back", systemImage: "chevron.left") { library.state.back() }
-                }
-            }
         }
     }
 
@@ -117,7 +127,7 @@ struct AskOwnerView: View {
             fillStarter: { question in
                 session.draft = question
                 field.focus()
-            }, openChat: open, showAll: nil,
+            }, openChat: open, showAll: { library.state.open(.askChatList) },
             composer: {
                 Color.clear.frame(height: composerHeight)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("askColumn")) }) { landingFrame = $0 }
@@ -167,8 +177,9 @@ struct AskOwnerView: View {
                 guard library.state.askSearchVersionID == nil else { return }
                 await session.sendFollowUp(in: id)
             } else {
+                guard library.state.path.isEmpty else { return }
                 await session.sendFirst { id in
-                    guard library.state.destination == .section(.ask), chatID == nil else { return }
+                    guard library.state.destination == .section(.ask), library.state.path.isEmpty else { return }
                     open(id)
                 }
             }
@@ -230,6 +241,34 @@ struct AskOwnerView: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { library.state.open(.item(.chat, id)) }
+    }
+}
+
+private struct AskAllChatsView: View {
+    let session: AskSession
+    let library: LibraryWindowModel
+    let open: (String) -> Void
+    @State private var chats: [AskChatRowInput] = []
+    @State private var unavailable = false
+
+    var body: some View {
+        Group {
+            if unavailable {
+                EmptyStateView(title: "Chats are unavailable", sentence: "Try opening the list again.")
+            } else {
+                AskChatListView(chats: chats, now: library.state.now, open: open, moveToTrash: library.moveChatToTrash)
+            }
+        }
+        .task(id: library.state.trash.filter { $0.kind == .chat }.map(\.id)) {
+            do {
+                let rows = try await session.allChats()
+                guard !Task.isCancelled else { return }
+                chats = rows.map { .init(id: $0.id, title: $0.title, updatedAt: $0.updatedAt) }
+                unavailable = false
+            } catch {
+                if !Task.isCancelled { unavailable = true }
+            }
+        }
     }
 }
 
