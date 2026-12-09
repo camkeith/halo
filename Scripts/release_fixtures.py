@@ -103,6 +103,9 @@ SUITES = {
     ),
     "stage-pins": (
         "test_release_fixtures.ReleaseStagePinsTests.test_downloads_then_reuses_a_verified_archive",
+        "test_release_fixtures.ReleaseStagePinsTests.test_refuses_symlinked_ancestor_before_fetch",
+        "test_release_fixtures.ReleaseStagePinsTests.test_refuses_matching_and_dangling_leaf_symlinks_before_fetch",
+        "test_release_fixtures.ReleaseStagePinsTests.test_refuses_parent_redirect_during_fetch_and_cleans_original_directory",
         "test_release_fixtures.ReleaseStagePinsTests.test_refuses_a_corrupt_cached_archive_without_fetching",
         "test_release_fixtures.ReleaseStagePinsTests.test_discards_a_download_that_fails_verification",
     ),

@@ -580,16 +580,77 @@ class ReleaseStagePinsTests(unittest.TestCase):
 
         calls = []
 
-        def download(url, path):
+        def download(url, output):
             calls.append(url)
             self.assertFalse(self.destination.exists())
-            path.write_bytes(b"reviewed bytes")
+            output.write(b"reviewed bytes")
 
         for _ in range(2):
             stage_asset(self.url, self.destination, self.checksum, download=download)
         self.assertEqual(calls, [self.url])
         self.assertEqual(self.destination.read_bytes(), b"reviewed bytes")
         self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def assert_refuses_redirect(self):
+        from release_stage_pins import stage_asset
+
+        calls = []
+
+        def download(url, output):
+            calls.append(url)
+            output.write(b"reviewed bytes")
+
+        with self.assertRaisesRegex(ValueError, "unsafe pin staging path"):
+            stage_asset(self.url, self.destination, self.checksum, download=download)
+        self.assertEqual(calls, [])
+
+    def test_refuses_symlinked_ancestor_before_fetch(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        sentinel = outside / "sentinel"
+        sentinel.write_bytes(b"leave alone")
+        (self.root / "redirected").symlink_to(outside, target_is_directory=True)
+        self.destination = self.root / "redirected" / "release-pins" / "input.zip"
+
+        self.assert_refuses_redirect()
+        self.assertEqual(list(outside.iterdir()), [sentinel])
+        self.assertEqual(sentinel.read_bytes(), b"leave alone")
+
+    def test_refuses_matching_and_dangling_leaf_symlinks_before_fetch(self):
+        self.destination.parent.mkdir()
+        sentinel = self.root / "outside.zip"
+        sentinel.write_bytes(b"reviewed bytes")
+        missing = self.root / "missing.zip"
+        for target in (sentinel, missing):
+            with self.subTest(target=target.name):
+                self.destination.symlink_to(target)
+                try:
+                    self.assert_refuses_redirect()
+                    self.assertEqual(self.destination.readlink(), target)
+                finally:
+                    self.destination.unlink()
+        self.assertEqual(sentinel.read_bytes(), b"reviewed bytes")
+        self.assertFalse(missing.exists())
+
+    def test_refuses_parent_redirect_during_fetch_and_cleans_original_directory(self):
+        from release_stage_pins import stage_asset
+
+        outside = self.root / "outside"
+        outside.mkdir()
+        sentinel = outside / self.destination.name
+        sentinel.write_bytes(b"reviewed bytes")
+        parked = self.root / "parked"
+
+        def download(url, output):
+            self.destination.parent.rename(parked)
+            self.destination.parent.symlink_to(outside, target_is_directory=True)
+            output.write(b"reviewed bytes")
+
+        with self.assertRaisesRegex(ValueError, "unsafe pin staging path"):
+            stage_asset(self.url, self.destination, self.checksum, download=download)
+        self.assertEqual(list(parked.iterdir()), [])
+        self.assertEqual(list(outside.iterdir()), [sentinel])
+        self.assertEqual(sentinel.read_bytes(), b"reviewed bytes")
 
     def test_refuses_a_corrupt_cached_archive_without_fetching(self):
         from release_stage_pins import stage_asset
@@ -607,8 +668,8 @@ class ReleaseStagePinsTests(unittest.TestCase):
     def test_discards_a_download_that_fails_verification(self):
         from release_stage_pins import stage_asset
 
-        def download(url, path):
-            path.write_bytes(b"tampered")
+        def download(url, output):
+            output.write(b"tampered")
 
         with self.assertRaisesRegex(ValueError, "corrupt staged input"):
             stage_asset(self.url, self.destination, self.checksum, download=download)
