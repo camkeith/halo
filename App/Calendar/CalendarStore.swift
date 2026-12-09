@@ -148,10 +148,12 @@ actor CalendarStore {
 
     /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
     /// (review E1). Invitee names are read here and only here (L7); the store keeps the object, never the names.
-    func detail(for occurrence: CalendarOccurrence) -> CalendarEventDetail? {
+    func detail(for occurrence: CalendarOccurrence, holdForResolve: Bool = true) -> CalendarEventDetail? {
+        guard !Task.isCancelled else { return nil }
         let fetchZone = TimeZone.current
         guard let record = locate(occurrence, fetchZone: fetchZone) else { return nil }
-        held[occurrence.key] = record
+        guard !Task.isCancelled else { return nil }
+        if holdForResolve { held[occurrence.key] = record }
         let fields = record.fields
         let detail = CalendarEventMapper.detail(
             key: CalendarEventMapper.key(fields, fetchZone: fetchZone),

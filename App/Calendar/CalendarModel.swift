@@ -67,7 +67,12 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     var selection: CalendarObjectKey?
     /// The object whose popover is open; a reload never closes it (D14).
-    var openPopover: CalendarObjectKey?
+    var openPopover: CalendarObjectKey? {
+        didSet {
+            if oldValue != openPopover { readPresentedEvent() }
+        }
+    }
+    private(set) var presentedEventDetail: CalendarEventDetail?
     var scrollAnchor: CalendarScrollAnchor
     var stripPosition: CalendarStripPosition
     /// The all-day strip's "+N more" open state (D4).
@@ -87,6 +92,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     @ObservationIgnored private var haloGeneration = 0
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
+    @ObservationIgnored private var detailRead: Task<Void, Never>?
     @ObservationIgnored private let workspaceCenter: NotificationCenter
 
     init(
@@ -122,6 +128,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     }
 
     isolated deinit {
+        detailRead?.cancel()
         for task in tasks { task.cancel() }
         if let observer { workspaceCenter.removeObserver(observer) }
     }
@@ -142,6 +149,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     /// query stay.
     func show(_ period: CalendarPeriod) {
         guard period != self.period else { return }
+        openPopover = nil
         self.period = period
         scrollAnchor.periodStart = period.interval.start
         service.show(period.interval, scale: Self.scale(period.view))
@@ -189,6 +197,22 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     // MARK: Private
 
+    /// Names belong to the open surface, not selection or the prefetch cache.
+    private func readPresentedEvent() {
+        detailRead?.cancel()
+        presentedEventDetail = nil
+        guard service.access == .fullAccess, case .event(let key)? = openPopover,
+            let occurrence = occurrences[key]
+        else { return }
+        let store = service.store
+        detailRead = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let detail = await store.detail(for: occurrence, holdForResolve: false)
+            guard !Task.isCancelled else { return }
+            self?.presentedEventDetail = detail
+        }
+    }
+
     /// A selection whose object left the range clears with no announcement, unless its popover is open (D10, D14).
     private func clearSelectionSilently() {
         guard openPopover != selection else { return }
@@ -214,8 +238,10 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         withObservationTracking {
             _ = service.cache
             _ = service.yearCache
+            _ = service.access
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
+                if self?.service.access != .fullAccess { self?.openPopover = nil }
                 self?.reload()
                 self?.observeService()
             }

@@ -13,12 +13,14 @@ struct CalendarDayWeekView: View {
     let now: Date
     let isFocused: Bool
     let scrollRequest: CalendarScrollRequest
+    let beforeOpenEvent: () -> Void
     @State private var strip: CalendarStripState
     @State private var fadeOpacity: Double = 1
 
     init(
         model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool,
-        scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0)
+        scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0),
+        beforeOpenEvent: @escaping () -> Void = {}
     ) {
         self.model = model
         self.settings = settings
@@ -26,6 +28,7 @@ struct CalendarDayWeekView: View {
         self.now = now
         self.isFocused = isFocused
         self.scrollRequest = scrollRequest
+        self.beforeOpenEvent = beforeOpenEvent
         _strip = State(
             initialValue: CalendarStripState(
                 window: DayStripWindow(
@@ -84,13 +87,13 @@ struct CalendarDayWeekView: View {
             days: days, occurrences: Array(model.occurrences.values), calendar: calendar, settings: settings,
             dayWidth: max(1, columnWidth - 8), allDayOpen: model.allDayExpanded)
         return CalendarGridContext(
-            grid: grid, selection: model.selection, isFocused: isFocused, now: now,
+            grid: grid, model: model, selection: model.selection, isFocused: isFocused, now: now,
             increaseContrast: model.increaseContrast,
             select: { key in
                 model.selection = key
                 if key == nil { model.openPopover = nil }
             },
-            openMore: { _ in })
+            openMore: { _ in }, beforeOpenEvent: beforeOpenEvent)
     }
 }
 

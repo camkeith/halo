@@ -64,6 +64,7 @@ import SwiftUI
     func setVisible(_ shown: Bool) {
         guard shown != sectionShown else { return }
         sectionShown = shown
+        if !shown { model.openPopover = nil }
         if shown && !hasAppeared {
             hasAppeared = true
             now = clock.now
@@ -76,6 +77,7 @@ import SwiftUI
     func setWindowVisible(_ visible: Bool) {
         guard visible != windowVisible else { return }
         windowVisible = visible
+        if !visible { model.openPopover = nil }
         updateSurfaceVisibility()
     }
 
@@ -147,6 +149,7 @@ import SwiftUI
     var isHiddenListShown = false
 
     func showHiddenList() {
+        model.openPopover = nil
         isHiddenListShown = true
     }
 
@@ -195,6 +198,7 @@ import SwiftUI
     /// The title button: Go to Date below it (D17), the chosen day shown in the current view.
     func toggleGoToDate(below anchor: NSView?) {
         guard let anchor else { return }
+        model.openPopover = nil
         let day = visibleDays.first ?? model.period.interval.start
         datePicker.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
             guard let self, case .go(let date) = result else { return }
@@ -329,7 +333,10 @@ struct CalendarSectionView: View {
             CalendarDayWeekView(
                 model: model, settings: section.settings, calendar: section.calendar, now: section.now,
                 isFocused: section.isGridFocused, scrollRequest: section.scrollRequest
-            )
+            ) {
+                section.datePicker.closeGoToDate()
+                section.isHiddenListShown = false
+            }
             .id(section.settings.weekdaysOnly)
         case .month:
             CalendarMonthView(section: section)

@@ -32,12 +32,14 @@ import SwiftUI
 /// Everything a grid view needs from the section, read once per body.
 struct CalendarGridContext {
     var grid: CalendarWeekGrid
+    var model: CalendarModel
     var selection: CalendarObjectKey?
     var isFocused: Bool
     var now: Date
     var increaseContrast: Bool
     var select: (CalendarObjectKey?) -> Void
     var openMore: (CalendarGridFocus) -> Void
+    var beforeOpenEvent: () -> Void
 }
 
 /// The hours of the realized days (D4): each column's grounds and rules, its blocks and "+N more" blocks, placed by
@@ -83,15 +85,21 @@ struct CalendarDayColumnView: View {
             ForEach(day.blocks, id: \.key) { block in
                 if let occurrence = grid.occurrences[block.key] {
                     let selected = context.selection == .event(block.key)
+                    let showingDetail = context.model.openPopover == .event(block.key)
                     EventBlockView(
                         content: CalendarBlockContent.content(occurrence, calendar: calendar),
                         state: CalendarBlockContent.state(
-                            occurrence, now: context.now, selected: selected, focused: context.isFocused),
+                            occurrence, now: context.now, selected: selected || showingDetail,
+                            focused: context.isFocused || showingDetail),
                         swatch: CalendarBlockContent.swatch(occurrence.color), size: block.frame.size,
                         titleSize: titleSize, increaseContrast: context.increaseContrast
                     )
                     .contentShape(Rectangle())
-                    .onTapGesture { context.select(.event(block.key)) }
+                    .modifier(
+                        CalendarTimedEventInteraction(
+                            model: context.model, event: occurrence, calendar: calendar, select: context.select,
+                            beforeOpen: context.beforeOpenEvent)
+                    )
                     .offset(x: block.frame.minX, y: block.frame.minY)
                 }
             }
