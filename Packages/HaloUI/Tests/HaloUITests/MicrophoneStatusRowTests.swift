@@ -17,7 +17,8 @@ import Testing
         var announcements = MicrophoneStatusAnnouncements()
         for (index, verdict) in [LevelVerdict.tooQuiet, .good, .tooQuiet, .good].enumerated() {
             let current = status(verdict)
-            #expect(announcements.announcement(for: current, stoodFor: .seconds(1)) == (index < 2 ? current?.text : nil))
+            let expected = index < 2 ? current?.text : nil
+            #expect(announcements.announcement(for: current, stoodFor: .seconds(1)) == expected)
         }
     }
 
