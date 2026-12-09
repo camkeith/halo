@@ -1,0 +1,295 @@
+import Foundation
+import HaloCore
+import HaloData
+import os
+
+nonisolated protocol AskStreamingService: Sendable {
+    func streamAsk(
+        _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+    ) async throws -> LLMResult
+    func cancel(requestID: UUID) async
+}
+
+extension LLMServiceClient: AskStreamingService {
+    func streamAsk(
+        _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+    ) async throws -> LLMResult {
+        // Check on the client actor, before the request goes out. A Stop racing dispatch can then either
+        // prevent the send or cancel a request that has already gone out on the same connection.
+        try Task.checkCancellation()
+        return try await generateStreaming(generation, onEvent: onEvent)
+    }
+}
+
+/// The app owns the runs; opening or closing a view does not own or cancel their tasks.
+actor AskRunner {
+    struct Model: Sendable {
+        let id: ModelSpec.ID
+        let contextTokens: Int
+    }
+
+    struct Preview: Sendable {
+        let versionID: String
+        var text = ""
+        var phase: LLMPhase?
+        var evidenceLine: String?
+        var sources: [AskSourceRecord] = []
+    }
+
+    private struct Run {
+        let versionID: String
+        let requestID = UUID()
+        let model: Model?
+        var preview: Preview
+        var task: Task<Void, Never>?
+        var stopping = false
+        var finalizing = false
+    }
+
+    private let store: LocalStore
+    private let service: any AskStreamingService
+    private let retriever: AskRetriever
+    private var admission: AskAdmission<String>
+    private var runs: [String: Run] = [:]
+    private var recovery: Task<Int, Error>?
+
+    init(store: LocalStore, service: any AskStreamingService, tier: HardwareTier) {
+        self.store = store
+        self.service = service
+        retriever = AskRetriever(store: store, tier: tier)
+        admission = AskAdmission(tier: tier)
+    }
+
+    /// Recover old partial replies once, before accepting any new live work.
+    @discardableResult
+    func start() async throws -> Int {
+        if let recovery { return try await recovery.value }
+        let store = self.store
+        let task = Task { try await store.markInterruptedReplies(at: .now) }
+        recovery = task
+        do {
+            return try await task.value
+        } catch {
+            recovery = nil
+            throw error
+        }
+    }
+
+    /// Starts work for a version the caller has already saved. A chat can have only one run at a time.
+    func enqueue(chatID: String, versionID: String, model: Model?) async throws {
+        try await start()
+        guard runs[chatID] == nil else { throw StoreError.invalidChat }
+        runs[chatID] = Run(versionID: versionID, model: model, preview: Preview(versionID: versionID))
+        admission.enqueue(chatID)
+        startAdmitted()
+    }
+
+    func preview(in chatID: String) -> Preview? { runs[chatID]?.preview }
+
+    func queuePosition(in chatID: String) -> Int? { admission.position(of: chatID) }
+
+    func waitForReply(in chatID: String) async {
+        await runs[chatID]?.task?.value
+    }
+
+    func stop(chatID: String) async {
+        guard let run = runs[chatID], !run.stopping, !run.finalizing else { return }
+        if run.task == nil {
+            admission.cancel(chatID)
+            runs[chatID] = nil
+            return
+        }
+        runs[chatID]?.stopping = true
+        run.task?.cancel()
+        await service.cancel(requestID: run.requestID)
+    }
+
+    private func startAdmitted() {
+        for id in admission.start() {
+            guard let run = runs[id] else { continue }
+            runs[id]?.task = Task { await execute(chatID: id, run: run) }
+        }
+        log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
+    }
+
+    private func execute(chatID: String, run: Run) async {
+        defer {
+            runs[chatID] = nil
+            admission.finish(chatID)
+            startAdmitted()
+        }
+        do {
+            guard let thread = try await store.conversation(id: chatID),
+                let version = thread.selectedPath().first(where: { $0.id == run.versionID })
+            else { throw StoreError.invalidChat }
+            let replyID = try await store.beginReply(versionID: run.versionID, at: .now)
+            await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID)
+        } catch {
+            log(AskLogLine.failed(.libraryUnavailable))
+        }
+    }
+
+    private func answer(chatID: String, run: Run, thread: AskThread, version: AskVersion, replyID: String) async {
+        let clock = ContinuousClock()
+        let started = clock.now
+        var evidence = AskEvidenceRecord(kinds: [], passages: 0, items: 0)
+        var allowedSources: [AskSourceRecord] = []
+        var state: AskReplyState = .failed
+        var failure: AskLogLine.FailureReason?
+        var modelID: String?
+        var firstToken: Int?
+        var finalText: String?
+        do {
+            let attachments = try await chunks(for: version)
+            let budget = max(0, (run.model?.contextTokens ?? 0) - AskPrompt.replyTokens)
+            let calendar = Calendar.current
+            let result = try await retriever.retrieve(
+                version.text, scope: version.lookIn, excluding: chatID,
+                attachments: attachments, attachmentBudget: Int(Double(budget) * AskPrompt.charactersPerToken * 0.4),
+                now: version.sentAt, calendar: calendar)
+            evidence = result.evidence
+            runs[chatID]?.preview.evidenceLine = result.evidenceLine
+            runs[chatID]?.preview.sources = result.sources
+            try await store.setReplyEvidence(id: replyID, evidence: evidence)
+            if let model = run.model {
+                let system = AskPrompt.systemText(
+                    now: version.sentAt, locale: .current, timeZone: calendar.timeZone)
+                let prompt = AskPrompt.build(
+                    system: system, turns: Self.earlierTurns(thread, versionID: version.id),
+                    message: version.text, attachments: result.attachments, passages: result.passages,
+                    contextTokens: model.contextTokens)
+                switch prompt {
+                case .tooLong:
+                    failure = .tooLong
+                case .ready(let messages, let passageNumbers, _):
+                    allowedSources = result.sources.filter { passageNumbers.contains($0.number) }
+                    runs[chatID]?.preview.sources = allowedSources
+                    try Task.checkCancellation()
+                    try await store.updateReplyText(id: replyID, text: "")
+                    try Task.checkCancellation()
+                    let request = LLMRequest(
+                        id: run.requestID, role: .agent, messages: messages, maxTokens: AskPrompt.replyTokens)
+                    let output = try await stream(request, chatID: chatID, replyID: replyID)
+                    if output.finish == .cancelled {
+                        failure = .serviceQuit
+                    } else {
+                        state = .done
+                        finalText = output.text
+                        modelID = output.stats.modelID
+                        firstToken = output.stats.timeToFirstTokenMilliseconds
+                    }
+                }
+            } else {
+                state = .searchOnly
+                allowedSources = result.sources
+            }
+        } catch let error as LLMServiceError {
+            switch error {
+            case .integrity, .quickCheckFailed: failure = .modelCheckFailed
+            case .notEnoughMemory: failure = .notEnoughMemory
+            case .cancelled: failure = .serviceQuit
+            default: failure = .other
+            }
+        } catch {
+            failure = .libraryUnavailable
+        }
+        let preview = runs[chatID]?.preview.text ?? ""
+        if runs[chatID]?.stopping == true {
+            state = .stopped
+            failure = nil
+            finalText = nil
+            modelID = nil
+            firstToken = nil
+        }
+        runs[chatID]?.finalizing = true
+        let text = finalText ?? preview
+        let sources = state == .searchOnly ? allowedSources : Self.citedSources(in: text, from: allowedSources)
+        let elapsed = Int(started.duration(to: clock.now) / .milliseconds(1))
+        // Stop cancels the producer task; persist the terminal state in a fresh task that is not cancelled.
+        let store = self.store
+        let terminal = Task { [state, modelID, failure] in
+            try await store.finishReply(
+                id: replyID, state: state, text: text, modelID: modelID, durationMs: elapsed,
+                sources: sources, failure: failure?.rawValue, at: .now)
+        }
+        do {
+            try await terminal.value
+            if let failure { log(AskLogLine.failed(failure)) }
+            log(
+                AskLogLine.run(
+                    state: state, passages: evidence.passages, items: evidence.items,
+                    firstTokenMilliseconds: firstToken, milliseconds: elapsed,
+                    model: modelID == run.model?.id ? modelID : nil))
+        } catch {
+            log(AskLogLine.failed(.libraryUnavailable))
+        }
+    }
+
+    private func stream(_ request: LLMRequest, chatID: String, replyID: String) async throws -> LLMResult {
+        let (events, sink) = AsyncStream<LLMStreamEvent>.makeStream()
+        let service = self.service
+        async let result = Self.generate(service: service, request: request, sink: sink)
+        let flush = Task {
+            var persisted = ""
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, let text = runs[chatID]?.preview.text else { return }
+                    if text != persisted {
+                        try await store.updateReplyText(id: replyID, text: text)
+                        persisted = text
+                    }
+                } catch {
+                    if !Task.isCancelled { log(AskLogLine.failed(.libraryUnavailable)) }
+                    return
+                }
+            }
+        }
+        for await event in events where event.requestID == request.id && runs[chatID]?.stopping == false {
+            switch event.kind {
+            case .phase(let phase): runs[chatID]?.preview.phase = phase
+            case .text(let delta): runs[chatID]?.preview.text += delta
+            case .replaceText(let text): runs[chatID]?.preview.text = text
+            }
+        }
+        flush.cancel()
+        await flush.value
+        return try await result
+    }
+
+    private static func generate(
+        service: any AskStreamingService, request: LLMRequest, sink: AsyncStream<LLMStreamEvent>.Continuation
+    ) async throws -> LLMResult {
+        defer { sink.finish() }
+        try Task.checkCancellation()
+        return try await service.streamAsk(request) { sink.yield($0) }
+    }
+
+    private func chunks(for version: AskVersion) async throws -> [AskPrompt.AttachmentChunk] {
+        var chunks: [AskPrompt.AttachmentChunk] = []
+        for ref in version.attachments {
+            if let text = try await store.blob(hash: ref.blobHash)?.extractedText, !text.isEmpty {
+                chunks.append(.init(name: ref.name, ownWriting: ref.ownWriting, text: text))
+            }
+        }
+        return chunks
+    }
+
+    private static func earlierTurns(_ thread: AskThread, versionID: String) -> [AskPrompt.Turn] {
+        thread.selectedPath().prefix { $0.id != versionID }.map { version in
+            AskPrompt.Turn(
+                text: version.text, attachmentNames: version.attachments.map(\.name),
+                reply: version.reply?.state.isFinal == true ? version.reply?.text : nil)
+        }
+    }
+
+    private static func citedSources(in text: String, from sources: [AskSourceRecord]) -> [AskSourceRecord] {
+        let numbers = AskCitations(text, passages: Set(sources.map(\.number))).cited
+        // Keep the original passage numbers so persisted replies can parse their raw anchors on reopen.
+        return numbers.compactMap { number in sources.first { $0.number == number } }
+    }
+
+    private func log(_ line: String) {
+        HaloLog.llm.notice("\(line, privacy: .public)")
+    }
+}

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
+    private(set) var askRunner: AskRunner?
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
     /// The floating bar; created with dictation, so a test host and a snapshot run never show it.
@@ -131,6 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let llmClient = LLMServiceClient.embedded()
+        if let localStore {
+            let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+            askRunner = AskRunner(store: localStore, service: llmClient, tier: tier)
+        }
         let llm = LanguageModelCoordinator(
             client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
             defaults: .standard)
@@ -227,6 +232,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The library opened, at launch or through the library's Try Again: dictation history and the Dictations
     /// section use it (add-dictation-history D3, D10).
     private func storeDidOpen(_ store: LocalStore) async {
+        do {
+            try await askRunner?.start()
+        } catch {
+            HaloLog.llm.notice("\(AskLogLine.failed(.libraryUnavailable), privacy: .public)")
+        }
         startHistory(store)
         startPersonalization(store)
         historySettingsModel.store = store

@@ -1,0 +1,178 @@
+import Foundation
+import HaloCore
+import HaloData
+import Testing
+
+@testable import Halo
+
+@Suite struct AskRunnerTests {
+    private let date = Date(timeIntervalSince1970: 1_798_194_600)
+
+    @Test func askRequestsUseAgentRoleAndPersistOnlyCitedSources() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        let request = try #require(requests.first)
+        #expect(requests.count == 1)
+        #expect(request.role == .agent)
+        #expect(request.maxTokens == AskPrompt.replyTokens)
+        #expect(request.messages.last?.content.contains("We promised Dev the deck.") == true)
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .done)
+        #expect(reply.text == "The deck [1], not [9].")
+        #expect(reply.modelID == model.id)
+        let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
+        #expect(details?.evidence?.passages == 1)
+        #expect(details?.sources.map(\.itemID) == [item])
+    }
+
+    @Test func noModelPersistsSearchOnlyWithoutCallingTheService() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: nil)
+        await runner.waitForReply(in: chatID)
+
+        #expect(await service.requests.isEmpty)
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .searchOnly)
+        #expect(reply.text.isEmpty)
+        #expect(reply.modelID == nil)
+        let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
+        #expect(details?.sources.map(\.itemID) == [item])
+    }
+
+    @Test func stopKeepsTheReplacedPreviewEvenIfTheServiceReturnsSuccess() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service(hold: true, finalText: "This late answer must not win.")
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let ready = try await eventually { await runner.preview(in: chatID)?.text == "The deck [1], not [9]." }
+        #expect(ready)
+        #expect(
+            try await eventually {
+                let thread = try? await fixture.store.conversation(id: chatID)
+                let reply = thread?.version(id: versionID)?.reply
+                return reply?.state == .writing && reply?.text == "The deck [1], not [9]."
+            })
+        await runner.stop(chatID: chatID)
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        let id = try #require(requests.first?.id)
+        #expect(await service.cancellations == [id])
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .stopped)
+        #expect(reply.text == "The deck [1], not [9].")
+    }
+
+    @Test func twoChatsStreamAndTheThirdStartsWhenOneFinishes() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = try await savedQuestion(in: fixture.store, text: "First question")
+        let second = try await savedQuestion(in: fixture.store, text: "Second question")
+        let third = try await savedQuestion(in: fixture.store, text: "Third question")
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        for (chat, version) in [first, second, third] {
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+        }
+        #expect(try await eventually { await service.requests.count == 2 })
+        #expect(await runner.queuePosition(in: third.0) == 1)
+        await service.completeAll()
+        #expect(try await eventually { await service.requests.count == 3 })
+        for (chat, version) in [first, second, third] {
+            await runner.waitForReply(in: chat)
+            let thread = try await fixture.store.conversation(id: chat)
+            #expect(thread?.version(id: version)?.reply?.state == .done)
+        }
+    }
+
+    @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let id = try await fixture.store.beginReply(versionID: versionID, at: date)
+        try await fixture.store.updateReplyText(id: id, text: "The surviving words")
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials)
+        #expect(try await runner.start() == 1)
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .stopped)
+        #expect(reply.text == "The surviving words")
+        let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
+        #expect(details?.failure == "interrupted")
+    }
+
+    private func eventually(_ predicate: () async -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            if await predicate() { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+
+    private var model: AskRunner.Model { .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192) }
+
+    private func savedQuestion(in store: LocalStore, text: String) async throws -> (String, String) {
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: date, lookIn: .init(shipped: [.dictations]))
+        let id = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        return (id, version.id)
+    }
+
+    private actor Service: AskStreamingService {
+        private(set) var requests: [LLMRequest] = []
+        private(set) var cancellations: [UUID] = []
+        private var hold: Bool
+        private let finalText: String
+        private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+        init(hold: Bool = false, finalText: String = "The deck [1], not [9].") {
+            self.hold = hold
+            self.finalText = finalText
+        }
+
+        func streamAsk(
+            _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+        ) async throws -> LLMResult {
+            requests.append(generation)
+            onEvent(.init(requestID: generation.id, sequence: 0, kind: .text("The first draft")))
+            onEvent(.init(requestID: generation.id, sequence: 1, kind: .replaceText("The deck [1], not [9].")))
+            if hold {
+                await withCheckedContinuation { waiters[generation.id] = $0 }
+            }
+            return .init(text: finalText, finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func cancel(requestID: UUID) async {
+            cancellations.append(requestID)
+            waiters.removeValue(forKey: requestID)?.resume()
+        }
+
+        func completeAll() {
+            hold = false
+            for waiter in waiters.values { waiter.resume() }
+            waiters.removeAll()
+        }
+    }
+}
