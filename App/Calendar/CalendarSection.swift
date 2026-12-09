@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloPlatform
 import HaloUI
 import Observation
 import SwiftUI
@@ -28,6 +29,7 @@ import SwiftUI
     @ObservationIgnored let datePicker: any CalendarDatePickerProvider
     @ObservationIgnored let popovers: CalendarPopoverCoordinator
     @ObservationIgnored private let clock: any CalendarClock
+    @ObservationIgnored private let dictationState: @MainActor () -> DictationState
     @ObservationIgnored private let settingsStore: CalendarSettingsStore
     @ObservationIgnored private let baseCalendar: Calendar
     @ObservationIgnored private var tickTask: Task<Void, Never>?
@@ -39,11 +41,13 @@ import SwiftUI
 
     init(
         model: CalendarModel, settingsStore: CalendarSettingsStore, clock: any CalendarClock,
-        router: any CalendarLinkRouter, datePicker: any CalendarDatePickerProvider, calendar: Calendar = .current
+        router: any CalendarLinkRouter, datePicker: any CalendarDatePickerProvider, calendar: Calendar = .current,
+        dictationState: @escaping @MainActor () -> DictationState = { .idle }
     ) {
         self.model = model
         self.settingsStore = settingsStore
         self.clock = clock
+        self.dictationState = dictationState
         self.router = router
         self.datePicker = datePicker
         popovers = CalendarPopoverCoordinator(datePicker: datePicker, router: router)
@@ -67,6 +71,9 @@ import SwiftUI
 
     /// The display calendar: the Mac's, with Settings › Calendar's first weekday.
     var calendar: Calendar { settings.calendar(base: baseCalendar) }
+
+    /// Read the live controller state in the view's observation scope; no second timer or state feed.
+    var isLive: Bool { CalendarLive.isLive(dictationState()) }
 
     /// The section root appeared or disappeared, independently of the window's occlusion (review E11).
     func setVisible(_ shown: Bool) {
@@ -463,7 +470,8 @@ struct CalendarSectionView: View {
             HStack(spacing: 0) {
                 CalendarDayWeekView(
                     model: model, settings: section.settings, calendar: section.calendar, now: section.now,
-                    isFocused: section.isGridFocused, scrollRequest: section.scrollRequest, popovers: section.popovers,
+                    isFocused: section.isGridFocused, isLive: section.isLive,
+                    scrollRequest: section.scrollRequest, popovers: section.popovers,
                     openDay: { [weak section] in section?.openDay($0) }
                 ) {
                     section.isHiddenListShown = false

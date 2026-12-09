@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloCore
+import HaloPlatform
 import HaloUI
 
 @testable import Halo
@@ -38,7 +39,8 @@ import HaloUI
 
     init(
         events: [FakeCalendarDatabase.Event] = [], haloSources: [any CalendarHaloItemSource] = [],
-        configure: (inout CalendarSettings) -> Void = { _ in }
+        configure: (inout CalendarSettings) -> Void = { _ in },
+        dictationState: @escaping @MainActor () -> DictationState = { .idle }
     ) {
         let suite = "CalendarSectionHarness.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)!
@@ -51,6 +53,7 @@ import HaloUI
         clock = FakeCalendarClock(now: FakeCalendar.date(9, 11))
         section = CalendarSection(
             model: model.model, settingsStore: store, clock: clock, router: router,
-            datePicker: SystemCalendarDatePickerProvider(presenter: FakeGoToDatePresenter()), calendar: .current)
+            datePicker: SystemCalendarDatePickerProvider(presenter: FakeGoToDatePresenter()), calendar: .current,
+            dictationState: dictationState)
     }
 }

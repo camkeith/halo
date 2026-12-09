@@ -36,6 +36,7 @@ struct CalendarGridContext {
     var selection: CalendarObjectKey?
     var isFocused: Bool
     var now: Date
+    var isLive = false
     var increaseContrast: Bool
     var select: (CalendarObjectKey?) -> Void
     var openDay: (Date) -> Void
@@ -55,7 +56,7 @@ struct CalendarHoursDocument: View {
             x < strip.viewport && x + strip.columnWidth > 0
             ? NowLine(
                 now: context.now, days: grid.days, calendar: grid.calendar, rules: CalendarGridRules.rules,
-                hourHeight: grid.layout.hourHeight, isLive: false)
+                hourHeight: grid.layout.hourHeight, isLive: context.isLive)
             : nil
         HStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {

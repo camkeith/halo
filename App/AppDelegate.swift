@@ -839,14 +839,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let section = Self.makeCalendarSection(
             library: libraryModel, service: CalendarService(store: CalendarStore(backend: EventKitBackend())),
             settingsStore: CalendarSettingsStore(defaults: .standard), clock: LocalMinuteClock(),
-            baseCalendar: .autoupdatingCurrent, localStore: localStore, history: history)
+            baseCalendar: .autoupdatingCurrent, localStore: localStore, history: history,
+            dictationState: { [weak self] in self?.dictation?.controller.state ?? .idle })
         calendarSection = section
         return section
     }
 
     static func makeCalendarSection(
         library: LibraryWindowModel, service: CalendarService, settingsStore: CalendarSettingsStore,
-        clock: any CalendarClock, baseCalendar: Calendar, localStore: LocalStore?, history: DictationHistory?
+        clock: any CalendarClock, baseCalendar: Calendar, localStore: LocalStore?, history: DictationHistory?,
+        dictationState: @escaping @MainActor () -> HaloPlatform.DictationState = { .idle }
     ) -> CalendarSection {
         let settings = settingsStore.load()
         let calendar = settings.calendar(base: baseCalendar)
@@ -858,7 +860,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
-            datePicker: SystemCalendarDatePickerProvider(), calendar: baseCalendar)
+            datePicker: SystemCalendarDatePickerProvider(), calendar: baseCalendar, dictationState: dictationState)
         library.host.calendarCommand = { [weak section] command in section?.perform(command) }
         section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }
         return section

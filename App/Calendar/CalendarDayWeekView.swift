@@ -12,6 +12,7 @@ struct CalendarDayWeekView: View {
     let calendar: Calendar
     let now: Date
     let isFocused: Bool
+    let isLive: Bool
     let scrollRequest: CalendarScrollRequest
     let beforeOpenEvent: () -> Void
     let popovers: CalendarPopoverCoordinator
@@ -21,6 +22,7 @@ struct CalendarDayWeekView: View {
 
     init(
         model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool,
+        isLive: Bool = false,
         scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0),
         popovers: CalendarPopoverCoordinator = CalendarPopoverCoordinator(),
         openDay: @escaping (Date) -> Void = { _ in },
@@ -31,6 +33,7 @@ struct CalendarDayWeekView: View {
         self.calendar = calendar
         self.now = now
         self.isFocused = isFocused
+        self.isLive = isLive
         self.scrollRequest = scrollRequest
         self.popovers = popovers
         self.openDay = openDay
@@ -99,7 +102,7 @@ struct CalendarDayWeekView: View {
             dayWidth: max(1, columnWidth - 8), allDayOpen: model.allDayExpanded)
         return CalendarGridContext(
             grid: grid, model: model, selection: model.selection, isFocused: isFocused, now: now,
-            increaseContrast: model.increaseContrast,
+            isLive: isLive, increaseContrast: model.increaseContrast,
             select: { key in
                 model.selection = key
                 if key == nil { model.openPopover = nil }
