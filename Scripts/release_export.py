@@ -87,6 +87,11 @@ def check_export(app, team, *, inspect=inspect_lane, tool=tool_output):
     if unexpected:
         raise ValueError("Distribution layout: unexpected code images: " + ", ".join(sorted(unexpected)))
 
+    metadata = layout[0]
+    for name in HALO_BUNDLES:
+        if metadata[name].get("HaloXPCTeamIdentifier") != team:
+            raise ValueError(f"{name}: HaloXPCTeamIdentifier must match TEAM_ID")
+
     for name, (location, suffix) in HALO_BUNDLES.items():
         check_signature(tool, app / location, name, ("arm64",), team, IDENTIFIER + suffix,
                         is_app=not location, is_sparkle=False)

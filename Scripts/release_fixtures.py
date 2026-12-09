@@ -80,6 +80,7 @@ SUITES = {
     "export": (
         "test_release_fixtures.ExportTests.test_export_identity_and_layout_pass",
         "test_release_fixtures.ExportTests.test_rejects_ad_hoc_and_wrong_team",
+        "test_release_fixtures.ExportTests.test_rejects_inconsistent_xpc_team_metadata",
         "test_release_fixtures.ExportTests.test_rejects_forbidden_entitlements_on_every_slice",
         "test_release_fixtures.ExportTests.test_rejects_missing_helper_and_wrong_architecture",
     ),

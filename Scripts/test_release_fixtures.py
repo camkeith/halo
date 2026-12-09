@@ -627,12 +627,20 @@ class BuiltLaneTests(unittest.TestCase):
 class ExportTests(unittest.TestCase):
     TEAM = "ABCDE12345"
 
-    def check_export(self, *, mutation=None, bad_layout=None):
+    def check_export(self, *, mutation=None, bad_layout=None, peer_team_override=None):
         from release_export import check_export
         from release_lanes import SERVICE_DIR, SPARKLE_VERSION
 
         app = Path("/fixture/Halo.app")
         layout = LanePolicyTests().fixture("Distribution")
+        for info in layout[0].values():
+            info["HaloXPCTeamIdentifier"] = self.TEAM
+        if peer_team_override:
+            bundle, team = peer_team_override
+            if team is None:
+                del layout[0][bundle]["HaloXPCTeamIdentifier"]
+            else:
+                layout[0][bundle]["HaloXPCTeamIdentifier"] = team
         helper = f"{SPARKLE_VERSION}/XPCServices/Installer.xpc"
         if bad_layout == "missing helper":
             layout[1].remove(helper)
@@ -680,6 +688,14 @@ class ExportTests(unittest.TestCase):
         for mutation in ("ad hoc", "wrong team"):
             with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, "Developer ID"):
                 self.check_export(mutation=mutation)
+
+    def test_rejects_inconsistent_xpc_team_metadata(self):
+        for bundle in ("Halo", "HaloSpeech", "HaloLLM"):
+            for value in (None, "", "$(DEVELOPMENT_TEAM)", "ZYXWV98765"):
+                with self.subTest(bundle=bundle, value=value), self.assertRaisesRegex(
+                    ValueError, rf"^{bundle}: HaloXPCTeamIdentifier must match TEAM_ID$"
+                ):
+                    self.check_export(peer_team_override=(bundle, value))
 
     def test_rejects_forbidden_entitlements_on_every_slice(self):
         for mutation in ("wrong entitlements", "cpu jit"):
