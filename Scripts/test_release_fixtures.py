@@ -17,8 +17,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
+from typing import Any
 import zipfile
 
+import release_fixtures
 from release_fixtures import suite_problems
 
 
@@ -145,6 +147,19 @@ class DistributionGraphTests(unittest.TestCase):
         # instead tries to copy a nonexistent bare product named Sparkle during archive.
         self.assertEqual(embeds, [])
 
+    def test_peer_admission_sources_compile_in_the_halo_test_host(self):
+        host_tests = next(target for target in self.objects.values()
+                          if target["isa"] == "PBXNativeTarget" and target["name"] == "HaloAppTests")
+        sources = next(self.objects[key] for key in host_tests["buildPhases"]
+                       if self.objects[key]["isa"] == "PBXSourcesBuildPhase")
+        filenames = {Path(self.objects[self.objects[key]["fileRef"]]["path"]).name
+                     for key in sources.get("files", [])}
+        self.assertLessEqual({"PeerSigningPolicyTests.swift", "SpeechServiceClientTests.swift",
+                              "LLMServiceClientTests.swift"}, filenames)
+        configs = self.objects[host_tests["buildConfigurationList"]]["buildConfigurations"]
+        debug = next(self.objects[key]["buildSettings"] for key in configs if self.objects[key]["name"] == "Debug")
+        self.assertEqual(debug["TEST_HOST"], "$(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo")
+
     def test_resolve_accepts_distribution_without_changing_default(self):
         for override, scheme in [("", "Halo"), ("SCHEME=Distribution", "Distribution")]:
             with self.subTest(scheme=scheme):
@@ -175,14 +190,40 @@ class FixtureGateTests(unittest.TestCase):
         self.assertIn(f"{case}: failed", suite_problems("harness", {case: "failed"}))
 
     def test_complete_passing_suite(self):
-        results = {
-            "test_release_fixtures.FixtureGateTests.test_unknown_suite": "passed",
-            "test_release_fixtures.FixtureGateTests.test_missing_case": "passed",
-            "test_release_fixtures.FixtureGateTests.test_skipped_case": "passed",
-            "test_release_fixtures.FixtureGateTests.test_failed_case": "passed",
-            "test_release_fixtures.FixtureGateTests.test_complete_passing_suite": "passed",
-        }
+        results = dict.fromkeys(release_fixtures.SUITES["harness"], "passed")
         self.assertEqual(suite_problems("harness", results), [])
+
+
+class HostedPeerGateTests(unittest.TestCase):
+    def test_package_success_cannot_substitute_for_a_hosted_peer_run(self):
+        package_results = {case: "passed" for case in release_fixtures.SUITES["peers"]
+                           if case.startswith("HaloCoreTests.")}
+        with patch.object(release_fixtures, "run_peers", return_value=package_results), \
+             patch.dict(os.environ, {"PEER_HOSTED_XCRESULT": ""}), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(release_fixtures.main("peers"), 1)
+        self.assertIn("PEER_HOSTED_XCRESULT", stderr.getvalue())
+
+    def test_hosted_result_requires_each_case_to_pass(self):
+        identifiers = release_fixtures.HOSTED_PEER_CASES
+        cases: list[dict[str, Any]] = [
+            {"nodeType": "Test Case", "nodeIdentifier": case, "result": "Passed"} for case in identifiers
+        ]
+        bundle = {"name": "HaloAppTests", "nodeType": "Unit test bundle", "children": [{"children": cases}]}
+        report = {"testNodes": [{"children": [bundle]}]}
+        package_results = {case: "passed" for case in release_fixtures.SUITES["peers"]
+                           if case.startswith("HaloCoreTests.")}
+
+        def problems():
+            return suite_problems("peers", {**package_results, **release_fixtures.hosted_peer_statuses(report)})
+
+        self.assertEqual(problems(), [])
+        cases[0]["children"] = [{"result": "Skipped"}]
+        self.assertEqual(problems(), [f"HaloAppTests.{identifiers[0]}: failed"])
+        cases.pop(0)
+        self.assertEqual(problems(), [f"HaloAppTests.{identifiers[0]}: missing"])
+        bundle["name"] = "HaloCoreTests"
+        self.assertEqual(problems(), [f"HaloAppTests.{case}: missing" for case in identifiers])
 
 
 class LanePolicyTests(unittest.TestCase):

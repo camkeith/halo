@@ -1,5 +1,7 @@
 """Run named release fixture suites and require a pass for every mapped case."""
 
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +11,14 @@ from typing import cast
 from xml.etree import ElementTree
 
 
+HOSTED_PEER_CASES = (
+    "PeerSigningPolicyTests/refusesUntrustedPingPeer(checkOnClient:)",
+    "PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
+    "SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
+    "LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
+)
+
+
 SUITES = {
     "harness": (
         "test_release_fixtures.FixtureGateTests.test_unknown_suite",
@@ -16,10 +26,13 @@ SUITES = {
         "test_release_fixtures.FixtureGateTests.test_skipped_case",
         "test_release_fixtures.FixtureGateTests.test_failed_case",
         "test_release_fixtures.FixtureGateTests.test_complete_passing_suite",
+        "test_release_fixtures.HostedPeerGateTests.test_package_success_cannot_substitute_for_a_hosted_peer_run",
+        "test_release_fixtures.HostedPeerGateTests.test_hosted_result_requires_each_case_to_pass",
     ),
     "distribution-graph": (
         "test_release_fixtures.DistributionGraphTests.test_distribution_archives_only_the_shipping_app",
         "test_release_fixtures.DistributionGraphTests.test_only_shipping_app_links_and_embeds_sparkle",
+        "test_release_fixtures.DistributionGraphTests.test_peer_admission_sources_compile_in_the_halo_test_host",
         "test_release_fixtures.DistributionGraphTests.test_resolve_accepts_distribution_without_changing_default",
     ),
     "pins": (
@@ -58,6 +71,7 @@ SUITES = {
         "HaloCoreTests.PeerSigningPolicyTests/admitsMatchingIdentifierBeforePing()",
         "HaloCoreTests.SpeechServiceClientTests/refusesUntrustedSpeechPeerOnEachConnection(checkOnClient:)",
         "HaloCoreTests.LLMPeerAdmissionTests/refusesUntrustedLLMPeerOnReconnect(checkOnClient:)",
+        *(f"HaloAppTests.{case}" for case in HOSTED_PEER_CASES),
     ),
     "stage-pins": (
         "test_release_fixtures.ReleaseStagePinsTests.test_downloads_then_reuses_a_verified_archive",
@@ -169,7 +183,8 @@ def cases(suite):
 def run_peers():
     with tempfile.TemporaryDirectory(prefix="halo-peer-results-") as folder:
         xml = Path(folder).resolve() / "peers.xml"
-        selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"])
+        selected = "|".join(case.split("/", 1)[1].split("(", 1)[0] for case in SUITES["peers"]
+                            if case.startswith("HaloCoreTests."))
         subprocess.run(["swift", "test", "--jobs", "6", "--package-path", "Packages/HaloCore",
                         "--filter", selected, "--xunit-output", str(xml)], check=True)
         report = ElementTree.parse(xml.with_name("peers-swift-testing.xml"))
@@ -180,14 +195,41 @@ def run_peers():
         }
 
 
+def hosted_peer_statuses(report):
+    statuses = {}
+
+    def passed(node):
+        return node.get("result") == "Passed" and all(passed(child) for child in node.get("children", []))
+
+    for plan in report.get("testNodes", []):
+        for bundle in plan.get("children", []):
+            if bundle.get("name") != "HaloAppTests" or bundle.get("nodeType") != "Unit test bundle":
+                continue
+            for suite in bundle.get("children", []):
+                for case in suite.get("children", []):
+                    identifier = case.get("nodeIdentifier")
+                    if identifier in HOSTED_PEER_CASES and case.get("nodeType") == "Test Case":
+                        key = f"HaloAppTests.{identifier}"
+                        if key not in statuses or statuses[key] == "passed":
+                            statuses[key] = "passed" if passed(case) else "failed"
+    return statuses
+
+
 def main(suite):
     if suite not in SUITES:
         print(f"release-fixtures: unknown suite: {suite}", file=sys.stderr)
         return 2
     if suite == "peers":
+        hosted_result = os.environ.get("PEER_HOSTED_XCRESULT")
+        if not hosted_result:
+            print("release-fixtures: set PEER_HOSTED_XCRESULT to the filtered HaloAppTests result bundle",
+                  file=sys.stderr)
+            return 1
         try:
-            statuses = run_peers()
-        except (OSError, subprocess.CalledProcessError, ElementTree.ParseError) as error:
+            report = subprocess.check_output(["xcrun", "xcresulttool", "get", "test-results", "tests",
+                                              "--path", hosted_result], text=True)
+            statuses = {**hosted_peer_statuses(json.loads(report)), **run_peers()}
+        except (OSError, subprocess.CalledProcessError, ElementTree.ParseError, json.JSONDecodeError) as error:
             print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())

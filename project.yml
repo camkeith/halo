@@ -163,6 +163,14 @@ targets:
     sources:
       - path: AppTests
         type: syncedFolder
+      # Run the same anonymous-peer fixtures in the actual Halo test host without shipping test code.
+      - path: Packages/HaloCore/Tests/HaloCoreTests
+        includes:
+          - PeerSigningPolicyTests.swift
+          - SpeechServiceClientTests.swift
+          - LLMServiceClientTests.swift
+          - LLMContractTests.swift
+          - TestListeners.swift
     dependencies:
       - target: Halo
       # Built and importable, not linked: symbols come from the Halo test host (D3, build review B2).
