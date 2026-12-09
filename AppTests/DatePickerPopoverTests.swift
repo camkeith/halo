@@ -205,13 +205,16 @@ import Testing
         defer { rig.close() }
         try await rig.click("start")
         try await waitUntil { rig.typedLineIsEditing }
+        try await rig.typeDifferentStartDraft()
+        #expect(rig.host.start == D.date(2026, 12, 11, 15))
         switch closer {
         case "escape": try await rig.press(.escape)
         case "cancel": try await rig.clickItem(DatePickerIdentifier.cancel)
         default: try await rig.press(.returnKey)
         }
         try await waitUntil { rig.pickerWindow == nil }
-        #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
+        let expected = closer == "return" ? D.date(2026, 12, 10, 15) : D.date(2026, 12, 11, 15)
+        #expect(rig.host.start == expected)
         try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
     }
 
@@ -223,8 +226,8 @@ import Testing
         try await rig.clickItem(DatePickerIdentifier.removeDate)
         try await waitUntil { rig.pickerWindow == nil }
         #expect(rig.host.due == nil)
-        try await waitUntil { rig.focusedIdentifier == "field-due" }
-        rig.window.undoManager?.undo()
+        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
+        try await rig.press(.commandZ)
         try await waitUntil { rig.host.due == D.date(2026, 12, 11, 15, 0) }
     }
 
@@ -235,7 +238,8 @@ import Testing
         try await rig.press(.delete)
         try await waitUntil { rig.host.due == nil }
         #expect(rig.window.undoManager?.undoActionName == "Remove Date")
-        rig.window.undoManager?.undo()
+        try await waitUntil { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
+        try await rig.press(.commandZ)
         try await waitUntil { rig.host.due == D.date(2026, 12, 11, 15, 0) }
     }
 
@@ -255,6 +259,7 @@ import Testing
         defer { rig.close() }
         try await rig.click("start")
         try await waitUntil { rig.typedLineIsEditing }
+        try await rig.typeDifferentStartDraft()
         try await rig.click("start")
         try await waitUntil { rig.pickerWindow == nil }
         try await Task.sleep(for: .milliseconds(600))
@@ -267,12 +272,15 @@ import Testing
         defer { rig.close() }
         try await rig.click("start")
         try await waitUntil { rig.typedLineIsEditing }
-        try await rig.type("fri")
-        try await rig.click(at: NSPoint(x: rig.window.frame.width - 40, y: 40), in: rig.window)
-        try await waitUntil { rig.pickerWindow == nil }
+        try await rig.typeDifferentStartDraft()
+        let picker = try #require(rig.pickerWindow)
+        let target = try rig.screenFrame("outside")
+        try #require(!picker.frame.intersects(target))
+        try await rig.click("outside")
+        try await waitUntil {
+            rig.pickerWindow == nil && rig.window.isKeyWindow && rig.focusedIdentifier == "outside-target"
+        }
         #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(rig.focusedIdentifier != "field-start", "a click outside does not move focus back to the field")
     }
 
     // MARK: One at a time
@@ -470,6 +478,7 @@ import Testing
 
         try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
         try await waitUntil { rig.typedLineIsEditing }
+        try await rig.typeDifferentStartDraft()
         try await rig.press(.escape)
         try await waitUntil { rig.pickerWindow == nil }
         #expect(parent.isShown, "Esc closed the parent popover too")
@@ -479,7 +488,7 @@ import Testing
         // A click on the parent closes the picker as a click outside and leaves the parent open.
         try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
         try await waitUntil { rig.typedLineIsEditing }
-        try await rig.type("fri")
+        try await rig.typeDifferentStartDraft()
         try await rig.click(at: NSPoint(x: 20, y: 12), in: parentWindow)
         try await waitUntil { rig.pickerWindow == nil }
         #expect(parent.isShown)
@@ -802,6 +811,14 @@ import Testing
         for character in text { try await press(.character(String(character))) }
     }
 
+    /// Make the draft visibly different from the fields' initial Friday at 3 PM before testing a close path.
+    func typeDifferentStartDraft() async throws {
+        try await type("thu")
+        try await waitUntil {
+            pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label == "Apply Thu, Dec 10, 3:00 PM" }
+        }
+    }
+
     func replaceEditedText(with text: String) async throws {
         let editor = try #require(pickerWindow?.firstResponder as? NSTextView)
         editor.selectAll(nil)
@@ -873,6 +890,7 @@ struct AXItem: CustomStringConvertible {
     var day = PickerRig.date(2026, 12, 7)
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
     var inner = PickerRig.date(2026, 12, 11, 15, 0)
+    var outsideText = ""
     var context = DatePickerContext.fixed(now: PickerRig.now, calendar: PickerRig.calendar)
     @ObservationIgnored var announcements: [String] = []
     var marks: Set<Date> = [PickerRig.date(2026, 12, 7)]
@@ -923,6 +941,13 @@ struct PickerHostView: View {
         }
         .padding(40)
         .frame(width: 560, height: 520, alignment: .topLeading)
+        .overlay(alignment: .bottomTrailing) {
+            TextField("Outside picker", text: $host.outsideText)
+                .accessibilityIdentifier("outside-target")
+                .frame(width: 120)
+                .reportFrame("outside", host)
+                .padding(24)
+        }
     }
 }
 
