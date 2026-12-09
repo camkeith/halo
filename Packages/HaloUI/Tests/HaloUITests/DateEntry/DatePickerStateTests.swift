@@ -315,11 +315,45 @@ import Testing
         #expect(state.preview == .pending(lastResolved: nil))
         state.settle(at: F.at(0.5))
         #expect(state.preview == .unreadable("Halo can't read that as a date. Try “tomorrow 3pm” or “Dec 9”."))
-        state.type("blue moon", at: F.at(1))
-        #expect(state.preview == .unreadable(DatePickerState.unreadableDate))
+        state.type("blue moons", at: F.at(1))
+        #expect(state.preview == .pending(lastResolved: nil))
         state.type("tomorrow", at: F.at(2))
         #expect(state.preview == .resolved("Tomorrow, Tue, Dec 8"))
         #expect(state.isApplyEnabled)
+    }
+
+    @Test(arguments: [false, true])
+    func editingAfterASettledErrorRestartsThePreviewDebounce(isRange: Bool) throws {
+        var state = isRange ? DatePickerState(range: nil, now: F.now, calendar: F.calendar()) : picker(.date, F.now)
+        let phrase = isRange ? "last 7 days" : "tomorrow"
+        state.type(phrase, at: F.editStart)
+        guard case .resolved(let readable) = state.preview else {
+            Issue.record("The first phrase must resolve")
+            return
+        }
+        state.type("\(phrase) blue", at: F.at(0.1))
+        state.settle(at: F.at(0.6))
+        try #require(state.preview == .unreadable(state.unreadableMessage))
+        #expect(!state.isApplyEnabled)
+        #expect(state.takeAnnouncement(at: F.at(0.6)) == state.unreadableMessage)
+
+        state.type("\(phrase) blue moon", at: F.at(1))
+        #expect(state.preview == .pending(lastResolved: readable))
+        #expect(state.isApplyEnabled)
+        #expect(state.applyValue == nil)
+
+        state.type("\(phrase) blue moons", at: F.at(1.2))
+        state.settle(at: F.at(1.5))
+        #expect(state.preview == .pending(lastResolved: readable))
+        #expect(state.takeAnnouncement(at: F.at(1.5)) == nil)
+        #expect(state.applyValue == nil)
+
+        state.settle(at: F.at(1.7))
+        #expect(state.preview == .unreadable(state.unreadableMessage))
+        #expect(!state.isApplyEnabled)
+        #expect(state.takeAnnouncement(at: F.at(1.7)) == state.unreadableMessage)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.applyValue == nil)
     }
 
     @Test func returnWithUnreadableTextSettlesAtOnce() {

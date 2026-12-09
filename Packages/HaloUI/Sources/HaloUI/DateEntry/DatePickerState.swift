@@ -85,6 +85,7 @@ public struct DatePickerState: Equatable, Sendable {
     #endif
     public private(set) var typedText = ""
     private var typedPreview = Preview.none
+    private var lastReadablePreview: String?
     public var preview: Preview {
         guard mode == .dateAndTime, case .resolved = typedPreview else { return typedPreview }
         // The time row can change the candidate without changing whether the date phrase is readable.
@@ -619,6 +620,7 @@ public struct DatePickerState: Equatable, Sendable {
         if !hasTypedText {
             // Erasing the line puts back the value and grid focus typing started from.
             typedPreview = .none
+            lastReadablePreview = nil
             if mode == .range { range = typingBaseRange } else { value = typingBase }
             if let value, mode == .dateAndTime {
                 timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
@@ -648,11 +650,11 @@ public struct DatePickerState: Equatable, Sendable {
             return
         }
         switch preview {
-        case .unreadable: break
-        case .pending(let last): typedPreview = .pending(lastResolved: last)
-        case .resolved(let last): typedPreview = .pending(lastResolved: last)
-        case .none: typedPreview = .pending(lastResolved: nil)
+        case .resolved(let text): lastReadablePreview = text
+        case .none: lastReadablePreview = nil
+        case .pending, .unreadable: break
         }
+        typedPreview = .pending(lastResolved: lastReadablePreview)
     }
 
     private func selectionPreviewText() -> String? {
@@ -695,6 +697,7 @@ public struct DatePickerState: Equatable, Sendable {
         lastEdit = nil
         submittedUnreadableEdit = false
         typedPreview = .none
+        lastReadablePreview = nil
         typingBase = nil
         typingBaseRange = nil
         typingBaseFocus = nil

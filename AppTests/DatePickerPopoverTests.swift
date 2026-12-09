@@ -89,6 +89,25 @@ import Testing
         #expect(rig.pickerWindow?.isKeyWindow == true)
     }
 
+    @Test func editingAfterASettledDateErrorHidesTheMessageUntilTheNextPause() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        try await rig.click("day")
+        try await waitUntil { rig.typedLineIsEditing }
+        try await rig.type("tomorrow")
+        try await waitUntil { rig.pickerItems.contains { $0.label == "Tomorrow, Tue, Dec 8" } }
+        try await rig.type(" blue")
+        let message = DatePickerState.unreadableDate
+        try await waitUntil { rig.pickerItems.contains { $0.label == message } }
+
+        try await rig.press(.character("s"))
+        #expect(rig.editedText == "tomorrow blues")
+        #expect(!rig.pickerItems.contains { $0.label == message })
+
+        try await waitUntil { rig.pickerItems.contains { $0.label == message } }
+        #expect(rig.host.day == D.date(2026, 12, 7))
+    }
+
     @Test func downArrowFromTheTypedLineFocusesTheGrid() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
