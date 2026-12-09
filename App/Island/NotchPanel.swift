@@ -126,6 +126,13 @@ final class NotchPanelContent: NSView {
         #endif
         CATransaction.commit()
     }
+
+    /// An ordered-out panel must not retain its previous controls or private words.
+    func clearContent() {
+        host.rootView = NotchContentView(
+            state: NotchContentState(metrics: metrics, shape: .rest), level: level, actions: actions)
+        host.stateValue = ""
+    }
 }
 
 /// Hosts the hull's root layer; it has no subviews, so AppKit never reorders its sublayers.

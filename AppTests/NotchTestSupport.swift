@@ -249,9 +249,11 @@ import Testing
         return dial
     }
 
-    /// The dial body last committed.
+    /// The actionable dial, excluding a body retained only for the outgoing fade.
     var dial: NotchContentState.Dial? {
-        guard case .dial(let dial)? = rig.canvas.commits.last?.content.body else { return nil }
+        guard let content = rig.canvas.commits.last?.content, content.contentShown,
+            case .dial(let dial) = content.body
+        else { return nil }
         return dial
     }
 

@@ -38,7 +38,10 @@ import Testing
         }
 
         func settle() {}
-        func orderOut() { isShown = false }
+        func orderOut() {
+            isShown = false
+            content.clearContent()
+        }
     }
 
     /// What the stall saw, right after the flush.
@@ -131,6 +134,79 @@ import Testing
             panelSize: canvas.content.bounds.size)
         #expect(first.hullPath == expected)
         #expect(first.markDrawn, "the SwiftUI-hosted mark was not in the committed tree before the stall")
+    }
+
+    @Test(arguments: [false, true]) func ordinaryCloseKeepsTheOutgoingBodyAndHullForTheFadeLead(
+        _ reduceMotion: Bool
+    ) async throws {
+        let canvas = ContentCanvas(metrics: metrics)
+        let host = makeHost(canvas) {}
+        var snapshot = host.snapshot
+        snapshot.reduceMotion = reduceMotion
+        host.update(snapshot)
+        let housing = CGPoint(x: metrics.cx, y: metrics.top - metrics.h / 2)
+        host.pointer(.leftDown, NotchPointer(location: housing, buttons: 1))
+        let open = try #require(canvas.lastContent)
+        let path = try #require(canvas.content.hull.hull.path)
+        try #require(open.shape.isExpanded)
+
+        let outside = CGPoint(x: metrics.cx + 500, y: metrics.top - 400)
+        host.pointer(.leftDown, NotchPointer(location: outside, buttons: 1))
+
+        #expect(canvas.lastContent?.body == open.body, "the committed outgoing body must still be mounted")
+        #expect(canvas.lastContent?.contentShown == false)
+        #expect(canvas.content.hull.hull.path == path, "the hull must hold while the outgoing fade starts")
+        #expect(!canvas.acceptsBodyClicks)
+        #expect(canvas.ignoresMouseEvents)
+        if reduceMotion {
+            #expect(canvas.content.hull.hull.animation(forKey: "path") == nil)
+        } else {
+            try await waitUntil(timeout: timingBudget(.seconds(2))) { canvas.content.hull.hull.path != path }
+            #expect(canvas.lastTarget == NotchLayout.target(.rest, metrics: metrics))
+        }
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { !canvas.isShown && canvas.sensorActive }
+    }
+
+    @Test(arguments: [false, true]) func anExpandedBodyStartsTransparentAndThenDraws(
+        _ reduceMotion: Bool
+    ) async throws {
+        let canvas = ContentCanvas(metrics: metrics)
+        let host = makeHost(canvas) {}
+        var snapshot = host.snapshot
+        snapshot.reduceMotion = reduceMotion
+        snapshot.frontmostApp = "Notes"
+        snapshot.presentingChord = "⌃⇧⌘H"
+        host.update(snapshot)
+        let housing = CGPoint(x: metrics.cx, y: metrics.top - metrics.h / 2)
+        host.pointer(.leftDown, NotchPointer(location: housing, buttons: 1))
+        try #require(canvas.lastContent?.shape.isExpanded == true)
+
+        // Unmask the foreground so the first-frame check cannot pass just because the hull is still narrow.
+        canvas.content.host.layer?.mask = nil
+        func bodyBrightness() throws -> (controls: UInt8, meta: UInt8) {
+            let bitmap = try CARenderedView.render(canvas.content, scale: 1)
+            func peak(_ rows: Range<Int>) -> UInt8 {
+                rows.reduce(0) { best, y in
+                    (0..<bitmap.width).reduce(best) { max($0, bitmap.red(x: $1, y: y)) }
+                }
+            }
+            return (peak(42..<74), peak(78..<105))
+        }
+        let first = try bodyBrightness()
+        #expect(first.controls == 0, "newly inserted controls must start transparent")
+        #expect(first.meta == 0, "newly inserted detail must start transparent")
+        try await waitUntil(timeout: timingBudget(.seconds(2))) {
+            let sample = try bodyBrightness()
+            return sample.controls > 80 && sample.meta > 80
+        }
+        let outside = CGPoint(x: metrics.cx + 500, y: metrics.top - 400)
+        host.pointer(.leftDown, NotchPointer(location: outside, buttons: 1))
+        let closing = try bodyBrightness()
+        #expect(closing.controls > 0 && closing.meta > 0, "closing must fade drawn content, not remove it")
+        try await waitUntil(timeout: timingBudget(.seconds(2))) {
+            let sample = try bodyBrightness()
+            return sample.controls == 0 && sample.meta == 0
+        }
     }
 
     @Test func fromAnOpenDialTheCaptureShapeAndWarmingMarkShareTheFirstFrame() throws {

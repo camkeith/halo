@@ -300,7 +300,8 @@ import Testing
         }
         #expect(rig.host.pinned)
         rig.host.showControls()
-        #expect(rig.canvas.commits.last?.content.body == NotchContentState.Body.none)
+        #expect(rig.host.committed == nil)
+        #expect(!rig.canvas.acceptsBodyClicks)
         #expect(!rig.host.pinned)
 
         // Shelf off: the second press closes.
@@ -308,7 +309,8 @@ import Testing
         off.host.showControls()
         #expect(off.host.pinned)
         off.host.showControls()
-        #expect(off.canvas.commits.last?.content.body == NotchContentState.Body.none)
+        #expect(off.host.committed == nil)
+        #expect(!off.canvas.acceptsBodyClicks)
         #expect(!off.host.pinned)
     }
 
@@ -328,7 +330,8 @@ import Testing
         // Esc closes.
         rig.rig.host.dialKey(.close)
         #expect(!rig.rig.host.pinned)
-        #expect(rig.rig.canvas.commits.last?.content.body == NotchContentState.Body.none)
+        #expect(rig.rig.host.committed == nil)
+        #expect(!rig.rig.canvas.acceptsBodyClicks)
     }
 
     @Test func aPinnedDialStaysOpenAfterThePointerLeavesAndAnUnpinnedOneCloses() async {

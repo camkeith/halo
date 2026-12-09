@@ -103,6 +103,8 @@ public struct NotchContentState: Sendable, Equatable {
     public var lowerEdge: Bool
     /// False while the body leaves (`contentOut`); true brings it in, in two groups.
     public var contentShown: Bool
+    /// Live bodies mount transparent. Held fixtures show the settled body immediately.
+    public var animatesBodyEntrance = false
     /// The panel's "Halo" group's value: the state and destination ("Listening, into Slack"), or the notice's
     /// title (report 17 §6.1). The App's hosting view is that group; SwiftUI exposes no value on a container.
     public var accessibilityValue: String
@@ -268,7 +270,7 @@ public struct NotchContentView: View {
 
     @ViewBuilder private var trailingWing: some View {
         let x = center + state.trailingWingX
-        if case .dial(let dial) = state.body, let figure = dial.statusFigure {
+        if state.contentShown, case .dial(let dial) = state.body, let figure = dial.statusFigure {
             if let text = figure.figure {
                 Text(text)
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
@@ -366,7 +368,7 @@ public struct NotchContentView: View {
     private func dialBody(_ dial: NotchContentState.Dial, width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             controlsRow(dial.slots)
-                .arriving(state.contentShown, group: 1, reduceMotion: reduceMotion)
+                .modifier(bodyMotion(group: 1))
             Group {
                 metaRow(dial.meta)
                     .offset(y: NotchContentState.metaTop)
@@ -383,7 +385,7 @@ public struct NotchContentView: View {
                         .offset(y: dial.text == nil ? NotchContentState.shelfTopShort : NotchContentState.shelfTop)
                 }
             }
-            .arriving(state.contentShown, group: 2, reduceMotion: reduceMotion)
+            .modifier(bodyMotion(group: 2))
         }
         .frame(width: width, alignment: .topLeading)
     }
@@ -523,7 +525,7 @@ public struct NotchContentView: View {
         // One group: the title, then the detail, then the action and Close as buttons (report 17 §6.1).
         .accessibilityElement(children: .contain)
         .accessibilityLabel(notice.title)
-        .arriving(state.contentShown, group: 1, reduceMotion: reduceMotion)
+        .modifier(bodyMotion(group: 1))
     }
 
     // MARK: Controls
@@ -606,23 +608,43 @@ private struct CopyAction: ViewModifier {
     }
 }
 
-extension View {
+extension NotchContentView {
+    fileprivate func bodyMotion(group: Int) -> NotchBodyMotion {
+        NotchBodyMotion(
+            shown: state.contentShown, animateEntrance: state.animatesBodyEntrance,
+            group: group, reduceMotion: reduceMotion)
+    }
+}
+
+private struct NotchBodyMotion: ViewModifier {
+    let shown: Bool
+    let animateEntrance: Bool
+    let group: Int
+    let reduceMotion: Bool
+    @State private var mounted = false
+
     /// Content arriving in an expanded shape (D9): group 1 at `lead` (60 ms), group 2 at 100 ms, each over
     /// `quick` (140 ms) with a 2 pt rise; leaving is `contentOut` (100 ms) at once. Reduce Motion: 120 ms of
     /// opacity both ways, no rise and no groups (report 17 §6.2).
-    fileprivate func arriving(_ shown: Bool, group: Int, reduceMotion: Bool) -> some View {
+    func body(content: Content) -> some View {
+        let visible = shown && (!animateEntrance || mounted)
         let delay = group == 1 ? HaloTokens.Motion.lead : 0.1
         let animation: Animation =
             if reduceMotion {
                 .easeOut(duration: HaloTokens.Motion.reduceMotionFade)
-            } else if shown {
+            } else if visible {
                 .easeOut(duration: HaloTokens.Motion.quick).delay(delay)
             } else {
                 .easeOut(duration: HaloTokens.Motion.contentOut)
             }
-        return opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : HaloTokens.Island.contentRise)
+        return content.opacity(visible ? 1 : 0)
+            .offset(y: visible || reduceMotion ? 0 : HaloTokens.Island.contentRise)
             .allowsHitTesting(shown)
-            .animation(animation, value: shown)
+            .accessibilityHidden(!shown)
+            .animation(animation, value: visible)
+            .task {
+                await Task.yield()
+                if !Task.isCancelled { mounted = true }
+            }
     }
 }
