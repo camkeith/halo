@@ -74,7 +74,7 @@ import SwiftUI
         sectionShown = shown
         if !shown {
             model.openPopover = nil
-            popovers.dismissMonthOverflow()
+            popovers.dismissOverflow()
         }
         if shown && !hasAppeared {
             hasAppeared = true
@@ -90,7 +90,7 @@ import SwiftUI
         windowVisible = visible
         if !visible {
             model.openPopover = nil
-            popovers.dismissMonthOverflow()
+            popovers.dismissOverflow()
         }
         updateSurfaceVisibility()
     }
@@ -417,7 +417,8 @@ struct CalendarSectionView: View {
             HStack(spacing: 0) {
                 CalendarDayWeekView(
                     model: model, settings: section.settings, calendar: section.calendar, now: section.now,
-                    isFocused: section.isGridFocused, scrollRequest: section.scrollRequest, popovers: section.popovers
+                    isFocused: section.isGridFocused, scrollRequest: section.scrollRequest, popovers: section.popovers,
+                    openDay: { [weak section] in section?.openDay($0) }
                 ) {
                     section.isHiddenListShown = false
                 }

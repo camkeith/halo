@@ -76,7 +76,7 @@ import SwiftUI
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
-    private var monthOverflowShown = false
+    private var overflowShown = false
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
@@ -124,28 +124,50 @@ import SwiftUI
     }
 
     func openMonthOverflow(day: Date, keys: [OccurrenceKey], section: CalendarSection, at anchor: NSView) {
-        let model = section.model
-        guard model.period.view == .month, model.service.access == .fullAccess,
-            anchor.window != nil, !anchor.visibleRect.isEmpty
-        else { return }
+        guard section.model.period.view == .month else { return }
+        openOverflow(day: day, keys: keys, span: nil, model: section.model, calendar: section.calendar, at: anchor) {
+            [weak section] in section?.openDay(day)
+        }
+    }
+
+    func openClusterOverflow(
+        day: Date, keys: [OccurrenceKey], span: String, model: CalendarModel, calendar: Calendar, at anchor: NSView,
+        openDay: @escaping () -> Void
+    ) {
+        let view = model.period.view
+        guard view == .day || view == .week else { return }
+        openOverflow(
+            day: day, keys: keys, span: span, model: model, calendar: calendar, at: anchor,
+            openDay: view == .day ? nil : openDay)
+    }
+
+    private func openOverflow(
+        day: Date, keys: [OccurrenceKey], span: String?, model: CalendarModel, calendar: Calendar, at anchor: NSView,
+        openDay: (() -> Void)?
+    ) {
+        guard model.service.access == .fullAccess, anchor.window != nil, !anchor.visibleRect.isEmpty else { return }
         datePicker?.closeGoToDate()
         presenter.close(immediately: true)
-        let content = CalendarMonthOverflowView(day: day, keys: keys, model: model, calendar: section.calendar) {
-            [weak self, weak section] in
-            self?.dismissMonthOverflow()
-            section?.openDay(day)
-        } close: { [weak self] in
-            self?.dismissMonthOverflow()
+        let navigate: (() -> Void)? = openDay.map { go in
+            { [weak self] in
+                self?.dismissOverflow()
+                go()
+            }
         }
-        monthOverflowShown = presenter.show(
+        let content = CalendarOverflowView(
+            day: day, keys: keys, span: span, model: model, calendar: calendar, openDay: navigate
+        ) { [weak self] in
+            self?.dismissOverflow()
+        }
+        overflowShown = presenter.show(
             beside: anchor, reduceMotion: model.reduceMotion, isGridItem: true, content: content,
             onClose: { [weak self] in
-                self?.monthOverflowShown = false
+                self?.overflowShown = false
             })
     }
 
-    func dismissMonthOverflow() {
-        if monthOverflowShown { presenter.close(immediately: true) }
+    func dismissOverflow() {
+        if overflowShown { presenter.close(immediately: true) }
     }
 
     func dismissEvent(at anchor: NSView?) {
@@ -154,26 +176,27 @@ import SwiftUI
     }
 }
 
-private struct CalendarMonthOverflowView: View {
+private struct CalendarOverflowView: View {
     let day: Date
     let keys: [OccurrenceKey]
+    let span: String?
     let model: CalendarModel
     let calendar: Calendar
-    let openDay: () -> Void
+    let openDay: (() -> Void)?
     let close: () -> Void
     var body: some View {
         let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
             .weekday(.wide).month(.wide).day()
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            Button(action: openDay) {
-                HStack {
-                    Text(day.formatted(dateStyle))
-                        .font(.system(size: 17, weight: .semibold))
-                    Image(systemName: "chevron.right")
+            Text([day.formatted(dateStyle), span].compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 17, weight: .semibold))
+            if let openDay {
+                Button(action: openDay) {
+                    Label("Open in Day View", systemImage: "chevron.right")
                 }
+                .buttonStyle(CalendarPlainLinkStyle())
+                .accessibilityHint(day.formatted(dateStyle))
             }
-            .buttonStyle(.plain)
-            .help("Open in Day View (⌃⌘1)")
             ScrollView {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                     if model.service.access == .fullAccess {

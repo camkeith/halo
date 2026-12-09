@@ -38,7 +38,7 @@ struct CalendarGridContext {
     var now: Date
     var increaseContrast: Bool
     var select: (CalendarObjectKey?) -> Void
-    var openMore: (CalendarGridFocus) -> Void
+    var openDay: (Date) -> Void
     var popovers: CalendarPopoverCoordinator
     var beforeOpenEvent: () -> Void
 }
@@ -82,7 +82,10 @@ struct CalendarDayColumnView: View {
         ZStack(alignment: .topLeading) {
             DayColumnGroundView(
                 isToday: calendar.isDate(day.date, inSameDayAs: context.now), dayStart: grid.settings.dayStart,
-                dayEnd: grid.settings.dayEnd, hourHeight: grid.layout.hourHeight)
+                dayEnd: grid.settings.dayEnd, hourHeight: grid.layout.hourHeight
+            )
+            .contentShape(Rectangle())
+            .onTapGesture { context.select(nil) }
             ForEach(day.blocks, id: \.key) { block in
                 if let occurrence = grid.occurrences[block.key] {
                     let selected = context.selection == .event(block.key)
@@ -104,24 +107,54 @@ struct CalendarDayColumnView: View {
                     .offset(x: block.frame.minX, y: block.frame.minY)
                 }
             }
-            ForEach(day.more, id: \.cluster) { more in
-                if let first = more.hidden.first {
-                    let stop = CalendarGridFocus.more(day: day.date, first: first)
-                    CalendarMoreBlockView(label: more.label, size: more.frame.size, isFocused: false)
-                        .contentShape(Rectangle())
-                        .onTapGesture { context.openMore(stop) }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(more.label)
-                        .accessibilityAddTraits(.isButton)
-                        .offset(x: more.frame.minX, y: more.frame.minY)
-                }
+            ForEach(day.more, id: \.hidden) { more in
+                CalendarClusterMoreButton(more: more, day: day.date, context: context)
+                    .offset(x: more.frame.minX, y: more.frame.minY)
             }
         }
         .frame(width: width, height: height, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .onTapGesture { context.select(nil) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+}
+
+private struct CalendarClusterMoreButton: View {
+    let more: TimeGridMore<OccurrenceKey>
+    let day: Date
+    let context: CalendarGridContext
+    @State private var anchor = CalendarAnchor()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let calendar = context.grid.calendar
+        let cluster = more.cluster.compactMap { context.grid.occurrences[$0] }
+        if let bounds = calendar.dateInterval(of: .day, for: day),
+            let start = cluster.map(\.start).min(), let end = cluster.map(\.end).max()
+        {
+            let span = CalendarTimeText.range(max(start, bounds.start), min(end, bounds.end), calendar: calendar)
+            Button {
+                open(span: span)
+            } label: {
+                CalendarMoreBlockView(label: more.label, size: more.frame.size, isFocused: focused)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focused($focused)
+            .onKeyPress(.return) {
+                open(span: span)
+                return .handled
+            }
+            .accessibilityLabel("\(more.hidden.count) more events, \(span)")
+            .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
+        }
+    }
+
+    private func open(span: String) {
+        guard let view = anchor.view else { return }
+        context.beforeOpenEvent()
+        context.popovers.openClusterOverflow(
+            day: day, keys: more.cluster, span: span, model: context.model, calendar: context.grid.calendar,
+            at: view, openDay: { [openDay = context.openDay, day] in openDay(day) })
     }
 }
 

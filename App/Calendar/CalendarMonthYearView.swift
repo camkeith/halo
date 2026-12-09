@@ -75,9 +75,9 @@ struct CalendarMonthView: View {
             }
         }
         .background(HaloTokens.Color.ground.color)
-        .onChange(of: model.period) { _, _ in section.popovers.dismissMonthOverflow() }
-        .onChange(of: model.service.access) { _, _ in section.popovers.dismissMonthOverflow() }
-        .onDisappear { section.popovers.dismissMonthOverflow() }
+        .onChange(of: model.period) { _, _ in section.popovers.dismissOverflow() }
+        .onChange(of: model.service.access) { _, _ in section.popovers.dismissOverflow() }
+        .onDisappear { section.popovers.dismissOverflow() }
     }
 
     private func dayCell(_ day: MonthDayCell<OccurrenceKey>, size: CGSize) -> some View {

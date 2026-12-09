@@ -15,6 +15,7 @@ struct CalendarDayWeekView: View {
     let scrollRequest: CalendarScrollRequest
     let beforeOpenEvent: () -> Void
     let popovers: CalendarPopoverCoordinator
+    let openDay: (Date) -> Void
     @State private var strip: CalendarStripState
     @State private var fadeOpacity: Double = 1
 
@@ -22,6 +23,7 @@ struct CalendarDayWeekView: View {
         model: CalendarModel, settings: CalendarSettings, calendar: Calendar, now: Date, isFocused: Bool,
         scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0),
         popovers: CalendarPopoverCoordinator = CalendarPopoverCoordinator(),
+        openDay: @escaping (Date) -> Void = { _ in },
         beforeOpenEvent: @escaping () -> Void = {}
     ) {
         self.model = model
@@ -31,6 +33,7 @@ struct CalendarDayWeekView: View {
         self.isFocused = isFocused
         self.scrollRequest = scrollRequest
         self.popovers = popovers
+        self.openDay = openDay
         self.beforeOpenEvent = beforeOpenEvent
         _strip = State(
             initialValue: CalendarStripState(
@@ -65,6 +68,10 @@ struct CalendarDayWeekView: View {
             fadeOpacity = 0
             withAnimation(.easeOut(duration: 0.12)) { fadeOpacity = 1 }
         }
+        .onChange(of: model.period) { popovers.dismissOverflow() }
+        .onChange(of: model.service.access) { popovers.dismissOverflow() }
+        .onChange(of: strip.isMoving) { if strip.isMoving { popovers.dismissOverflow() } }
+        .onDisappear { popovers.dismissOverflow() }
         .background(HaloTokens.Color.ground.color)
     }
 
@@ -97,7 +104,7 @@ struct CalendarDayWeekView: View {
                 model.selection = key
                 if key == nil { model.openPopover = nil }
             },
-            openMore: { _ in }, popovers: popovers, beforeOpenEvent: beforeOpenEvent)
+            openDay: openDay, popovers: popovers, beforeOpenEvent: beforeOpenEvent)
     }
 }
 

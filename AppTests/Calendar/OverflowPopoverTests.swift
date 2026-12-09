@@ -7,6 +7,73 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct OverflowPopoverTests {
+    @Test(arguments: [CalendarViewKind.week, .day])
+    func timedMoreOpensAtTheGridBlockWithoutChangingPeriod(view: CalendarViewKind) async throws {
+        let day = FakeCalendar.date(9)
+        let ids = (0..<14).map { "overlap\($0)" }
+        let events = ids.enumerated().map { index, id in
+            CalendarModelHarness.event(id, day: 9, hour: 2, minutes: 60 + index * 5)
+        }
+        let harness = CalendarModelHarness(events: events)
+        try #require(await harness.drawn(Set(ids)))
+        harness.setAccessibility(reduceMotion: true)
+        let defaults = try #require(UserDefaults(suiteName: "OverflowPopoverTests.\(UUID())"))
+        let section = CalendarSection(
+            model: harness.model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: FakeCalendarClock(now: day), router: CalendarFixtureRouter(),
+            datePicker: SystemCalendarDatePickerProvider())
+        section.show(view, containing: day)
+        let period = harness.model.period
+        let window = NSWindow(
+            contentRect: NSRect(x: 160, y: 150, width: 850, height: 690), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let width: CGFloat = view == .week ? 120 : 560
+        let grid = CalendarWeekGrid(
+            days: [day], occurrences: Array(harness.model.occurrences.values), calendar: section.calendar,
+            settings: section.settings, dayWidth: width - 8, allDayOpen: false)
+        let more = try #require(grid.layout.days.first?.more.first)
+        #expect(more.cluster.map(\.itemID) == Array(ids.reversed()))
+        let context = CalendarGridContext(
+            grid: grid, model: harness.model, selection: nil, isFocused: true, now: day, increaseContrast: false,
+            select: { harness.model.selection = $0 }, openDay: section.openDay, popovers: section.popovers,
+            beforeOpenEvent: {})
+        let host = NSHostingView(
+            rootView: CalendarDayColumnView(
+                context: context, dayIndex: 0, titleSize: 12, width: width, height: 400))
+        window.contentView = host
+        window.setContentSize(NSSize(width: width, height: 400))
+        window.orderFront(nil)
+        defer {
+            section.popovers.dismissOverflow()
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        let point = host.convert(
+            NSPoint(x: more.frame.midX, y: host.isFlipped ? more.frame.midY : host.bounds.height - more.frame.midY),
+            to: nil)
+
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+        try #require(
+            await eventually { window.childWindows?.contains(where: \.isVisible) == true },
+            "The timed overflow control must open its list.")
+        #expect(harness.model.period == period)
+        let visibleChild = window.childWindows?.first(where: \.isVisible)
+        let child = try #require(visibleChild)
+        let block = NSRect(
+            x: more.frame.minX, y: host.isFlipped ? more.frame.minY : host.bounds.height - more.frame.maxY,
+            width: more.frame.width, height: more.frame.height)
+        let blockOnScreen = window.convertToScreen(host.convert(block, to: nil))
+        #expect(child.frame.insetBy(dx: -24, dy: -24).intersects(blockOnScreen))
+    }
+
     @Test func monthMoreOpensAChildPopoverWithoutLeavingMonth() async throws {
         let day = FakeCalendar.date(9)
         let events = [
@@ -46,7 +113,7 @@ import Testing
         window.setContentSize(NSSize(width: 700, height: 384))
         window.orderFront(nil)
         defer {
-            section.popovers.dismissMonthOverflow()
+            section.popovers.dismissOverflow()
             window.close()
         }
         try #require(await eventually { window.isVisible })
