@@ -3,6 +3,14 @@
 
     @MainActor
     enum SnapshotGeometry {
+        nonisolated static func hasRequiredWindows(
+            _ requested: [CGWindowID], available: Set<CGWindowID>, requiredChildCount: Int
+        ) -> Bool {
+            guard let root = requested.first, available.contains(root) else { return false }
+            guard requiredChildCount > 0 else { return true }
+            return requested.count > requiredChildCount && available.isSuperset(of: requested)
+        }
+
         static func visibleTree(
             rootedAt window: NSWindow, isVisible: (NSWindow) -> Bool = { $0.isVisible }
         ) -> [NSWindow] {

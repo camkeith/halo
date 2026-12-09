@@ -313,7 +313,7 @@
 
         /// The window and its visible attachments as composited on its display, at backing scale in sRGB,
         /// clipped to the display and without shadows.
-        static func capture(_ window: NSWindow) async throws -> CGImage {
+        static func capture(_ window: NSWindow, requiredChildCount: Int = 0) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                     as? CGDirectDisplayID
@@ -322,6 +322,7 @@
             guard !capture.sourceRect.isEmpty else { throw SnapshotError.emptyCapture }
             return try await grab(
                 windowIDs: capture.windows.map { CGWindowID($0.windowNumber) },
+                requiredChildCount: requiredChildCount,
                 displayID: displayID,
                 sourceRect: capture.sourceRect,
                 scale: window.backingScaleFactor
@@ -331,15 +332,17 @@
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
             windowIDs: [CGWindowID],
+            requiredChildCount: Int,
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
             let scWindows = content.windows.filter { windowIDs.contains($0.windowID) }
-            guard scWindows.contains(where: { $0.windowID == windowIDs.first }) else {
-                throw SnapshotError.missingWindow
-            }
+            let hasRequiredWindows = SnapshotGeometry.hasRequiredWindows(
+                windowIDs, available: Set(scWindows.map(\.windowID)), requiredChildCount: requiredChildCount
+            )
+            guard hasRequiredWindows else { throw SnapshotError.missingWindow }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
@@ -387,7 +390,7 @@
                     // With a sheet or a popover open, that window is key in place of its parent.
                     let isKey = SnapshotGeometry.visibleTree(rootedAt: window).contains(where: \.isKeyWindow)
                     let key = isGuide ? "panel" : "\(isKey)"
-                    let image = try await capture(window)
+                    let image = try await capture(window, requiredChildCount: requiredChildCount(for: entry.name))
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     let file = "\(entry.name)-\(label).png"
@@ -402,6 +405,15 @@
                     print(line)
                     dismiss(window)
                 }
+            }
+        }
+
+        private static func requiredChildCount(for name: String) -> Int {
+            switch name {
+            case "date-picker-fields": 0
+            case "date-picker-nested": 2
+            case "library-shipping-lens-custom": 1
+            default: name.hasPrefix("date-picker-") ? 1 : 0
             }
         }
 

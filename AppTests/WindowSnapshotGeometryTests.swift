@@ -42,6 +42,18 @@
             #expect(capture.windows.contains { $0 === child })
         }
 
+        @Test func aRequiredPopoverMustBeOpenAndShareable() {
+            #expect(!SnapshotGeometry.hasRequiredWindows([10], available: [10, 99], requiredChildCount: 1))
+            #expect(!SnapshotGeometry.hasRequiredWindows([10, 20], available: [10, 99], requiredChildCount: 1))
+            #expect(SnapshotGeometry.hasRequiredWindows([10, 20], available: [10, 20, 99], requiredChildCount: 1))
+            #expect(!SnapshotGeometry.hasRequiredWindows([10, 20], available: [10, 20], requiredChildCount: 2))
+            #expect(!SnapshotGeometry.hasRequiredWindows([10, 20, 30], available: [10, 20], requiredChildCount: 2))
+            #expect(!SnapshotGeometry.hasRequiredWindows([10, 20, 30], available: [10, 30], requiredChildCount: 2))
+            #expect(SnapshotGeometry.hasRequiredWindows([10, 20, 30], available: [10, 20, 30], requiredChildCount: 2))
+            #expect(SnapshotGeometry.hasRequiredWindows([10, 20], available: [10], requiredChildCount: 0))
+            #expect(!SnapshotGeometry.hasRequiredWindows([10, 20], available: [20], requiredChildCount: 0))
+        }
+
         #if !SWIFT_PACKAGE
             @Test func aFixtureCanChooseItsPlacement() throws {
                 let screen = try #require(NSScreen.main)
