@@ -99,7 +99,7 @@ When a shape expands, its content SHALL be laid out once at its final position a
 - **THEN** the click reaches Paste
 
 ### Requirement: Closing and hover guards
-An unpinned dial SHALL close 240 ms after the pointer leaves the shape and its 10 pt keep zone (an exit at the screen's top edge only after two outside samples), at once on a click outside or on a covered band, and SHALL NOT reopen by hover for 400 ms after a pointer-driven close. Nothing SHALL show Aware or open while a pop-up menu is on screen or a mouse button is held, until the pointer has once moved below the menu bar.
+An unpinned dial SHALL close 240 ms after the pointer leaves the shape and its 10 pt keep zone (an exit at the screen's top edge only after two outside samples), at once on a click outside or on a covered band, and SHALL NOT reopen by hover for 400 ms after a pointer-driven close. Aware and hover open SHALL NOT begin while a pop-up menu is on screen or a mouse button is held. At sensor-only rest, a fresh housing re-entry with the pop-up closed SHALL reset the menu guard without polling; closing the pop-up under a parked pointer SHALL NOT arm hover.
 
 #### Scenario: Leaving the dial
 - **WHEN** the pointer leaves an unpinned dial and stays out for 240 ms
@@ -108,6 +108,10 @@ An unpinned dial SHALL close 240 ms after the pointer leaves the shape and its 1
 #### Scenario: Menu open
 - **WHEN** a menu bar menu is open and the pointer passes over the notch
 - **THEN** neither Aware nor the dial appears
+
+#### Scenario: Return after closing a menu
+- **WHEN** the pop-up closes with the pointer parked over the housing
+- **THEN** hover stays disarmed and no timer runs; a later housing re-entry checks for a pop-up again and re-arms hover if none is open
 
 ### Requirement: The last dictation's words in the dial
 The dial SHALL show the last dictation's words and hallmark when opened by a click or the shortcut, and on hover only within 120 s of that dictation; later hovers SHALL open the short layout with the destination and time. Within 120 s the meta row SHALL start with the outcome of a non-inserted dictation ("Copied, not typed", "Saved to Dictations", "Not inserted", "Not transcribed", or "Cancelled, not typed" after Esc kept the words, with Paste available).

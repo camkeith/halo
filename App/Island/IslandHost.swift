@@ -571,7 +571,10 @@ struct NotchEnvironment: Equatable {
     // MARK: Pointer
 
     /// A pointer event from the sensor (at rest) or the monitors (a shape shows).
-    func pointer(_ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, region hit: HoverGate.Region? = nil) {
+    func pointer(
+        _ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, region hit: HoverGate.Region? = nil,
+        sensorEntry: Bool = false
+    ) {
         guard !snapshot.locked, !trackingNotchMenu else { return }
         let now = deps.clock()
         defer { scheduleHover(at: now) }
@@ -586,19 +589,23 @@ struct NotchEnvironment: Equatable {
         case .moved, .dragged:
             break
         }
+        guard let metrics = snapshot.metrics else { return }
+        let y = metrics.top - pointer.location.y
+        if hover.menuGuardActive && y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts {
+            refreshMenuGuard(at: now, point: pointer.location)
+        }
         if case .compactCapture = committed {
             updateCaptureHover(kind, pointer, region: region, at: now)
             return
         }
-        guard let metrics = snapshot.metrics else { return }
         let before = hover.phase
-        let y = metrics.top - pointer.location.y
         let entering =
-            before == .rest && !hover.armed && !hover.menuGuardActive
+            before == .rest && !hover.armed && (!hover.menuGuardActive || sensorEntry)
             && region == .target && pointer.buttons == 0
+        if entering { refreshMenuGuard(at: now, point: pointer.location, sensorEntry: sensorEntry) }
         let sample = HoverGate.Sample(
             time: now, location: CGPoint(x: pointer.location.x, y: y), region: region,
-            pressedButtons: pointer.buttons, menuOpen: entering && deps.popUpMenuOnScreen())
+            pressedButtons: pointer.buttons)
         advanceHover(from: before, at: now, point: pointer.location, menuChecked: entering) {
             $0.pointerMoved(sample)
         }
@@ -646,14 +653,15 @@ struct NotchEnvironment: Equatable {
     /// The pointer entered the housing sensor at rest.
     func reachedSensor() {
         onReachedSensor?()
-        pointer(.moved, deps.pointer())
+        pointer(.moved, deps.pointer(), sensorEntry: true)
     }
 
-    /// Refresh without manufacturing pointer motion. A guarded reveal must reset below the housing.
-    private func refreshMenuGuard(at now: TimeInterval, point: CGPoint) {
+    /// Check a possible reveal or reset. A sensor entry can reset without a sample below the housing.
+    private func refreshMenuGuard(at now: TimeInterval, point: CGPoint, sensorEntry: Bool = false) {
         guard let metrics = snapshot.metrics else { return }
         let yBelowNotch = metrics.top - point.y - metrics.h
-        hover.updateMenuGuard(menuOpen: deps.popUpMenuOnScreen(), yBelowNotch: yBelowNotch, at: now)
+        hover.updateMenuGuard(
+            menuOpen: deps.popUpMenuOnScreen(), yBelowNotch: yBelowNotch, sensorEntry: sensorEntry, at: now)
     }
 
     private func region(of point: CGPoint) -> HoverGate.Region {
@@ -768,14 +776,11 @@ struct NotchEnvironment: Equatable {
         }
     }
 
-    /// Sleep to the next decision. The hidden sensor cannot observe the menu reset line, so only
-    /// that latched state needs a fallback wake when there is no shape to monitor.
+    /// Sleep to the next hover decision. A menu latch has no deadline; it waits for pointer events.
     private func scheduleHover(at now: TimeInterval) {
         let deadline: TimeInterval? =
             if !environment.notchShowsCapture || trackingNotchMenu {
                 nil
-            } else if hover.menuGuardActive {
-                hoverWake ?? (now + 0.12)
             } else {
                 hover.nextDeadline(at: now)
             }
@@ -796,14 +801,13 @@ struct NotchEnvironment: Equatable {
     /// One tick with no pointer event.
     func hoverTick(at now: TimeInterval) {
         defer { scheduleHover(at: now) }
-        guard environment.notchShowsCapture, !trackingNotchMenu, let metrics = snapshot.metrics else { return }
+        guard environment.notchShowsCapture, !trackingNotchMenu, !hover.menuGuardActive, snapshot.metrics != nil else {
+            return
+        }
         let before = hover.phase
         let pointer = deps.pointer()
         let point = pointer.location
-        let y = metrics.top - point.y
-        if hover.menuGuardActive {
-            if y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts { refreshMenuGuard(at: now, point: point) }
-        } else if hover.armed, before == .rest || before == .aware, pointer.buttons != 0 {
+        if hover.armed, before == .rest || before == .aware, pointer.buttons != 0 {
             hover.dismiss(at: now)
         } else {
             advanceHover(from: before, at: now, point: point) { $0.tick(at: now) }

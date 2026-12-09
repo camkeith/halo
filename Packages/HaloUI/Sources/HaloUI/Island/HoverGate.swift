@@ -152,11 +152,13 @@ public struct HoverGate: Sendable {
     // MARK: - Inputs
 
     /// A fresh menu observation, which may arrive without pointer motion. Only motion can arm a reveal.
-    public mutating func updateMenuGuard(menuOpen: Bool, yBelowNotch: CGFloat, at time: TimeInterval) {
+    public mutating func updateMenuGuard(
+        menuOpen: Bool, yBelowNotch: CGFloat, sensorEntry: Bool = false, at time: TimeInterval
+    ) {
         if menuOpen {
             menuGuardActive = true
             dismiss(at: time)
-        } else if yBelowNotch >= Island.gateMenuGuardDropPts {
+        } else if sensorEntry || yBelowNotch >= Island.gateMenuGuardDropPts {
             menuGuardActive = false
         }
     }

@@ -580,6 +580,51 @@ import Testing
         try await waitUntil(timeout: timingBudget(.seconds(2))) { rig.host.committed == nil }
     }
 
+    @Test func menuGuardLeavesNoHoverWorkAtRestAndRecoversOnSensorReentry() {
+        let menu = MenuProbe()
+        let rig = NotchRig(
+            clock: { menu.now },
+            popUpMenuOnScreen: {
+                menu.reads += 1
+                return menu.open
+            })
+        let target = rig.global(x: 0, y: rig.metrics.h / 2)
+        rig.pointer.location = target
+        menu.open = true
+        rig.host.reachedSensor()
+        #expect(rig.canvas.sensorActive)
+        #expect(rig.host.restCost.eventMonitors == 0)
+        #expect(rig.host.restCost.scheduledTimers == 0)
+        #expect(menu.reads == 1)
+
+        menu.open = false
+        menu.now += 1
+        rig.host.pointer(.moved, rig.pointer.provider())
+        #expect(rig.host.committed == nil)
+        #expect(rig.host.restCost.scheduledTimers == 0)
+        #expect(menu.reads == 1)
+
+        let justOutside = rig.global(x: 0, y: rig.metrics.h + 1)
+        rig.pointer.location = justOutside
+        rig.host.pointer(.moved, rig.pointer.provider())
+        rig.pointer.location = target
+        menu.open = true
+        rig.host.reachedSensor()
+        #expect(menu.reads == 2, "re-entry must check for a still-open pop-up")
+        #expect(rig.host.restCost.scheduledTimers == 0)
+
+        rig.pointer.location = justOutside
+        rig.host.pointer(.moved, rig.pointer.provider())
+        rig.pointer.location = target
+        menu.open = false
+        menu.now += 1
+        rig.host.reachedSensor()
+        #expect(menu.reads == 3)
+        menu.now += 0.4
+        rig.host.hoverTick(at: menu.now)
+        #expect(rig.host.committed?.isExpanded == true)
+    }
+
     @Test func aMenuAppearingDuringStationaryDwellRetractsAware() {
         let menu = MenuProbe()
         let rig = NotchRig(clock: { menu.now }, popUpMenuOnScreen: { menu.open })
@@ -601,8 +646,8 @@ import Testing
         rig.host.hoverTick(at: menu.now)
         #expect(rig.host.committed == nil)
 
-        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h + 30)
-        rig.host.hoverTick(at: menu.now)
+        rig.pointer.location = rig.global(x: 0, y: rig.metrics.h + 1)
+        rig.host.pointer(.moved, rig.pointer.provider())
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
         rig.host.reachedSensor()
         menu.now = 11.1
