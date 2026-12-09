@@ -5,6 +5,10 @@
 
     @MainActor
     enum DatePickerFixtures {
+        enum Sample: Equatable {
+            case standard, typed, pending, unreadable, rolled, timeOnly, timeZone, timeError
+        }
+
         static func fields() -> NSWindow {
             let dates = FixtureDates()
             let pacific = TimeZone(identifier: "America/Los_Angeles")!
@@ -44,13 +48,41 @@
 
         static func single(
             mode: DatePickerState.Mode = .dateAndTime, twentyFourHour: Bool = false,
-            optional: Bool = false, empty: Bool = false
+            optional: Bool = false, empty: Bool = false, sample: Sample = .standard
         ) -> NSWindow {
             let dates = FixtureDates(twentyFourHour: twentyFourHour)
+            let value = empty ? nil : dates.date(sample == .timeOnly ? 11 : 9, hour: 14, minute: 30)
+            let zone = sample == .timeZone ? TimeZone(identifier: "America/Los_Angeles")! : nil
+            var picker = DatePickerState(
+                mode: mode, value: value, timeZone: zone, isOptional: optional, now: dates.now, calendar: dates.calendar
+            )
+            prepare(sample, in: &picker)
             return window(width: 440, height: 200) {
-                SinglePicker(
-                    dates: dates, mode: mode, value: empty ? nil : dates.date(9, hour: 14, minute: 30),
-                    optional: optional)
+                SinglePicker(dates: dates, picker: picker, timeZone: zone)
+            }
+        }
+
+        private static func prepare(_ sample: Sample, in picker: inout DatePickerState) {
+            switch sample {
+            case .standard, .timeZone:
+                break
+            case .typed:
+                picker.type("next fri 3pm")
+            case .pending:
+                picker.type("tomorrow")
+                // Keep this edit unsettled while the snapshot runner waits for the glass.
+                picker.type("tomorrow at", at: .now.advanced(by: .seconds(60)))
+            case .unreadable:
+                let now = ContinuousClock.now
+                picker.type("blue moon", at: now.advanced(by: .zero - DatePickerState.settleDelay))
+                picker.settle(at: now)
+            case .rolled:
+                picker.type("6")
+            case .timeOnly:
+                picker.type("3pm")
+            case .timeError:
+                picker.timeText = "25:99"
+                picker.commitTimeText()
             }
         }
 
@@ -98,26 +130,30 @@
             let dates: FixtureDates
             let mode: DatePickerState.Mode
             let optional: Bool
+            let timeZone: TimeZone?
             @State private var value: Date?
             @State private var picker: DatePickerState
             @State private var presented = true
 
-            init(dates: FixtureDates, mode: DatePickerState.Mode, value: Date?, optional: Bool) {
+            init(dates: FixtureDates, picker: DatePickerState, timeZone: TimeZone?) {
                 self.dates = dates
-                self.mode = mode
-                self.optional = optional
-                _value = State(initialValue: value)
-                _picker = State(
-                    initialValue: DatePickerState(
-                        mode: mode, value: value, isOptional: optional, now: dates.now, calendar: dates.calendar))
+                mode = picker.mode
+                optional = picker.isOptional
+                self.timeZone = timeZone
+                _value = State(initialValue: picker.initialValue)
+                _picker = State(initialValue: picker)
             }
 
             var body: some View {
                 Group {
                     if optional {
-                        DateField("Due date", selection: $value, mode: mode, context: dates.context, marks: dates.marks)
+                        DateField(
+                            "Due date", selection: $value, mode: mode, timeZone: timeZone, context: dates.context,
+                            marks: dates.marks)
                     } else if let value = Binding($value) {
-                        DateField("Date", selection: value, mode: mode, context: dates.context, marks: dates.marks)
+                        DateField(
+                            "Date", selection: value, mode: mode, timeZone: timeZone, context: dates.context,
+                            marks: dates.marks)
                     }
                 }
                 .datePickerPopover(isPresented: $presented, state: $picker, context: dates.context, marks: dates.marks)
