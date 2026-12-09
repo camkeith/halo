@@ -85,7 +85,9 @@ import UniformTypeIdentifiers
         }
 
         /// Refuse a symlink at the file URL. Check the opened file, then bound reads even if it grows.
-        private nonisolated static func readFile(_ url: URL) throws -> Data {
+        nonisolated static func readFile(
+            _ url: URL, limit: Int = LocalStore.attachmentByteLimit, afterSizeCheck: () throws -> Void = {}
+        ) throws -> Data {
             let descriptor = url.withUnsafeFileSystemRepresentation { path in
                 path.map { Darwin.open($0, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW) } ?? -1
             }
@@ -96,8 +98,8 @@ import UniformTypeIdentifiers
             guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0 else {
                 throw Refusal.unreadable
             }
-            let limit = LocalStore.attachmentByteLimit
             guard info.st_size <= limit else { throw Refusal.size }
+            try afterSizeCheck()
             return try readBounded(limit: limit) { try handle.read(upToCount: $0) }
         }
 

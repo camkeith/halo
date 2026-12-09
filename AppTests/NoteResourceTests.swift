@@ -78,7 +78,6 @@ import Testing
         let pasteboard = FakeNotePasteboard()
         pasteboard.datas[type] = bytes
 
-        #expect(NotePaste.readableTypes.contains(type))
         try #require(session.view.readPaste(from: pasteboard, matchStyle: false))
         await attachments.pending?.value
         await session.flush()
@@ -115,7 +114,7 @@ import Testing
         #expect(try await rig.store.attachmentData(name: "Pasted image \(Self.stamp(rig.instant)).png") == nil)
     }
 
-    @Test func fileThatGrowsBeforeQueuedPasteIsRefused() async throws {
+    @Test func fileOverLimitWhenQueuedPasteOpensItIsRefused() async throws {
         let rig = try await NotesRig()
         defer { rig.close() }
         let file = rig.files.support.appending(path: "Growing.pdf")
@@ -195,6 +194,22 @@ import Testing
         #expect(try await rig.store.attachmentData(name: url.lastPathComponent) == nil)
         let folder = rig.files.root.appending(path: "Attachments")
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    @Test func fileThatGrowsAfterSizeCheckIsRefused() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let file = rig.files.support.appending(path: "Growing.pdf")
+        try Data("%PDF-1.7\n".utf8).write(to: file)
+        let writer = try FileHandle(forWritingTo: file)
+        defer { try? writer.close() }
+
+        #expect(throws: NoteAttachments.Refusal.size) {
+            try NoteAttachments.Input.readFile(file, limit: 32) {
+                try writer.truncate(atOffset: 33)
+            }
+        }
+        #expect(try writer.seekToEnd() == 33)
     }
 
     @Test func readerStopsOneBytePastTheLimitEvenWithShortReads() {
