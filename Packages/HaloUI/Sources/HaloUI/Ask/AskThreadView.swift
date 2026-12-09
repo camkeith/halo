@@ -11,18 +11,21 @@ public struct AskThreadRow {
     public let id: ID
     public let turn: String
     public let label: String
+    public let accessibilityStatus: String?
     public let finished: Bool
     /// Number of committed Markdown blocks. Growing text in the open block leaves this unchanged.
     public let completedBlockCount: Int
     fileprivate let content: AnyView
 
     public init(
-        turn: String, version: String, side: Side, label: String, finished: Bool = false, completedBlockCount: Int = 0,
+        turn: String, version: String, side: Side, label: String, accessibilityStatus: String? = nil,
+        finished: Bool = false, completedBlockCount: Int = 0,
         @ViewBuilder content: () -> some View
     ) {
         self.id = .init(version: version, side: side)
         self.turn = turn
         self.label = label
+        self.accessibilityStatus = accessibilityStatus
         self.finished = finished
         self.completedBlockCount = completedBlockCount
         self.content = AnyView(content())
@@ -225,6 +228,7 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
                     }
                 }
                 host.setAccessibilityLabel(row.label)
+                host.setAccessibilityValue(row.accessibilityStatus)
                 y += height
             }
             dirty.removeAll()

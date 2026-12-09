@@ -156,6 +156,130 @@ import Testing
     }
 }
 
+@Suite @MainActor struct AskPausedStatusTests {
+    @Test func bothMountedRepliesShowDictationPauseAndResumeInPlace() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let service = HeldReplies()
+        let runner = AskRunner(store: store, service: service, tier: .gigabytes16)
+        defer { Task { await runner.stopAll() } }
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let session = AskSession(store: store, runner: runner)
+        let window = MainWindowController(model: library, ask: session).window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let paused = "Paused while you dictate"
+        let partial = "The first part of the answer."
+        var chats: [String] = []
+        for question in ["What happened to the orchard?", "What happened to the greenhouse?"] {
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: question, sentAt: .now,
+                lookIn: .init(shipped: [.dictations]))
+            let chat = try await store.createConversation(firstVersion: version, attachments: [], at: .now)
+            chats.append(chat)
+            try await runner.enqueue(chatID: chat, versionID: version.id, model: model)
+        }
+        try #require(await service.waitUntilBothStarted())
+        // Hold and release actual guard state at the fake service boundary. No audio or model is started.
+        let dictation = UUID()
+        let start = ContinuousClock.now
+        await service.holdGuard(session: dictation, at: start)
+        for chat in chats {
+            library.state.open(.item(.chat, chat))
+            try await AskFirstSendTests.waitForAsk {
+                session.transcript?.thread.id == chat && hasMountedCopy(partial, in: content)
+            }
+            try await AskFirstSendTests.waitForAsk { hasMountedCopy(paused, in: content) }
+        }
+        await service.releaseGuard(session: dictation, at: start)
+        for chat in chats.reversed() {
+            library.state.open(.item(.chat, chat))
+            try await AskFirstSendTests.waitForAsk {
+                session.transcript?.thread.id == chat && hasMountedCopy(partial + " Now it continues.", in: content)
+            }
+            #expect(!hasMountedCopy(paused, in: content))
+        }
+        await service.finish()
+        for chat in chats { await runner.waitForReply(in: chat) }
+    }
+
+    private func hasMountedCopy(_ text: String, in content: NSView) -> Bool {
+        content.layoutSubtreeIfNeeded()
+        var pending: [Any] = allViews(in: content).filter { $0 is AskThreadView }
+        var visited = Set<ObjectIdentifier>()
+        while let next = pending.popLast() {
+            guard let element = next as? any NSAccessibilityProtocol,
+                visited.insert(ObjectIdentifier(element)).inserted
+            else { continue }
+            if element.accessibilityLabel()?.contains(text) == true
+                || (element.accessibilityValue() as? String)?.contains(text) == true
+            {
+                return true
+            }
+            pending.append(contentsOf: element.accessibilityChildren() ?? [])
+            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
+        }
+        return false
+    }
+
+    private actor HeldReplies: AskStreamingService {
+        private var sinks: [UUID: @Sendable (LLMStreamEvent) -> Void] = [:]
+        private var held: [UUID: CheckedContinuation<Void, Never>] = [:]
+        private var guardState = DictationGuard()
+        private var sequence = 0
+
+        func streamAsk(
+            _ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+        ) async throws -> LLMResult {
+            sinks[request.id] = onEvent
+            onEvent(.init(requestID: request.id, sequence: 0, kind: .text("The first part of the answer.")))
+            await withCheckedContinuation { held[request.id] = $0 }
+            sinks.removeValue(forKey: request.id)
+            return .init(
+                text: "The first part of the answer. Now it continues.", finish: .stop,
+                stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func waitUntilBothStarted() async -> Bool {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while held.count != 2, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return held.count == 2
+        }
+
+        func holdGuard(session: UUID, at instant: ContinuousClock.Instant) {
+            guardState.keyDown(session: session)
+            if guardState.isHeld(at: instant) { emit(.phase(.pausedForDictation)) }
+        }
+
+        func releaseGuard(session: UUID, at instant: ContinuousClock.Instant) {
+            guardState.settled(session: session, at: instant)
+            if !guardState.isHeld(at: instant + DictationGuard.holdOver) {
+                emit(.phase(.writing))
+                emit(.text(" Now it continues."))
+            }
+        }
+
+        private func emit(_ kind: LLMStreamEvent.Kind) {
+            sequence += 1
+            for (id, sink) in sinks { sink(.init(requestID: id, sequence: sequence, kind: kind)) }
+        }
+
+        func finish() {
+            for waiter in held.values { waiter.resume() }
+            held.removeAll()
+        }
+
+        func cancel(requestID: UUID) async { held.removeValue(forKey: requestID)?.resume() }
+    }
+}
+
 @Suite(.serialized) @MainActor struct AskFirstSendTests {
     @Test func firstSendKeepsTheComposerAndShowsLocalEvidence() async throws {
         let fixture = try await TemporaryStore()
