@@ -544,6 +544,12 @@ final class LibraryWindowModel {
 
     // MARK: Undo and Redo (D12)
 
+    /// The window owns this Undo registration so it stays available after the meeting page is popped.
+    func meetingDeleted(id: String, changeSet: String) {
+        registerUndo(name: "Delete Meeting") { [changeSet] }
+        state.path.removeAll { $0 == .item(.meeting, id) }
+    }
+
     /// What one Undo or Redo did: the change sets it recorded, and the alert to show when part or all of it could
     /// not be reverted.
     private struct RevertOutcome {

@@ -7,7 +7,7 @@ import HaloCore
 /// and tombstones their sets when the meeting row is deleted. Transcript text is not journaled.
 enum MeetingJournal {
     /// The journaled fields and their columns. Field names equal the column names.
-    static let undoableFields: Set<String> = ["title", "speaker_others", "in_person"]
+    static let undoableFields: Set<String> = ["title", "speaker_others", "in_person", "trashed_at"]
 
     /// Writes one owner change set for `field` and updates the column. Nil when the value is unchanged.
     static func set(
@@ -22,18 +22,13 @@ enum MeetingJournal {
     }
 
     /// Sets `trashed_at` through the journal. A meeting still journaling audio cannot be trashed.
-    static func trash(_ db: Database, meetingID: String, createdAt: String) throws {
-        let row = try Row.fetchOne(
-            db, sql: "SELECT state, trashed_at FROM meeting WHERE id = ?", arguments: [meetingID])
-        guard let row else { throw StoreError.invalidJournal }
-        let state: String = row["state"]
-        let trashed: String? = row["trashed_at"]
-        guard trashed == nil, state != MeetingState.recording.rawValue, state != MeetingState.paused.rawValue else {
-            throw StoreError.invalidJournal
-        }
-        _ = try set(
-            db, meetingID: meetingID, field: "trashed_at", value: createdAt, messageKey: "meeting.trash",
-            createdAt: createdAt)
+    static func trash(_ db: Database, meetingID: String, createdAt: String) throws -> String {
+        guard try currentValue(db, meetingID: meetingID, field: "trashed_at") == nil,
+            let set = try set(
+                db, meetingID: meetingID, field: "trashed_at", value: createdAt, messageKey: "meeting.trash",
+                createdAt: createdAt)
+        else { throw StoreError.invalidJournal }
+        return set
     }
 
     /// Clears `trashed_at` through the journal and returns the change set id. A purged meeting is not recreated.
@@ -120,6 +115,13 @@ enum MeetingJournal {
 
     private static func write(_ db: Database, meetingID: String, field: String, value: String?) throws {
         let column = try column(field)
+        if field == "trashed_at", let value {
+            try db.execute(
+                sql: "UPDATE meeting SET trashed_at = ? WHERE id = ? AND state NOT IN ('recording', 'paused')",
+                arguments: [value, meetingID])
+            guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+            return
+        }
         if field == "in_person" {
             guard let value, let flag = Int(value), flag == 0 || flag == 1 else { throw StoreError.invalidJournal }
             try db.execute(sql: "UPDATE meeting SET in_person = ? WHERE id = ?", arguments: [flag, meetingID])
@@ -136,7 +138,7 @@ enum MeetingJournal {
     }
 
     private static func column(_ field: String) throws -> String {
-        guard undoableFields.contains(field) || field == "trashed_at" else { throw StoreError.invalidJournal }
+        guard undoableFields.contains(field) else { throw StoreError.invalidJournal }
         return field
     }
 

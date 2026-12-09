@@ -27,11 +27,8 @@ enum LibraryOwnerViews {
                 return AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
             case .item(.meeting, let id):
                 // Read at each call: the context arrives when the library opens, after the window may exist.
-                guard let context = library?.meetingPages else { return nil }
-                return AnyView(
-                    MeetingItemRoot(id: id, context: context) { [weak library] in
-                        library?.state.path.removeAll { $0 == .item(.meeting, id) }
-                    })
+                guard let library, let context = library.meetingPages else { return nil }
+                return AnyView(MeetingItemRoot(id: id, context: context, library: library))
             default:
                 return nil
             }
@@ -148,12 +145,12 @@ struct DictationDetailColumn: View {
 /// One meeting's page, pushed over the Meetings list (add-meeting-capture D16). It reads the meeting while shown,
 /// puts renames on the window's undo stack, and leaves the stack when the meeting moves to Trash.
 private struct MeetingItemRoot: View {
-    let onDeleted: @MainActor () -> Void
+    let library: LibraryWindowModel
     @State private var model: MeetingPageModel
     @Environment(\.undoManager) private var undoManager
 
-    init(id: String, context: MeetingPageContext, onDeleted: @escaping @MainActor () -> Void) {
-        self.onDeleted = onDeleted
+    init(id: String, context: MeetingPageContext, library: LibraryWindowModel) {
+        self.library = library
         _model = State(initialValue: MeetingPageModel(id: id, context: context))
     }
 
@@ -170,7 +167,7 @@ private struct MeetingItemRoot: View {
         }
         .onAppear {
             model.undoManager = undoManager
-            model.onDeleted = onDeleted
+            model.connectDeletion(to: library)
             model.start()
         }
         .onDisappear { model.stop() }

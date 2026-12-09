@@ -244,10 +244,12 @@ extension LocalStore {
     /// Moves the meeting to Trash through the journal, hiding it from search and lists. Its audio stays, encrypted
     /// and playable, so Restore puts back everything its audio window still allows; it is crypto-shredded by Empty
     /// Trash, Delete Now, the 30-day Trash purge or its audio window, which keeps running in Trash (retention expiry
-    /// erases in place and never waits for the purge). A meeting still journaling audio is refused.
-    public func trashMeeting(id: String, at time: Date) async throws {
+    /// erases in place and never waits for the purge). Returns the change set id for Undo. A meeting still
+    /// journaling audio is refused.
+    @discardableResult
+    public func trashMeeting(id: String, at time: Date) async throws -> String {
         let stamp = StoreTime.string(from: time)
-        try await exclusive {
+        return try await exclusive {
             try await self.write { db in
                 try MeetingJournal.trash(db, meetingID: id, createdAt: stamp)
             }

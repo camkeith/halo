@@ -99,6 +99,12 @@ import Testing
         #expect(await eventually { model.state.snapshot.meetings.map(\.id) == [id] })
         #expect(model.state.trash.isEmpty)
         #expect(undo.canUndo)
+        undo.undo()
+        #expect(await eventually { model.state.trash.map(\.id) == [id] })
+        #expect(model.state.snapshot.meetings.isEmpty)
+        #expect(undo.canRedo)
+        undo.redo()
+        #expect(await eventually { model.state.snapshot.meetings.map(\.id) == [id] })
 
         // Delete Now erases it.
         try await store.trashMeeting(id: id, at: Date())
@@ -145,13 +151,37 @@ import Testing
         let changes = Changes()
         let model = MeetingPageModel(id: id, context: context(store, changes: changes))
         var popped = 0
-        model.onDeleted = { popped += 1 }
+        model.onDeleted = { _ in popped += 1 }
         await model.refresh()
         await model.delete()
         #expect(popped == 1)
         #expect(changes.count == 1)
         #expect(try await store.meeting(id: id)?.trashedAt != nil)
         #expect(try await store.libraryRows(.meeting).isEmpty)
+    }
+
+    @Test func undoDeleteRestoresTheMeetingAfterThePageIsGone() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store, said: "the quarterly invoice is late")
+        let model = await library(store)
+        let undo = UndoManager()
+        model.undoManager = { undo }
+        model.showMeeting(id)
+        var page: MeetingPageModel? = MeetingPageModel(id: id, context: context(store))
+        page?.connectDeletion(to: model)
+        await page?.delete()
+        page = nil
+        #expect(model.state.path.isEmpty)
+        #expect(try await store.trashRows().map(\.id) == [id])
+        #expect(undo.undoActionName == "Delete Meeting")
+        undo.undo()
+        #expect(await eventually { model.state.snapshot.meetings.map(\.id) == [id] })
+        #expect(try await store.search(.meeting, query: "quarterly") == [id])
+        #expect(undo.canRedo)
+        undo.redo()
+        #expect(await eventually { model.state.trash.map(\.id) == [id] })
     }
 
     /// Spec scenario "Long meeting": the first rows show within 500 ms and only the rows near the visible range are

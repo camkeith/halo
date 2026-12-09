@@ -167,6 +167,31 @@ import Testing
         #expect(try await store.meeting(id: named) != nil)
     }
 
+    @Test func undoRestoreMovesTheMeetingBackToTrashWithoutErasingAudio() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let start = try meetingDate("2026-03-01T09:00:00Z")
+        let id = try await finishedMeeting(store, at: start, title: "Vendor call")
+        let original = try #require(try await store.meeting(id: id))
+        try await store.trashMeeting(id: id, at: start)
+        let restore = try await store.restoreMeeting(id: id, at: start.addingTimeInterval(60))
+
+        let undo = try await store.undoChangeSet(id: restore, at: start.addingTimeInterval(120))
+        #expect(undo.keptFields.isEmpty)
+        let trashed = try #require(try await store.trashRows().first)
+        #expect(trashed.id == id)
+        #expect(trashed.trashedAt == start)
+        #expect(try await store.search(.meeting, query: "vendor").isEmpty)
+        #expect(try await store.meeting(id: id)?.recordings.map(\.id) == original.recordings.map(\.id))
+
+        let redo = try #require(undo.recordedChangeSetID)
+        _ = try await store.undoChangeSet(id: redo, at: start.addingTimeInterval(180))
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.search(.meeting, query: "vendor") == [id])
+    }
+
     @Test func deleteNowAndTheThirtyDayPurgeRemoveEverything() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

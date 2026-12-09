@@ -374,7 +374,7 @@ final class GatedMeetingStore: MeetingStore {
         try await base.linkMeetingCalendar(id: id, title: title, seriesKey: seriesKey, occurrenceDate: occurrenceDate)
     }
 
-    func trashMeeting(id: String, at time: Date) async throws {
+    func trashMeeting(id: String, at time: Date) async throws -> String {
         try await base.trashMeeting(id: id, at: time)
     }
 

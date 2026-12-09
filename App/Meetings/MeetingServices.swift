@@ -29,7 +29,7 @@ protocol MeetingStore: Sendable {
         async throws
     func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String?
     func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws
-    func trashMeeting(id: String, at time: Date) async throws
+    func trashMeeting(id: String, at time: Date) async throws -> String
     func deleteMeetingNow(id: String) async throws
     func recoverMeeting(id: String) async throws -> Bool
     func meeting(id: String) async throws -> MeetingRecord?

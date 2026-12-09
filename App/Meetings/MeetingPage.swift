@@ -13,7 +13,7 @@ protocol MeetingPageStore: Sendable {
     func renameMeeting(id: String, title: String?, at time: Date) async throws -> String?
     func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String?
     func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
-    func trashMeeting(id: String, at time: Date) async throws
+    func trashMeeting(id: String, at time: Date) async throws -> String
 }
 
 extension LocalStore: MeetingPageStore {}
@@ -47,7 +47,7 @@ extension LocalStore: MeetingPageStore {}
     private(set) var deleted = false
 
     @ObservationIgnored weak var undoManager: UndoManager?
-    @ObservationIgnored var onDeleted: (@MainActor () -> Void)?
+    @ObservationIgnored var onDeleted: (@MainActor (String) -> Void)?
     /// Called as the page builds a transcript row (the long-meeting test counts them).
     @ObservationIgnored var rowAppeared: (@MainActor @Sendable (String) -> Void)?
     @ObservationIgnored private let context: MeetingPageContext
@@ -172,8 +172,9 @@ extension LocalStore: MeetingPageStore {}
     /// Delete Meeting…: Trash with its audio kept for Restore (D6); the page's host closes.
     func delete() async {
         context.coordinator?.postPass.cancel(id)
+        let changeSet: String
         do {
-            try await context.store.trashMeeting(id: id, at: context.now())
+            changeSet = try await context.store.trashMeeting(id: id, at: context.now())
         } catch {
             HaloLog.app.notice("meeting journal failed reason=trash")
             return
@@ -181,7 +182,12 @@ extension LocalStore: MeetingPageStore {}
         deleted = true
         stop()
         context.onChanged()
-        onDeleted?()
+        onDeleted?(changeSet)
+    }
+
+    func connectDeletion(to library: LibraryWindowModel) {
+        let id = self.id
+        onDeleted = { [weak library] changeSet in library?.meetingDeleted(id: id, changeSet: changeSet) }
     }
 
     // MARK: Undo

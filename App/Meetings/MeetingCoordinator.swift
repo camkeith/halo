@@ -374,7 +374,7 @@ enum MeetingStartSource: Sendable, Equatable {
             guard let id = resumable?.id ?? noticeMeetingID else { return }
             resumable = nil
             postPass.cancel(id)
-            try? await dependencies.store.trashMeeting(id: id, at: dependencies.now())
+            _ = try? await dependencies.store.trashMeeting(id: id, at: dependencies.now())
         case .open:
             if let id = noticeMeetingID ?? currentMeetingID { onOpenMeeting?(id) }
         case .openSettings:
