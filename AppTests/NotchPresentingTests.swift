@@ -6,7 +6,7 @@ import Testing
 @testable import Halo
 
 /// Hide While Presenting and Halo's hidden status item (improve-notch-island D7, D8).
-@MainActor @Suite struct NotchPresentingTests {
+@MainActor @Suite(.serialized) struct NotchPresentingTests {
     private static let session = UUID()
 
     @Test(arguments: [false, true]) func visibleBarOrdersOutSynchronouslyForPresentingOrLock(lock: Bool) throws {
@@ -40,6 +40,56 @@ import Testing
             #expect(fixture.visibilityAtPresentingAnnouncement == false)
         }
         #expect(!panel.isVisible && panel.ignoresMouseEvents)
+    }
+
+    @Test(arguments: [false, true])
+    func userHiddenBarShowsTheConfirmationThenOnlyBlockers(untilRelaunch: Bool) async throws {
+        let clock = TestClock()
+        let fixture = BarFixture(noticeClock: clock)
+        defer { fixture.stop() }
+        fixture.host.setStatusItemHidden(true)
+        var snapshot = fixture.host.snapshot
+        snapshot.hide = untilRelaunch ? .hiddenUntilNextLaunch : .hiddenForOneHour
+        fixture.host.update(snapshot)
+
+        let confirmation = try #require(fixture.notices.queue.visible)
+        #expect(confirmation.notice.row == .c1 && confirmation.surface == .floatingBar)
+        let confirmationPanel = try fixture.visiblePanel()
+        let confirmationSize = FloatingBarFrame.size(for: .notice(confirmation.notice))
+        #expect(confirmationPanel.frame.size == Self.panelSize(for: confirmationSize))
+        let deadline = try #require(confirmation.deadline)
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .seconds(deadline))
+        try #require(await eventually { fixture.notices.queue.visible == nil })
+        #expect(fixture.notices.queue.conditions.hidden)
+        try #require(await eventually { !fixture.hasVisibleBar })
+
+        fixture.host.post(NoticeCatalog.h1())
+        fixture.host.post(NoticeCatalog.d1(app: "Synthetic editor"))
+        #expect(fixture.notices.queue.visible == nil)
+        #expect(!fixture.hasVisibleBar)
+
+        let blocker = NoticeCatalog.b2(device: "Synthetic input")
+        fixture.host.post(blocker)
+        #expect(fixture.notices.queue.visible?.notice == blocker)
+        let panel = try fixture.visiblePanel()
+        let size = FloatingBarFrame.size(for: .notice(blocker))
+        #expect(panel.frame.size == Self.panelSize(for: size) && !panel.ignoresMouseEvents)
+
+        if untilRelaunch {
+            fixture.setPresenting(true)
+            #expect(fixture.visibilityAtPresentingAnnouncement == false)
+        } else {
+            fixture.host.setScreenSuppressed(true)
+        }
+        #expect(!panel.isVisible && panel.ignoresMouseEvents)
+        #expect(fixture.notices.queue.visible == nil)
+        fixture.host.post(blocker)
+        #expect(!panel.isVisible && fixture.notices.queue.visible == nil)
+    }
+
+    private static func panelSize(for content: CGSize) -> CGSize {
+        FloatingBarFrame.panelFrame(around: CGRect(origin: .zero, size: content)).size
     }
 
     @Test(arguments: [true, false]) func noticeStaysOnItsOriginalSurfaceUntilTheNextDictation(onNotch: Bool) throws {
@@ -145,7 +195,7 @@ import Testing
         var visibilityAtPresentingAnnouncement: Bool?
         var sizeAtPresentingAnnouncement: CGSize?
 
-        init() {
+        init(noticeClock: TestClock? = nil) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
             let accessibility = LiveAccessibilityClient()
@@ -173,6 +223,14 @@ import Testing
             deps.defaults = defaults
             deps.announce = { value in announcement.record(value.text) }
             deps.idleSeconds = { 0 }
+            if let noticeClock {
+                let start = noticeClock.now
+                deps.clock = {
+                    let offset = start.duration(to: noticeClock.now).components
+                    return Double(offset.seconds) + Double(offset.attoseconds) / 1e18
+                }
+                deps.sleep = { try await noticeClock.sleep(for: $0) }
+            }
             notices = NoticeCenter(deps)
             bar = FloatingBarController(dictation: dictation, notices: notices)
             notices.bar = bar
@@ -417,9 +475,9 @@ import Testing
         env.surface = .floatingBar
         #expect(!env.notchDraws && env.bar == .shows)
         env.hide = .hiddenUntilNextLaunch
-        #expect(env.bar == .hidden)
+        #expect(env.bar == .hidden(captureIndicator: false))
         env.statusItemHidden = true
         env.capturing = true
-        #expect(env.bar == .captureOnly)
+        #expect(env.bar == .hidden(captureIndicator: true))
     }
 }

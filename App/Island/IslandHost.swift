@@ -58,13 +58,13 @@ struct NotchEnvironment: Equatable {
     var notchShowsCapture: Bool { notchDraws && !hiddenByUser }
     var sensorOn: Bool { notchShowsCapture }
 
-    /// The bar draws nothing while presenting or hidden, except the push-to-talk state of a capturing dictation
-    /// while Halo's status item is itself hidden behind the housing (O16).
+    /// Presenting suppresses all notices; user hide keeps admitted blockers and the hide confirmation.
+    /// Either mode keeps a mark-only capture indicator when the status item is hidden (O16).
     var bar: FloatingBarStateMap.Presentation {
         if locked { return .screenUnavailable }
-        if (presenting || hiddenByUser) && statusItemHidden && capturing { return .captureOnly }
-        if presenting { return .presenting }
-        if hiddenByUser { return .hidden }
+        let captureIndicator = statusItemHidden && capturing
+        if presenting { return captureIndicator ? .captureOnly : .presenting }
+        if hiddenByUser { return .hidden(captureIndicator: captureIndicator) }
         return surface == .island ? .yieldsToIsland : .shows
     }
 }

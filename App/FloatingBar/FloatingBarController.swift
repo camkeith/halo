@@ -13,25 +13,40 @@ enum FloatingBarStateMap {
         case shows
         /// The notch island is the surface; the bar stays hidden.
         case yieldsToIsland
-        /// Halo hidden by the user: the bar dismisses normally.
-        case hidden
+        /// Halo hidden by the user: show only an admitted blocker or hide confirmation, or the O16 live mark.
+        case hidden(captureIndicator: Bool)
         /// Hide While Presenting: order out at once, without a farewell frame.
         case presenting
         /// The screen is locked or asleep: order out at once, without a fade or input.
         case screenUnavailable
-        /// Presenting or hidden while Halo's status item is hidden behind the housing: only a capturing
-        /// dictation's push-to-talk state (the live mark, no label, words or names), so the live microphone shows
-        /// somewhere (O16).
+        /// Presenting with Halo's status item hidden: only the live mark, no notices, labels, words or names (O16).
         case captureOnly
+
+        var showsCaptureIndicator: Bool {
+            self == .captureOnly || self == .hidden(captureIndicator: true)
+        }
+
+        func allowsNotice(_ notice: HaloNotice) -> Bool {
+            switch self {
+            case .shows: true
+            case .hidden: notice.tier == .p0 || notice.row == .c1
+            case .yieldsToIsland, .presenting, .screenUnavailable, .captureOnly: false
+            }
+        }
+
+        var isUserHidden: Bool {
+            if case .hidden = self { return true }
+            return false
+        }
     }
 
     /// The bar's kind for a dictation state. A failure draws nothing here: its notice comes from `NoticeCenter`
     /// (improve-notch-island D16).
     static func inputKind(_ state: DictationState, presentation: Presentation = .shows) -> FloatingBarInput.Kind {
         switch presentation {
-        case .yieldsToIsland, .hidden, .presenting, .screenUnavailable:
+        case .yieldsToIsland, .hidden(captureIndicator: false), .presenting, .screenUnavailable:
             return .idle
-        case .captureOnly:
+        case .captureOnly, .hidden(captureIndicator: true):
             switch state {
             case .listening, .paused: return .listening(labeled: false)
             case .idle, .finalizing, .inserted, .failed: return .idle
@@ -62,13 +77,12 @@ enum FloatingBarStateMap {
         _ state: DictationState, presentation: Presentation, notice: HaloNotice? = nil,
         levelDBFS: Double, reduceMotion: Bool, at: Date
     ) -> FloatingBarInput {
-        let kind: FloatingBarInput.Kind =
-            if let notice, presentation == .shows { .notice(notice) } else {
-                inputKind(state, presentation: presentation)
-            }
+        if let notice, presentation.allowsNotice(notice) {
+            return FloatingBarInput(kind: .notice(notice), levelDBFS: levelDBFS, reduceMotion: reduceMotion, at: at)
+        }
         return FloatingBarInput(
-            kind: kind, levelDBFS: levelDBFS, reduceMotion: reduceMotion, at: at,
-            markOnly: presentation == .captureOnly)
+            kind: inputKind(state, presentation: presentation), levelDBFS: levelDBFS,
+            reduceMotion: reduceMotion, at: at, markOnly: presentation.showsCaptureIndicator)
     }
 }
 
@@ -113,7 +127,7 @@ enum FloatingBarStateMap {
     func setPresentation(_ presentation: FloatingBarStateMap.Presentation) {
         guard self.presentation != presentation else { return }
         self.presentation = presentation
-        if presentation == .captureOnly {
+        if presentation.showsCaptureIndicator {
             // Retire the previous frame before installing the mark-only view.
             panel?.orderOutImmediately()
         }
@@ -134,17 +148,13 @@ enum FloatingBarStateMap {
             hideImmediately()
             return
         }
-        if presentation == .hidden {
-            present(FloatingBarModel.hidden)
-            return
-        }
         let state = dictation.state
         let input = FloatingBarStateMap.input(
             state, presentation: presentation, notice: notice,
             levelDBFS: dictation.level,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             at: Date())
-        if presentation == .captureOnly, input.kind == .idle {
+        if input.markOnly, input.kind == .idle {
             hideImmediately()
             return
         }
@@ -152,14 +162,15 @@ enum FloatingBarStateMap {
             model = FloatingBarReducer.step(model, snapshot)
         }
         model = FloatingBarReducer.step(model, input)
-        if case .finalizing = state {
+        if case .finalizing = input.kind {
             scheduleWritingCheck()
         } else {
             writingTask?.cancel()
             writingTask = nil
         }
         let suppressed = hide.note(session: FloatingBarStateMap.sessionID(state))
-        if suppressed {
+        let showHiddenNotice = presentation.isUserHidden && model.notice != nil
+        if suppressed && !showHiddenNotice {
             var hidden = FloatingBarModel.hidden
             hidden.reduceMotion = model.reduceMotion
             present(hidden)
@@ -204,8 +215,8 @@ enum FloatingBarStateMap {
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
             open: { [weak self] in
-                guard let self, self.presentation == .shows, case .notice(let notice) = model.kind,
-                    self.notice == notice
+                guard let self, case .notice(let notice) = model.kind,
+                    self.presentation.allowsNotice(notice), self.notice == notice
                 else { return }
                 self.notices.act(on: notice)
             })
