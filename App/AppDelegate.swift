@@ -60,6 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // The shipping entry point has a separate composition; it cannot start interim writers.
     #if !HALO_DISTRIBUTION
+        // Test-host evidence reads the actual startup objects, not the environment guard.
+        var liveStartupIsIdle: Bool {
+            localStore == nil && resourceCoordinator == nil && speechClient == nil
+                && languageModels == nil && dictation == nil && onboardingWindowController == nil
+        }
+
         func applicationDidFinishLaunching(_ notification: Notification) {
             do {
                 try HaloFonts.registerBundledFonts()
