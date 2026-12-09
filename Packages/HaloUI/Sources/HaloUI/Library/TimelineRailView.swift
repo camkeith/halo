@@ -85,7 +85,10 @@ struct LibraryTimelineView: View {
             )
             .onChange(of: state.selection) { old, new in arrowFromEmpty(old: old, new: new, proxy: proxy) }
             .onAppear { position(proxy, visit: !positioned) }
-            .onDisappear { recordTop() }
+            .onDisappear {
+                recordTop()
+                viewport.cancelPaging()
+            }
             // The rows may report disappearing before the list does, so the top is also recorded as an item opens.
             // Back to a list that stayed positioned under the item finds it where it was, so the recorded entry is
             // used up; a list built again uses it in `position` (D2).
@@ -159,6 +162,7 @@ struct LibraryTimelineView: View {
     /// (a range in the past). `visit` draws in the rows this visit brings (D8); Back never draws in. The recorded
     /// entry is used once, so a later visit opens at now.
     private func position(_ proxy: ScrollViewProxy, visit: Bool) {
+        viewport.cancelPaging()
         positionTask?.cancel()
         positionTask = Task { @MainActor in
             let rail = state.timelineRail
@@ -215,6 +219,7 @@ struct LibraryTimelineView: View {
     /// VoiceOver focus on it.
     private func scrollToNow(_ proxy: ScrollViewProxy) {
         guard state.timelineRail.containsNow else { return }
+        viewport.cancelPaging()
         withAnimation(state.reduceMotion ? nil : .snappy(duration: HaloTokens.Motion.snap)) {
             proxy.scrollTo(RailEntry.nowID, anchor: .center)
         }
@@ -230,13 +235,12 @@ struct LibraryTimelineView: View {
         guard positioned, !viewport.paging, rail.hasOlder,
             rail.entries.prefix(Self.prefetchDistance).contains(where: { $0.id == id })
         else { return }
-        viewport.paging = true
         let anchor = viewport.readingAnchor(in: rail)
-        withTransaction(Self.still) { state.loadOlderTimeline() }
-        Task { @MainActor in
+        viewport.pagingTask = Task { @MainActor in
             if let anchor { await keep(anchor) }
-            viewport.paging = false
+            if !Task.isCancelled { viewport.pagingTask = nil }
         }
+        withTransaction(Self.still) { state.loadOlderTimeline() }
     }
 
     /// Moves the offset by as much as the anchor's row moves in the table (the rows added above it, their heights
@@ -244,22 +248,35 @@ struct LibraryTimelineView: View {
     /// so a scroll the user makes meanwhile is kept.
     private func keep(_ anchor: RailViewport.Anchor) async {
         let clip = anchor.scrollView.contentView
-        var rowTop = anchor.rowTop
-        var steady = 0
-        for _ in 0..<100 where steady < 15 {
-            try? await Task.sleep(for: .milliseconds(4))
+        await Self.keepPagingAnchor(rowTop: anchor.rowTop) {
             let entries = state.timelineRail.entries
             guard anchor.table.numberOfRows == entries.count,
                 let index = entries.firstIndex(where: { $0.id == anchor.id })
-            else { continue }
-            let top = anchor.table.rect(ofRow: index).minY
+            else { return nil }
+            return anchor.table.rect(ofRow: index).minY
+        } scrollBy: { delta in
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
+            anchor.scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
+    static func keepPagingAnchor(rowTop: CGFloat, measure: () -> CGFloat?, scrollBy: (CGFloat) -> Void) async {
+        var rowTop = rowTop
+        var steady = 0
+        for _ in 0..<100 where steady < 15 {
+            do {
+                try await Task.sleep(for: .milliseconds(4))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            guard let top = measure() else { continue }
             guard abs(top - rowTop) > 0.5 else {
                 steady += 1
                 continue
             }
             steady = 0
-            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + top - rowTop))
-            anchor.scrollView.reflectScrolledClipView(clip)
+            scrollBy(top - rowTop)
             rowTop = top
         }
     }
@@ -386,9 +403,16 @@ private struct RailFilter: Equatable {
     /// around the row (0 at the top edge, 1 at the bottom), the anchor that keeps it in place (D2); nil off screen.
     @ObservationIgnored var nowPlace: CGFloat?
     /// A page is loading: entries appearing meanwhile do not load another.
-    @ObservationIgnored var paging = false
+    @ObservationIgnored var pagingTask: Task<Void, Never>?
+    var paging: Bool { pagingTask != nil }
     /// The list's scroll view, for the entry the user is reading (Back, K1).
     @ObservationIgnored weak var scrollView: NSScrollView?
+
+    /// A new scroll destination owns the clip; no old page may correct its offset.
+    func cancelPaging() {
+        pagingTask?.cancel()
+        pagingTask = nil
+    }
 
     /// The entry at the top of the readable area (under the top inset) and where its row starts in the table. The
     /// list lays out rows past both edges, so `onAppear` cannot tell which entry that is.
