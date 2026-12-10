@@ -182,19 +182,20 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
 /// once the anchor's window is key, moves focus to the typed line, keeps the state live while open, routes every
 /// close through `close(_:)` and returns focus after Apply and Cancel.
 @MainActor final class DatePickerPresenter: NSObject, NSPopoverDelegate {
+    private let currentEvent: @MainActor () -> NSEvent?
     private var config: DatePickerAnchor?
     private weak var anchor: DatePickerAnchorView?
     private var box: DatePickerBox?
     private var popover: NSPopover?
     private var pendingClose: DatePickerClose?
     private var applied: DatePickerState.ApplySelection?
-    /// The mouse-down that closed the popover, and the time of one inside the anchor, so the same click's tap on
-    /// the anchor does not reopen it (D6).
+    /// The mouse-down that closed the popover, and the one eligible to suppress its own release (D6).
     private var closingClick: NSEvent?
-    private var anchorClickTime: TimeInterval?
+    private var anchorClosingClick: NSEvent?
     private weak var previousResponder: NSResponder?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var keyObserver: NSObjectProtocol?
+    private weak var observedHost: NSWindow?
     private var openScheduled = false
     private var refreshScheduled = false
 
@@ -208,11 +209,16 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private var isShown: Bool { popover?.isShown ?? false }
     private var popoverWindow: NSWindow? { popover?.contentViewController?.view.window }
 
+    init(currentEvent: @escaping @MainActor () -> NSEvent? = { NSApp.currentEvent }) {
+        self.currentEvent = currentEvent
+    }
+
     // MARK: Updates
 
     func update(_ config: DatePickerAnchor, anchor: DatePickerAnchorView) {
         self.config = config
         self.anchor = anchor
+        if !config.isPresented || observedHost !== anchor.window { stopWaitingForKey() }
         if let box {
             if box.state != config.snapshot { box.state = config.snapshot }
         } else {
@@ -223,7 +229,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         if config.isPresented {
             if isShown {
                 scheduleRefresh()
-            } else if isSecondClick(on: anchor) {
+            } else if consumesClosingClick(on: anchor) {
                 // The mouse-down of this click closed the popover; its tap must not reopen it.
                 Task { @MainActor [weak self] in self?.config?.isPresented = false }
             } else {
@@ -241,6 +247,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     func anchorMoved() {
+        if anchor?.window == nil || observedHost !== anchor?.window { stopWaitingForKey() }
         if anchor?.window == nil {
             closeSilently()
         } else if config?.isPresented == true, !isShown {
@@ -251,6 +258,9 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     func dismantle() {
         closeSilently()
         stopWaitingForKey()
+        config = nil
+        anchor = nil
+        anchorClosingClick = nil
     }
 
     // MARK: Opening
@@ -302,7 +312,9 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     private func waitForKey(_ window: NSWindow) {
-        guard keyObserver == nil else { return }
+        guard observedHost !== window else { return }
+        stopWaitingForKey()
+        observedHost = window
         keyObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
         ) { [weak self] _ in
@@ -316,6 +328,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private func stopWaitingForKey() {
         if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
         keyObserver = nil
+        observedHost = nil
     }
 
     /// Closes every other picker popover, except the ones this anchor sits inside (D6, K10).
@@ -456,7 +469,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     func popoverWillClose(_ notification: Notification) {
-        if pendingClose == nil, let event = NSApp.currentEvent, event.type == .leftMouseDown {
+        if pendingClose == nil, let event = currentEvent(), event.type == .leftMouseDown {
             closingClick = event
         }
     }
@@ -471,9 +484,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         stopObserving()
         popover = nil
         Self.shown[ObjectIdentifier(self)] = nil
-        if reason == .outside, let click, let anchor, contains(click, anchor) {
-            anchorClickTime = click.timestamp
-        }
+        anchorClosingClick = nil
+        if reason == .outside, let click, let anchor, contains(click, anchor) { anchorClosingClick = click }
         if config?.isPresented == true { config?.isPresented = false }
         if reason == .apply, let value { config?.apply(value) }
         if reason != .outside { returnFocus() }
@@ -522,13 +534,14 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     /// True for the mouse-up of the click whose mouse-down just closed the popover from inside the anchor.
-    private func isSecondClick(on anchor: DatePickerAnchorView) -> Bool {
-        guard let down = anchorClickTime, let event = NSApp.currentEvent else { return false }
-        anchorClickTime = nil
-        guard event.type == .leftMouseUp || event.type == .leftMouseDown,
-            event.timestamp - down < NSEvent.doubleClickInterval
+    private func consumesClosingClick(on anchor: DatePickerAnchorView) -> Bool {
+        defer { anchorClosingClick = nil }
+        guard let down = anchorClosingClick, let up = currentEvent(), up.type == .leftMouseUp,
+            up.timestamp >= down.timestamp, down.window === up.window,
+            let number = down.cgEvent?.getIntegerValueField(.mouseEventNumber),
+            up.cgEvent?.getIntegerValueField(.mouseEventNumber) == number
         else { return false }
-        return contains(event, anchor)
+        return contains(up, anchor)
     }
 
     private func contains(_ event: NSEvent, _ anchor: DatePickerAnchorView) -> Bool {

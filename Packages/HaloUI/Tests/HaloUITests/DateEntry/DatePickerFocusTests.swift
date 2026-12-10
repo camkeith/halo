@@ -41,6 +41,98 @@ import Testing
         #expect(range.marksReads == previousReads, "reattaching the anchor must not reopen the dismissed picker")
     }
 
+    @Test(arguments: [false, true])
+    func aPendingPickerFollowsTheAnchorToItsNewHost(cancelFirst: Bool) async throws {
+        _ = NSApplication.shared
+        let first = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        let second = PickerKeyWindow(
+            contentRect: NSRect(x: 120, y: 210, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        first.isReleasedWhenClosed = false
+        second.isReleasedWhenClosed = false
+        let request = PickerRequest(in: first, x: 70)
+        defer {
+            request.presenter.dismantle()
+            second.close()
+            first.close()
+        }
+        var firstKeyChecks = 0
+        var secondKeyChecks = 0
+        first.holdsKey = {
+            firstKeyChecks += 1
+            return false
+        }
+        second.holdsKey = {
+            secondKeyChecks += 1
+            return false
+        }
+        request.open()
+        try await waitFor("the first host is checked for key status") { firstKeyChecks >= 2 }
+        #expect(request.marksReads == 0)
+        if cancelFirst {
+            request.isPresented = false
+            request.update()
+        }
+        request.anchor.removeFromSuperview()
+        request.attach(to: second)
+        if cancelFirst { request.open() }
+        try await waitFor("the new host is checked for key status") { secondKeyChecks >= 2 }
+        #expect(request.marksReads == 0)
+
+        second.holdsKey = { true }
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: second)
+        try await waitFor("the pending picker opens when its new host becomes key") { request.marksReads == 1 }
+        #expect(request.applyCount == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func onlyTheClosingClicksReleaseIsSuppressed(sameClick: Bool) async throws {
+        _ = NSApplication.shared
+        let window = PickerKeyWindow(
+            contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let shown = PopoverShowCapture(presenter: request.presenter)
+        defer { shown.stop() }
+        request.open()
+        try await waitFor("the picker opens") { shown.popover?.isShown == true }
+        let popover = try #require(shown.popover)
+        let point = request.anchor.convert(NSPoint(x: 40, y: 12), to: nil)
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        func mouseEvent(_ type: NSEvent.EventType, number: Int, elapsed: TimeInterval) throws -> NSEvent {
+            try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: timestamp + elapsed,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: number, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+        }
+        // Drive the outside-close delegate through the native popover, then deliver the anchor's open request.
+        request.currentEvent = try mouseEvent(.leftMouseDown, number: 41, elapsed: 0)
+        popover.close()
+        try #require(!popover.isShown && !request.isPresented)
+        request.currentEvent = try mouseEvent(.leftMouseUp, number: sameClick ? 41 : 42, elapsed: 0.03)
+        request.open()
+
+        if sameClick {
+            try await waitFor("the closing click's release cancels its open request") { !request.isPresented }
+            #expect(request.marksReads == 1)
+        } else {
+            let reopened = PopoverShowCapture(presenter: request.presenter)
+            defer { reopened.stop() }
+            try await waitFor("a separate quick click opens the picker again") { reopened.popover?.isShown == true }
+            #expect(request.isPresented)
+        }
+        #expect(request.applyCount == 0)
+    }
+
     @Test func aMovingClockDoesNotFeedBackThroughTheOpenPickerBinding() async throws {
         _ = NSApplication.shared
         let window = PickerKeyWindow(
@@ -338,7 +430,8 @@ private final class PickerKeyWindow: NSWindow {
 }
 
 @MainActor private final class PickerRequest {
-    let presenter = DatePickerPresenter()
+    lazy var presenter = DatePickerPresenter(currentEvent: { [weak self] in self?.currentEvent })
+    var currentEvent: NSEvent?
     let anchor: DatePickerAnchorView
     var isPresented = false
     var marksReads = 0
