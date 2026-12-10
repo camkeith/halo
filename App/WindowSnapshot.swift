@@ -256,6 +256,7 @@
             ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
             ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
             ("island-learned", { IslandFixtures.window(B.personal("learned")) }),
+            ("island-ask-answer-ready", { IslandFixtures.window(.answerReady(title: "Release plan")) }),
             ("island-teach-confirm", { IslandFixtures.window(B.personal("teach-confirm")) }),
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),

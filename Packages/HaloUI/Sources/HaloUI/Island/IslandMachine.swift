@@ -26,6 +26,7 @@ public enum IslandFault: Sendable, Equatable {
     case recovered
     /// What learning or Teach Halo did (add-personalization D17); shown only from rest.
     case personal
+    case askReady
 }
 
 /// Trailing-wing reading. Pending and unknown draw nothing until the timer (design.md 6.1).
@@ -113,6 +114,7 @@ public enum IslandEvent: Sendable, Equatable {
     case focusTimedOut
     /// Launch recovery transcribed `count` dictations (add-dictation-history D4).
     case recovered(count: Int)
+    case askReady
     /// A learning or Teach Halo notice, announced as displayed (add-personalization D17).
     case personal(message: String)
     case silence(microphone: String)
@@ -260,6 +262,9 @@ public struct IslandMachine: Sendable, Equatable {
         case .recovered(let count):
             guard capture == .rest else { return current(token: .none) }
             return enterFault(.recovered, token: .none, announcement: IslandAnnouncer.recovered(count: count).text)
+        case .askReady:
+            guard capture == .rest else { return current(token: .none) }
+            return enterFault(.askReady, token: .none, announcement: "Answer ready")
         case .personal(let message):
             guard capture == .rest else { return current(token: .none) }
             return enterFault(.personal, token: .none, announcement: message)

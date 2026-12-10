@@ -925,10 +925,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.island = island
         #if DEBUG
             bar.start(askNotices: askSession?.notices)
+            island.start(askNotices: askSession?.notices)
         #else
             bar.start()
+            island.start()
         #endif
-        island.start()
         observeDictation()
     }
 

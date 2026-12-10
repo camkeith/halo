@@ -700,6 +700,18 @@ import Testing
     }
 
     @Test func floatingBarOpenReopensTheQuickAskChatAfterAnUnseenReply() async throws {
+        try await checkAnswerReady(on: .floatingBar)
+    }
+
+    @Test(
+        .enabled {
+            await MainActor.run { NSScreen.screens.contains { NotchGeometry.live(screen: $0)?.allowsIsland == true } }
+        })
+    func islandOpenReopensTheQuickAskChatAfterAnUnseenReply() async throws {
+        try await checkAnswerReady(on: .notch)
+    }
+
+    private func checkAnswerReady(on preference: HaloSurfacePreference) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let release = AsyncStream<Void>.makeStream()
@@ -707,7 +719,10 @@ import Testing
         let service = QuickAskPanelTests.NewChatHeldReply(release: release.stream)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let dictation = makeDictation(defaults: LibraryTestStore.defaults(), board: board)
+        let defaults = LibraryTestStore.defaults()
+        let settings = DictationSettings(defaults: defaults, globe: { .doNothing })
+        settings.showHaloIn = preference.rawValue
+        let dictation = makeDictation(defaults: defaults, board: board)
         let bar = FloatingBarController(
             dictation: dictation,
             openDictations: { _ in
@@ -715,9 +730,21 @@ import Testing
             })
         let panelTarget = QuickAskNoticeTarget()
         let notices = AskNotices(
-            visibility: { .init(mainIsActiveAndKey: false, mainChat: panelTarget.chatID, usesIsland: false) },
+            visibility: {
+                .init(mainIsActiveAndKey: false, mainChat: panelTarget.chatID, usesIsland: bar.showsOnIsland)
+            },
             openChat: { id, quick in quick && panelTarget.panel?.openChat(id) == true })
+        let island = IslandHost(dictation: dictation, settings: settings, bar: bar)
+        let existingIslands = Set(NSApp.windows.compactMap { ($0 as? IslandPanel)?.windowNumber })
         bar.start(askNotices: notices)
+        island.start(askNotices: notices)
+        defer {
+            for panel in NSApp.windows.compactMap({ $0 as? IslandPanel })
+            where !existingIslands.contains(panel.windowNumber) {
+                panel.orderOut(nil)
+            }
+        }
+        #expect(bar.showsOnIsland == (preference == .notch))
         let runner = AskRunner(
             store: fixture.store, service: service, tier: .essentials,
             replyCompleted: { chat, title in notices.completed(chatID: chat, title: title) })
@@ -745,24 +772,39 @@ import Testing
         let saved = try #require(try await fixture.store.conversation(id: chat))
         #expect(saved.selectedPath().last?.reply?.state == .done)
         #expect(notices.unread == [chat])
-        #expect(notices.notice?.destination == .floatingBar)
+        #expect(notices.notice?.destination == (preference == .notch ? .island : .floatingBar))
 
         func barPanel() -> FloatingBarPanel? {
             NSApp.windows.compactMap { $0 as? FloatingBarPanel }.first {
                 $0.isVisible && !existingBars.contains($0.windowNumber)
             }
         }
-        try await AskFirstSendTests.waitForAsk { barPanel() != nil }
-        let mountedBar = try #require(barPanel(), "The answer-ready notice must present a real floating bar")
-        defer { mountedBar.orderOut(nil) }
-        #expect(mountedBar.displayedNotice?.message == "Answer ready in \(saved.title)")
-        #expect(mountedBar.displayedNotice?.actionTitle == "Open")
-        mountedBar.openNotice()
+        let title = "Answer ready in \(saved.title)"
+        if preference == .notch {
+            func islandBody() -> IslandHostView? {
+                NSApp.windows.compactMap { $0 as? IslandPanel }.lazy.filter {
+                    $0.isVisible && !existingIslands.contains($0.windowNumber)
+                }.compactMap { $0.contentView as? IslandHostView }.first
+            }
+            try await AskFirstSendTests.waitForAsk { islandBody() != nil }
+            let body = try #require(islandBody(), "The answer-ready notice must mount on the island")
+            #expect(body.rootView.content == .notice(.noField, title, "Open"))
+            #expect(barPanel() == nil)
+            body.rootView.onAction("notice")
+            #expect(body.window?.isVisible == false)
+        } else {
+            try await AskFirstSendTests.waitForAsk { barPanel() != nil }
+            let mountedBar = try #require(barPanel(), "The answer-ready notice must present a real floating bar")
+            defer { mountedBar.orderOut(nil) }
+            #expect(mountedBar.displayedNotice?.message == title)
+            #expect(mountedBar.displayedNotice?.actionTitle == "Open")
+            mountedBar.openNotice()
+            #expect(mountedBar.displayedNotice == nil)
+        }
         #expect(quick.isPresented)
         #expect(quick.chatID == chat)
         #expect(notices.unread.isEmpty)
         #expect(notices.notice == nil)
-        #expect(mountedBar.displayedNotice == nil)
     }
 
     private final class QuickAskNoticeTarget {
