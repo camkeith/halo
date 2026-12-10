@@ -7,7 +7,7 @@ public struct HaloNotice: Sendable, Equatable {
     /// The catalog row (report 17 §5.2 plus D16's additions).
     public enum Row: String, Sendable, CaseIterable {
         case b1, b2, b4, b5
-        case d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, noTextFieldUncopied, c1, t1
+        case d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, noTextFieldUncopied, pasteboardRejected, c1, t1
         case h1, h2, h3, h4, h5, l1, m3, m4, m5
         case m2, m6, c2
     }

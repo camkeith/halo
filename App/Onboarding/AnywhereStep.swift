@@ -206,7 +206,7 @@ struct AnywhereSource {
             case .focusChanged: outcome = .message(.focusChanged)
             case .pausedTooLong: outcome = .message(.pausedTooLong)
             case .interrupted: outcome = .message(.interrupted)
-            case .clipboardUnavailable: outcome = .message(.clipboardUnavailable)
+            case .clipboardUnavailable, .pasteboardRejected: outcome = .message(.clipboardUnavailable)
             }
         case .failed(.nothingHeard): outcome = .message(.nothingHeard)
         case .failed(.transcriptionFailed): outcome = .message(.transcriptionFailed)

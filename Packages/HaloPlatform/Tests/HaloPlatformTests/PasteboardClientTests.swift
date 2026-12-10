@@ -4,13 +4,14 @@ import Testing
 
 /// A uniquely named pasteboard (never `.general`) that records the options of every write.
 @MainActor
-private final class RecordingPasteboard: PasteboardStore {
+final class RecordingPasteboard: PasteboardStore {
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-test-\(UUID().uuidString)"))
     var options: [NSPasteboard.ContentsOptions] = []
     var clears = 0
+    var rejectNextWrite: (() -> Void)?
+    var accessBehavior: NSPasteboard.AccessBehavior = .default
 
     var changeCount: Int { pasteboard.changeCount }
-    var accessBehavior: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
 
     func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int {
         self.options.append(options)
@@ -22,7 +23,14 @@ private final class RecordingPasteboard: PasteboardStore {
         return pasteboard.clearContents()
     }
 
-    func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { pasteboard.writeObjects(objects) }
+    func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+        if let rejectNextWrite {
+            self.rejectNextWrite = nil
+            rejectNextWrite()
+            return false
+        }
+        return pasteboard.writeObjects(objects)
+    }
 
     func release() { pasteboard.releaseGlobally() }
 }
@@ -38,7 +46,10 @@ struct PasteboardClientTests {
         let store = RecordingPasteboard()
         defer { store.release() }
         let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "io.github.camkeith.halo.dev")
-        let count = writer.writePromise("Halo check")
+        guard case .written(let count) = writer.writePromise("Halo check") else {
+            Issue.record("The named pasteboard rejected the promise")
+            return
+        }
         #expect(count == store.pasteboard.changeCount)
         #expect(store.options == [.currentHostOnly])
         let item = try #require(store.pasteboard.pasteboardItems?.first)
@@ -85,7 +96,7 @@ struct PasteboardClientTests {
                 ],
                 [.init(type: "public.utf8-plain-text", data: Data("two".utf8))],
             ])
-        writer.restore(snapshot)
+        try #require(writer.restore(snapshot))
         let items = try #require(store.pasteboard.pasteboardItems)
         #expect(items.count == 2)
         #expect(items[0].string(forType: .string) == "one")

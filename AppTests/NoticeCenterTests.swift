@@ -514,6 +514,18 @@ import Testing
 
     // MARK: Mapping (D16, task 8.2's `NoticeMapping`)
 
+    @Test func rejectedPasteboardPromiseOffersRetryWithoutClaimingClipboardDelivery() {
+        for saved in [false, true] {
+            let notice = NoticeMapping.notice(
+                for: .notInserted(.pasteboardRejected, appName: "Notes"), context: .init(saved: saved))
+            #expect(notice.row == .pasteboardRejected)
+            #expect(notice.title == "Not inserted.")
+            #expect(notice.detail == "Couldn't write to the clipboard.")
+            #expect(notice.action?.effect == .pasteLast)
+            #expect(notice.home == .menuLine)
+        }
+    }
+
     @Test func everyOutcomeMapsToItsRow() {
         typealias Context = NoticeMapping.Context
         let cases: [(DictationOutcome, Context, HaloNotice.Row?, String?, String?)] = [

@@ -96,6 +96,13 @@ public enum NoticeCatalog {
             "Couldn't copy.", pasteIntoCurrentApp, home: .menuLine)
     }
 
+    /// The pasteboard rejected the payload before Halo could send the paste shortcut.
+    public static func pasteboardRejected() -> HaloNotice {
+        make(
+            .pasteboardRejected, key: "outcome", .p1, .warning, nil, "Not inserted.",
+            "Couldn't write to the clipboard.", pasteIntoCurrentApp, home: .menuLine)
+    }
+
     /// D4: `copiedInstead(.typingOff)`.
     public static func d4() -> HaloNotice {
         make(

@@ -59,6 +59,7 @@ enum NoticeMapping {
         case .notInserted(.secureField, _): NoticeCatalog.d9()
         case .notInserted(.clipboardUnavailable, _):
             context.saved ? NoticeCatalog.d2() : NoticeCatalog.noTextFieldUncopied()
+        case .notInserted(.pasteboardRejected, _): NoticeCatalog.pasteboardRejected()
         case .microphoneUnavailable:
             context.microphoneAllowed ? NoticeCatalog.b2(device: context.device) : NoticeCatalog.b1()
         case .noSpeechEngine:

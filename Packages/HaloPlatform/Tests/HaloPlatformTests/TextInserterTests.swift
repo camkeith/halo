@@ -13,7 +13,7 @@ struct TextInserterTests {
 
     private func inserter(
         snapshotter: (any ClipboardSnapshotting)? = nil,
-        pasteboard: FakePasteboard? = nil,
+        pasteboard: (any PasteboardWriting)? = nil,
         scope: ControlScope = .full,
         trusted: Bool = true,
         pasteKey: CGKeyCode? = 9,
@@ -179,6 +179,58 @@ struct TextInserterTests {
     }
 
     // MARK: Paste and restore
+
+    @Test(arguments: [false, true])
+    func rejectedPromiseDoesNotPasteAndRestoresOnlyItsOwnChange(newerCopy: Bool) async throws {
+        let store = RecordingPasteboard()
+        defer { store.release() }
+        try #require(store.pasteboard.setString("before", forType: .string))
+        let pending = PendingSnapshot()
+        pending.finish(
+            ClipboardSnapshot(
+                changeCount: store.changeCount,
+                items: [[.init(type: NSPasteboard.PasteboardType.string.rawValue, data: Data("before".utf8))]]))
+        store.rejectNextWrite = {
+            if newerCopy {
+                _ = store.pasteboard.clearContents()
+                _ = store.pasteboard.setString("newer", forType: .string)
+            }
+        }
+        let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo")
+        var landed: [DictationOutcome] = []
+        let result = await inserter(pasteboard: writer).insert(
+            Self.text, into: fakeTarget(.web), snapshot: pending, onLanded: { landed.append($0) })
+
+        #expect(store.options == [.currentHostOnly])
+        #expect(store.rejectNextWrite == nil)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(result.dispatchedAt == nil)
+        #expect(result.verify == .none)
+        #expect(!result.receipt)
+        #expect(result.outcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+        #expect(landed == [result.outcome])
+        #expect(result.restore == (newerCopy ? .skippedChanged : .restored))
+        #expect(store.pasteboard.string(forType: .string) == (newerCopy ? "newer" : "before"))
+    }
+
+    @Test func rejectedPromiseDoesNotReadTheClipboardUnderAskPolicy() async {
+        let store = RecordingPasteboard()
+        defer { store.release() }
+        store.accessBehavior = .ask
+        store.rejectNextWrite = {}
+        let snapshotter = FakeSnapshotter(world: world)
+        let pending = PendingSnapshot()
+        let result = await inserter(
+            snapshotter: snapshotter, pasteboard: PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo"),
+            os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), snapshot: pending)
+
+        #expect(world.snapshot.events.isEmpty)
+        #expect(snapshotter.startCount == 0)
+        #expect(pending.isCancelled)
+        #expect(result.restore == .skippedPolicy)
+        #expect(store.clears == 0)
+    }
 
     @Test func verifiedPasteRestoresAtOnce() async {
         let result = await inserter().insert(Self.text, into: fakeTarget(.web))

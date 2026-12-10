@@ -37,6 +37,12 @@ public struct ClipboardSnapshot: Sendable, Equatable {
     }
 }
 
+/// The pasteboard's response to a promised string. A rejected write can still clear the old contents.
+public enum PromiseWriteResult: Sendable {
+    case written(changeCount: Int)
+    case rejected(previous: Int, prepared: Int?)
+}
+
 /// The writes insertion makes (D8). Main actor: the promise provider is served on the main
 /// run loop. A writer never reads other apps' data; the snapshot is `ClipboardSnapshotter`'s.
 @MainActor
@@ -46,14 +52,13 @@ public protocol PasteboardWriting: AnyObject {
     /// Whether the target asked for the current promise's string (`receipt=yes`, a diagnostic
     /// only, never a delivery signal).
     var promiseServed: Bool { get }
-    /// Writes one item whose string is provided lazily, with the markers, current host only;
-    /// returns the `changeCount` right after the write.
-    func writePromise(_ text: String) -> Int
+    /// Writes one marked, current-host-only item whose string is provided lazily.
+    func writePromise(_ text: String) -> PromiseWriteResult
     /// Writes the text as a plain string; with `markers`, current host only and marked like
     /// the promise (clipboard-only), without them as a normal copy. Returns the `changeCount` on success.
     func writePlain(_ text: String, markers: Bool) -> Int?
-    /// Puts a snapshot's items back.
-    func restore(_ snapshot: ClipboardSnapshot)
+    /// Puts a snapshot's items back and reports whether the pasteboard accepted them.
+    func restore(_ snapshot: ClipboardSnapshot) -> Bool
 }
 
 /// The live writer over `NSPasteboard.general` or, in tests, a named pasteboard.
@@ -80,12 +85,18 @@ public final class PasteboardWriter: PasteboardWriting {
     public var accessBehavior: PasteboardAccess { PasteboardAccess(pasteboard.accessBehavior) }
     public var promiseServed: Bool { provider?.served ?? false }
 
-    public func writePromise(_ text: String) -> Int {
+    public func writePromise(_ text: String) -> PromiseWriteResult {
         let provider = PromiseProvider(text: text)
         let item = markedItem()
-        item.setDataProvider(provider, forTypes: [.string])
+        let previous = pasteboard.changeCount
+        self.provider = nil
+        guard item.setDataProvider(provider, forTypes: [.string]) else {
+            return .rejected(previous: previous, prepared: nil)
+        }
+        let prepared = pasteboard.prepareForNewContents(with: .currentHostOnly)
+        guard pasteboard.writeObjects([item]) else { return .rejected(previous: previous, prepared: prepared) }
         self.provider = provider
-        return write(item, currentHostOnly: true) ?? pasteboard.changeCount
+        return .written(changeCount: pasteboard.changeCount)
     }
 
     public func writePlain(_ text: String, markers: Bool) -> Int? {
@@ -95,15 +106,16 @@ public final class PasteboardWriter: PasteboardWriting {
         return write(item, currentHostOnly: markers)
     }
 
-    public func restore(_ snapshot: ClipboardSnapshot) {
+    public func restore(_ snapshot: ClipboardSnapshot) -> Bool {
         provider = nil
         _ = pasteboard.clearContents()
+        if snapshot.items.isEmpty { return true }
         let items = snapshot.items.map { entries in
             let item = NSPasteboardItem()
             for entry in entries { item.setData(entry.data, forType: NSPasteboard.PasteboardType(entry.type)) }
             return item
         }
-        _ = pasteboard.writeObjects(items)
+        return pasteboard.writeObjects(items)
     }
 
     private func markedItem() -> NSPasteboardItem {

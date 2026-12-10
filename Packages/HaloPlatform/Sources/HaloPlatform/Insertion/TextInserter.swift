@@ -37,6 +37,7 @@ public enum VerifyCode: String, Sendable {
 /// What happened to the user's clipboard, the `restore=` log code (D15).
 public enum RestoreCode: String, Sendable {
     case restored
+    case rejected
     /// macOS 27 and the access behavior is not Allow: the clipboard was not read.
     case skippedPolicy
     /// The user copied something after Halo's write.
@@ -237,7 +238,22 @@ public final class TextInserter {
             guard proceed() else { return stopped(&result) }
             _ = await poster.waitForModifierRelease(proceed: proceed)
             guard proceed() else { return stopped(&result) }
-            let written = pasteboard.writePromise(shaped)
+            let written: Int
+            switch pasteboard.writePromise(shaped) {
+            case .written(let count):
+                written = count
+            case .rejected(let previous, let prepared):
+                if let prepared, prepared != previous {
+                    if allowed, let saved, saved.changeCount != previous {
+                        result.restore = .skippedChanged
+                    } else {
+                        result.restore = restoreIfOwned(saved, written: prepared, allowed: allowed)
+                    }
+                }
+                guard proceed() else { return stopped(&result) }
+                result.outcome = .failed(.notInserted(.pasteboardRejected, appName: appName))
+                return (result, nil)
+            }
             let posted = await poster.postPaste(keyCode: keyCode, to: target.app.pid, proceed: proceed)
             guard posted else { return stoppedAfterPromise(&result, saved: saved, written: written) }
             result.dispatchedAt = clock.now
@@ -283,14 +299,7 @@ public final class TextInserter {
     private func stoppedAfterPromise(
         _ result: inout InsertionResult, saved: ClipboardSnapshot?, written: Int
     ) -> (InsertionResult, PlannedRestore?) {
-        if let saved, pasteboard.changeCount == written {
-            pasteboard.restore(saved)
-            result.restore = .restored
-        } else if saved == nil {
-            result.restore = .skippedLarge
-        } else {
-            result.restore = .skippedChanged
-        }
+        result.restore = restoreIfOwned(saved, written: written, allowed: true)
         result.outcome = .cancelled
         return (result, nil)
     }
@@ -375,14 +384,19 @@ public final class TextInserter {
         -> RestoreCode
     {
         guard restore.allowed else { return .skippedPolicy }
-        guard let snapshot = restore.snapshot else { return .skippedLarge }
+        guard restore.snapshot != nil else { return .skippedLarge }
         if verify == .unverified, let dispatchedAt {
             let wait = dispatchedAt + Self.unverifiedRestoreDelay - clock.now
             if wait > .zero { await clock.sleep(for: wait) }
         }
-        guard pasteboard.changeCount == restore.written else { return .skippedChanged }
-        pasteboard.restore(snapshot)
-        return .restored
+        return restoreIfOwned(restore.snapshot, written: restore.written, allowed: true)
+    }
+
+    private func restoreIfOwned(_ snapshot: ClipboardSnapshot?, written: Int, allowed: Bool) -> RestoreCode {
+        guard allowed else { return .skippedPolicy }
+        guard let snapshot else { return .skippedLarge }
+        guard pasteboard.changeCount == written else { return .skippedChanged }
+        return pasteboard.restore(snapshot) ? .restored : .rejected
     }
 
     // MARK: Pure matching
