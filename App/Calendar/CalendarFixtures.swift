@@ -1,6 +1,40 @@
 #if DEBUG
+    import AppKit
     import Foundation
     import HaloCore
+
+    /// A fixed period title for the native Go to Date popover. No calendar store is opened.
+    enum CalendarSnapshotFixture {
+        private enum FixtureError: Error { case missingAnchor, invalidDate, popoverDidNotOpen }
+
+        static func makeWindow() -> NSWindow {
+            let window = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 240, height: 120),
+                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "Calendar"
+            let anchor = NSButton(title: "December 7, 2026", target: nil, action: nil)
+            anchor.frame = CGRect(x: 20, y: 12, width: 200, height: 32)
+            window.contentView?.addSubview(anchor)
+            return window
+        }
+
+        static func openGoToDate(in window: NSWindow) throws -> @MainActor () -> Void {
+            guard let anchor = window.contentView?.subviews.first as? NSButton else {
+                throw FixtureError.missingAnchor
+            }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = Locale(identifier: "en_US")
+            calendar.timeZone = .gmt
+            guard let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7)) else {
+                throw FixtureError.invalidDate
+            }
+            let provider = SystemCalendarDatePickerProvider(calendar: calendar, now: { day })
+            let coordinator = CalendarPopoverCoordinator(datePicker: provider)
+            coordinator.toggleGoToDate(below: anchor, day: day, trigger: nil) { _ in }
+            guard provider.isGoToDateShown else { throw FixtureError.popoverDidNotOpen }
+            return { provider.closeGoToDate() }
+        }
+    }
 
     /// A Halo item source with fixed items, for the kinds develop has no source for yet (meetings, recordings) and for
     /// snapshots and the agent QA pass (add-calendar-views D7, D29). Debug only.
