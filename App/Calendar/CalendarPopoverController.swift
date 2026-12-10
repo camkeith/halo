@@ -117,6 +117,7 @@ import SwiftUI
     private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
     private weak var eventPositioning: NSView?
+    private var weekAnchors: [OccurrenceKey: CalendarAnchor] = [:]
     private weak var dictationAnchor: NSView?
     private var eventSpan: DateInterval?
     private var eventKey: OccurrenceKey?
@@ -136,6 +137,35 @@ import SwiftUI
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         guard model.period.view == .week else { return }
         openGridEvent(event, in: model, calendar: calendar, at: anchor)
+    }
+
+    func registerWeekAnchor(_ anchor: CalendarAnchor, for key: OccurrenceKey) {
+        weekAnchors[key] = anchor
+    }
+
+    func unregisterWeekAnchor(_ anchor: CalendarAnchor, for key: OccurrenceKey) {
+        if weekAnchors[key] === anchor { weekAnchors[key] = nil }
+    }
+
+    func canOpenSelectedWeekEvent(in model: CalendarModel) -> Bool {
+        model.openPopover == nil && selectedWeekAnchor(in: model) != nil
+    }
+
+    private func selectedWeekAnchor(in model: CalendarModel) -> (CalendarOccurrence, NSView)? {
+        guard model.period.view == .week, model.service.access == .fullAccess,
+            case .event(let key) = model.selection,
+            let event = model.occurrences[key], let anchor = weekAnchors[key]?.view,
+            anchor.window != nil, !anchor.bounds.intersection(anchor.visibleRect).isEmpty
+        else { return nil }
+        return (event, anchor)
+    }
+
+    @discardableResult
+    func openSelectedWeekEvent(in model: CalendarModel, calendar: Calendar, beforeOpen: () -> Void) -> Bool {
+        guard model.openPopover == nil, let (event, anchor) = selectedWeekAnchor(in: model) else { return false }
+        beforeOpen()
+        openWeekEvent(event, in: model, calendar: calendar, at: anchor)
+        return model.openPopover == .event(event.key)
     }
 
     func openMonthEvent(
@@ -517,6 +547,7 @@ struct CalendarTimedEventInteraction: ViewModifier {
                     .exclusively(before: TapGesture().onEnded { activate(target, fromPointer: true) })
             )
             .accessibilityAction(named: Text("Show Event Details")) { activate(target) }
+            .onAppear { popovers.registerWeekAnchor(anchor, for: event.key) }
             .onChange(of: model.openPopover == target, initial: true) { _, shown in
                 if shown { followMove() }
             }
@@ -528,6 +559,7 @@ struct CalendarTimedEventInteraction: ViewModifier {
             .onChange(of: event.start) { followMove() }
             .onChange(of: event.end) { followMove() }
             .onDisappear {
+                popovers.unregisterWeekAnchor(anchor, for: event.key)
                 // Revocation removes the block, but its open popover must show the access-lost state.
                 guard model.service.access == .fullAccess else { return }
                 if case .event = model.openPopover {
@@ -556,6 +588,9 @@ struct CalendarTimedEventInteraction: ViewModifier {
         select(target)
         guard model.period.view == .week, model.openPopover != target, let view = anchor.view else { return }
         guard !fromPointer || !popovers.dismissedByClick(on: target) else { return }
+        if fromPointer, let strip = view.enclosingScrollView as? DayStripScrollView {
+            view.window?.makeFirstResponder(strip)
+        }
         beforeOpen()
         popovers.openWeekEvent(event, in: model, calendar: calendar, at: view)
     }

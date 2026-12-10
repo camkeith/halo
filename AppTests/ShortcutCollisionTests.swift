@@ -162,7 +162,9 @@ import Testing
 /// The collision check over menu items and the table (D14). Messages name the chord, its meaning and its owner.
 enum ShortcutCollisions {
     @MainActor static func items(in menu: NSMenu) -> [NSMenuItem] {
-        menu.items.flatMap { item in [item] + (item.submenu.map(items(in:)) ?? []) }
+        MainMenu.itemsForShortcutValidation(in: menu).flatMap { item in
+            [item] + (item.submenu.map(items(in:)) ?? [])
+        }
     }
 
     /// An item's chord, or nil when it has no key equivalent.

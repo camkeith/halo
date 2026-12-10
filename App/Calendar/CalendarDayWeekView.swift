@@ -174,6 +174,14 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         coordinator.model = model
         model.weekStrip = model.period.view == .week ? strip : nil
         coordinator.popovers = self.context.popovers
+        let beforeOpen = self.context.beforeOpenEvent
+        let calendar = self.calendar
+        view.openSelection =
+            model.period.view == .week
+            ? { [weak model, weak popovers = self.context.popovers] in
+                guard let model, let popovers else { return false }
+                return popovers.openSelectedWeekEvent(in: model, calendar: calendar, beforeOpen: beforeOpen)
+            } : nil
         coordinator.periodColumns = periodColumns
         coordinator.calendar = calendar
         let hourHeight = settings.hourHeight

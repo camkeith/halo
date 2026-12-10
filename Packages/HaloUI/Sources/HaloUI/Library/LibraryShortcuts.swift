@@ -92,6 +92,7 @@ public enum LibraryShortcuts {
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
+    public static let calendarGetInfo = KeyChord("i", .command)
 
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
@@ -132,6 +133,7 @@ public enum LibraryShortcuts {
         if registry.visibleSections.contains(.calendar) {
             add(goToDate, "Go to Date", calendarOwner, .bound)
             add(refreshCalendars, "Refresh Calendars", calendarOwner, .bound)
+            add(calendarGetInfo, "Get Info", calendarOwner, .bound)
         }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)

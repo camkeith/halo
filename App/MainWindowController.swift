@@ -99,8 +99,22 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return calendar?.activatePeriodTitle
     }
 
+    var isShowingCalendar: Bool {
+        calendar != nil && model.state.destination == .section(.calendar)
+    }
+
     var canRefreshCalendars: Bool {
-        model.state.destination == .section(.calendar) && calendar?.model.service.access == .fullAccess
+        isShowingCalendar && calendar?.model.service.access == .fullAccess
+    }
+
+    var canGetCalendarInfo: Bool {
+        isShowingCalendar && model.state.overlay == nil && model.state.sheet == nil
+            && !(NSApp.keyWindow?.firstResponder is NSText) && calendar?.canGetWeekEventInfo == true
+    }
+
+    func getCalendarInfo() {
+        guard canGetCalendarInfo else { return }
+        calendar?.getWeekEventInfo()
     }
 
     func refreshCalendars() {

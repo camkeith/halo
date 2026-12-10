@@ -243,6 +243,21 @@ import SwiftUI
 
     func dismissHiddenList() { hiddenListRows = nil }
 
+    var canGetWeekEventInfo: Bool {
+        guard !searching, model.period.view == .week else { return false }
+        if case .event = model.openPopover { return true }
+        return popovers.canOpenSelectedWeekEvent(in: model)
+    }
+
+    func getWeekEventInfo() {
+        guard canGetWeekEventInfo else { return }
+        if case .event = model.openPopover {
+            popovers.dismissEventImmediately()
+        } else {
+            popovers.openSelectedWeekEvent(in: model, calendar: calendar, beforeOpen: dismissHiddenList)
+        }
+    }
+
     // MARK: Search
 
     var searchScope: CalendarSearchScope? {

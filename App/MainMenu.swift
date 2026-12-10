@@ -1,5 +1,6 @@
 import AppKit
 import HaloUI
+import Observation
 
 /// The main menu (design.md D4). Most commands are nil-targeted, so they travel the responder chain. The library's
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
@@ -25,7 +26,7 @@ enum MainMenu {
             ])
         NSApp.helpMenu = helpMenu
 
-        let mainMenu = NSMenu()
+        let mainMenu = LibraryMainMenu(title: "")
         // The File menu holds only note commands, so it exists only when Notes ship.
         let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
         for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
@@ -33,7 +34,22 @@ enum MainMenu {
             holder.submenu = submenu
             mainMenu.addItem(holder)
         }
+        if registry.visibleSections.contains(.calendar) {
+            let eventMenu = CalendarEventMenu(title: "Event")
+            let info = chordItem("Get Info", #selector(CalendarEventMenu.getInfo(_:)), LibraryShortcuts.calendarGetInfo)
+            info.target = eventMenu
+            eventMenu.addItem(info)
+            let holder = NSMenuItem(title: eventMenu.title, action: nil, keyEquivalent: "")
+            holder.submenu = eventMenu
+            mainMenu.configureEventMenu(holder)
+        }
         return mainMenu
+    }
+
+    /// Includes the scoped Event menu even when the key window does not currently show Calendar.
+    static func itemsForShortcutValidation(in menu: NSMenu) -> [NSMenuItem] {
+        guard let holder = (menu as? LibraryMainMenu)?.eventHolder, holder.menu == nil else { return menu.items }
+        return menu.items + [holder]
     }
 
     private static func appMenu() -> NSMenu {
@@ -159,18 +175,69 @@ enum MainMenu {
 }
 
 /// A native Calendar popover can be key. Resolve its owning library window, not the last window the app opened.
+@MainActor private func keyLibraryController() -> MainWindowController? {
+    var window = NSApp.keyWindow
+    while let current = window {
+        if let controller = current.delegate as? MainWindowController { return controller }
+        window = current.parent
+    }
+    return nil
+}
+
+private nonisolated final class LibraryMainMenu: NSMenu {
+    @MainActor private(set) var eventHolder: NSMenuItem?
+    @MainActor private var scopeRevision = 0
+
+    @MainActor func configureEventMenu(_ holder: NSMenuItem) {
+        eventHolder = holder
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyWindowChanged), name: name, object: nil)
+        }
+        updateEventMenu()
+    }
+
+    @MainActor @objc private func keyWindowChanged() {
+        // A parent can resign before its popover becomes key. Read the final key window.
+        Task { @MainActor in updateEventMenu() }
+    }
+
+    @MainActor private func updateEventMenu() {
+        guard let eventHolder else { return }
+        scopeRevision += 1
+        let revision = scopeRevision
+        let refresh: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, self.scopeRevision == revision else { return }
+            self.updateEventMenu()
+        }
+        let show = withObservationTracking {
+            keyLibraryController()?.isShowingCalendar == true
+        } onChange: {
+            Task { await refresh() }
+        }
+        if show, eventHolder.menu == nil {
+            insertItem(eventHolder, at: indexOfItem(withTitle: "Window"))
+        } else if !show, eventHolder.menu === self {
+            removeItem(eventHolder)
+        }
+    }
+}
+
+private nonisolated final class CalendarEventMenu: NSMenu, NSMenuItemValidation {
+    @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        keyLibraryController()?.canGetCalendarInfo == true
+    }
+
+    @MainActor @objc func getInfo(_ sender: Any?) {
+        keyLibraryController()?.getCalendarInfo()
+    }
+}
+
 private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
     @MainActor weak var refreshItem: NSMenuItem?
 
     @MainActor private var refreshController: MainWindowController? {
-        var window = NSApp.keyWindow
-        while let current = window {
-            if let controller = current.delegate as? MainWindowController {
-                return controller.canRefreshCalendars ? controller : nil
-            }
-            window = current.parent
-        }
-        return nil
+        guard let controller = keyLibraryController(), controller.canRefreshCalendars else { return nil }
+        return controller
     }
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
