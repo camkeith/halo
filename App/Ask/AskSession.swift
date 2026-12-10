@@ -518,7 +518,7 @@ import Observation
         isChangingVersion = true
         notice = nil
         defer { isChangingVersion = false }
-        await runner.stop(chatID: chatID)
+        await runner.stopForVersionChange(chatID: chatID)
         guard chatRead == read, visibleVersion(versionID) != nil else { return }
         do {
             try await work(chatID)

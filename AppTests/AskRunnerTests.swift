@@ -367,6 +367,69 @@ import Testing
         }
     }
 
+    @Test @MainActor func switchingVersionsStopsTheReplyWithoutSendingTheQueuedFile() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chatID, previousID) = try await savedQuestion(in: store, text: "First question")
+        var thread = try #require(try await store.conversation(id: chatID))
+        let fork = thread.retry(versionID: previousID, at: date)
+        let active = try #require(fork)
+        try await store.addVersion(turnID: active.turnID, version: active, attachments: [], select: true)
+        let service = Service(hold: true)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try await runner.enqueue(chatID: chatID, versionID: active.id, model: model)
+        let partial = "The deck [1], not [9]."
+        try #require(
+            try await eventually {
+                session.transcript?.thread.selectedPath().last?.id == active.id && session.preview?.text == partial
+            })
+
+        let bytes = Data("Planning notes".utf8)
+        let draft = AskDraftAttachment(data: bytes, kind: "text")
+        let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
+        let followUp = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date, lookIn: active.lookIn,
+            attachments: [ref])
+        try await runner.queueMessage(
+            in: chatID, version: followUp, attachments: [draft], model: model, afterVersionID: active.id)
+        try #require(try await eventually { session.queuedMessage?.version.id == followUp.id })
+
+        await session.stepVersion(active.id, by: -1)
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+        let switched = try #require(try await store.conversation(id: chatID))
+        #expect(switched.selectedPath().map(\.id) == [previousID])
+        #expect(switched.version(id: active.id)?.reply?.state == .stopped)
+        #expect(switched.version(id: active.id)?.reply?.text == partial)
+        #expect(switched.version(id: followUp.id) == nil)
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        #expect(await service.requests.count == 1)
+        try #require(try await eventually { session.refusedFollowUp?.message.version.id == followUp.id })
+        #expect(session.draft.isEmpty)
+        await session.restoreRefusedFollowUp(in: chatID, versionID: followUp.id)
+        #expect(session.draft == followUp.text)
+        #expect(session.draftFiles.map(\.file.reference) == [ref])
+        let restored = try #require(session.draftFiles.first?.file.draft)
+        if case .data(let restoredBytes) = restored.content {
+            #expect(restoredBytes == bytes)
+        } else {
+            Issue.record("The restored attachment lost its in-memory bytes")
+        }
+
+        watch.cancel()
+        await watch.value
+        await store.close()
+        let reopened = try await fixture.reopened()
+        let durable = try await reopened.conversation(id: chatID)
+        #expect(durable?.selectedPath().map(\.id) == [previousID])
+        #expect(durable?.version(id: followUp.id) == nil)
+        await reopened.close()
+    }
+
     @Test(arguments: [false, true])
     func stopAllDuringFollowUpSaveKeepsExactlyOneCopy(committed: Bool) async throws {
         let fixture = try await TemporaryStore()

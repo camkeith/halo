@@ -54,9 +54,17 @@ actor AskRunner: AskQuitWork {
     }
 
     struct RefusedFollowUp: Sendable {
+        enum Reason: Sendable {
+            case invalidAttachment, libraryUnavailable, versionChanged
+        }
+
         let message: QueuedMessage
         let parentVersionID: String
-        let invalidAttachment: Bool
+        let reason: Reason
+
+        func canRetry(after versionID: String?) -> Bool {
+            reason != .versionChanged && parentVersionID == versionID
+        }
     }
 
     struct Update: Sendable {
@@ -257,7 +265,7 @@ actor AskRunner: AskQuitWork {
         defer { followUpRetries[chatID] = nil }
         do {
             guard let thread = try await store.conversation(id: chatID),
-                thread.selectedPath().last?.id == refused.parentVersionID
+                refused.canRetry(after: thread.selectedPath().last?.id)
             else { return }
             try await appendFollowUp(refused.message, in: chatID, parent: refused.parentVersionID)
         } catch is CancellationError {
@@ -290,6 +298,20 @@ actor AskRunner: AskQuitWork {
 
     func stop(chatID: String) async {
         await requestStop(chatID: chatID)?.value
+    }
+
+    /// Changing versions stops the old path without treating it as Send Now.
+    func stopForVersionChange(chatID: String) async {
+        guard let run = runs[chatID] else { return }
+        suppressFollowUp(in: chatID)
+        await requestStop(chatID: chatID)?.value
+        // A cancelled append puts the unsent message back here. An append that already committed
+        // is settled by execute() and must not be duplicated as a draft.
+        guard let message = queuedMessages[chatID], message.parentRequestID == run.requestID else { return }
+        queuedMessages[chatID] = nil
+        refusedFollowUps[chatID] = RefusedFollowUp(
+            message: message, parentVersionID: run.versionID, reason: .versionChanged)
+        publishPreview(in: chatID)
     }
 
     /// Stop just this chat and keep its unsent follow-up in memory. Keep admission closed until Trash commits.
@@ -440,7 +462,8 @@ actor AskRunner: AskQuitWork {
 
     private func retainRefusedFollowUp(_ message: QueuedMessage, in chatID: String, parent: String, error: Error) {
         refusedFollowUps[chatID] = RefusedFollowUp(
-            message: message, parentVersionID: parent, invalidAttachment: (error as? StoreError) == .invalidAttachment)
+            message: message, parentVersionID: parent,
+            reason: (error as? StoreError) == .invalidAttachment ? .invalidAttachment : .libraryUnavailable)
         log(AskLogLine.failed(.libraryUnavailable))
     }
 

@@ -75,10 +75,12 @@ enum AskViewInputs {
                 id: String(index), name: ref.name, kind: file.kind, pages: file.pageCount,
                 lines: file.lineCount, thumbnail: file.thumbnail)
         }
-        let failure = refused.map {
-            $0.invalidAttachment
-                ? "Not sent. An attachment changed or couldn’t be read."
-                : "Not sent. Couldn’t save to your library."
+        let failure = refused.map { pending in
+            switch pending.reason {
+            case .invalidAttachment: "Not sent. An attachment changed or couldn’t be read."
+            case .libraryUnavailable: "Not sent. Couldn’t save to your library."
+            case .versionChanged: "Not sent. Restore the draft to send it again."
+            }
         }
         let label = failure ?? "Queued message"
         let message = AskMessageInput(

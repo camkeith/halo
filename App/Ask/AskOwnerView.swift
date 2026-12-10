@@ -206,7 +206,7 @@ struct AskOwnerView: View {
         return [
             AskViewInputs.queuedRow(
                 queued, appearance: appearance, refused: refused,
-                canRetry: refused?.parentVersionID == transcript.thread.selectedPath().last?.id,
+                canRetry: refused?.canRetry(after: transcript.thread.selectedPath().last?.id) == true,
                 canRestore: session.canRestoreRefusedFollowUp
             ) { action in
                 switch action {
