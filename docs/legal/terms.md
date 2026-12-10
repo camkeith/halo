@@ -5,7 +5,7 @@ These terms cover this build of Halo and this website. This build keeps your dic
 
 ## Agreement and scope
 
-These terms are an agreement between you and the Halo project ("we", "us"), which publishes Halo. They cover the Halo app for Mac and this website. By installing or using Halo, or by using this website, you agree to them. If you do not agree, do not use Halo or this website.
+These terms are an agreement between you and CSK Venture Holdings, Inc. ("we", "us"), which publishes Halo. They cover the Halo app for Mac and this website. By installing or using Halo, or by using this website, you agree to them. If you do not agree, do not use Halo or this website.
 
 How Halo handles your data is described in the [Privacy Policy](privacy.md), which is part of these terms.
 
@@ -19,9 +19,9 @@ You may use Halo if you are old enough to form a binding contract where you live
 
 ## Permission to use the app
 
-We give you a personal, non-exclusive, non-transferable and revocable permission to install and use Halo on Macs that you own or control, under these terms.
+We give you a personal, non-exclusive, non-transferable and revocable permission to install and use Halo on Macs that you own or control, for your own personal use, not for the benefit of a business or other organization, under these terms. Use for the benefit of a company is covered by the license in the next paragraph.
 
-Halo's source code is published on GitHub, in the [Halo repository](https://github.com/camkeith/halo). Until a license file is published in that repository, no license to the source code is granted beyond what the GitHub Terms of Service allow for public repositories. Once a license file is published there, that license governs the source code. These terms do not grant any other license to the source code.
+Halo's source code is published in the [Halo repository](https://github.com/camkeith/halo) and licensed under the PolyForm Small Business License 1.0.0 (the [LICENSE](https://github.com/camkeith/halo/blob/develop/LICENSE) file). Use of Halo for the benefit of a company is allowed under that license when the company qualifies as a small business under it; a company that does not qualify needs a commercial license from us. See [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) for how to ask. These terms do not grant any other license to the source code.
 
 ## Third-party models and components
 
@@ -36,7 +36,7 @@ Halo runs machine learning models made by others, each under its own license, an
 
 A model browser is not in this build. Models for custom vocabulary, telling meeting speakers apart, notes, Ask and search are not in this build.
 
-Halo also includes software components from other projects, each under its own license; their notices are included with the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
+Halo also includes software components from other projects, each under its own license. [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) lists them and their licenses, and Settings › About names those included in the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
 
 ## AI output can be wrong
 
@@ -73,7 +73,7 @@ To the extent the law allows, Halo and this website are provided "as is" and "as
 
 ## Limitation of liability
 
-To the extent the law allows, the Halo project is not liable for any indirect, incidental, special or consequential losses, for lost or damaged data, or for lost profits, arising from your use of Halo or this website. Some places do not allow these limits, so they may not apply to you.
+To the extent the law allows, CSK Venture Holdings, Inc. is not liable for any indirect, incidental, special or consequential losses, for lost or damaged data, or for lost profits, arising from your use of Halo or this website. Some places do not allow these limits, so they may not apply to you.
 
 ## Termination
 

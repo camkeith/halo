@@ -675,7 +675,7 @@ Targets are for an M4-class Mac on AC unless stated; "measured" cites the eviden
 | R17 | Multilingual silent failure: Ultra emits confident gibberish outside its 25 languages | wrong text inserted | explicit language setting, route ja/zh to SpeechTranscriber, hide unsupported languages | H |
 | R18 | Extracted-relation value unproven | wasted LLM time, wrong memory | graph built from authored, structured and owner edges by default; layer D quote-first, display-only, on by default only under the D14 rule; gates G7 and G8 before it reaches retrieval | H |
 | R19 | Docs guard: once a root `CLAUDE.md` exists, `make docs-check` fails until every package has its own `CLAUDE.md` | CI red on the docs PR | the docs change adds `Packages/HaloCore/CLAUDE.md`, `Packages/HaloUI/CLAUDE.md`, `Packages/HaloML/CLAUDE.md` | H |
-| R20 | No LICENSE in a public repository | code is all rights reserved by default; contributors unclear | owner decision | H |
+| R20 | No LICENSE in a public repository | code is all rights reserved by default; contributors unclear | owner decision; resolved 2026-12-07 by `add-license` (PolyForm Small Business 1.0.0, commercial license for organizations that do not qualify, contributions only under a contributor license agreement) | H |
 | R21 | Research measured on one loaded machine | absolute numbers drift | regression harnesses in-repo, quiet-machine re-runs before external claims | H |
 | R22 | Disk pressure on the dev Mac (857 of 926 GB used) | benchmarks become cold compiles; OS upgrade blocked | one shared HF cache, clear research scratch data, free about 40 GB before the upgrade | M |
 | R23 | The owner expects an LLM-built knowledge graph; v1 shows a deterministic one plus suggestions where affordable | disappointment with "complete brain" | layers A, B, C, E everywhere, Calendar backfill, accepted suggestions become owner edges; honest Graph empty state | M |
@@ -759,10 +759,10 @@ Each change is one `feature/<name>` branch off `develop`, with proposal, specs, 
 | 21a | `add-brain-voice` | floating bar target "to Today" or "to note..." and a recordable shortcut; Command Mode ASK answered by Ask's read tools with a cited popover from the floating bar and "Open in Ask" (the notch popover arrives with 22); the "Build your brain" sheet offers the dictation ingestion allowlist (off by default); `make g0` before merge | 8, 15a, 15b, 19, 21 | none |
 | 22 | `add-notch-island` | (proposed) notch surface for the same state machine. Band levels, gate edges, processing estimate, meeting and Hide state still need providers | 8 | none |
 | 23 | `add-external-surfaces` | `HaloLink` broker, `halo` CLI and MCP shim, I/O-peer consent, client tiers, read-only tools, App Intents actions, opt-in Spotlight titles | 17, 18 | Team ID (code-signing requirements) |
-| 24 | `add-release-pipeline` | Developer ID, provisioning profile with app group and keychain groups, notarization, DMG, Sparkle appcast, third-party notices, peer code-signing requirements on XPC, LICENSE file | 9, 2 | Apple Developer Program, LICENSE choice |
+| 24 | `add-release-pipeline` | Developer ID, provisioning profile with app group and keychain groups, notarization, DMG, Sparkle appcast, third-party notices, peer code-signing requirements on XPC; revisit the `blob/develop` links to LICENSE and LICENSING.md (About, website footer, Terms) once `main` carries releases | 9, 2 | Apple Developer Program |
 | 25 | `add-gpu-test-workflow` | nightly self-hosted M4 Max job that schedules the existing `make g0` from change 11 and runs model, GPU and latency regression harnesses, the brain QA harness on the synthetic corpus only (G1 to G6; G9 is added to this schedule by 19b itself when it ships), A4 per tier, Ask latency and citation audits, graph renderer frame times, and dictation non-interference (G0, all four loaded conditions); a base-chip runner joins when the owner provides one; never on `pull_request`, never the owner's real corpus | 13, 18, 18a, 19, 19a, 19b if shipped | self-hosted runner registration |
 
-Also planned but small, slot anywhere after 0: `add-design-contrast-check` (token contrast test, `DESIGN.md` vs `tokens.json` comparison).
+Also planned but small, slot anywhere after 0: `add-design-contrast-check` (token contrast test, `DESIGN.md` vs `tokens.json` comparison), and `add-license` (done 2026-12-07: LICENSE, LICENSING.md, CONTRIBUTING.md, the Terms, About and the website footer).
 
 Release: after 25 and QA, cut `release/0.1.0` from `develop` to `main`.
 
@@ -774,7 +774,7 @@ Release: after 25 and QA, cut `release/0.1.0` from `develop` to `main`.
 |---|---|---|
 | Apple Developer Program enrollment | assumed yes before change 9 ships its final layout | required by data protection, signing and distribution |
 | macOS and Xcode upgrade on the dev Mac | upgrade to macOS 27.2.1 (or 26.6+) and Xcode 27.2 before change 16 | also gives a macOS 27 test target |
-| LICENSE | none chosen; all rights reserved until the owner decides | owner's IP |
+| LICENSE | PolyForm Small Business License 1.0.0 for Halo's own code, commercial license for organizations that do not qualify; decided by the owner 2026-12-07 (`add-license`). Still open: the commercial license terms and contact, the contributor license agreement | owner's IP; free for individuals and small businesses, paid for larger organizations |
 | Recovery key | ThisDeviceOnly key plus a user-held recovery key; losing both loses the library | strongest local protection |
 | Meeting audio retention | decided by the owner 2026-12-07: the Others track (other people's voices) 7 days, my side 30 days, as two settings; text kept | less exposure for other people's voices, retry ability for my own |
 | Dictation history retention | 30 days | [gap-local-data-protection §9.5] |
