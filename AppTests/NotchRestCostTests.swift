@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import HaloPlatform
     import HaloUI
     import Synchronization
     import Testing
@@ -47,6 +48,48 @@
             #expect(fixture.host.restCost.displayLinkRunning, "the retracting hull has a live display link")
             try await fixture.waitForRest()
             fixture.expectRest()
+        }
+
+        @Test func readyWingsFadeBeforeTheLandingHullClipsTheLatencyReading() async throws {
+            let fixture = Fixture(reduceMotion: false)
+            defer { fixture.stop() }
+            try await fixture.waitForRest()
+            let host = fixture.host
+            host.lastLatency = 0.38
+            host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+            var snapshot = host.snapshot
+            snapshot.settings.showLatency = true
+            snapshot.state = .listening(.pushToTalk, sessionID: UUID())
+            host.update(snapshot)
+            snapshot.state = .inserted(.verified, appName: "Notes")
+            host.update(snapshot)
+
+            let panel = fixture.canvas.panel.content
+            try #require(host.capture == .ready)
+            try #require(fixture.canvas.isShown)
+            let rest = NotchLayout.target(.rest, metrics: .thisMac)
+            try await waitUntil(timeout: timingBudget(.seconds(2))) { panel.hull.target == rest }
+
+            let layer = try #require(panel.host.layer)
+            let fade = try #require(layer.animation(forKey: "readyLanding") as? CAKeyframeAnimation)
+            let path = try #require(panel.hull.hull.animation(forKey: "path") as? CAKeyframeAnimation)
+            let opacities = try #require(fade.values as? [Double])
+            let paths = try #require(path.values as? [CGPath])
+            #expect(fade.keyTimes == path.keyTimes)
+            #expect(fade.duration == path.duration)
+            #expect(opacities.first == 1)
+            #expect(opacities.contains { $0 > 0 && $0 < 1 })
+            #expect(zip(opacities, opacities.dropFirst()).allSatisfy { $0 >= $1 })
+            let firstTransparent = try #require(opacities.firstIndex(of: 0))
+            try #require(paths.indices.contains(firstTransparent))
+            let rightWall = paths[firstTransparent].boundingBox.maxX - rest.e - panel.bounds.midX
+            // The design's 37.4 pt latency figure starts 6 pt beyond the housing.
+            let readingRight = NotchMetrics.thisMac.n / 2 + 6 + 37.4
+            #expect(rightWall >= readingRight, "the whole reading should still fit when it finishes fading")
+
+            host.hotkey(modelCold: false, microphoneReady: true, appName: "Notes")
+            #expect(layer.animation(forKey: "readyLanding") == nil)
+            #expect(layer.opacity == 1, "the next dictation cannot inherit the outgoing fade")
         }
 
         @Test func gapTimerRunsForACompactWingAndStopsAtRest() async throws {

@@ -90,6 +90,8 @@ public struct NotchContentState: Sendable, Equatable {
     /// Monotonic start of the waist draw-on, present only while capture is warming.
     public var warmingSince: TimeInterval?
     public var trailing: Trailing?
+    /// Keep only the compact Ready wings mounted during the animated landing.
+    public var fadesReadyWings = false
     /// Compact capture under the pointer: the reading lifts from ink-2 to ink (D10).
     public var trailingLifted: Bool
     public var body: Body
@@ -159,6 +161,18 @@ public struct NotchContentState: Sendable, Equatable {
     }
 
     var trailingWingX: CGFloat { metrics.n / 2 + Self.wingGap }
+
+    /// Wing reach needed before the common opacity goes to zero. Use the same type and gap as the view.
+    public var readyWingClearance: CGFloat {
+        let readingWidth: CGFloat
+        if case .text(let text) = trailing {
+            let font = HaloFonts.ctFont(for: HaloTokens.Typography.monoMeta) as NSFont
+            readingWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        } else {
+            readingWidth = trailing == nil ? 0 : 16
+        }
+        return Self.wingGap + max(18, readingWidth)
+    }
 
     /// The body column's leading x in panel coordinates and its width (the shape's wall-to-wall less two 12 pt
     /// insets): 296 for the dial, more for a wide notice.

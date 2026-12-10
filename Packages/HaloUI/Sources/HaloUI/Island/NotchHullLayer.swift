@@ -65,14 +65,14 @@ public final class NotchHullLayer {
     /// to the target first, then a keyframe animation that ends on that same value is added, so nothing jumps
     /// when it is removed. A nil spring sets the target at once; with `crossFade` (Reduce Motion) the settled
     /// target fades in over `wind` and nothing travels or grows (report 17 §6.2).
-    public func apply(
+    @discardableResult public func apply(
         _ target: NotchShape, spring: IslandSpring?, crossFade: Bool = false,
         at time: TimeInterval = CACurrentMediaTime()
-    ) {
+    ) -> NotchKeyframes? {
         guard let spring else {
             if crossFade, target != movement.target { addCrossFade() }
             jump(to: target, at: time)
-            return
+            return nil
         }
         movement.retarget(to: target, spring: spring, at: time)
         let keyframes = KeyframeSampler.sampleTransition(movement, metrics: metrics)
@@ -93,6 +93,7 @@ public final class NotchHullLayer {
             layer.add(animation, forKey: "path")
         }
         CATransaction.commit()
+        return keyframes
     }
 
     /// Called when the transition has settled: an expanded shape's static shadow below T fades in over `quick`.

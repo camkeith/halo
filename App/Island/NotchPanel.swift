@@ -125,9 +125,11 @@ final class NotchPanelContent: NSView {
         host.appearance = NSAppearance(named: state.increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
         hull.setIncreaseContrast(state.increaseContrast)
         hull.setLowerEdge(state.lowerEdge, highContrast: state.increaseContrast)
+        if !state.fadesReadyWings { clearReadyFade() }
         // Timer and state changes must not interrupt or restart an in-flight hull transition.
         if target != hull.target || hull.hull.path == nil {
-            hull.apply(target, spring: spring, crossFade: state.reduceMotion, at: time)
+            let keyframes = hull.apply(target, spring: spring, crossFade: state.reduceMotion, at: time)
+            if state.fadesReadyWings, let keyframes { fadeReadyWings(state, along: keyframes) }
         }
         #if DEBUG
             overlay?.update(metrics: metrics, target: target)
@@ -135,8 +137,35 @@ final class NotchPanelContent: NSView {
         CATransaction.commit()
     }
 
+    private func fadeReadyWings(_ state: NotchContentState, along keyframes: NotchKeyframes) {
+        guard let layer = host.layer, let first = keyframes.shapes.first, keyframes.duration > 0 else { return }
+        let edge = metrics.n / 2
+        let clearance = state.readyWingClearance
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        // Reach zero on the frame before clipping. Both tracks use the same sample clock.
+        fade.values = keyframes.shapes.indices.map { index in
+            let next = keyframes.shapes[min(index + 1, keyframes.shapes.count - 1)]
+            return Double(RiderFade.opacity(d: next.w - edge, d0: first.w - edge, g: clearance))
+        }
+        fade.keyTimes = keyframes.times.map { NSNumber(value: $0 / keyframes.duration) }
+        fade.duration = keyframes.duration
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        layer.add(fade, forKey: "readyLanding")
+    }
+
+    private func clearReadyFade() {
+        guard let layer = host.layer, layer.opacity != 1 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "readyLanding")
+        layer.opacity = 1
+        CATransaction.commit()
+    }
+
     /// An ordered-out panel must not retain its previous controls or private words.
     func clearContent() {
+        clearReadyFade()
         host.rootView = NotchContentView(
             state: NotchContentState(metrics: metrics, shape: .rest), level: level, actions: actions)
         host.stateValue = ""

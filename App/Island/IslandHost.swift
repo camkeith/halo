@@ -1279,8 +1279,12 @@ struct NotchEnvironment: Equatable {
         let lead: TimeInterval = fadeBody ? (snapshot.reduceMotion ? HaloTokens.Motion.reduceMotionFade : 0.04) : 0
         var leaving = outgoing ?? NotchContentState(metrics: metrics, shape: from)
         leaving.reduceMotion = snapshot.reduceMotion
-        leaving.leading = nil
-        leaving.trailing = nil
+        if cause == .landing, case .compactCapture = from, spring != nil {
+            leaving.fadesReadyWings = true
+        } else {
+            leaving.leading = nil
+            leaving.trailing = nil
+        }
         leaving.accessibilityValue = ""
         leaving.contentShown = false
         if !fadeBody { leaving.body = .none }
