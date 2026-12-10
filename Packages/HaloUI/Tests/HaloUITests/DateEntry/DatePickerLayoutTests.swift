@@ -9,9 +9,10 @@ import Testing
 @Suite struct DatePickerLayoutTests {
     private typealias F = PickerFixture
 
-    @MainActor @Test(arguments: [ColorScheme.light, .dark])
-    func pickerBodyMasksTheBackdropAtTheTimeRow(_ scheme: ColorScheme) throws {
-        let state = DatePickerState(mode: .dateAndTime, value: F.now, now: F.now, calendar: F.calendar())
+    @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
+    func pickerBodyMasksTheBackdropAtTheTimeRow(scheme: ColorScheme, increaseContrast: Bool) throws {
+        var state = DatePickerState(mode: .dateAndTime, value: F.now, now: F.now, calendar: F.calendar())
+        state.increaseContrast = increaseContrast
         func sample(over backdrop: Color) throws -> [UInt8] {
             let renderer = ImageRenderer(
                 content: DatePickerContent(
@@ -240,7 +241,7 @@ import Testing
     }
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
-    func weekdayInitialsMeetTextContrastOnSampledMaterial(scheme: ColorScheme, increaseContrast: Bool) throws {
+    func weekdayInitialsMeetTextContrastOnPickerSurface(scheme: ColorScheme, increaseContrast: Bool) throws {
         let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
         let top = DatePickerLayout.headerHeight + DatePickerLayout.gap
         let rects = (0..<DatePickerLayout.columns).map { column in
@@ -255,7 +256,7 @@ import Testing
     }
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
-    func adjacentMonthNumbersMeetTextContrastOnSampledMaterial(scheme: ColorScheme, increaseContrast: Bool) throws {
+    func adjacentMonthNumbersMeetTextContrastOnPickerSurface(scheme: ColorScheme, increaseContrast: Bool) throws {
         let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())
         let first = try #require(grid.days.first)
         let last = try #require(grid.days.last)
@@ -276,12 +277,7 @@ import Testing
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
     func pendingPreviewStaysLegibleWhileDimmed(scheme: ColorScheme, increaseContrast: Bool) throws {
-        let appearance: NSAppearance.Name =
-            scheme == .dark
-            ? (increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
-            : (increaseContrast ? .accessibilityHighContrastAqua : .aqua)
-        let surface = HaloTokens.Color.surface.value(for: appearance)
-        let background = (Double((surface >> 16) & 255), Double((surface >> 8) & 255), Double(surface & 255))
+        let background = surfaceRGB(scheme: scheme, increaseContrast: increaseContrast)
         let scale: CGFloat = 4
         var state = DatePickerState(mode: .date, value: F.now, now: F.now, calendar: F.calendar())
         state.increaseContrast = increaseContrast
@@ -317,9 +313,8 @@ import Testing
     @MainActor private func renderedTextContrast(
         in rects: [CGRect], grid: CalendarGrid, scheme: ColorScheme, increaseContrast: Bool
     ) throws -> [Double] {
-        // Opaque sRGB background samples from the native popover grid in the historical captures.
-        let channel: Double = scheme == .light ? 182 : 21
-        let background = Color(.sRGB, red: channel / 255, green: channel / 255, blue: channel / 255)
+        let rgb = surfaceRGB(scheme: scheme, increaseContrast: increaseContrast)
+        let background = PickerColors(highContrast: increaseContrast)(HaloTokens.Color.surface)
         let model = MonthGridModel(grid: grid, today: F.now, increaseContrast: increaseContrast, reduceMotion: true)
         let scale: CGFloat = 4
         let renderer = ImageRenderer(
@@ -330,8 +325,17 @@ import Testing
         let image = try #require(renderer.cgImage)
         return try rects.map { rect in
             let crop = try #require(image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
-            return try textContrast(in: crop, background: (channel, channel, channel), scheme: scheme)
+            return try textContrast(in: crop, background: rgb, scheme: scheme)
         }
+    }
+
+    private func surfaceRGB(scheme: ColorScheme, increaseContrast: Bool) -> (Double, Double, Double) {
+        let appearance: NSAppearance.Name =
+            scheme == .dark
+            ? (increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+            : (increaseContrast ? .accessibilityHighContrastAqua : .aqua)
+        let surface = HaloTokens.Color.surface.value(for: appearance)
+        return (Double((surface >> 16) & 255), Double((surface >> 8) & 255), Double(surface & 255))
     }
 
     private func textContrast(

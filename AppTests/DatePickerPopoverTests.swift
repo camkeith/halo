@@ -678,7 +678,6 @@ import Testing
             #expect(
                 content.frame.size
                     == NSSize(width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: mode)))
-            #expect(!content.isOpaque && content.layer?.backgroundColor == nil, "the content draws no background")
             try await rig.press(.escape)
             try await requirePickerCondition { rig.pickerWindow == nil }
         }

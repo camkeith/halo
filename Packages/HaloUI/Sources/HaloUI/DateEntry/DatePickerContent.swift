@@ -107,7 +107,7 @@ struct DatePickerContent: View {
         case .resolved(let text):
             previewText(text, color: HaloTokens.Color.ink)
         case .pending(let last):
-            // Keep the echo dimmer than the resolved line without dropping to ink3 on the popover material.
+            // Keep the echo dimmer than the resolved line without dropping to ink3 on the picker surface.
             previewText(last ?? state.typedPlaceholder, color: HaloTokens.Color.ink)
                 .opacity(0.9)
                 .accessibilityHidden(true)

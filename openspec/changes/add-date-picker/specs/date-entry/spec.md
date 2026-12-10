@@ -125,7 +125,7 @@ In `.date` mode a single click on a day, or Space on the focused day, SHALL appl
 
 ### Requirement: Month grid
 
-The month grid SHALL start each week on the calendar's first weekday (the system setting) and SHALL always draw six rows of seven days, so switching months never changes its size. It SHALL mark today with a graphite ring, draw the selected day with a graphite fill and on-graphite number, draw unselected day numbers and weekday initials in `ink` for contrast on the popover material, and draw a 3 pt dot under each day in `marks`.
+The month grid SHALL start each week on the calendar's first weekday (the system setting) and SHALL always draw six rows of seven days, so switching months never changes its size. It SHALL mark today with a graphite ring, draw the selected day with a graphite fill and on-graphite number, draw unselected day numbers and weekday initials in `ink` for contrast on the opaque picker body, and draw a 3 pt dot under each day in `marks`.
 
 #### Scenario: Four-row month
 - **WHEN** February 2026 (which starts on a Sunday) is shown with Sunday as the first weekday
@@ -421,7 +421,7 @@ Fields, days, chips, month buttons and time step buttons SHALL show a quiet hove
 
 ### Requirement: Increase Contrast
 
-When the picker's Increase Contrast input is on, the today ring SHALL be 2 pt, hovered and in-range days and chips SHALL add a `border` stroke so a fill is never the only boundary, and colors SHALL resolve to their High Contrast token values in the matching light or dark appearance. Text drawn on the popover material SHALL measure at least 4.5:1 and the dots at least 3:1 in light, dark and Increase Contrast.
+When the picker's Increase Contrast input is on, the today ring SHALL be 2 pt, hovered and in-range days and chips SHALL add a `border` stroke so a fill is never the only boundary, and colors SHALL resolve to their High Contrast token values in the matching light or dark appearance. Text drawn on the opaque picker body SHALL measure at least 4.5:1 and the dots at least 3:1 in light, dark and Increase Contrast.
 
 #### Scenario: Increase Contrast
 - **WHEN** Increase Contrast is on and a day is hovered
