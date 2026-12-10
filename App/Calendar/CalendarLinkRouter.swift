@@ -44,6 +44,28 @@ protocol CalendarLinkRouter: AnyObject {
     @discardableResult func perform(_ action: CalendarAction) async -> Bool
 }
 
+/// Shared by the Event menu and the timed block's context menu.
+enum CalendarEventActions {
+    static let joinTitle = "Join Call"
+
+    struct Join {
+        let action: CalendarAction
+        let help: String
+    }
+
+    static func activeCallLink(for event: CalendarOccurrence, now: Date) -> URL? {
+        guard !event.isAllDay, event.status != .canceled, now < event.end else { return nil }
+        return event.callLinkURL
+    }
+
+    static func join(for event: CalendarOccurrence?, now: Date, router: any CalendarLinkRouter) -> Join? {
+        guard let event, let link = activeCallLink(for: event, now: now) else { return nil }
+        let action = CalendarAction.join(link)
+        guard case .shown(let help) = router.availability(action) else { return nil }
+        return Join(action: action, help: help)
+    }
+}
+
 /// What the default router needs from `NSWorkspace`; tests pass a fake.
 protocol CalendarWorkspace: AnyObject {
     /// The app LaunchServices opens `url` with, nil when none.

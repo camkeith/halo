@@ -35,15 +35,20 @@ enum MainMenu {
             mainMenu.addItem(holder)
         }
         if registry.visibleSections.contains(.calendar) {
-            let eventMenu = CalendarEventMenu(title: "Event")
-            let info = chordItem("Get Info", #selector(CalendarEventMenu.getInfo(_:)), LibraryShortcuts.calendarGetInfo)
-            info.target = eventMenu
-            eventMenu.addItem(info)
+            let eventMenu = calendarEventMenu(controller: keyLibraryController)
             let holder = NSMenuItem(title: eventMenu.title, action: nil, keyEquivalent: "")
             holder.submenu = eventMenu
             mainMenu.configureEventMenu(holder)
         }
         return mainMenu
+    }
+
+    static func calendarEventMenu(controller: @escaping () -> MainWindowController?) -> NSMenu {
+        let menu = CalendarEventMenu(controller: controller)
+        let info = chordItem("Get Info", #selector(CalendarEventMenu.getInfo(_:)), LibraryShortcuts.calendarGetInfo)
+        info.target = menu
+        menu.addItem(info)
+        return menu
     }
 
     /// Includes the scoped Event menu even when the key window does not currently show Calendar.
@@ -227,13 +232,40 @@ private nonisolated final class LibraryMainMenu: NSMenu {
     }
 }
 
-private nonisolated final class CalendarEventMenu: NSMenu, NSMenuItemValidation {
+private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
+    @MainActor private let controller: () -> MainWindowController?
+    @MainActor private let joinItem = NSMenuItem(
+        title: CalendarEventActions.joinTitle, action: #selector(joinCall(_:)), keyEquivalent: "")
+
+    @MainActor init(controller: @escaping () -> MainWindowController?) {
+        self.controller = controller
+        super.init(title: "Event")
+        delegate = self
+        joinItem.target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let join = controller()?.calendarMenuJoin else {
+            if joinItem.menu === self { removeItem(joinItem) }
+            return
+        }
+        joinItem.toolTip = join.help
+        if joinItem.menu == nil { addItem(joinItem) }
+    }
+
     @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        keyLibraryController()?.canGetCalendarInfo == true
+        if menuItem === joinItem { return controller()?.calendarMenuJoin != nil }
+        return controller()?.canGetCalendarInfo == true
     }
 
     @MainActor @objc func getInfo(_ sender: Any?) {
-        keyLibraryController()?.getCalendarInfo()
+        controller()?.getCalendarInfo()
+    }
+
+    @MainActor @objc private func joinCall(_ sender: Any?) {
+        controller()?.joinCalendarCall()
     }
 }
 

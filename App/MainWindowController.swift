@@ -126,6 +126,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         calendar?.getEventInfo()
     }
 
+    private var calendarForMenuActions: CalendarSection? {
+        guard isShowingCalendar, model.state.overlay == nil, model.state.sheet == nil else { return nil }
+        return calendar
+    }
+
+    var calendarMenuJoin: CalendarEventActions.Join? { calendarForMenuActions?.menuJoin }
+
+    func joinCalendarCall() { calendarForMenuActions?.joinFromEventMenu() }
+
     func refreshCalendars() {
         calendar?.model.service.refreshCommand()
     }

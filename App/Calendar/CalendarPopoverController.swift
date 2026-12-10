@@ -142,6 +142,16 @@ import SwiftUI
         self.router = router
     }
 
+    func blockJoin(for key: OccurrenceKey, in model: CalendarModel) -> CalendarEventActions.Join? {
+        guard let router, model.service.access == .fullAccess else { return nil }
+        return CalendarEventActions.join(for: model.occurrences[key], now: currentTime(), router: router)
+    }
+
+    func joinFromBlock(_ key: OccurrenceKey, in model: CalendarModel) {
+        guard let router, let join = blockJoin(for: key, in: model) else { return }
+        Task { await router.perform(join.action) }
+    }
+
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         guard model.period.view == .week else { return }
         openGridEvent(event, in: model, calendar: calendar, at: anchor)
@@ -623,7 +633,16 @@ struct CalendarTimedEventInteraction: ViewModifier {
     func body(content: Content) -> some View {
         let target = CalendarObjectKey.event(event.key)
         content
-            .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
+            .overlay {
+                CalendarTimedEventAnchor(
+                    anchor: anchor, key: event.key,
+                    prepareMenu: {
+                        popovers.dismissEventImmediately()
+                        popovers.dismissOverflow()
+                        select(target)
+                        return popovers.blockJoin(for: event.key, in: model)
+                    }, join: { popovers.joinFromBlock(event.key, in: model) })
+            }
             .gesture(
                 TapGesture(count: 2).onEnded { activate(target, fromPointer: true, openDayDetail: true) }
                     .exclusively(before: TapGesture().onEnded { activate(target, fromPointer: true) })
@@ -683,6 +702,48 @@ struct CalendarTimedEventInteraction: ViewModifier {
         }
         beforeOpen()
         popovers.openWeekEvent(event, in: model, calendar: calendar, at: view)
+    }
+}
+
+/// Shares the event's anchor without taking ordinary clicks from the SwiftUI block.
+private struct CalendarTimedEventAnchor: NSViewRepresentable {
+    let anchor: CalendarAnchor
+    let key: OccurrenceKey
+    let prepareMenu: () -> CalendarEventActions.Join?
+    let join: () -> Void
+
+    func makeNSView(context: Context) -> ContextView { ContextView() }
+
+    func updateNSView(_ view: ContextView, context: Context) {
+        anchor.view = view
+        view.identifier = NSUserInterfaceItemIdentifier("calendar-event-context-\(key.itemID)")
+        view.prepareMenu = prepareMenu
+        view.join = join
+    }
+
+    final class ContextView: NSView {
+        var prepareMenu: (() -> CalendarEventActions.Join?)?
+        var join: (() -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent, event.window === window else { return nil }
+            let controlClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+            guard event.type == .rightMouseDown || controlClick else { return nil }
+            return super.hitTest(point)
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            guard let join = prepareMenu?() else { return nil }
+            let menu = NSMenu()
+            let item = NSMenuItem(
+                title: CalendarEventActions.joinTitle, action: #selector(joinCall(_:)), keyEquivalent: "")
+            item.target = self
+            item.toolTip = join.help
+            menu.addItem(item)
+            return menu
+        }
+
+        @objc private func joinCall(_ sender: Any?) { join?() }
     }
 }
 
@@ -852,9 +913,8 @@ struct CalendarEventPopoverView: View {
     }
 
     private func activeCallLink(for event: CalendarOccurrence) -> URL? {
-        guard isPresenting(event.key), !event.isAllDay, event.status != .canceled, currentTime() < event.end
-        else { return nil }
-        return event.callLinkURL
+        guard isPresenting(event.key) else { return nil }
+        return CalendarEventActions.activeCallLink(for: event, now: currentTime())
     }
 
     private func joinAction(for event: CalendarOccurrence) -> CalendarAction? {

@@ -250,6 +250,18 @@ import SwiftUI
 
     func dismissHiddenList() { hiddenListRows = nil }
 
+    var menuJoin: CalendarEventActions.Join? {
+        guard !searching, model.service.access == .fullAccess,
+            case .event(let key) = model.openPopover ?? model.selection
+        else { return nil }
+        return CalendarEventActions.join(for: model.occurrences[key], now: now, router: router)
+    }
+
+    func joinFromEventMenu() {
+        guard let join = menuJoin else { return }
+        Task { await router.perform(join.action) }
+    }
+
     var canGetEventInfo: Bool {
         guard !searching else { return false }
         return model.period.view == .day ? popovers.canFocusDayLedger(in: model) : canGetWeekEventInfo
