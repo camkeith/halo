@@ -383,9 +383,19 @@ import Testing
         try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.clickItem(DatePickerIdentifier.removeDate)
         try await rig.waitForCommit { rig.host.due == nil }
-        try await requirePickerCondition { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
+        try await requirePickerCondition("Remove Date to restore focus to the due-date field") {
+            rig.window.isKeyWindow && rig.host.dueIsFocused
+                && rig.window.undoManager?.undoActionName == "Remove Date"
+        }
         try await rig.press(.commandZ)
-        try await requirePickerCondition { rig.host.due == D.date(2026, 12, 11, 15, 0) }
+        try await requirePickerCondition("Undo to restore the original due date") {
+            rig.host.due == D.date(2026, 12, 11, 15, 0)
+        }
+        try await rig.press(.character("t"))
+        try await requirePickerCondition("the restored due-date field to receive the next typed key") {
+            rig.typedLineIsEditing && rig.editedText == "t"
+                && rig.pickerItems.contains { $0.id == DatePickerIdentifier.removeDate }
+        }
     }
 
     @Test func deleteOnTheFieldClearsItAndUndoRestoresIt() async throws {
@@ -1211,6 +1221,7 @@ struct AXItem: CustomStringConvertible {
     var start = PickerRig.date(2026, 12, 11, 15, 0)
     var focusStartOnOpen = false
     var startIsFocused = false
+    var dueIsFocused = false
     @ObservationIgnored var didClosePicker = false
     var day = PickerRig.date(2026, 12, 7)
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
@@ -1236,6 +1247,7 @@ struct AXItem: CustomStringConvertible {
 struct PickerHostView: View {
     @Bindable var host: PickerHost
     @FocusState private var startFocused: Bool
+    @FocusState private var dueFocused: Bool
 
     var body: some View {
         let marks = host.marks
@@ -1250,7 +1262,7 @@ struct PickerHostView: View {
                 .reportFrame("day", host)
             DateField(
                 "Due date", selection: $host.due, timeZone: TimeZone(identifier: "America/Los_Angeles"),
-                context: host.context, marks: { _ in marks }
+                context: host.context, marks: { _ in marks }, focus: $dueFocused
             )
             .accessibilityIdentifier("field-due")
             .reportFrame("due", host)
@@ -1270,6 +1282,7 @@ struct PickerHostView: View {
         .padding(40)
         .defaultFocus($startFocused, host.focusStartOnOpen)
         .onChange(of: startFocused, initial: true) { _, focused in host.startIsFocused = focused }
+        .onChange(of: dueFocused, initial: true) { _, focused in host.dueIsFocused = focused }
         .frame(width: 560, height: 520, alignment: .topLeading)
         .overlay(alignment: .bottomTrailing) {
             TextField("Outside picker", text: $host.outsideText)
