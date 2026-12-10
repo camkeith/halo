@@ -29,6 +29,7 @@ import SwiftUI
         handoff = openInHalo
         panel.onOpenInHalo = { [weak self] in self?.openInHalo() }
         panel.onHide = { [weak self] in self?.hide() }
+        panel.onNewChat = { [weak self] in self?.newChat() }
         let hosting = NSHostingView(rootView: QuickAskContent(controller: self, session: session))
         hosting.sizingOptions = []
         panel.contentView = hosting
@@ -85,6 +86,16 @@ import SwiftUI
                 }
             }
         }
+    }
+
+    var canNewChat: Bool { isPresented && panel.attachedSheet == nil && session.canMoveDraft }
+
+    func newChat() {
+        guard canNewChat else { return }
+        session.attachmentPreview.close()
+        chatID = nil
+        applyFrame()
+        field.focus()
     }
 
     func sendQueuedMessageNow(in id: String?, versionID: String? = nil) {
@@ -217,7 +228,35 @@ private struct QuickAskContent: View {
             Button("Open in Halo", systemImage: "arrow.up.right") { [weak controller] in controller?.openInHalo() }
                 .labelStyle(.iconOnly)
                 .help("Open in Halo (⌘J)")
+            QuickAskNewChatButton { [weak controller] in controller?.newChat() }
+                .disabled(!controller.canNewChat)
         }
         .padding(HaloTokens.Spacing.md)
+    }
+}
+
+private struct QuickAskNewChatButton: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "New Chat", target: context.coordinator, action: #selector(Coordinator.press))
+        button.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
+        button.imagePosition = .imageOnly
+        button.toolTip = "New Chat (⌥⌘N)"
+        button.setAccessibilityLabel("New Chat")
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.isEnabled = isEnabled
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: (() -> Void)?
+        @objc func press() { action?() }
     }
 }

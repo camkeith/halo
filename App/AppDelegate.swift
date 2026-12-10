@@ -987,6 +987,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowController?.askAboutThis(sender)
     }
 
+    @objc func newAskChat(_ sender: Any?) {
+        guard canNewAskChat else { return }
+        #if DEBUG
+            if let quickAsk, NSApp.keyWindow === quickAsk.panel {
+                quickAsk.newChat()
+                return
+            }
+        #endif
+        showMainWindow()
+        mainWindowController?.newAskChat(sender)
+    }
+
+    private var canNewAskChat: Bool {
+        #if DEBUG
+            if let quickAsk, NSApp.keyWindow === quickAsk.panel { return quickAsk.canNewChat }
+        #endif
+        return canAskAboutThis && mainWindowController?.canNewAskChat != false
+    }
+
     private var canAskAboutThis: Bool {
         #if DEBUG
             askSession != nil && libraryModel.state.registry.shipped.contains(.ask)
@@ -1036,6 +1055,7 @@ extension AppDelegate: NSMenuItemValidation {
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
+        if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
         }

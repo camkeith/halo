@@ -1,8 +1,10 @@
 import AppKit
+import HaloUI
 
 final class QuickAskPanel: NSPanel {
     var onOpenInHalo: () -> Void = {}
     var onHide: () -> Void = {}
+    var onNewChat: () -> Void = {}
 
     init() {
         super.init(
@@ -23,7 +25,14 @@ final class QuickAskPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == [.option, .command],
+            event.charactersIgnoringModifiers?.lowercased() == LibraryShortcuts.newAskChat.key
+        {
+            onNewChat()
+            return true
+        }
+        if modifiers == .command {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "j":
                 onOpenInHalo()

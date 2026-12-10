@@ -59,7 +59,23 @@ struct AskOwnerView: View {
                     Button("Back", systemImage: "chevron.left") { library.state.back() }
                 }
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Chat", systemImage: "square.and.pencil") {
+                    Self.startNewChat(session: session, library: library)
+                }
+                .labelStyle(.iconOnly)
+                .help("New Chat (⌥⌘N)")
+                .disabled(!session.canMoveDraft)
+            }
         }
+    }
+
+    static func startNewChat(session: AskSession, library: LibraryWindowModel) {
+        guard session.canMoveDraft else { return }
+        library.state.select(.section(.ask))
+        library.state.overlay = nil
+        library.state.lens.query = ""
+        session.requestComposerFocus()
     }
 
     private var conversation: some View {

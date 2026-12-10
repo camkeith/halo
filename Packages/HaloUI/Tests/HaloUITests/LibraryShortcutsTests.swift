@@ -92,7 +92,9 @@ import Testing
         ]
         for (chord, label) in expected {
             let row = shipping.first { $0.chord == chord }
-            let isWired = chord == LibraryShortcuts.askAboutThis || chord.key == KeyChord.downArrow
+            let isWired =
+                chord == LibraryShortcuts.askAboutThis || chord == LibraryShortcuts.newAskChat
+                || chord.key == KeyChord.downArrow
             #expect(row?.status == (isWired ? .bound : .reserved), "\(chord)")
             #expect(row?.owner == "add-ask", "\(chord)")
             #expect(row?.meaning == label, "\(chord)")

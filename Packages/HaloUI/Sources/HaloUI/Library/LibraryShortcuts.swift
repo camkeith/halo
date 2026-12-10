@@ -83,6 +83,7 @@ public enum LibraryShortcuts {
     public static let searchLibrary = KeyChord("f", [.shift, .command])
     public static let back = KeyChord("[", .command)
     public static let askAboutThis = KeyChord("j", .command)
+    public static let newAskChat = KeyChord("n", [.option, .command])
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
     public static let copy = KeyChord("c", .command)
@@ -136,7 +137,7 @@ public enum LibraryShortcuts {
         let askOwner = "add-ask"
         let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
         add(askAboutThis, "Ask About This", askOwner, ask)
-        add(KeyChord("n", [.option, .command]), "New Chat", askOwner, .reserved)
+        add(newAskChat, "New Chat", askOwner, ask)
         add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
         add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, .reserved)
         add(KeyChord(".", .command), "Stop Reply", askOwner, .reserved)

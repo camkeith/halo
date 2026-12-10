@@ -90,6 +90,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ask != nil && model.state.registry.shipped.contains(.ask)
     }
 
+    @objc func newAskChat(_ sender: Any?) {
+        guard canNewAskChat, let ask else { return }
+        AskOwnerView.startNewChat(session: ask, library: model)
+    }
+
+    var canNewAskChat: Bool {
+        canAskAboutThis && ask?.canMoveDraft == true && window.attachedSheet == nil
+    }
+
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
         showAndPerform(.mode(mode))
@@ -134,6 +143,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
+        if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)

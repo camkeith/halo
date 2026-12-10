@@ -364,6 +364,94 @@ import Testing
         #expect(panel.frame.minY == bottom)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func newChatLeavesTheReplyRunningAndKeepsTheDraft(quick: Bool, keyboard: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let service = NewChatHeldReply(release: release.stream)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        let independent = AskSession(store: fixture.store, runner: runner)
+        independent.draft = "Draft in the other host"
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let main = quick ? nil : MainWindowController(model: library, ask: session)
+        let quickAsk =
+            quick
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        quickAsk?.summon()
+        let window = try #require(quickAsk?.panel as NSWindow? ?? main?.window)
+        window.setFrameAutosaveName("")
+        defer {
+            quickAsk?.hide()
+            main?.window.close()
+        }
+        let composer = try await field(in: window)
+        try #require(window.makeFirstResponder(composer))
+        composer.insertText("First question", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: window))
+        try await wait(in: window) { session.preview?.text == "Working" && composer.string.isEmpty }
+        let threadID = try #require(session.transcript?.thread.id)
+        composer.insertText("Unsent draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait(in: window) { session.draft == "Unsent draft" }
+        try #require(window.makeFirstResponder(window))
+
+        let event = key("n", code: 45, flags: [.option, .command], in: window)
+        if let panel = quickAsk?.panel {
+            if keyboard {
+                try #require(panel.performKeyEquivalent(with: event), "Quick Ask did not handle Option-Command-N")
+            } else {
+                let content = try #require(panel.contentView)
+                func button() -> NSButton? {
+                    allViews(in: content).compactMap { $0 as? NSButton }.first {
+                        $0.toolTip == "New Chat (⌥⌘N)" && $0.isEnabled
+                    }
+                }
+                try await wait(in: panel) { button() != nil }
+                try #require(button()).performClick(nil)
+            }
+            #expect(quickAsk?.chatID == nil)
+            #expect(quickAsk?.isPresented == true)
+        } else {
+            let main = try #require(main)
+            let menu = withAppMenusKept { MainMenu.make(registry: library.state.registry) }
+            let askMenu = try #require(menu.item(withTitle: "Ask")?.submenu)
+            let action = try #require(askMenu.item(withTitle: "New Chat"), "Ask is missing its New Chat menu item")
+            #expect(action.target == nil)
+            #expect(action.keyEquivalent == "n")
+            #expect(action.keyEquivalentModifierMask == [.option, .command])
+            #expect(main.validateMenuItem(action))
+            let selector = try #require(action.action)
+            if keyboard {
+                // Resolve the nil target explicitly so this offscreen test cannot dispatch to another fixture.
+                action.target = main
+                try #require(askMenu.performKeyEquivalent(with: event))
+            } else {
+                #expect(NSApp.sendAction(selector, to: main, from: action))
+            }
+            #expect(library.state.destination == .section(.ask))
+            #expect(library.state.path.isEmpty)
+        }
+        try await wait(in: window) { window.firstResponder is AskComposerTextView }
+        let landingComposer = try #require(window.firstResponder as? AskComposerTextView)
+        #expect(landingComposer.string == "Unsent draft")
+        #expect(independent.draft == "Draft in the other host")
+        #expect(await service.cancellations.isEmpty)
+        #expect(try await fixture.store.conversation(id: threadID)?.selectedPath().map(\.text) == ["First question"])
+        release.continuation.finish()
+        await runner.waitForReply(in: threadID)
+        #expect(try await fixture.store.conversation(id: threadID)?.selectedPath().first?.reply?.state == .done)
+        #expect(try await fixture.store.recentConversations(limit: 5).map(\.id) == [threadID])
+    }
+
     @Test func returnInIdlePanelSavesFollowUpInSameChat() async throws {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()
@@ -586,6 +674,24 @@ import Testing
             try await Task.sleep(for: .milliseconds(10))
         } while ContinuousClock.now < deadline
         try #require(condition(), sourceLocation: sourceLocation)
+    }
+
+    private actor NewChatHeldReply: AskStreamingService {
+        let release: AsyncStream<Void>
+        private(set) var cancellations: [UUID] = []
+
+        init(release: AsyncStream<Void>) { self.release = release }
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            onEvent(.init(requestID: request.id, sequence: 0, kind: .text("Working")))
+            for await _ in release {}
+            try Task.checkCancellation()
+            return .init(text: "Finished", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func cancel(requestID: UUID) async { cancellations.append(requestID) }
     }
 
     private actor HeldFirstReply: AskStreamingService {
