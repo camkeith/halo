@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -7,6 +8,38 @@ import Testing
 
 @Suite struct DatePickerLayoutTests {
     private typealias F = PickerFixture
+
+    @MainActor @Test(arguments: [ColorScheme.light, .dark])
+    func pickerBodyMasksTheBackdropAtTheTimeRow(_ scheme: ColorScheme) throws {
+        let state = DatePickerState(mode: .dateAndTime, value: F.now, now: F.now, calendar: F.calendar())
+        func sample(over backdrop: Color) throws -> [UInt8] {
+            let renderer = ImageRenderer(
+                content: DatePickerContent(
+                    state: .constant(state), type: { _ in }, close: { _ in }, monthChanged: {},
+                    postAnnouncement: { _ in }
+                )
+                .background(backdrop)
+                .environment(\.colorScheme, scheme))
+            let image = try #require(renderer.cgImage)
+            let y =
+                image.height
+                - Int(
+                    DatePickerLayout.inset + DatePickerLayout.footerHeight + DatePickerLayout.gap
+                        + DatePickerLayout.timeErrorHeight + DatePickerLayout.timeRowHeight / 2)
+            let pixel = try #require(image.cropping(to: CGRect(x: 2, y: y, width: 1, height: 1)))
+            let context = try #require(
+                CGContext(
+                    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return Array(
+                UnsafeBufferPointer(start: try #require(context.data).assumingMemoryBound(to: UInt8.self), count: 4))
+        }
+        let redBackdrop = try sample(over: .red)
+        let blueBackdrop = try sample(over: .blue)
+        #expect(redBackdrop == blueBackdrop)
+        #expect(redBackdrop[3] == 255)
+    }
 
     @Test func everyMonthHasSixRows() {
         for firstWeekday in [1, 2] {
@@ -35,7 +68,7 @@ import Testing
 
     @Test func heightIsOneConstantPerMode() {
         // The content height depends on the mode alone: the grid always draws six rows and the preview reserves
-        // two lines, so February 2026 (four weeks) and August 2026 (six) open the same popover.
+        // one line, so February 2026 (four weeks) and August 2026 (six) open the same popover.
         let calendar = F.calendar()
         let february = DatePickerState(mode: .date, value: F.date(2026, 2, 10), now: F.now, calendar: calendar)
         let august = DatePickerState(mode: .date, value: F.date(2026, 8, 10), now: F.now, calendar: calendar)
@@ -158,9 +191,12 @@ import Testing
 
     @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
     func pendingPreviewStaysLegibleWhileDimmed(scheme: ColorScheme, increaseContrast: Bool) throws {
-        // The preview crosses two backgrounds in the native capture. Use the lower-contrast side.
-        let channel: Double = scheme == .light ? 182 : 25
-        let background = Color(.sRGB, red: channel / 255, green: channel / 255, blue: channel / 255)
+        let appearance: NSAppearance.Name =
+            scheme == .dark
+            ? (increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+            : (increaseContrast ? .accessibilityHighContrastAqua : .aqua)
+        let surface = HaloTokens.Color.surface.value(for: appearance)
+        let background = (Double((surface >> 16) & 255), Double((surface >> 8) & 255), Double(surface & 255))
         let scale: CGFloat = 4
         var state = DatePickerState(mode: .date, value: F.now, now: F.now, calendar: F.calendar())
         state.increaseContrast = increaseContrast
@@ -174,7 +210,7 @@ import Testing
                 content: DatePickerContent(
                     state: .constant(draft), type: { _ in }, close: { _ in }, monthChanged: {},
                     postAnnouncement: { _ in }
-                ).background(background).environment(\.colorScheme, scheme))
+                ).environment(\.colorScheme, scheme))
             renderer.scale = scale
             let image = try #require(renderer.cgImage)
             let top = DatePickerLayout.inset + DatePickerLayout.typedLineHeight + DatePickerLayout.gap
@@ -182,7 +218,7 @@ import Testing
                 x: DatePickerLayout.inset, y: top, width: DatePickerLayout.width - DatePickerLayout.inset * 2,
                 height: DatePickerLayout.previewHeight)
             let crop = try #require(image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
-            return try textContrast(in: crop, backgroundChannel: channel, scheme: scheme)
+            return try textContrast(in: crop, background: background, scheme: scheme)
         }
 
         let resolvedRatio = try contrast(of: state)
@@ -209,11 +245,13 @@ import Testing
         let image = try #require(renderer.cgImage)
         return try rects.map { rect in
             let crop = try #require(image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale))))
-            return try textContrast(in: crop, backgroundChannel: channel, scheme: scheme)
+            return try textContrast(in: crop, background: (channel, channel, channel), scheme: scheme)
         }
     }
 
-    private func textContrast(in crop: CGImage, backgroundChannel: Double, scheme: ColorScheme) throws -> Double {
+    private func textContrast(
+        in crop: CGImage, background: (Double, Double, Double), scheme: ColorScheme
+    ) throws -> Double {
         let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let context = try #require(
             CGContext(
@@ -226,7 +264,9 @@ import Testing
             let fraction = channel / 255
             return fraction <= 0.04045 ? fraction / 12.92 : pow((fraction + 0.055) / 1.055, 2.4)
         }
-        let backgroundLuminance = linear(backgroundChannel)
+        let backgroundLuminance =
+            0.2126 * linear(background.0) + 0.7152 * linear(background.1)
+            + 0.0722 * linear(background.2)
         var glyphLuminance = backgroundLuminance
         for y in 0..<crop.height {
             for x in 0..<crop.width {

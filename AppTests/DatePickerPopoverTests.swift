@@ -279,6 +279,34 @@ import Testing
         }
     }
 
+    @Test func openingAndChoosingADayPreserveTheFieldsTime() async throws {
+        let host = PickerHost()
+        let today = D.date(2027, 3, 13, 1, 30)
+        host.start = today
+        host.context = .fixed(now: today, calendar: D.calendar, reduceMotion: true)
+        let rig = try await PickerRig(host: host)
+        defer { rig.close() }
+        try await rig.click("start")
+        try await requirePickerCondition {
+            rig.typedLineIsEditing
+                && rig.pickerItems.contains { $0.id == DatePickerIdentifier.time && $0.value == "1:30 AM" }
+                && rig.pickerItems.contains {
+                    $0.id == DatePickerIdentifier.apply && $0.label == "Apply Today, 1:30 AM"
+                }
+        }
+        let picker = try #require(rig.pickerWindow)
+        try await rig.click(at: rig.pickerDayPoint("Sunday, March 14"), in: picker)
+        try await requirePickerCondition {
+            rig.pickerItems.contains { $0.id == DatePickerIdentifier.time && $0.value == "1:30 AM" }
+                && rig.pickerItems.contains {
+                    $0.id == DatePickerIdentifier.apply && $0.label == "Apply Tomorrow, 1:30 AM"
+                }
+        }
+        #expect(host.start == today)
+        try await rig.clickItem(DatePickerIdentifier.apply)
+        try await rig.waitForCommit { host.start == D.date(2027, 3, 14, 1, 30) }
+    }
+
     @Test(arguments: ["typed", "day", "chip"])
     func choosingADayAfterAnInvalidTimeKeepsTheCorrectionAcrossTheSpringGap(_ method: String) async throws {
         let host = PickerHost()

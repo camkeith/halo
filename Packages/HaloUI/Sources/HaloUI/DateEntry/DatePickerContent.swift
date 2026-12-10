@@ -7,8 +7,8 @@ enum DatePickerClose: Equatable, Sendable {
 }
 
 /// The popover's body (add-date-picker D1, D7 to D10): the typed line with its preview, the chips, the range line,
-/// the month grid, the time row and the footer, each part a fixed height so nothing resizes the popover. It draws no
-/// background: the system popover material runs under it and the arrow as one shape (D6).
+/// the month grid, the time row and the footer, each part a fixed height so nothing resizes the popover.
+/// The body masks the content behind it; AppKit still draws the arrow (D6).
 struct DatePickerContent: View {
     @Binding var state: DatePickerState
     let type: @MainActor (String) -> Void
@@ -29,9 +29,12 @@ struct DatePickerContent: View {
             typedLine
                 .frame(height: DatePickerLayout.typedLineHeight)
             previewLine
+                .lineLimit(1)
                 .frame(
                     maxWidth: .infinity, minHeight: DatePickerLayout.previewHeight,
-                    maxHeight: DatePickerLayout.previewHeight, alignment: .topLeading)
+                    maxHeight: DatePickerLayout.previewHeight, alignment: .topLeading
+                )
+                .clipped()
             chips
                 .frame(
                     maxWidth: .infinity, minHeight: DatePickerLayout.chipsHeight,
@@ -56,6 +59,7 @@ struct DatePickerContent: View {
         .frame(
             width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: state.mode), alignment: .top
         )
+        .background(colors(HaloTokens.Color.surface))
         .onExitCommand { close(.cancel) }
         .onChange(of: state.displayedMonth.interval.start) { monthChanged() }
         .task(id: state.lastEdit) { [edit = state.lastEdit] in

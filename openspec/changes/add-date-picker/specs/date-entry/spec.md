@@ -176,7 +176,7 @@ A time typed with no day SHALL keep the pending day when the field had a value o
 
 ### Requirement: Unreadable typed text
 
-While the user types, unresolved text SHALL show no message: the last readable preview stays, dimmed, and Apply keeps its look. After a 500 ms pause, or on Return or Apply, unreadable non-empty text SHALL show "Halo can't read that as a date." (range mode: "as a range.") with an example and the error glyph, and Apply SHALL turn off until the text is readable or empty. Nothing unreadable SHALL be applied. The preview line SHALL reserve two lines, so a message never changes the popover's size.
+While the user types, unresolved text SHALL show no message: the last readable preview stays, dimmed, and Apply keeps its look. After a 500 ms pause, or on Return or Apply, unreadable non-empty text SHALL show "Halo can't read that as a date." (range mode: "as a range.") with an example and the error glyph, and Apply SHALL turn off until the text is readable or empty. Nothing unreadable SHALL be applied. The preview area SHALL reserve one 16 pt line, so typing or an error never changes the popover's size.
 
 #### Scenario: No flicker while typing
 - **WHEN** the user types five characters 100 ms apart that do not resolve yet
@@ -316,7 +316,7 @@ The popover's content size SHALL be fixed per mode and set before it opens, so s
 
 ### Requirement: Popover surface, appearance and motion
 
-The popover content SHALL draw no background of its own, so the system popover material runs under the body and the arrow as one surface. It SHALL follow its window's light or dark appearance, draw Halo's boundaries in their High Contrast values when its Increase Contrast input is on, and open and close without animation when its Reduce Motion input is on. Both inputs SHALL come from the system settings unless a caller fixes them.
+The popover body SHALL draw an opaque `surface` fill so content behind it does not show through. AppKit SHALL continue to draw the arrow. The picker SHALL follow its window's light or dark appearance, draw Halo's boundaries in their High Contrast values when its Increase Contrast input is on, and open and close without animation when its Reduce Motion input is on. Both inputs SHALL come from the system settings unless a caller fixes them.
 
 #### Scenario: Dark appearance
 - **WHEN** a field in a dark window opens its popover
