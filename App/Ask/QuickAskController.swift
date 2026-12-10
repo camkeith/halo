@@ -86,6 +86,28 @@ import SwiftUI
         }
     }
 
+    func sendQueuedMessageNow(in id: String?, versionID: String? = nil) {
+        guard let id else { return }
+        Task {
+            guard isPresented, chatID == id else { return }
+            await session.sendQueuedMessageNow(in: id, versionID: versionID)
+        }
+    }
+
+    func removeQueuedMessage(in id: String, versionID: String) {
+        Task {
+            guard isPresented, chatID == id else { return }
+            await session.removeQueuedMessage(in: id, versionID: versionID)
+        }
+    }
+
+    func undoQueuedRemoval(in id: String) {
+        Task {
+            guard isPresented, chatID == id else { return }
+            await session.undoQueuedRemoval(in: id)
+        }
+    }
+
     func measureComposer(_ height: CGFloat) {
         guard height > 0, height != composerHeight else { return }
         composerHeight = height
@@ -118,7 +140,7 @@ private struct QuickAskContent: View {
                             rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }.map {
                                 AskViewInputs.rows(
                                     $0, session: session, appearance: appearance, canChangeVersion: false,
-                                    moveToTrash: nil)
+                                    moveToTrash: nil) + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
                     }
                     .background(HaloTokens.Color.ground.color)
@@ -132,6 +154,8 @@ private struct QuickAskContent: View {
                     placeholder: controller.summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil,
                     escape: { [weak controller] in controller?.hide() },
                     openInHalo: { [weak controller] in controller?.openInHalo() },
+                    undoQueuedRemoval: undoAction(in: id),
+                    sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
                     send: { [weak controller] in controller?.send() }
                 )
                 .fixedSize(horizontal: false, vertical: true)
@@ -146,6 +170,29 @@ private struct QuickAskContent: View {
                 if let id { await session.watchChat(id) }
             }
         }
+    }
+
+    private func queuedRows(in id: String, transcript: AskSession.Transcript, appearance: AskAppearance)
+        -> [AskThreadRow]
+    {
+        guard let queued = session.queuedMessage, transcript.thread.version(id: queued.version.id) == nil else {
+            return []
+        }
+        let versionID = queued.version.id
+        return [
+            AskViewInputs.queuedRow(queued, appearance: appearance) { [weak controller] action in
+                switch action {
+                case .sendNow: controller?.sendQueuedMessageNow(in: id, versionID: versionID)
+                case .remove: controller?.removeQueuedMessage(in: id, versionID: versionID)
+                default: break
+                }
+            }
+        ]
+    }
+
+    private func undoAction(in id: String?) -> (@MainActor () -> Void)? {
+        guard let id, session.canUndoQueuedRemoval(in: id) else { return nil }
+        return { [weak controller] in controller?.undoQueuedRemoval(in: id) }
     }
 
     private func header(_ controller: QuickAskController, title: String) -> some View {

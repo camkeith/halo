@@ -178,6 +178,80 @@ import Testing
         await reopened.close()
     }
 
+    @Test func returnQueuesInThePanelAndCommandReturnSendsWithoutMovingTheComposer() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = HeldFirstReply()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        controller.summon()
+        let panel = controller.panel
+        let composer = try await field(in: panel)
+        try #require(panel.makeFirstResponder(composer))
+        func type(_ text: String) {
+            composer.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        func composerBottom() -> CGFloat { panel.convertToScreen(composer.convert(composer.bounds, to: nil)).minY }
+        func buttons(_ title: String) -> [NSButton] {
+            func find(_ view: NSView) -> [NSButton] {
+                let local = (view as? NSButton).flatMap { $0.title == title ? $0 : nil }
+                return (local.map { [$0] } ?? []) + view.subviews.flatMap(find)
+            }
+            return panel.contentView.map(find) ?? []
+        }
+
+        type("What is the plan?")
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) { session.preview?.text == "First partial" && composer.string.isEmpty }
+        let chatID = try #require(controller.chatID)
+        let parent = try #require(session.preview?.versionID)
+        let bottom = composerBottom()
+        let panelBottom = panel.frame.minY
+        type("When is it due?")
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) {
+            session.queuedMessage?.version.text == "When is it due?" && composer.string.isEmpty
+        }
+        let queued = try #require(session.queuedMessage?.version)
+        try await wait(in: panel) { buttons("Send Now").count == 1 }
+        #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().map(\.id) == [parent])
+        #expect(await service.requests.count == 1)
+        #expect(abs(composerBottom() - bottom) <= 1)
+
+        type("Keep this draft")
+        try #require(buttons("Remove").first).performClick(nil)
+        try await wait(in: panel) { buttons("Send Now").isEmpty && buttons("Undo").count == 1 }
+        try #require(buttons("Undo").first).performClick(nil)
+        try await wait(in: panel) { session.queuedMessage?.version == queued && buttons("Send Now").count == 1 }
+        try #require(panel.makeFirstResponder(composer))
+        composer.keyDown(with: key("\r", code: 36, flags: .command, in: panel))
+        try await wait(in: panel) {
+            session.transcript?.thread.selectedPath().last?.id == queued.id
+                && session.transcript?.thread.selectedPath().last?.reply?.state == .done
+        }
+        await runner.waitForReply(in: chatID)
+        #expect(panel.firstResponder === composer)
+        #expect(composer.string == "Keep this draft")
+        #expect(panel.frame.minY == panelBottom)
+        #expect(abs(composerBottom() - bottom) <= 1)
+        #expect(await service.requests.count == 2)
+        #expect(await service.cancellations == Array(service.requests.prefix(1)))
+        let reopened = try await fixture.reopened()
+        let saved = try #require(try await reopened.conversation(id: chatID))
+        #expect(saved.selectedPath().map(\.id) == [parent, queued.id])
+        #expect(saved.turns.last?.parentVersionID == parent)
+        #expect(saved.selectedPath().first?.reply?.state == .stopped)
+        #expect(saved.selectedPath().first?.reply?.text == "First partial")
+        #expect(saved.selectedPath().last?.text == "When is it due?")
+        await reopened.close()
+    }
+
     @Test(arguments: [true, false])
     func panelSendUsesTheCurrentAskModelOrSearchesWithoutOne(hasQualifiedModels: Bool) async throws {
         let fixture = try await TemporaryStore()
@@ -281,6 +355,25 @@ import Testing
             try await Task.sleep(for: .milliseconds(10))
         } while ContinuousClock.now < deadline
         try #require(condition(), sourceLocation: sourceLocation)
+    }
+
+    private actor HeldFirstReply: AskStreamingService {
+        private(set) var requests: [UUID] = []
+        private(set) var cancellations: [UUID] = []
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            requests.append(request.id)
+            if requests.count == 1 {
+                onEvent(.init(requestID: request.id, sequence: 0, kind: .text("First partial")))
+                try await Task.sleep(for: .seconds(10))
+                Issue.record("First reply should be stopped by Command-Return")
+            }
+            return .init(text: "Second reply", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func cancel(requestID: UUID) async { cancellations.append(requestID) }
     }
 
     private actor SearchOnlyService: AskStreamingService {

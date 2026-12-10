@@ -486,7 +486,12 @@ import Observation
         return parent
     }
 
-    func canSendFollowUp(in chatID: String) -> Bool { followUpParent(in: chatID) != nil }
+    func canSendFollowUp(in chatID: String) -> Bool {
+        if let active = preview, transcript?.thread.id == chatID {
+            return canQueueFollowUp(after: active.versionID)
+        }
+        return followUpParent(in: chatID) != nil
+    }
 
     func sendFollowUp(in chatID: String) async {
         if let active = preview, transcript?.thread.id == chatID {
@@ -526,11 +531,15 @@ import Observation
         }
     }
 
-    private func queueFollowUp(in chatID: String, after versionID: String) async {
+    private func canQueueFollowUp(after versionID: String) -> Bool {
         guard canSend, !isChangingVersion, edit == nil, !isRevealingSearch,
-            let parent = transcript?.thread.selectedPath().last, parent.id == versionID,
-            parent.reply?.state.isFinal != true
-        else { return }
+            let parent = transcript?.thread.selectedPath().last
+        else { return false }
+        return parent.id == versionID && parent.reply?.state.isFinal != true
+    }
+
+    private func queueFollowUp(in chatID: String, after versionID: String) async {
+        guard canQueueFollowUp(after: versionID) else { return }
         let text = draft
         _ = history.escape()
         let files = draftFiles.map(\.file)
