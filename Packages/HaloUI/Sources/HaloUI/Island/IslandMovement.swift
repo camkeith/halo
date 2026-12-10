@@ -195,10 +195,28 @@ public struct NotchShapeMovement: Sendable, Equatable {
 
     /// Retargets all four scalars to `shape` on `spring` from their position and velocity at `time`.
     public mutating func retarget(to shape: NotchShape, spring: IslandSpring, at time: Double) {
-        w.retarget(to: Double(shape.w), spring: spring, at: time)
-        d.retarget(to: Double(shape.d), spring: spring, at: time)
-        e.retarget(to: Double(shape.e), spring: spring, at: time)
-        r.retarget(to: Double(shape.r), spring: spring, at: time)
+        let axes = [(w, shape.w), (d, shape.d), (e, shape.e), (r, shape.r)]
+        let bounded = Self.springWithoutCrossing(spring, axes: axes, at: time)
+        w.retarget(to: Double(shape.w), spring: bounded, at: time)
+        d.retarget(to: Double(shape.d), spring: bounded, at: time)
+        e.retarget(to: Double(shape.e), spring: bounded, at: time)
+        r.retarget(to: Double(shape.r), spring: bounded, at: time)
+    }
+
+    private static func springWithoutCrossing(
+        _ spring: IslandSpring, axes: [(IslandMovement, CGFloat)], at time: Double
+    ) -> IslandSpring {
+        guard spring.bounce == 0 else { return spring }
+        var bounded = spring
+        for (axis, target) in axes {
+            let (value, velocity) = axis.valueAndVelocity(at: time)
+            let distance = Double(target) - value
+            guard distance != 0, velocity != 0, distance.sign == velocity.sign else { continue }
+            // For the critical spring, the error keeps its sign when ω >= velocity / distance.
+            // Increase stiffness only when needed, using the same spring for every axis.
+            bounded.duration = min(bounded.duration, 2 * .pi * abs(distance / velocity))
+        }
+        return bounded
     }
 
     /// The unclamped shape at `time`.

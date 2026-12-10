@@ -92,7 +92,7 @@ The first wing frame SHALL appear within two display frames of the dictation key
 - **THEN** the leading mark switches to Warming or Listening on the first frame and the body retracts to the 299 pt capture shape
 
 ### Requirement: One spring, from the current state
-Every shape change SHALL animate w, d, e and r together on one spring with no overshoot (`detent` 0.16 s, `morph` 0.28 s, `unfold` 0.32 s for expanding, `retract` 0.22 s for collapsing), starting from the current position and velocity, never from the last target.
+Every shape change SHALL animate w, d, e and r together on one spring without crossing a target it is approaching, starting from the current position and velocity, never from the last target. The base timings are `detent` 0.16 s, `morph` 0.28 s, `unfold` 0.32 s for expanding and `retract` 0.22 s for collapsing. An interrupted transition may shorten the shared spring response to preserve the target bound without resetting velocity.
 
 #### Scenario: Hover exit mid-open
 - **WHEN** the pointer leaves 120 ms into an open

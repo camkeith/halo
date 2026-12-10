@@ -49,8 +49,8 @@ public enum KeyframeSampler {
         let start = movement.startTime
         let horizon = max(movement.spring.duration * 8, 1)
         let frames = Int((horizon / dt).rounded(.up))
-        // The last frame still outside the tolerance (a retargeted spring can cross its target once); the
-        // frame after it is the first that stays inside, and the target follows it.
+        // A retarget can initially move away from the target. Use the last frame outside the tolerance,
+        // not the first frame inside it, so a small initial gap cannot end the transition early.
         var lastOutside = -1
         for frame in 0...frames where !movement.isSettled(at: start + Double(frame) * dt, tolerance: limit) {
             lastOutside = frame

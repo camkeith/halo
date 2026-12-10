@@ -77,6 +77,37 @@ import Testing
         #expect(expected.boundingBoxOfPath.minY == 0)
     }
 
+    @Test func expiringHoverPreviewDoesNotOvershootTheShortDial() throws {
+        let aware = NotchLayout.target(.aware(notice: false), metrics: metrics)
+        let full = NotchLayout.target(.dial(withText: true), metrics: metrics)
+        let short = NotchLayout.target(.shortDial, metrics: metrics)
+        // The 120 s preview can expire while a newly hover-opened dial is still unfolding.
+        let expiry = 0.080
+        let layer = NotchHullLayer(metrics: metrics, at: 0)
+        layer.apply(aware, spring: nil, at: 0)
+        layer.apply(full, spring: .unfold, at: 0)
+        layer.apply(short, spring: .morph, at: expiry)
+        let animation = try #require(layer.hull.animation(forKey: "path") as? CAKeyframeAnimation)
+        let paths = try #require(animation.values as? [CGPath])
+        let depths = paths.map { $0.boundingBoxOfPath.maxY }
+        let first = try #require(depths.first)
+        let deepest = try #require(depths.max())
+        #expect(first < short.d)
+        #expect(deepest <= short.d)
+        #expect(depths.last == short.d)
+
+        var movement = NotchShapeMovement(at: aware)
+        movement.retarget(to: full, spring: .unfold, at: 0)
+        let step = 1e-6
+        let atExpiry = movement.shape(at: expiry)
+        let incoming = (atExpiry.d - movement.shape(at: expiry - step).d) / step
+        movement.retarget(to: short, spring: .morph, at: expiry)
+        #expect(movement.shape(at: expiry) == atExpiry)
+        let outgoing = (movement.shape(at: expiry + step).d - atExpiry.d) / step
+        #expect(incoming > 1)
+        #expect(abs(incoming - outgoing) <= 0.01 * incoming)
+    }
+
     @Test func settleAddsTheShadowOnlyBelowT() {
         let layer = NotchHullLayer(metrics: metrics, at: 0)
         layer.apply(NotchLayout.target(.compactCapture(hovered: false), metrics: metrics), spring: nil)
