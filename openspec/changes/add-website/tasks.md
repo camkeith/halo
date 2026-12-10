@@ -105,7 +105,7 @@ Each task builds one demo's timeline in `site.js` (data) and its CSS start frame
 ## 16. Owner checks (not done by an agent)
 
 - 16.1 *(superseded by 27.1, 2026-12-04 replan)* Owner: enable GitHub Pages with the source "GitHub Actions" and set the `github-pages` environment's deployment branches to `develop` only (selected branches, not all branches), so a `workflow_dispatch` from another branch cannot deploy (K8). Verify: after the next push to `develop` touching `website/`, the Pages workflow's deploy job succeeds and `https://camkeith.github.io/halo/` shows the page.
-- [ ] 16.2 Owner: decide the legal items in design.md "Owner decisions" (publisher name, governing law and venue, contact email, counsel review, an erase-all control, the LICENSE, a custom domain, and revising the scope line and effective date at release). Verify: each decision is recorded in design.md and, where it changes a document, the Markdown is updated and regenerated.
+- [ ] 16.2 Owner: decide the legal items in design.md "Owner decisions" (publisher name, governing law and venue, contact email, counsel review, an erase-all control, the LICENSE, a custom domain, and revising the scope line and effective date at release). Verify: each decision is recorded in design.md and, where it changes a document, the Markdown is updated and regenerated. Resolved 2026-12-07 by `add-license` for the LICENSE only: PolyForm Small Business License 1.0.0 (see LICENSING.md); the other items stay open.
 
 ## 17. Astro scaffold and dependency pins (D29, D30, D40)
 
