@@ -124,6 +124,8 @@ import SwiftUI
     private weak var eventAnchor: NSView?
     private weak var eventPositioning: NSView?
     private var weekAnchors: [OccurrenceKey: CalendarAnchor] = [:]
+    weak var dayGrid: DayStripScrollView?
+    weak var dayLedgerRoot: NSView?
     private weak var dictationAnchor: NSView?
     private var eventSpan: DateInterval?
     private var eventKey: OccurrenceKey?
@@ -155,6 +157,22 @@ import SwiftUI
 
     func canOpenSelectedWeekEvent(in model: CalendarModel) -> Bool {
         model.openPopover == nil && selectedWeekAnchor(in: model) != nil
+    }
+
+    func canFocusDayLedger(in model: CalendarModel) -> Bool {
+        guard model.dayLedgerEvent != nil, let window = dayGrid?.window else { return false }
+        return dayLedgerRoot?.window === window
+    }
+
+    @discardableResult
+    func focusDayLedger(in model: CalendarModel) -> Bool {
+        guard canFocusDayLedger(in: model), let root = dayLedgerRoot else { return false }
+        return root.window?.makeFirstResponder(root) == true
+    }
+
+    func returnFocusToDayGrid() {
+        guard let grid = dayGrid else { return }
+        grid.window?.makeFirstResponder(grid)
     }
 
     private func selectedWeekAnchor(in model: CalendarModel) -> (CalendarOccurrence, NSView)? {
@@ -607,10 +625,10 @@ struct CalendarTimedEventInteraction: ViewModifier {
         content
             .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
             .gesture(
-                TapGesture(count: 2).onEnded { activate(target, fromPointer: true) }
+                TapGesture(count: 2).onEnded { activate(target, fromPointer: true, openDayDetail: true) }
                     .exclusively(before: TapGesture().onEnded { activate(target, fromPointer: true) })
             )
-            .accessibilityAction(named: Text("Show Event Details")) { activate(target) }
+            .accessibilityAction(named: Text("Show Event Details")) { activate(target, openDayDetail: true) }
             .onAppear { popovers.registerWeekAnchor(anchor, for: event.key) }
             .onChange(of: model.openPopover == target, initial: true) { _, shown in
                 if shown { followMove() }
@@ -647,9 +665,17 @@ struct CalendarTimedEventInteraction: ViewModifier {
         }
     }
 
-    private func activate(_ target: CalendarObjectKey, fromPointer: Bool = false) {
+    private func activate(_ target: CalendarObjectKey, fromPointer: Bool = false, openDayDetail: Bool = false) {
         guard model.occurrences[event.key] != nil else { return }
         select(target)
+        if model.period.view == .day {
+            if openDayDetail {
+                popovers.focusDayLedger(in: model)
+            } else if fromPointer {
+                popovers.returnFocusToDayGrid()
+            }
+            return
+        }
         guard model.period.view == .week, model.openPopover != target, let view = anchor.view else { return }
         guard !fromPointer || !popovers.dismissedByClick(on: target) else { return }
         if fromPointer, let strip = view.enclosingScrollView as? DayStripScrollView {
@@ -674,6 +700,7 @@ struct CalendarEventPopoverView: View {
     var goThere: ((CalendarOccurrence) -> Void)? = nil
     var currentTime: () -> Date = { .now }
     var focusRootOnOpen = false
+    var onEscape: (() -> Void)? = nil
     let close: () -> Void
     @FocusState private var rootFocused: Bool
     @State private var copyConfirmation: UUID? = nil
@@ -742,7 +769,7 @@ struct CalendarEventPopoverView: View {
         .focusable(focusRootOnOpen)
         .focused($rootFocused)
         .onAppear { if focusRootOnOpen { rootFocused = true } }
-        .onExitCommand(perform: close)
+        .onExitCommand(perform: onEscape ?? close)
         .onChange(of: isWeekPopoverOpen) { _, shown in
             if !shown { close() }
         }

@@ -250,6 +250,20 @@ import SwiftUI
 
     func dismissHiddenList() { hiddenListRows = nil }
 
+    var canGetEventInfo: Bool {
+        guard !searching else { return false }
+        return model.period.view == .day ? popovers.canFocusDayLedger(in: model) : canGetWeekEventInfo
+    }
+
+    func getEventInfo() {
+        guard canGetEventInfo else { return }
+        if model.period.view == .day {
+            popovers.focusDayLedger(in: model)
+        } else {
+            getWeekEventInfo()
+        }
+    }
+
     var canGetWeekEventInfo: Bool {
         guard !searching, model.period.view == .week else { return false }
         if case .event = model.openPopover { return true }
@@ -634,7 +648,7 @@ struct CalendarSectionView: View {
                     Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
                     CalendarDayLedgerView(
                         model: model, settings: section.settings, calendar: section.calendar, router: section.router,
-                        currentTime: { section.now }
+                        currentTime: { section.now }, popovers: section.popovers
                     )
                     .frame(width: 280)
                 }
@@ -799,16 +813,22 @@ struct CalendarDayLedgerView: View {
     let calendar: Calendar
     var router: (any CalendarLinkRouter)? = nil
     var currentTime: () -> Date = { .now }
+    var popovers: CalendarPopoverCoordinator? = nil
+
+    private var returnToGrid: (() -> Void)? { popovers.map { $0.returnFocusToDayGrid } }
 
     var body: some View {
         Group {
             if model.dayLedgerLostAccess {
-                CalendarEventPopoverView(model: model, source: .ledgerAccessLost, calendar: calendar, router: router) {
+                CalendarEventPopoverView(
+                    model: model, source: .ledgerAccessLost, calendar: calendar, router: router, onEscape: returnToGrid
+                ) {
                     model.selection = nil
                 }
             } else if let event = model.dayLedgerEvent ?? model.deletedDayLedgerEvent {
                 CalendarEventPopoverView(
-                    model: model, source: .ledger(event), calendar: calendar, router: router, currentTime: currentTime
+                    model: model, source: .ledger(event), calendar: calendar, router: router,
+                    currentTime: currentTime, onEscape: returnToGrid
                 ) {
                     model.selection = nil
                 }
@@ -817,6 +837,9 @@ struct CalendarDayLedgerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            if let popovers { CalendarDayLedgerFocusView(popovers: popovers) }
+        }
         .background(HaloTokens.Color.ground.color)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Day ledger")
@@ -870,6 +893,30 @@ struct CalendarDayLedgerView: View {
         case .meeting: "person.2"
         case .recording: "record.circle"
         case .dictation: "waveform"
+        }
+    }
+}
+
+private struct CalendarDayLedgerFocusView: NSViewRepresentable {
+    let popovers: CalendarPopoverCoordinator
+
+    func makeNSView(context: Context) -> FocusView {
+        let view = FocusView()
+        view.popovers = popovers
+        popovers.dayLedgerRoot = view
+        return view
+    }
+
+    func updateNSView(_ view: FocusView, context: Context) {}
+
+    final class FocusView: NSView {
+        weak var popovers: CalendarPopoverCoordinator?
+
+        override var acceptsFirstResponder: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func keyDown(with event: NSEvent) {
+            if event.keyCode == 53 { popovers?.returnFocusToDayGrid() } else { super.keyDown(with: event) }
         }
     }
 }

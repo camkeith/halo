@@ -109,12 +109,12 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     var canGetCalendarInfo: Bool {
         isShowingCalendar && model.state.overlay == nil && model.state.sheet == nil
-            && !(NSApp.keyWindow?.firstResponder is NSText) && calendar?.canGetWeekEventInfo == true
+            && !(NSApp.keyWindow?.firstResponder is NSText) && calendar?.canGetEventInfo == true
     }
 
     func getCalendarInfo() {
         guard canGetCalendarInfo else { return }
-        calendar?.getWeekEventInfo()
+        calendar?.getEventInfo()
     }
 
     func refreshCalendars() {

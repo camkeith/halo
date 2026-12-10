@@ -7,6 +7,72 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarDayLedgerTests {
+    @Test(
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
+        arguments: ["Return", "Space", "Get Info"]
+    )
+    func timedBlockMovesFocusIntoTheLedgerAndEscapeReturnsIt(trigger: String) async throws {
+        let calendar = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("review", day: 9, hour: 11)
+        ])
+        calendar.model.setAccessibility(reduceMotion: true)
+        calendar.section.openDay(FakeCalendar.date(9))
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: library, calendar: calendar.section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        window.setContentSize(NSSize(width: 1060, height: 720))
+        window.center()
+        library.state.select(.section(.calendar))
+        NSApp.activate()
+        controller.show()
+        defer { window.close() }
+        func mountedStrip(in view: NSView?) -> DayStripScrollView? {
+            if let strip = view as? DayStripScrollView { return strip }
+            return view?.subviews.lazy.compactMap { mountedStrip(in: $0) }.first
+        }
+        try #require(await eventually { mountedStrip(in: window.contentView)?.contentSize.height ?? 0 > 100 })
+        let strip = try #require(mountedStrip(in: window.contentView))
+        calendar.section.setWindowVisible(true)
+        try #require(await calendar.model.drawn(["review"]))
+        try #require(await eventually { strip.documentView?.bounds.height ?? 0 > 0 })
+
+        func key(_ character: String, code: UInt16) throws -> NSEvent {
+            try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: character,
+                    charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
+        }
+        let model = calendar.model.model
+        let selection = CalendarObjectKey.event(CalendarModelHarness.key("review"))
+        model.selection = selection
+        try #require(await eventually { model.dayLedgerEvent != nil })
+        try #require(window.makeFirstResponder(strip))
+        #expect(window.firstResponder === strip)
+        #expect(model.openPopover == nil)
+
+        switch trigger {
+        case "Return": strip.keyDown(with: try key("\r", code: 36))
+        case "Space": strip.keyDown(with: try key(" ", code: 49))
+        default:
+            #expect(controller.canGetCalendarInfo)
+            controller.getCalendarInfo()
+        }
+        try #require(
+            await eventually {
+                guard let responder = window.firstResponder as? NSView else { return false }
+                let point = responder.convert(NSPoint(x: responder.bounds.midX, y: responder.bounds.midY), to: nil)
+                let gridFrame = strip.convert(strip.bounds, to: nil)
+                return point.x >= gridFrame.maxX
+            }, "Opening the selection must move focus out of the grid and into the Day ledger.")
+        #expect(model.openPopover == nil)
+        #expect(window.childWindows?.contains(where: \.isVisible) != true)
+        window.firstResponder?.keyDown(with: try key("\u{1b}", code: 53))
+        #expect(await eventually { window.firstResponder === strip }, "Escape returns focus to the grid.")
+        #expect(model.selection == selection)
+    }
+
     @Test(arguments: [false, true])
     func selectedDetailRefreshesWithoutReselection(revokeAccess: Bool) async throws {
         let calendar = Calendar.current
