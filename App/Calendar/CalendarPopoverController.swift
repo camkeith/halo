@@ -897,6 +897,7 @@ struct CalendarEventPopoverView: View {
                     }
                 }
                 copyCallLink(for: event)
+                eventMetadata(for: event)
                 if let detail = model.presentedEventDetail, detail.key == event.key {
                     if let organizer = detail.organizerName { Text("From \(organizer).") }
                     if !detail.invitees.isEmpty {
@@ -928,6 +929,25 @@ struct CalendarEventPopoverView: View {
         }
     }
 
+    private func eventMetadata(for event: CalendarOccurrence) -> some View {
+        let info = model.service.calendars.first { $0.id == event.calendarID }
+        let rows = CalendarEventMetadataRow.rows(for: event, calendarInfo: info, calendar: calendar)
+        return ForEach(rows, id: \.label) { row in
+            HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
+                Text(row.label)
+                    .foregroundStyle(detailLabelInk)
+                    .frame(width: 68, alignment: .leading)
+                if case .calendar(_, let color) = row {
+                    CalendarSwatchDot(swatch: CalendarBlockContent.swatch(color))
+                }
+                Text(verbatim: row.value)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(row.label), \(row.value)")
+        }
+    }
+
     private var detailInk: Color { (isDeleted ? HaloTokens.Color.ink3 : HaloTokens.Color.ink).color }
     private var detailLabelInk: Color { (isDeleted ? HaloTokens.Color.ink3 : HaloTokens.Color.ink2).color }
 
@@ -949,6 +969,45 @@ struct CalendarEventPopoverView: View {
     private func time(_ date: Date) -> String {
         date.formatted(
             Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: calendar.timeZone))
+    }
+}
+
+enum CalendarEventMetadataRow: Equatable {
+    case repeatRule(String)
+    case calendar(String, CalendarColor)
+
+    var label: String {
+        switch self {
+        case .repeatRule: "Repeat"
+        case .calendar: "Calendar"
+        }
+    }
+
+    var value: String {
+        switch self {
+        case .repeatRule(let value), .calendar(let value, _): value
+        }
+    }
+
+    static func rows(for event: CalendarOccurrence, calendarInfo: CalendarInfo?, calendar: Calendar) -> [Self] {
+        var rows: [Self] = []
+        if let rule = event.recurrence {
+            let text = RecurrenceSummary.text(rule, locale: calendar.locale ?? .current, timeZone: calendar.timeZone)
+            rows.append(.repeatRule(text))
+        }
+        if let info = calendarInfo {
+            let text: String
+            switch info.kind {
+            case .birthdays: text = "Birthdays"
+            case .holidays: text = "Holidays"
+            default:
+                text = [info.title, info.accountTitle]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+            }
+            if !text.isEmpty { rows.append(.calendar(text, info.color)) }
+        }
+        return rows
     }
 }
 
