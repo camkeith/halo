@@ -22,6 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         private var askRunner: AskRunner?
         private var askQuit: AskQuit?
         private var askSession: AskSession?
+        private var askMenuActivity: Task<Void, Never>?
+        private var hasAskActivity = false
+        private var stoppingAskReplies = false
         private var quickAsk: QuickAskController?
         private(set) var quickAskShortcut: QuickAskShortcut?
     #endif
@@ -219,6 +222,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    deinit {
+        #if DEBUG
+            askMenuActivity?.cancel()
+        #endif
+    }
+
     static func admitsAskPreview(arguments: [String]) -> Bool {
         #if DEBUG
             arguments.contains("-HaloQuickAskPreview")
@@ -269,6 +278,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, service: service, tier: tier,
                 replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) })
             askRunner = runner
+            // Keep the menu current even when neither Ask host is showing.
+            askMenuActivity = Task { [weak self] in
+                for await activity in await runner.activityUpdates() {
+                    guard !Task.isCancelled, let self else { return }
+                    hasAskActivity = !activity.isEmpty
+                }
+            }
             askQuit = AskQuit(runner: runner)
             libraryModel.askRunner = runner
             libraryModel.askNotices = notices
@@ -1059,6 +1075,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return canAskAboutThis && mainWindowController?.canNewAskChat != false
     }
 
+    @objc func stopAllAskReplies(_ sender: Any?) {
+        #if DEBUG
+            guard canStopAllAskReplies, let askRunner else { return }
+            stoppingAskReplies = true
+            Task {
+                await askRunner.stopAll()
+                stoppingAskReplies = false
+            }
+        #endif
+    }
+
+    private var canStopAllAskReplies: Bool {
+        #if DEBUG
+            canAskAboutThis && hasAskActivity && !stoppingAskReplies
+        #else
+            false
+        #endif
+    }
+
     private var canAskAboutThis: Bool {
         #if DEBUG
             askSession != nil && libraryModel.state.registry.shipped.contains(.ask)
@@ -1109,6 +1144,7 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
+        if menuItem.action == #selector(stopAllAskReplies(_:)) { return canStopAllAskReplies }
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
         }

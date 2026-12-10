@@ -45,6 +45,7 @@ enum MainMenu {
             [
                 chordItem("Ask About This", #selector(AppDelegate.askAboutThis(_:)), LibraryShortcuts.askAboutThis),
                 chordItem("New Chat", #selector(AppDelegate.newAskChat(_:)), LibraryShortcuts.newAskChat),
+                item("Stop All", #selector(AppDelegate.stopAllAskReplies(_:))),
             ])
     }
 

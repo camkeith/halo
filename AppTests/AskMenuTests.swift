@@ -14,6 +14,89 @@ import Testing
         try await checkAskAboutThis(from: .home, expectedScope: "Everything")
     }
 
+    @Test func stopAllFromMenuStopsWritingAndWaitingWithoutSendingFollowUp() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (release, finish) = AsyncStream<Void>.makeStream()
+        defer { finish.finish() }
+        let service = HeldReply(release: release)
+        let app = AppDelegate()
+        app.configureLibrary(
+            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
+            defaults: LibraryTestStore.defaults(), makeStore: { _ in fixture.store })
+        await app.openStore()
+        let runner = try #require(app.libraryModel.askRunner)
+        let menu = withAppMenusKept { MainMenu.make(registry: app.libraryModel.state.registry) }
+        let ask = try #require(menu.item(withTitle: "Ask")?.submenu)
+        let action = try #require(ask.item(withTitle: "Stop All"))
+        let selector = try #require(action.action)
+        #expect(action.target == nil)
+        #expect(action.keyEquivalent.isEmpty)
+        #expect(!app.validateMenuItem(action))
+
+        func question(_ text: String) -> AskVersion {
+            AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now,
+                lookIn: AskScope(shipped: [.dictations]))
+        }
+        let first = question("First question")
+        let second = question("Second question")
+        let followUp = question("Keep this unsent")
+        let active = try await fixture.store.createConversation(
+            firstVersion: first, attachments: [], at: first.sentAt)
+        let waiting = try await fixture.store.createConversation(
+            firstVersion: second, attachments: [], at: second.sentAt)
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 4096)
+        try await runner.enqueue(chatID: active, versionID: first.id, model: model)
+        try await waitUntil { await runner.preview(in: active)?.text == "Partial answer" }
+        try await runner.enqueue(chatID: waiting, versionID: second.id, model: model)
+        try await waitUntil { await runner.queuePosition(in: waiting) == 1 }
+        try await runner.queueMessage(in: active, version: followUp, attachments: [], model: model)
+        try await waitUntil { app.validateMenuItem(action) }
+        try #require(NSApp.sendAction(selector, to: app, from: action))
+        try await waitUntil { await runner.hasRefusedFollowUp(in: active) }
+        await runner.waitForReply(in: active)
+        await runner.waitForReply(in: waiting)
+        try await waitUntil { !app.validateMenuItem(action) }
+
+        let reopened = try await fixture.reopened()
+        let activePath = try await reopened.conversation(id: active)?.selectedPath()
+        let waitingReply = try await reopened.conversation(id: waiting)?.version(id: second.id)?.reply
+        #expect(activePath?.map(\.id) == [first.id])
+        #expect(activePath?.first?.reply?.state == .stopped)
+        #expect(activePath?.first?.reply?.text == "Partial answer")
+        #expect(waitingReply?.state == .stopped)
+        #expect(await service.requests == 1)
+        #expect(app.libraryModel.state.destination == .section(.home))
+        await reopened.close()
+    }
+
+    private func waitUntil(
+        at location: SourceLocation = #_sourceLocation, _ condition: () async -> Bool
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(await condition(), sourceLocation: location)
+    }
+
+    private actor HeldReply: AskStreamingService {
+        let release: AsyncStream<Void>
+        private(set) var requests = 0
+
+        init(release: AsyncStream<Void>) { self.release = release }
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            requests += 1
+            onEvent(.init(requestID: request.id, sequence: 1, kind: .text("Partial answer")))
+            for await _ in release {}
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+
     private func checkAskAboutThis(from section: LibrarySection, expectedScope: String) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
