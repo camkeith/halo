@@ -577,10 +577,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 makeCapture: { hub.client() },
                 loginItem: .live,
-                recorder: { shortcut in
+                recorder: { [weak self] shortcut in
                     guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
                     return AnyView(
-                        InAppShortcuts.recorder(action) { [weak self] in
+                        InAppShortcuts.recorder(action) {
                             self?.updateDictationStatus()
                             self?.applyLibraryInputs()
                         })
