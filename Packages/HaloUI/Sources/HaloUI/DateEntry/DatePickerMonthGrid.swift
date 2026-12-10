@@ -32,7 +32,10 @@ public struct DatePickerMonthGrid: View {
             return true
         }
 
-        func release(over day: Date?) -> Date { day ?? lastDragDay ?? self.day }
+        func release(over day: Date?) -> Date? {
+            if let lastDragDay { return day ?? lastDragDay }
+            return day == self.day ? self.day : nil
+        }
     }
 
     @State private var press: Press?
@@ -188,11 +191,13 @@ public struct DatePickerMonthGrid: View {
             }
             .onEnded { value in
                 defer { press = nil }
-                guard let current = press else { return }
+                guard let current = press, let released = current.release(over: day(at: value.location)) else {
+                    return
+                }
                 if current.moved, let drag {
-                    drag(.ended, current.release(over: day(at: value.location)))
+                    drag(.ended, released)
                 } else {
-                    select(current.day, Self.modifiers())
+                    select(released, Self.modifiers())
                 }
             }
     }

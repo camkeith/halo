@@ -1,8 +1,21 @@
+import Foundation
 import Testing
 
 @testable import HaloUI
 
 @Suite struct DatePickerGridPressTests {
+    @Test func aClickOnlySelectsWhenReleasedOnThePressedDay() {
+        let start = PickerFixture.date(2026, 12, 2)
+        let other = PickerFixture.date(2026, 12, 3)
+        let press = DatePickerMonthGrid.Press(day: start)
+
+        let outside: Date? = press.release(over: nil)
+        let differentDay: Date? = press.release(over: other)
+        #expect(outside == nil)
+        #expect(differentDay == nil)
+        #expect(press.release(over: start) == start)
+    }
+
     @Test func releasingOutsideUsesTheLastDayTheDragVisited() {
         let start = PickerFixture.date(2026, 12, 2)
         let middle = PickerFixture.date(2026, 12, 4)

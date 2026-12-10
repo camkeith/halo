@@ -554,8 +554,21 @@ import Testing
         defer { rig.close() }
         try await rig.click("day")
         try await requirePickerCondition { rig.typedLineIsEditing }
+        let picker = try #require(rig.pickerWindow)
+        let start = try rig.pickerDayPoint("Saturday, December 12")
+        let outside = NSPoint(x: start.x + DatePickerLayout.cellWidth / 2 + 4, y: start.y)
+        try #require(picker.contentView?.frame.contains(outside) == true)
+
+        try await rig.postMouse(.leftMouseDown, at: start, in: picker)
+        try await rig.postMouse(.leftMouseDragged, at: outside, in: picker)
+        try await rig.postMouse(.leftMouseUp, at: outside, in: picker)
+        try #require(rig.pickerWindow === picker && picker.isKeyWindow)
+        #expect(rig.host.day == D.date(2026, 12, 7))
+        #expect(rig.host.dayWrites == 0)
+
         try await rig.clickItem(label: "Wednesday, December 9")
         try await rig.waitForCommit { rig.host.day == D.date(2026, 12, 9) }
+        #expect(rig.host.dayWrites == 1)
         try await requirePickerCondition("the host window to regain key status") { rig.window.isKeyWindow }
         try await rig.press(.character("t"))
         try await requirePickerCondition("the date-only field to receive the next typed key (\(rig.report))") {
@@ -1353,7 +1366,10 @@ private final class PickerWindowWithoutUndo: NSWindow {
     var startIsFocused = false
     var dueIsFocused = false
     @ObservationIgnored var didClosePicker = false
-    var day = PickerRig.date(2026, 12, 7)
+    @ObservationIgnored private(set) var dayWrites = 0
+    var day = PickerRig.date(2026, 12, 7) {
+        didSet { dayWrites += 1 }
+    }
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
     var dueRegistersUndo = true
     var inner = PickerRig.date(2026, 12, 11, 15, 0)
