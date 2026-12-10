@@ -156,6 +156,9 @@ import SwiftUI
 }
 
 private struct QuickAskContent: View {
+    /// One popover radius. The chat box is inset, so it does not share this curve.
+    static let popoverRadius: CGFloat = 16
+
     // The controller owns the panel, which owns this view. Keep the reference weak.
     weak var controller: QuickAskController?
     let session: AskSession
@@ -164,7 +167,7 @@ private struct QuickAskContent: View {
         if let controller {
             let id = controller.chatID
             let appearance = AskAppearance.system
-            ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
                 if let id {
                     VStack(spacing: 0) {
                         header(
@@ -178,15 +181,13 @@ private struct QuickAskContent: View {
                                     moveToTrash: nil) + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
                     }
-                    .background(HaloTokens.Color.ground.color)
-                    .clipShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.composer))
-                    .padding(.bottom, controller.composerHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
                 AskSessionComposer(
                     session: session, field: controller.field, chatID: id, appearance: appearance,
                     dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
                     canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
-                    placeholder: controller.summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil,
+                    placeholder: "Ask Halo",
                     escape: { [weak controller] in controller?.hide() },
                     openInHalo: { [weak controller] in controller?.openInHalo() },
                     undoQueuedRemoval: undoAction(in: id),
@@ -194,11 +195,14 @@ private struct QuickAskContent: View {
                     send: { [weak controller] in controller?.send() }
                 )
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(HaloTokens.Spacing.lg)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak controller] height in
                     controller?.measureComposer(height)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .background(HaloTokens.Color.surface.color)
+            .clipShape(RoundedRectangle(cornerRadius: Self.popoverRadius, style: .continuous))
             .animation(nil, value: id)
             .transaction { $0.animation = nil }
             .task { await session.watchActivity() }

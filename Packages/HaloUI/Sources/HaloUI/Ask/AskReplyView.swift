@@ -268,28 +268,35 @@ private struct VersionReplyView: View {
                     }
                 }
             }
-            HStack(spacing: 4) {
-                AskRowActionStrip(
-                    items: actionItems, revealed: reply.last || hover || focused,
-                    appearance: appearance, invoke: invokeNamed
-                )
-                .background(AskMenuAnchorView(anchor: moreAnchor))
-                Spacer(minLength: 0)
-                AskVersions(ordinal: reply.ordinal, count: reply.count, step: selectVersion)
-                Text(reply.timeLabel).help(reply.timeTooltip)
-                if let provenance = reply.result.provenance {
-                    HStack(spacing: 8) {
-                        if case .generated = reply.result, let mark = HaloBrand.smallMark(dark: scheme == .dark) {
-                            Image(nsImage: mark).resizable().frame(width: 14, height: 14)
-                        }
-                        if let text = reply.visibleHallmark {
-                            Text(text)
-                        } else if reply.result == .searchOnly {
-                            Text(provenance)
-                        }
-                    }.foregroundStyle(HaloTokens.Color.goldInk.color).help(provenance).accessibilityLabel(provenance)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    AskRowActionStrip(
+                        items: actionItems, revealed: reply.last || hover || focused,
+                        appearance: appearance, invoke: invokeNamed
+                    )
+                    .background(AskMenuAnchorView(anchor: moreAnchor))
+                    AskVersions(ordinal: reply.ordinal, count: reply.count, step: selectVersion)
                 }
-            }.haloTextStyle(HaloTokens.Typography.monoMeta)
+                HStack(spacing: 6) {
+                    Text(reply.timeLabel).help(reply.timeTooltip)
+                    if let provenance = reply.result.provenance {
+                        HStack(spacing: 6) {
+                            if case .generated = reply.result, let mark = HaloBrand.smallMark(dark: scheme == .dark) {
+                                Image(nsImage: mark).resizable().frame(width: 14, height: 14)
+                            }
+                            if let text = reply.visibleHallmark {
+                                Text(text)
+                            } else if reply.result == .searchOnly {
+                                Text(provenance)
+                            }
+                        }
+                        .foregroundStyle(HaloTokens.Color.goldInk.color)
+                        .help(provenance)
+                        .accessibilityLabel(provenance)
+                    }
+                }
+            }
+            .haloTextStyle(HaloTokens.Typography.monoMeta)
         }
         .buttonStyle(.plain).focusable().askRowFocus().onPreferenceChange(AskRowFocusKey.self) { focused = $0 }.onHover
         { hover = $0 }

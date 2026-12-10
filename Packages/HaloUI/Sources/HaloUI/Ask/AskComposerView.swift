@@ -42,7 +42,8 @@ public struct AskComposerView: View {
 
     private var appearance: AskAppearance { state.appearance }
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: HaloTokens.Radius.composer, style: .continuous)
+        let radius = state.host == .quickAsk ? HaloTokens.Radius.bubble : HaloTokens.Radius.composer
+        return RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
     public var body: some View {
@@ -111,17 +112,27 @@ public struct AskComposerView: View {
     // MARK: Card
 
     @ViewBuilder private var shell: some View {
-        switch appearance.composerFill {
-        case .solid:
-            shape.fill(HaloTokens.Color.surface.color)
-        case .glass(let tint):
-            Color.clear.glassEffect(.regular.tint(HaloTokens.Color.surface.color.opacity(tint)), in: shape)
+        if state.host == .quickAsk {
+            shape.fill(HaloTokens.Color.selection.color)
+        } else {
+            switch appearance.composerFill {
+            case .solid:
+                shape.fill(HaloTokens.Color.surface.color)
+            case .glass(let tint):
+                Color.clear.glassEffect(.regular.tint(HaloTokens.Color.surface.color.opacity(tint)), in: shape)
+            }
         }
     }
 
     private var edge: some View {
         let edge: (token: ColorToken, width: CGFloat) =
-            state.isDropTarget ? (HaloTokens.Color.graphite, 2) : appearance.composerEdge(focused: focused)
+            if state.isDropTarget {
+                (HaloTokens.Color.graphite, 2)
+            } else if state.host == .quickAsk && !focused {
+                (HaloTokens.Color.rule, 0)
+            } else {
+                appearance.composerEdge(focused: focused)
+            }
         return shape.strokeBorder(edge.token.color, lineWidth: edge.width)
             .allowsHitTesting(false)
     }
@@ -201,21 +212,26 @@ public struct AskComposerView: View {
         Button {
             openLookIn()
         } label: {
-            HStack(spacing: 4) {
-                if sizeClass == .narrow {
-                    Image(systemName: lookIn.symbol).font(.system(size: 16))
-                } else {
-                    Text(lookIn.label).haloTextStyle(HaloTokens.Typography.body).fixedSize()
-                    Spacer(minLength: 0)
+            if state.host == .quickAsk {
+                Image(systemName: "globe").font(.system(size: 16))
+                    .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
+            } else {
+                HStack(spacing: 4) {
+                    if sizeClass == .narrow {
+                        Image(systemName: lookIn.symbol).font(.system(size: 16))
+                    } else {
+                        Text(lookIn.label).haloTextStyle(HaloTokens.Typography.body).fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                .padding(.leading, sizeClass == .narrow ? 8 : 12)
+                .padding(.trailing, sizeClass == .narrow ? 4 : 8)
+                .frame(minWidth: sizeClass == .narrow ? AskComposerMetrics.control : AskComposerMetrics.lookInMinWidth)
+                .frame(height: AskComposerMetrics.control)
             }
-            .padding(.leading, sizeClass == .narrow ? 8 : 12)
-            .padding(.trailing, sizeClass == .narrow ? 4 : 8)
-            .frame(minWidth: sizeClass == .narrow ? AskComposerMetrics.control : AskComposerMetrics.lookInMinWidth)
-            .frame(height: AskComposerMetrics.control)
         }
-        .buttonStyle(AskControlStyle(appearance: appearance, narrowed: lookIn.narrowed))
+        .buttonStyle(AskControlStyle(appearance: appearance, narrowed: state.host != .quickAsk && lookIn.narrowed))
         .fixedSize()
         .background(AskMenuAnchorView(anchor: lookInAnchor))
         .help("Look in: \(lookIn.fullLabel)")
@@ -232,17 +248,19 @@ public struct AskComposerView: View {
         } label: {
             HStack(spacing: 4) {
                 switch sizeClass {
-                case .narrow:
+                case .narrow where state.host != .quickAsk:
                     Image(systemName: "gauge.with.dots.needle.50percent").font(.system(size: 16))
-                case .compact:
+                case .compact where state.host != .quickAsk:
                     Text(model.family).haloTextStyle(HaloTokens.Typography.body).fixedSize()
-                case .regular:
-                    Text(model.label).haloTextStyle(HaloTokens.Typography.body).fixedSize()
+                case .regular, .compact, .narrow:
+                    Text(model.label).haloTextStyle(HaloTokens.Typography.body).lineLimit(1)
                 }
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                if state.host != .quickAsk {
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
             }
-            .padding(.leading, sizeClass == .narrow ? 8 : 12)
-            .padding(.trailing, sizeClass == .narrow ? 4 : 8)
+            .padding(.leading, state.host == .quickAsk ? 4 : (sizeClass == .narrow ? 8 : 12))
+            .padding(.trailing, state.host == .quickAsk ? 4 : (sizeClass == .narrow ? 4 : 8))
             .frame(height: AskComposerMetrics.control)
         }
         .buttonStyle(AskControlStyle(appearance: appearance))
