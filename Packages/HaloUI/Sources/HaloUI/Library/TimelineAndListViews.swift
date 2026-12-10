@@ -225,7 +225,7 @@ struct TimelineRowView: View {
             if !ledger.isEmpty {
                 LedgerColumn(ledger: ledger)
             }
-            trailingSlot
+            Color.clear.frame(width: Self.trailingSlot, height: 0)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
         .background {
@@ -237,6 +237,7 @@ struct TimelineRowView: View {
             }
         }
         .ledgerPrimaryClick(open)
+        .overlay(alignment: .trailing) { trailingSlot }
         .onHover { hovering = $0 }
         .listRowInsets(LedgerInsets.row)
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
@@ -513,7 +514,16 @@ struct LibraryTableView: View {
         .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-        .ledgerSelection()
+        .ledgerSelection(
+            hoveredRow: state.listRows.firstIndex { row in
+                row.id == hoveredID && canOpen(.item(row.kind, row.itemID))
+            },
+            openRow: { index in
+                let rows = state.listRows
+                guard rows.indices.contains(index) else { return }
+                libraryRowOpen(rows[index].id, state: $state, canOpen: canOpen)?()
+            }
+        )
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaInset(edge: .top, spacing: 0) { LensBar(state: $state) }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -525,17 +535,8 @@ struct LibraryTableView: View {
     }
 
     private func cell<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {
-        let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
         let selected = state.selection.contains(row.id)
         return content()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background {
-                if hoveredID == row.id, !selected, open != nil {
-                    HaloTokens.Color.selection.color.opacity(0.6)
-                        .allowsHitTesting(false)
-                }
-            }
-            .ledgerPrimaryClick(open)
             .ledgerRow(selected: selected)
     }
 

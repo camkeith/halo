@@ -20,8 +20,8 @@ extension View {
     /// Roles): the selection token when the ledger is not focused, graphite when it is, both inset and rounded, so
     /// Timeline, List, the results, Trash and Dictations select alike. Each row reports itself with
     /// `ledgerRow(selected:)`.
-    func ledgerSelection() -> some View {
-        modifier(LedgerSelectionScope())
+    func ledgerSelection(hoveredRow: Int? = nil, openRow: ((Int) -> Void)? = nil) -> some View {
+        modifier(LedgerSelectionScope(hoveredRow: hoveredRow, openRow: openRow))
     }
 
     /// One row of a ledger: its words turn `onGraphite` on the focused selection, and it hands its table to the
@@ -32,22 +32,35 @@ extension View {
 }
 
 private struct LedgerSelectionScope: ViewModifier {
+    let hoveredRow: Int?
+    let openRow: ((Int) -> Void)?
     @State private var focus = LedgerFocus()
 
     func body(content: Content) -> some View {
-        content.environment(\.ledgerFocus, focus)
+        content
+            .environment(\.ledgerFocus, focus)
+            .environment(\.ledgerHoveredRow, hoveredRow)
+            .environment(\.ledgerOpenRow, openRow)
     }
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var ledgerHoveredRow: Int? = nil
+    @Entry fileprivate var ledgerOpenRow: ((Int) -> Void)? = nil
 }
 
 private struct LedgerRowModifier: ViewModifier {
     let selected: Bool
     @Environment(\.ledgerFocus) private var focus
+    @Environment(\.ledgerHoveredRow) private var hoveredRow
+    @Environment(\.ledgerOpenRow) private var openRow
 
     func body(content: Content) -> some View {
         content
             .environment(\.ledgerOnGraphite, selected && (focus?.isFocused ?? false))
             .environment(\.ledgerSelected, selected)
-            .background(LedgerSelectionAnchor(focus: focus, selected: selected))
+            .background(
+                LedgerSelectionAnchor(focus: focus, selected: selected, hoveredRow: hoveredRow, openRow: openRow))
     }
 }
 
@@ -56,17 +69,23 @@ private struct LedgerRowModifier: ViewModifier {
 private struct LedgerSelectionAnchor: NSViewRepresentable {
     let focus: LedgerFocus?
     let selected: Bool
+    let hoveredRow: Int?
+    let openRow: ((Int) -> Void)?
 
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.focus = focus
+        view.hoveredRow = hoveredRow
+        view.openRow = openRow
         return view
     }
 
     func updateNSView(_ view: AnchorView, context: Context) {
         view.focus = focus
-        if view.selected != selected {
+        view.openRow = openRow
+        if view.selected != selected || view.hoveredRow != hoveredRow || openRow != nil {
             view.selected = selected
+            view.hoveredRow = hoveredRow
             view.attach()
         }
     }
@@ -74,6 +93,8 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     final class AnchorView: NSView {
         weak var focus: LedgerFocus?
         var selected = false
+        var hoveredRow: Int?
+        var openRow: ((Int) -> Void)?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -92,7 +113,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
             var view = superview
             while let current = view, !(current is NSTableView) { view = current.superview }
             guard let table = view as? NSTableView else { return }
-            LedgerSelectionPainter.attach(to: table, focus: focus)
+            LedgerSelectionPainter.attach(to: table, focus: focus, hoveredRow: hoveredRow, openRow: openRow)
         }
     }
 }
@@ -100,14 +121,16 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
 /// Paints one table's selection with tokens: it turns the system highlight off and puts an inset, rounded fill
 /// under each selected row, graphite while the table has focus in the key window and the selection token otherwise.
 /// It repaints on a selection, scroll, size, key-window or first-responder change, and whenever a row joins.
-@MainActor final class LedgerSelectionPainter: NSObject {
+@MainActor final class LedgerSelectionPainter: NSObject, NSGestureRecognizerDelegate {
     /// The fill's inset from each side of the row: 8 pt outside the 20 pt content inset, so the words keep air.
     static let horizontalInset = HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm
     static let layerName = "halo.ledger.selection"
 
     private static let painters = NSMapTable<NSTableView, LedgerSelectionPainter>.weakToStrongObjects()
 
-    static func attach(to table: NSTableView, focus: LedgerFocus?) {
+    static func attach(
+        to table: NSTableView, focus: LedgerFocus?, hoveredRow: Int?, openRow: ((Int) -> Void)?
+    ) {
         let painter: LedgerSelectionPainter
         if let existing = painters.object(forKey: table) {
             painter = existing
@@ -116,6 +139,9 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
             painters.setObject(painter, forKey: table)
         }
         if let focus { painter.focus = focus }
+        painter.hoveredRow = hoveredRow
+        painter.openRow = openRow
+        if openRow != nil { painter.installClick() }
         painter.setNeedsRepaint()
     }
 
@@ -126,6 +152,9 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     private var tableTokens: [NSObjectProtocol] = []
     private var responderObservation: NSKeyValueObservation?
     private var repaintPending = false
+    private var hoveredRow: Int?
+    private var openRow: ((Int) -> Void)?
+    private var click: NSClickGestureRecognizer?
 
     private init(table: NSTableView) {
         self.table = table
@@ -152,6 +181,31 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         for token in tableTokens + windowTokens { NotificationCenter.default.removeObserver(token) }
     }
 
+    private func installClick() {
+        guard click == nil, let table else { return }
+        let recognizer = NSClickGestureRecognizer(target: self, action: #selector(didClick(_:)))
+        recognizer.delaysPrimaryMouseButtonEvents = false
+        recognizer.delegate = self
+        table.addGestureRecognizer(recognizer)
+        click = recognizer
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent
+    ) -> Bool {
+        guard event.type == .leftMouseDown,
+            event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
+            let table
+        else { return false }
+        return table.row(at: table.convert(event.locationInWindow, from: nil)) >= 0
+    }
+
+    @objc private func didClick(_ sender: NSClickGestureRecognizer) {
+        guard let table, sender.state == .ended else { return }
+        let row = table.row(at: sender.location(in: table))
+        if row >= 0 { openRow?(row) }
+    }
+
     func setNeedsRepaint() {
         guard !repaintPending else { return }
         repaintPending = true
@@ -166,7 +220,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         let focused = Self.isFocused(table)
         if let focus, focus.isFocused != focused { focus.isFocused = focused }
         table.enumerateAvailableRowViews { rowView, row in
-            Self.paint(rowView, selected: table.isRowSelected(row), focused: focused)
+            Self.paint(rowView, selected: table.isRowSelected(row), focused: focused, hovered: row == hoveredRow)
         }
     }
 
@@ -198,11 +252,11 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 
     /// Shows, sizes and colors the row's fill, or hides it. The fill sits below the row's cells.
-    static func paint(_ rowView: NSTableRowView, selected: Bool, focused: Bool) {
+    static func paint(_ rowView: NSTableRowView, selected: Bool, focused: Bool, hovered: Bool = false) {
         rowView.wantsLayer = true
         guard let host = rowView.layer else { return }
         let existing = host.sublayers?.first { $0.name == layerName }
-        guard selected || existing != nil else { return }
+        guard selected || hovered || existing != nil else { return }
         let fill = existing ?? CALayer()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -213,11 +267,12 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
             fill.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
             host.insertSublayer(fill, at: 0)
         }
-        fill.isHidden = !selected
-        if selected {
+        fill.isHidden = !selected && !hovered
+        if selected || hovered {
             fill.frame = rowView.bounds.insetBy(dx: horizontalInset, dy: 0)
             fill.cornerRadius = HaloTokens.Radius.md
-            let token = focused ? HaloTokens.Color.graphite : HaloTokens.Color.selection
+            let token = selected && focused ? HaloTokens.Color.graphite : HaloTokens.Color.selection
+            fill.opacity = selected ? 1 : 0.6
             var color: CGColor?
             rowView.effectiveAppearance.performAsCurrentDrawingAppearance { color = token.nsColor.cgColor }
             fill.backgroundColor = color

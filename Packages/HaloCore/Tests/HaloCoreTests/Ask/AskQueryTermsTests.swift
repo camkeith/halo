@@ -99,11 +99,11 @@ import Testing
     @Test func daylightSavingDays() {
         // Sunday, November 1, 2026 has 25 hours in New York; Sunday, March 8, 2026 has 23.
         let fallBack = parse("yesterday", now: date(2026, 11, 2))
-        #expect(fallBack.range?.duration == 25 * 3_600)
+        #expect(fallBack.range?.duration == TimeInterval(25 * 3_600))
         #expect(fallBack.afterDay == "2026-11-01")
         #expect(fallBack.beforeDay == "2026-11-02")
         let springForward = parse("yesterday", now: date(2026, 3, 9))
-        #expect(springForward.range?.duration == 23 * 3_600)
+        #expect(springForward.range?.duration == TimeInterval(23 * 3_600))
         #expect(springForward.afterDay == "2026-03-08")
         #expect(springForward.beforeDay == "2026-03-09")
         let lateNight = parse("today", now: date(2026, 11, 1, 23))
