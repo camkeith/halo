@@ -443,7 +443,11 @@ import Testing
         try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.clickItem(label: "Wednesday, December 9")
         try await rig.waitForCommit { rig.host.day == D.date(2026, 12, 9) }
-        try await requirePickerCondition { rig.focusedIdentifier == "field-day" }
+        try await requirePickerCondition("the host window to regain key status") { rig.window.isKeyWindow }
+        try await rig.press(.character("t"))
+        try await requirePickerCondition("the date-only field to receive the next typed key (\(rig.report))") {
+            rig.typedLineIsEditing && rig.editedText == "t" && rig.mode == .date
+        }
     }
 
     @Test func aSecondClickOnTheFieldClosesItAndKeepsItClosed() async throws {
