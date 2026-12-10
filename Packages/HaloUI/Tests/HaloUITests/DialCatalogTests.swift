@@ -128,9 +128,12 @@ import Testing
                 if let slot { positions[slot.id, default: []].insert(index) }
             }
         }
-        for (id, indices) in positions {
-            #expect(indices.count == 1, "\(id) moves between \(indices)")
-        }
+        let expected: [DialControlID: Set<Int>] = [
+            .start: [0], .insert: [0], .paste: [1], .pause: [1], .copy: [2], .pasteSpoken: [3],
+            .dictations: [4], .recent: [4], .microphone: [5], .cancel: [6], .noticeAction: [6],
+            .more: [7], .close: [7],
+        ]
+        #expect(positions == expected)
     }
 
     @Test func theRowFitsTheContentWidth() {

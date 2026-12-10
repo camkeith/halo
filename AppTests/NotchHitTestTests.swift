@@ -23,7 +23,7 @@ import Testing
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.t + 12)
         rig.host.post(NoticeCatalog.d1(app: "Notes"))
         await NotchRig.turn()
-        #expect(rig.host.committed == .notice(width: rig.host.committed.flatMap(Self.noticeWidth) ?? 0))
+        #expect(rig.host.committed == .notice(width: 320))
         #expect(rig.pointer.installed == 1)
         #expect(rig.canvas.ignoresMouseEvents == false)
     }
@@ -792,10 +792,5 @@ import Testing
         rig.host.perform(.chooseMicrophone)
         menu.track = {}
         #expect(rig.host.committed?.isExpanded == true)
-    }
-
-    private static func noticeWidth(_ shape: NotchShapeState) -> CGFloat? {
-        if case .notice(let width) = shape { return width }
-        return nil
     }
 }

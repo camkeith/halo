@@ -741,6 +741,7 @@ import Testing
         var queue = restingQueue()
         var time: TimeInterval = 0
         let p2 = [C.h1(), C.h2(), C.h3(), C.h4(), C.h5(), C.l1(count: 2)]
+        var sawCompactP2 = false
         for _ in 0..<10_000 {
             time += Double(generator.next() % 4000) / 1000
             switch generator.next() % 9 {
@@ -754,8 +755,12 @@ import Testing
             case 7: queue.update(with(queue) { $0.dialOpen.toggle() }, at: time)
             default: queue.tick(at: time, idleSeconds: Double(generator.next() % 30))
             }
-            if let shown = queue.visible, shown.notice.tier >= .p2 { #expect(shown.form == .compact) }
+            if let shown = queue.visible, shown.notice.tier >= .p2 {
+                #expect(shown.form == .compact)
+                if shown.notice.tier == .p2 && shown.form == .compact { sawCompactP2 = true }
+            }
         }
+        #expect(sawCompactP2, "the seeded walk must exercise a visible compact P2")
     }
 
     @Test func awareShowsTheUnresolvedP2() {
