@@ -304,14 +304,10 @@ public enum DialCatalog {
         }
     }
 
-    /// Undo AI Edit as a More and status menu item: history on and the words may be pasted and were changed (D13).
-    public static func undoAIEdit(for inputs: DialInputs, undone: Bool) -> DialSlot? {
-        guard inputs.historyOn, let last = inputs.lastDictation, last.mayBePasted, last.cleanedDiffers else {
-            return nil
-        }
-        return DialSlot(
-            id: .undoAIEdit, symbol: undone ? "arrow.uturn.forward" : "arrow.uturn.backward",
-            label: undone ? "Redo AI Edit" : "Undo AI Edit", action: .toggleAIEdit)
+    /// The AI edit row for a pasteable transcript (D13). Once undone, the current words are already raw.
+    public static func aiEditMenuTitle(historyOn: Bool, cleanedDiffers: Bool, undone: Bool) -> String? {
+        guard historyOn, cleanedDiffers || undone else { return nil }
+        return menuTitle(.undoAIEdit, aiEditUndone: undone)
     }
 
     // MARK: Controls

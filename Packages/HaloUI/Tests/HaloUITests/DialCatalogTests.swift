@@ -162,11 +162,17 @@ import Testing
         }
         #expect(DialCatalog.aiEditConfirmation(undone: true) == "Paste and Copy now use your words as spoken")
         #expect(DialCatalog.aiEditConfirmation(undone: false) == "Paste and Copy now use Halo's cleanup")
-        #expect(DialCatalog.undoAIEdit(for: Self.rest(), undone: false)?.label == "Undo AI Edit")
-        #expect(DialCatalog.undoAIEdit(for: Self.rest(), undone: true)?.label == "Redo AI Edit")
-        #expect(DialCatalog.undoAIEdit(for: Self.rest(historyOn: false), undone: false) == nil)
-        #expect(DialCatalog.undoAIEdit(for: Self.rest(Self.last(cleaned: false)), undone: false) == nil)
-        #expect(DialCatalog.undoAIEdit(for: Self.rest(Self.last(.passwordField)), undone: false) == nil)
+    }
+
+    @Test func undoRequiresHistoryAndChangedWords() {
+        #expect(DialCatalog.aiEditMenuTitle(historyOn: true, cleanedDiffers: true, undone: false) == "Undo AI Edit")
+        #expect(DialCatalog.aiEditMenuTitle(historyOn: false, cleanedDiffers: true, undone: false) == nil)
+        #expect(DialCatalog.aiEditMenuTitle(historyOn: true, cleanedDiffers: false, undone: false) == nil)
+    }
+
+    @Test func redoRemainsAvailableOnceTheRawWordsAreCurrent() {
+        #expect(DialCatalog.aiEditMenuTitle(historyOn: true, cleanedDiffers: false, undone: true) == "Redo AI Edit")
+        #expect(DialCatalog.aiEditMenuTitle(historyOn: false, cleanedDiffers: false, undone: true) == nil)
     }
 
     @Test func menuTitlesMatchTheParityTable() {

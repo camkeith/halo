@@ -75,12 +75,12 @@ import HaloUI
     /// Undo or Redo AI Edit on the last dictation (D13): the store's flag, then `LastTranscript` follows the shown
     /// text (in `DictationsModel`), then the dial's meta row confirms for 4 s.
     func toggleAIEdit() async {
-        guard let session = editableSession else { return }
-        await toggleAIEdit(session: session, wasUndone: lastAIEditUndone)
+        guard let edit = aiEditRow else { return }
+        await toggleAIEdit(session: edit.session, wasUndone: edit.undone)
     }
 
     private func toggleAIEdit(session: UUID, wasUndone: Bool) async {
-        guard editableSession == session, lastAIEditUndone == wasUndone else { return }
+        guard let edit = aiEditRow, edit.session == session, edit.undone == wasUndone else { return }
         guard let undone = await deps.toggleAIEdit(DictationHistory.key(session)),
             pasteableTranscript?.sessionID == session, deps.historyOn()
         else { return }
@@ -101,21 +101,24 @@ import HaloUI
         return last.sessionID
     }
 
-    private var editableSession: UUID? {
-        guard deps.historyOn(), let last = pasteableTranscript,
-            last.rawText != last.text || lastAIEditUndone
+    private var aiEditRow: (session: UUID, undone: Bool, title: String)? {
+        guard let last = pasteableTranscript, let session = last.sessionID else { return nil }
+        let undone = lastAIEditUndone
+        guard
+            let title = DialCatalog.aiEditMenuTitle(
+                historyOn: deps.historyOn(), cleanedDiffers: last.rawText != last.text, undone: undone)
         else { return nil }
-        return last.sessionID
+        return (session, undone, title)
     }
 
     /// Undo or Redo AI Edit can act now (D13): history is on and the last dictation may be pasted, with cleaned words
     /// that differ or an edit already undone. More shows the row and the shortcut acts only then.
-    var aiEditAvailable: Bool { editableSession != nil }
+    var aiEditAvailable: Bool { aiEditRow != nil }
 
     /// The Undo AI Edit shortcut (D20): the More and status menu row's action, when that row would show.
     func undoAIEditFromShortcut() {
-        guard let session = editableSession else { return }
-        requestAIEdit(session: session, wasUndone: lastAIEditUndone)
+        guard let edit = aiEditRow else { return }
+        requestAIEdit(session: edit.session, wasUndone: edit.undone)
     }
 
     private func requestAIEdit(session: UUID, wasUndone: Bool) {
@@ -180,12 +183,12 @@ import HaloUI
                     perform(.copyLastAsSpoken)
                 })
         }
-        if let session = editableSession {
-            let undone = lastAIEditUndone
-            let title = DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: undone)!
-            let edit = item(title) { [weak self] in self?.requestAIEdit(session: session, wasUndone: undone) }
-            edit.toolTip = DialCatalog.aiEditConfirmation(undone: !undone)
-            menu.addItem(edit)
+        if let edit = aiEditRow {
+            let row = item(edit.title) { [weak self] in
+                self?.requestAIEdit(session: edit.session, wasUndone: edit.undone)
+            }
+            row.toolTip = DialCatalog.aiEditConfirmation(undone: !edit.undone)
+            menu.addItem(row)
         }
         menu.addItem(.separator())
         menu.addItem(submenu("Listening Mode", listeningMenu()))

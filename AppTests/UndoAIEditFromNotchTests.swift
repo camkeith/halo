@@ -80,9 +80,11 @@ import Testing
         #expect(dial.meta.text == "Paste and Copy now use your words as spoken")
         // Paste as Spoken has nothing different left to paste; More offers Redo.
         #expect(dial.slots[3] == nil)
-        #expect(rig.tools.moreMenu().item(withTitle: "Redo AI Edit") != nil)
-
-        await rig.tools.toggleAIEdit()
+        let redoMenu = rig.tools.moreMenu()
+        let redo = try #require(redoMenu.item(withTitle: "Redo AI Edit"))
+        #expect(redo.toolTip == "Paste and Copy now use Halo's cleanup")
+        rig.choose("Redo AI Edit", in: redoMenu)
+        #expect(await eventually { rig.rig.host.aiEditMeta == .aiEdit(undone: false) })
         rig.sync()
         #expect(try await fixture.store.dictation(id: DictationHistory.key(session))?.aiEditUndone == false)
         #expect(rig.tools.lastAIEditUndone == false)
