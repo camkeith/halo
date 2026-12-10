@@ -377,7 +377,22 @@ No event column in Day or Week SHALL be narrower than 60 pt. When a cluster need
 - **THEN** one event column and a "+4 more" block are drawn, each at least 60 pt wide, and clicking "+4 more" opens a popover listing all five events
 
 ### Requirement: Click selects and opens timed event details in Day and Week
-A single click or double-click on a timed event block SHALL select it and show its details in Day's ledger or Week's anchored popover. A single click on an all-day or multi-day bar segment, a Month pill or a meeting or recording block SHALL select it; in Day view the selection fills the ledger, and elsewhere it opens nothing. A double-click, Return, Space or ⌘I SHALL open the corresponding detail surface. A single click on a dictation tick SHALL select it and open its popover, and one on a "+N more" block or label SHALL open the overflow popover.
+A single click or double-click on a timed event block SHALL select it and show its details in Day's ledger or Week's anchored popover.
+
+#### Scenario: Select a bar, Month pill, meeting or recording
+- **WHEN** the user clicks an all-day or multi-day bar segment, a Month pill, or a meeting or recording block once
+- **THEN** the object is selected
+- **AND** its details fill the ledger in Day view, while in other views the click opens nothing
+
+#### Scenario: Open details by double-click or keyboard
+- **WHEN** the user double-clicks an object or presses Return, Space or ⌘I with it selected
+- **THEN** its corresponding detail surface opens
+
+#### Scenario: Open a dictation or overflow popover
+- **WHEN** the user clicks a dictation tick once
+- **THEN** the tick is selected and its popover opens
+- **WHEN** the user clicks a "+N more" block or label once
+- **THEN** the overflow popover opens
 
 #### Scenario: Single click on an event
 - **WHEN** the user clicks a timed event block once in Week
