@@ -401,6 +401,14 @@ import Testing
         try await requirePickerCondition("Undo to restore the original due date") {
             rig.host.due == D.date(2026, 12, 11, 15, 0)
         }
+        let undo = try #require(rig.window.undoManager)
+        try #require(undo.redoActionName == "Remove Date")
+        undo.redo()
+        try await requirePickerCondition("Redo to clear the due date again") { rig.host.due == nil }
+        try await rig.press(.commandZ)
+        try await requirePickerCondition("second Undo to restore the original due date") {
+            rig.host.due == D.date(2026, 12, 11, 15, 0)
+        }
         try await rig.press(.character("t"))
         try await requirePickerCondition("the restored due-date field to receive the next typed key") {
             rig.typedLineIsEditing && rig.editedText == "t"
@@ -429,10 +437,38 @@ import Testing
         }
         try await rig.press(.commandZ)
         try await requirePickerCondition("Undo to restore the original due date") { host.due == original }
+        let undo = try #require(rig.window.undoManager)
+        try #require(undo.redoActionName == "Remove Date")
+        undo.redo()
+        try await requirePickerCondition("Redo to clear the due date again") { host.due == nil }
+        try await rig.press(.commandZ)
+        try await requirePickerCondition("second Undo to restore the original due date") { host.due == original }
         try await rig.press(.character("t"))
         try await requirePickerCondition("the due-date field to receive the next typed key") {
             rig.typedLineIsEditing && rig.editedText == "t"
                 && rig.pickerItems.contains { $0.id == DatePickerIdentifier.removeDate }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func deleteWithoutAnUndoManagerOnlyClearsJournalOwnedDates(_ registersUndo: Bool) async throws {
+        let host = PickerHost()
+        host.dueRegistersUndo = registersUndo
+        let rig = try await PickerRig(host: host, hasUndoManager: false)
+        defer { rig.close() }
+        let original = D.date(2026, 12, 11, 15)
+        try #require(host.due == original && rig.window.undoManager == nil)
+        host.requestsDueFocus = true
+        try await requirePickerCondition("initial Due date focus with no picker open") {
+            rig.window.isKeyWindow && host.dueIsFocused && rig.pickerWindow == nil
+        }
+        try await rig.press(.delete)
+        #expect(host.due == (registersUndo ? original : nil))
+        #expect(rig.pickerWindow == nil)
+        if registersUndo {
+            try await rig.press(.space)
+            try await requirePickerCondition { rig.typedLineIsEditing }
+            #expect(!rig.pickerItems.contains { $0.id == DatePickerIdentifier.removeDate })
         }
     }
 
@@ -822,7 +858,7 @@ import Testing
 
     /// The fields window, or with `edge` a small window holding one field ("edge") at that edge, placed by `place`.
     init(
-        host: PickerHost = PickerHost(), edge: Edge? = nil, height: CGFloat = 160,
+        host: PickerHost = PickerHost(), edge: Edge? = nil, height: CGFloat = 160, hasUndoManager: Bool = true,
         place: ((NSWindow) -> Void)? = nil
     ) async throws {
         self.host = host
@@ -833,9 +869,13 @@ import Testing
             } else {
                 NSHostingView(rootView: PickerHostView(host: host))
             }
-        window = NSWindow(
-            contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size), styleMask: [.titled, .closable],
-            backing: .buffered, defer: false)
+        let rect = NSRect(origin: NSPoint(x: 240, y: 240), size: size)
+        if hasUndoManager {
+            window = NSWindow(contentRect: rect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        } else {
+            window = PickerWindowWithoutUndo(
+                contentRect: rect, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        }
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.contentView = hosting
@@ -1238,6 +1278,10 @@ struct AXItem: CustomStringConvertible {
     }
 }
 
+private final class PickerWindowWithoutUndo: NSWindow {
+    override var undoManager: UndoManager? { nil }
+}
+
 @MainActor @Observable final class PickerHost {
     var start = PickerRig.date(2026, 12, 11, 15, 0)
     var focusStartOnOpen = false
@@ -1247,6 +1291,7 @@ struct AXItem: CustomStringConvertible {
     @ObservationIgnored var didClosePicker = false
     var day = PickerRig.date(2026, 12, 7)
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
+    var dueRegistersUndo = true
     var inner = PickerRig.date(2026, 12, 11, 15, 0)
     var outsideText = ""
     var context = DatePickerContext.fixed(now: PickerRig.now, calendar: PickerRig.calendar)
@@ -1285,7 +1330,7 @@ struct PickerHostView: View {
                 .reportFrame("day", host)
             DateField(
                 "Due date", selection: $host.due, timeZone: TimeZone(identifier: "America/Los_Angeles"),
-                context: host.context, marks: { _ in marks }, focus: $dueFocused
+                registersUndo: host.dueRegistersUndo, context: host.context, marks: { _ in marks }, focus: $dueFocused
             )
             .accessibilityIdentifier("field-due")
             .reportFrame("due", host)

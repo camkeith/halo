@@ -100,6 +100,7 @@ public struct DateField: View {
     // MARK: Words (D12)
 
     private var disabled: Bool { isDisabled || !isEnabled }
+    private var canClear: Bool { isOptional && (!registersUndo || undoManager != nil) }
     private var focusBinding: FocusState<Bool>.Binding { focus ?? $ownFocus }
 
     private var words: String? {
@@ -176,7 +177,7 @@ public struct DateField: View {
             return .handled
         // AppKit can deliver the keyboard's backward Delete as DEL instead of SwiftUI's .delete.
         case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
-            guard isOptional, value.wrappedValue != nil,
+            guard canClear, value.wrappedValue != nil,
                 press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty
             else { return .ignored }
             change(to: nil)
@@ -201,7 +202,7 @@ public struct DateField: View {
     private func open(typing characters: String?) {
         guard !disabled else { return }
         var state = DatePickerState(
-            mode: mode, value: value.wrappedValue, timeZone: timeZone, isOptional: isOptional,
+            mode: mode, value: value.wrappedValue, timeZone: timeZone, isOptional: canClear,
             preference: preference, now: context.now(), calendar: context.calendar())
         if let characters { state.type(characters) }
         picker = state
@@ -213,6 +214,8 @@ public struct DateField: View {
     private func change(to new: Date?) {
         let old = value.wrappedValue
         guard new != old else { return }
+        // A field-owned clear must be reversible. Journal-owned fields supply their own Undo.
+        guard new != nil || canClear else { return }
         value.wrappedValue = new
         guard registersUndo, let undoManager else { return }
         DateFieldUndo.register(
@@ -225,7 +228,8 @@ public struct DateField: View {
     static func register(
         _ undoManager: UndoManager, value: Binding<Date?>, restore: Date?, redo: Date?, name: String
     ) {
-        let undo: @MainActor () -> Void = {
+        let undo: @MainActor () -> Void = { [weak undoManager] in
+            guard let undoManager else { return }
             value.wrappedValue = restore
             register(undoManager, value: value, restore: redo, redo: restore, name: name)
         }
