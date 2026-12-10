@@ -107,6 +107,15 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         isShowingCalendar && calendar?.model.service.access == .fullAccess
     }
 
+    var canGoToCalendarToday: Bool {
+        isShowingCalendar && model.state.overlay == nil && model.state.sheet == nil
+    }
+
+    func goToCalendarToday() {
+        guard canGoToCalendarToday else { return }
+        calendar?.today()
+    }
+
     var canGetCalendarInfo: Bool {
         isShowingCalendar && model.state.overlay == nil && model.state.sheet == nil
             && !(NSApp.keyWindow?.firstResponder is NSText) && calendar?.canGetEventInfo == true

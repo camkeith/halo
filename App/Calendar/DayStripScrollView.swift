@@ -172,6 +172,7 @@ final class DayStripScrollView: NSScrollView {
     /// The clock the spring runs on; tests step it by hand.
     var clock: () -> TimeInterval = { CACurrentMediaTime() }
     var openSelection: (() -> Bool)?
+    var goToToday: (() -> Void)?
 
     private var gesture = DayStripGesture()
     private var spring: DayStripSpring?
@@ -197,11 +198,14 @@ final class DayStripScrollView: NSScrollView {
     override func becomeFirstResponder() -> Bool { openSelection != nil || super.becomeFirstResponder() }
 
     override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-            event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76,
-            openSelection?() == true
-        {
-            return
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if event.charactersIgnoringModifiers?.lowercased() == "t", let goToToday {
+                goToToday()
+                return
+            }
+            if event.keyCode == 36 || event.keyCode == 49 || event.keyCode == 76, openSelection?() == true {
+                return
+            }
         }
         super.keyDown(with: event)
     }

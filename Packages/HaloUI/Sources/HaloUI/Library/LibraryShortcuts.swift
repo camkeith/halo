@@ -134,6 +134,7 @@ public enum LibraryShortcuts {
             add(goToDate, "Go to Date", calendarOwner, .bound)
             add(refreshCalendars, "Refresh Calendars", calendarOwner, .bound)
             add(calendarGetInfo, "Get Info", calendarOwner, .bound)
+            add(KeyChord("t", []), "Go to Today", calendarOwner, .bound, .view)
         }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)

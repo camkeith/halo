@@ -126,6 +126,11 @@ enum MainMenu {
         let menu = LibraryViewMenu(title: "View")
         items.forEach(menu.addItem)
         if registry.visibleSections.contains(.calendar) {
+            let today = item("Go to Today", #selector(LibraryViewMenu.goToToday(_:)))
+            today.target = menu
+            today.isHidden = true
+            menu.addItem(today)
+            menu.todayItem = today
             let refresh = chordItem(
                 "Refresh Calendars", #selector(LibraryViewMenu.refreshCalendars(_:)), LibraryShortcuts.refreshCalendars)
             refresh.target = menu
@@ -233,7 +238,13 @@ private nonisolated final class CalendarEventMenu: NSMenu, NSMenuItemValidation 
 }
 
 private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
+    @MainActor weak var todayItem: NSMenuItem?
     @MainActor weak var refreshItem: NSMenuItem?
+
+    @MainActor private var todayController: MainWindowController? {
+        guard let controller = keyLibraryController(), controller.canGoToCalendarToday else { return nil }
+        return controller
+    }
 
     @MainActor private var refreshController: MainWindowController? {
         guard let controller = keyLibraryController(), controller.canRefreshCalendars else { return nil }
@@ -241,11 +252,16 @@ private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuI
     }
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
+        todayItem?.isHidden = keyLibraryController()?.isShowingCalendar != true
         refreshItem?.isHidden = refreshController == nil
     }
 
     @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        refreshController != nil
+        menuItem === todayItem ? todayController != nil : refreshController != nil
+    }
+
+    @MainActor @objc func goToToday(_ sender: Any?) {
+        todayController?.goToCalendarToday()
     }
 
     @MainActor @objc func refreshCalendars(_ sender: Any?) {

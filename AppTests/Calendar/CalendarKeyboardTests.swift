@@ -83,6 +83,62 @@ import Testing
         #expect(model.openPopover == nil)
     }
 
+    @Test func viewMenuContainsAnUnboundGoToTodayItem() throws {
+        let menu = try #require(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+        let item = try #require(menu.item(withTitle: "Go to Today"))
+        #expect(item.keyEquivalent.isEmpty)
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func goToTodayMenuReturnsADisplacedWeekToTheCurrentHours() async throws {
+        let (controller, calendar) = makeWindow()
+        defer { close(controller, calendar) }
+        NSApp.activate()
+        controller.show()
+        try #require(await eventually { controller.window.isKeyWindow })
+        let menu = try #require(NSApp.mainMenu?.item(withTitle: "View")?.submenu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        #expect(menu.item(withTitle: "Go to Today")?.isHidden != false)
+
+        let strip = try await showWeek(controller, calendar)
+        calendar.section.show(.week, containing: calendar.section.now.addingTimeInterval(14 * 86_400))
+        menu.delegate?.menuNeedsUpdate?(menu)
+        let item = try #require(menu.item(withTitle: "Go to Today"))
+        #expect(!item.isHidden)
+        #expect(item.keyEquivalent.isEmpty)
+        let action = try #require(item.action)
+        #expect(NSApp.sendAction(action, to: item.target, from: item))
+        try await expectCurrentHours(calendar, in: strip)
+    }
+
+    @Test func todayKeyReturnsToCurrentHoursButRemainsTextInAnEditor() async throws {
+        let (controller, calendar) = makeWindow()
+        let window = controller.window
+        defer { close(controller, calendar) }
+        let strip = try await showWeek(controller, calendar, requireKeyWindow: false)
+        calendar.section.show(.week, containing: calendar.section.now.addingTimeInterval(14 * 86_400))
+        let displaced = calendar.model.model.period
+        let editor = NSTextView(frame: NSRect(x: 10, y: 10, width: 80, height: 40))
+        strip.addSubview(editor)
+        try #require(window.makeFirstResponder(editor))
+        let t = try keyEvent("t", code: 17, in: window)
+        window.firstResponder?.keyDown(with: t)
+        #expect(editor.string == "t")
+        #expect(calendar.model.model.period == displaced)
+        editor.removeFromSuperview()
+
+        try #require(window.makeFirstResponder(strip))
+        window.firstResponder?.keyDown(with: t)
+        try await expectCurrentHours(calendar, in: strip)
+    }
+
+    private func expectCurrentHours(_ calendar: CalendarSectionHarness, in strip: DayStripScrollView) async throws {
+        #expect(calendar.model.model.period.interval.contains(calendar.section.now))
+        #expect(calendar.section.scrollRequest.minute == 600)
+        let y = 10 * calendar.section.settings.hourHeight
+        try #require(await eventually { abs(strip.contentView.bounds.minY - y) < 1 })
+    }
+
     private func makeWindow() -> (MainWindowController, CalendarSectionHarness) {
         let calendar = CalendarSectionHarness(events: [
             CalendarModelHarness.event("decoy", day: 9, hour: 10),
@@ -95,13 +151,17 @@ import Testing
         return (controller, calendar)
     }
 
-    private func showWeek(_ controller: MainWindowController, _ calendar: CalendarSectionHarness) async throws
-        -> DayStripScrollView
-    {
+    private func showWeek(
+        _ controller: MainWindowController, _ calendar: CalendarSectionHarness, requireKeyWindow: Bool = true
+    ) async throws -> DayStripScrollView {
         controller.model.state.select(.section(.calendar))
         NSApp.activate()
         controller.show()
-        try #require(await eventually { controller.window.isKeyWindow }, "The library window was not key.")
+        if requireKeyWindow {
+            try #require(await eventually { controller.window.isKeyWindow }, "The library window was not key.")
+        } else {
+            calendar.section.setWindowVisible(true)
+        }
         try #require(await calendar.model.drawn(["decoy", "review"]))
         func mountedStrip(in view: NSView?) -> DayStripScrollView? {
             if let strip = view as? DayStripScrollView { return strip }

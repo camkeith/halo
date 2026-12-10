@@ -638,7 +638,8 @@ struct CalendarSectionView: View {
                     model: model, settings: section.settings, calendar: section.calendar, now: section.now,
                     isFocused: section.isGridFocused, isLive: section.isLive,
                     scrollRequest: section.scrollRequest, popovers: section.popovers,
-                    openDay: { [weak section] in section?.openDay($0) }
+                    openDay: { [weak section] in section?.openDay($0) },
+                    goToToday: { [weak section] in section?.today() }
                 ) {
                     section.dismissHiddenList()
                 }

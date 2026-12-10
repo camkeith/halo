@@ -17,6 +17,7 @@ struct CalendarDayWeekView: View {
     let beforeOpenEvent: () -> Void
     let popovers: CalendarPopoverCoordinator
     let openDay: (Date) -> Void
+    let goToToday: (() -> Void)?
     @State private var strip: CalendarStripState
     @State private var fadeOpacity: Double = 1
 
@@ -26,6 +27,7 @@ struct CalendarDayWeekView: View {
         scrollRequest: CalendarScrollRequest = CalendarScrollRequest(minute: 0, id: 0),
         popovers: CalendarPopoverCoordinator = CalendarPopoverCoordinator(),
         openDay: @escaping (Date) -> Void = { _ in },
+        goToToday: (() -> Void)? = nil,
         beforeOpenEvent: @escaping () -> Void = {}
     ) {
         self.model = model
@@ -37,6 +39,7 @@ struct CalendarDayWeekView: View {
         self.scrollRequest = scrollRequest
         self.popovers = popovers
         self.openDay = openDay
+        self.goToToday = goToToday
         self.beforeOpenEvent = beforeOpenEvent
         _strip = State(
             initialValue: CalendarStripState(
@@ -62,7 +65,7 @@ struct CalendarDayWeekView: View {
                 CalendarStripRepresentable(
                     model: model, strip: strip, context: context, settings: settings, calendar: calendar,
                     columnWidth: columnWidth, periodColumns: periodColumns, viewport: area,
-                    scrollRequest: scrollRequest)
+                    scrollRequest: scrollRequest, goToToday: goToToday)
             }
             .opacity(fadeOpacity)
         }
@@ -123,6 +126,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
     let periodColumns: Int
     let viewport: CGFloat
     let scrollRequest: CalendarScrollRequest
+    var goToToday: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -174,6 +178,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         coordinator.model = model
         model.weekStrip = model.period.view == .week ? strip : nil
         coordinator.popovers = self.context.popovers
+        view.goToToday = goToToday
         self.context.popovers.dayGrid = model.period.view == .day ? view : nil
         let beforeOpen = self.context.beforeOpenEvent
         let calendar = self.calendar

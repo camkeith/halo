@@ -105,6 +105,7 @@ import Testing
 
     @Test func viewRowsAreNotMenuRows() {
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
-        #expect(view == ["↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(view == ["T", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(LibraryShortcuts.inAppChords(registry: .shipping)[KeyChord("t", [])] == nil)
     }
 }
