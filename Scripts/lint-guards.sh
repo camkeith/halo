@@ -161,4 +161,7 @@ report eventKitConfinement "$(
         | sed 's|^\./||'
 )"
 
+# 15. Clock times follow the Mac's hour cycle (add-date-picker D15).
+report clockTimes "$(grep -rnE --include='*.swift' '"[^"]*\bH{1,2}:mm(:ss)?[^"]*"' App Packages/HaloUI/Sources)"
+
 exit $failed

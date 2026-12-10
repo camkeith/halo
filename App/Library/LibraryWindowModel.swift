@@ -65,7 +65,9 @@ final class LibraryWindowModel {
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var requestedSearchRange: DateInterval?
     @ObservationIgnored private var copiedTask: Task<Void, Never>?
+    @ObservationIgnored private var calendarObservers: [(NotificationCenter, any NSObjectProtocol)] = []
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
     @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
 
@@ -90,6 +92,41 @@ final class LibraryWindowModel {
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar)
         if calendarMoved && registry.shipped.contains(.calendar) { state.notice = .calendarMoved }
+    }
+
+    isolated deinit {
+        for (center, observer) in calendarObservers { center.removeObserver(observer) }
+    }
+
+    /// Keep Lens bounds and their calendar observable even when the user leaves the library idle.
+    func observeCalendar(
+        in center: NotificationCenter = .default, now: @escaping @Sendable () -> Date = { Date() },
+        calendar: @escaping @MainActor () -> Calendar = { .current }
+    ) {
+        guard calendarObservers.isEmpty else { return }
+        state.useLiveClock(now)
+        let refresh = { @MainActor [weak self] in
+            guard let self else { return }
+            let civilCalendar = calendar()
+            let day = civilCalendar.startOfDay(for: now())
+            guard state.observedDay != day || state.calendar != civilCalendar else { return }
+            var next = state
+            next.observedDay = day
+            next.calendar = civilCalendar
+            state = next
+        }
+        let notifications: [(NotificationCenter, Notification.Name)] = [
+            (center, .NSCalendarDayChanged), (center, .NSSystemTimeZoneDidChange),
+            (center, .NSSystemClockDidChange), (center, NSLocale.currentLocaleDidChangeNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+        ]
+        for (center, name) in notifications {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { refresh() }
+            }
+            calendarObservers.append((center, observer))
+        }
+        refresh()
     }
 
     // MARK: Loading (D20)
@@ -187,7 +224,13 @@ final class LibraryWindowModel {
                 memory.set(mode, for: section)
             }
         }
-        if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds {
+        let clockChanged = old.observedDay != state.observedDay || old.fixedNow != state.fixedNow
+        let boundsChanged = clockChanged && requestedSearchRange != state.effectiveLens.range
+        let searchContextChanged = state.isSearching && (old.calendar != state.calendar || boundsChanged)
+        if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds
+            || searchContextChanged
+        {
+            if searchContextChanged, state.search != nil { state.search = nil }
             runSearch()
         }
         if old.path != state.path { loadTexts() }
@@ -251,6 +294,7 @@ final class LibraryWindowModel {
         guard state.isSearching,
             !(state.destination == .section(.calendar) && state.ownedSections.contains(.calendar))
         else {
+            requestedSearchRange = nil
             if state.search != nil { state.search = nil }
             return
         }
@@ -259,7 +303,9 @@ final class LibraryWindowModel {
         for path in state.effectiveLens.tagPaths.sorted() { query = query.scoped(tag: path) }
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
         let kinds = state.currentKinds
-        let range = state.lens.range
+        let range = state.effectiveLens.range
+        let rangePreset = state.lens.rangePreset
+        requestedSearchRange = range
         let calendar = state.calendar
         let search = self.search
         searchTask = Task { [weak self] in
@@ -269,7 +315,7 @@ final class LibraryWindowModel {
                 self.state.search = SearchResultsState(
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
-                    calendar: calendar, now: self.state.now)
+                    calendar: calendar, now: self.state.now, rangePreset: rangePreset)
             } catch is CancellationError {
                 return
             } catch StoreError.notOpen {

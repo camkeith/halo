@@ -250,15 +250,14 @@
             seed.text.split(separator: "\n").first.map(String.init) ?? "Dictation"
         }
 
-        // MARK: Sheets, the Custom popover and alerts as their own windows (D15)
-
+        /// The shipping Lens opens its range picker on the fixture's clock and dictations.
         @MainActor static var customRange: NSWindow {
-            panel(
-                CustomRangePopover(
-                    initial: CustomRange(from: local(day: -5, hour: 12, minute: 0), to: now), calendar: calendar
-                ) { _ in },
-                title: "Custom range")
+            var state = shipped()
+            state.isRangePickerOpen = true
+            return window(state)
         }
+
+        // MARK: Sheets and alerts as their own windows (D15)
 
         @MainActor static var moveToFolderSheet: NSWindow {
             panel(MoveToFolderSheet(folders: folders, noteCount: 2) { _ in }, title: "Move to a Folder")

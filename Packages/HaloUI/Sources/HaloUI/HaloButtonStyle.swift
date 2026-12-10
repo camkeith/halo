@@ -16,13 +16,19 @@ public struct HaloButtonStyle: ButtonStyle {
     private let role: Role
     private let size: Size
     private let forcePressed: Bool
+    private let highContrast: Bool
 
     /// `forcePressed` shows the pressed state for a control whose press is tracked outside the button's own
     /// click handling (the Hold to Talk control).
     public init(_ role: Role, size: Size = .regular, forcePressed: Bool = false) {
+        self.init(role, size: size, forcePressed: forcePressed, highContrast: false)
+    }
+
+    init(_ role: Role, size: Size = .regular, forcePressed: Bool = false, highContrast: Bool) {
         self.role = role
         self.size = size
         self.forcePressed = forcePressed
+        self.highContrast = highContrast
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -30,7 +36,8 @@ public struct HaloButtonStyle: ButtonStyle {
             label: configuration.label,
             pressed: configuration.isPressed || forcePressed,
             role: role,
-            size: size
+            size: size,
+            highContrast: highContrast
         )
     }
 }
@@ -40,6 +47,7 @@ private struct HaloButtonBody<Label: View>: View {
     let pressed: Bool
     let role: HaloButtonStyle.Role
     let size: HaloButtonStyle.Size
+    let highContrast: Bool
 
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
@@ -50,13 +58,16 @@ private struct HaloButtonBody<Label: View>: View {
             .haloTextStyle(HaloTokens.Typography.label)
             .lineLimit(1)
             .fixedSize()
-            .foregroundStyle(foreground.color)
+            .foregroundStyle(foreground.color(highContrast: highContrast))
             .padding(.horizontal, horizontalPadding)
             .frame(minWidth: minWidth, minHeight: height, maxHeight: height)
-            .background(background.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(.clear), in: shape)
+            .background(
+                background.map { AnyShapeStyle($0.color(highContrast: highContrast)) } ?? AnyShapeStyle(.clear),
+                in: shape
+            )
             .overlay {
                 if role == .secondary, isEnabled {
-                    shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
+                    shape.strokeBorder(HaloTokens.Color.border.color(highContrast: highContrast), lineWidth: 1)
                 }
             }
             .contentShape(shape)

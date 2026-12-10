@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// One Trash row (design.md D13): the title, "Trashed <date>" and when Halo erases the note. The erase instant is
 /// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
@@ -147,10 +148,11 @@ public struct SearchResultsState: Equatable, Sendable {
     /// Every match the query found, capped groups counted in full ("1,204").
     public let total: Int
 
-    /// `kinds` is the scope the query ran over; `range` the Lens range it was limited to.
+    /// `kinds` is the scope the query ran over; `range` is its Lens range, with the chosen preset if any.
     public init(
         query: String, groups: [SearchGroupValue], problems: [String], section: LibrarySection,
-        registry: LibrarySectionRegistry, kinds: Set<ItemKind>, range: DateInterval?, calendar: Calendar, now: Date
+        registry: LibrarySectionRegistry, kinds: Set<ItemKind>, range: DateInterval?, calendar: Calendar, now: Date,
+        rangePreset: DateRangePreset? = nil
     ) {
         self.query = query
         self.problems = problems
@@ -181,7 +183,8 @@ public struct SearchResultsState: Equatable, Sendable {
         var sentence = "No matches for '\(query)' in \(scope)"
         let action: SearchNoResult.Action?
         if let range {
-            sentence += " " + LibraryFormat.relativeRangePhrase(range, calendar: calendar, now: now)
+            let phrase = LibraryFormat.relativeRangePhrase(range, calendar: calendar, now: now, preset: rangePreset)
+            sentence += " " + phrase
             action = .searchAllTime
         } else if section != .home && registry.widerScopeAddsKinds(from: section) {
             action = .searchEverything

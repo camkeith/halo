@@ -176,6 +176,32 @@ import Testing
         #expect(results.noResult?.action?.title == "Search All Time")
     }
 
+    @Test(arguments: [LensRangeOption.last7Days, .last30Days])
+    func noResultNamesTheRollingLensRange(_ option: LensRangeOption) throws {
+        let now = LibraryTestSupport.now
+        let range = try #require(option.interval(now: now, calendar: enUS))
+        let results = SearchResultsState(
+            query: "pricing", groups: [], problems: [], section: .dictations,
+            registry: .shipping, kinds: [.dictation], range: range, calendar: enUS, now: now)
+        #expect(
+            results.noResult
+                == SearchNoResult(
+                    sentence: "No matches for 'pricing' in dictations in the \(option.title.lowercased()).",
+                    action: .searchAllTime))
+    }
+
+    @Test func noResultUsesTheChosenPresetWhenIntervalsMatch() throws {
+        // December 5 is a Saturday in this Sunday-first calendar.
+        let now = LibraryTestSupport.local(enUS, 2026, 12, 5)
+        let week = try #require(LensRangeOption.thisWeek.interval(now: now, calendar: enUS))
+        try #require(week == LensRangeOption.last7Days.interval(now: now, calendar: enUS))
+        let results = SearchResultsState(
+            query: "pricing", groups: [], problems: [], section: .dictations,
+            registry: .shipping, kinds: [.dictation], range: week, calendar: enUS, now: now,
+            rangePreset: .last7Days)
+        #expect(results.noResult?.sentence == "No matches for 'pricing' in dictations in the last 7 days.")
+    }
+
     @Test func noResultActionsFollowTheScope() {
         let now = LibraryTestSupport.now
         let shipping = SearchResultsState(
@@ -270,7 +296,7 @@ import Testing
             strings += LibrarySection.allCases.map(\.title)
         }
         strings += [EmptyStateCopy.folder(named: "Clients").sentence, EmptyStateCopy.tag("review").title]
-        strings += LensRangeOption.allCases.map(\.title) + [CustomRange.endBeforeStart]
+        strings += LensRangeOption.allCases.map(\.title)
         strings += KindSelection.options(registry: LibraryTestSupport.fixtureRegistry).map(\.title)
         strings += [SearchNoResult.Action.searchAllTime.title, SearchNoResult.Action.searchEverything.title]
         for action in [FilteredEmpty.Action.showAllTime, .clearTags, .showAllKinds] {

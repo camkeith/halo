@@ -8,19 +8,18 @@ let package = Package(
         .library(name: "HaloUI", targets: ["HaloUI"])
     ],
     dependencies: [
-        // Test-only: the calendar layout suites run TimeGridLayout with HaloCore's real CalendarTimeRules. The HaloUI
-        // library itself has no package dependencies (add-calendar-views D4).
         .package(path: "../HaloCore")
     ],
     targets: [
         .target(
             name: "HaloUI",
+            dependencies: [.product(name: "HaloCore", package: "HaloCore")],
             resources: [.copy("Resources/Fonts"), .copy("Resources/Brand"), .copy("Resources/Glyphs")],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),
         .testTarget(
             name: "HaloUITests",
-            dependencies: ["HaloUI", "HaloCore"],
+            dependencies: ["HaloUI", .product(name: "HaloCore", package: "HaloCore")],
             exclude: ["IslandSnapshots"],
             swiftSettings: [.treatAllWarnings(as: .error)]
         ),

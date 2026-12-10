@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
@@ -191,6 +192,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
     public var lens: Lens
+    public var isRangePickerOpen = false
     public var kinds: KindSelection
     public var path: [LibraryRoute]
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
@@ -216,8 +218,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
-    /// A fixed instant for fixtures and tests; nil is the clock.
+    /// A fixed instant for fixtures and tests; nil uses the live clock.
     public var fixedNow: Date?
+    /// Invalidates the window when the observed civil day changes. Reads do not use this as a clock.
+    public var observedDay: Date?
+    private var liveClock: LiveClock?
+
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
     /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
@@ -280,7 +286,26 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.showFineness = showFineness
     }
 
-    public var now: Date { fixedNow ?? Date() }
+    private final class LiveClock: Equatable, Sendable {
+        let now: @Sendable () -> Date
+
+        init(_ now: @escaping @Sendable () -> Date) { self.now = now }
+
+        static func == (lhs: LiveClock, rhs: LiveClock) -> Bool { lhs === rhs }
+    }
+
+    /// Installs the live time source. `fixedNow` still overrides it for fixtures.
+    public mutating func useLiveClock(_ now: @escaping @Sendable () -> Date) {
+        liveClock = LiveClock(now)
+    }
+
+    var clockNow: @Sendable () -> Date {
+        if let fixedNow { return { fixedNow } }
+        if let liveClock { return liveClock.now }
+        return { Date() }
+    }
+
+    public var now: Date { clockNow() }
 
     public var section: LibrarySection { destination.section }
 
@@ -354,9 +379,65 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The window's Lens plus the destination's own tag.
     public var effectiveLens: Lens {
+        effectiveLens(at: now)
+    }
+
+    private func effectiveLens(at now: Date) -> Lens {
         var lens = lens
+        if let preset = lens.rangePreset { lens.range = preset.interval(now: now, calendar: calendar) }
         if case .tag(let path) = destination { lens.tagPaths.insert(path) }
         return lens
+    }
+
+    /// Dots use the current section, kinds and tags but are not restricted to the old Lens range.
+    public func daysWithItems(in interval: DateInterval) -> Set<Date> {
+        var filter = effectiveLens
+        filter.range = interval
+        let calendar = Calendar.gregorian(matching: calendar)
+        return Set(viewState.filtered(lens: filter, kinds: currentKinds).map { calendar.startOfDay(for: $0.createdAt) })
+    }
+
+    var rangeOption: LensRangeOption { LensRangeOption.option(for: lens, now: now, calendar: calendar) }
+
+    func rangeTitle(for option: LensRangeOption) -> String {
+        guard option == .custom, let range = lens.range else { return option.title }
+        return DateEntryFormat.rangeWords(range, calendar: calendar, now: now)
+    }
+
+    var rangePickerState: DatePickerState {
+        // The range initializer supplies DateDefaults.rangeOpening and uses the recent preference.
+        let now = fixedNow ?? calendar.startOfDay(for: now)
+        return DatePickerState(range: effectiveLens(at: now).range, now: now, calendar: calendar)
+    }
+
+    mutating func applyPickerRange(_ range: DateInterval, preset: DateRangePreset?) {
+        let now = now
+        if let preset {
+            // A chip can close just as the day changes. Keep the days it selected rather than moving
+            // them at commit, and do not substitute a different preset for the one the user chose.
+            if preset.interval(now: now, calendar: calendar) == range {
+                chooseLensRangePreset(preset)
+            } else {
+                lens.range = range
+            }
+            return
+        }
+        let existing = lens.rangePreset
+        // An unchanged range can match two presets today that will mean different days tomorrow.
+        let matching =
+            existing?.interval(now: now, calendar: calendar) == range
+            ? existing
+            : LensRangeOption.option(for: range, now: now, calendar: calendar).preset
+        if let preset = matching {
+            chooseLensRangePreset(preset)
+        } else {
+            lens.range = range
+        }
+    }
+
+    mutating func chooseLensRangePreset(_ preset: DateRangePreset?) {
+        lens.range = nil
+        lens.rangePreset = preset
     }
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
@@ -438,7 +519,8 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = trash.count
         } else if ownedSections.contains(section), mode == .timeline, let dates = ownerRowDates[section] {
             count =
-                lens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count } ?? dates.count
+                effectiveLens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count }
+                ?? dates.count
         } else {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
@@ -494,7 +576,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// Row ids in drawing order for the current mode, or for the results while searching.
     public var visibleRowIDs: [String] {
-        if isSearching, let search {
+        if isSearching {
+            guard let search else { return [] }
             return mode == .timeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }

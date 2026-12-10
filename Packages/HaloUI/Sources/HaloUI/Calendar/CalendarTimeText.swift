@@ -1,7 +1,7 @@
 import Foundation
 
-/// Calendar clock times in the Mac's locale and hour cycle (CLOCK TIMES: `Date.FormatStyle`, never "HH:mm"). The
-/// calendar carries the display zone and the locale.
+/// Calendar clock times use `Date.FormatStyle` for the Mac's locale and hour cycle. The calendar carries the
+/// display zone and the locale.
 public enum CalendarTimeText {
     /// "3:30 PM" in en_US, "15:30" in en_GB. An exact hour drops the zero minutes: "3 PM", "15".
     public static func time(_ date: Date, calendar: Calendar) -> String {

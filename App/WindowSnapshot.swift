@@ -1,8 +1,24 @@
 #if DEBUG
     import AppKit
+    import Darwin
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
+
+    @MainActor
+    protocol SnapshotPlacement {
+        func place(on screen: NSScreen)
+    }
+
+    extension SnapshotGeometry {
+        static func place(_ window: NSWindow, on screen: NSScreen?) {
+            if let fixture = window as? SnapshotPlacement, let screen {
+                fixture.place(on: screen)
+            } else {
+                window.center()
+            }
+        }
+    }
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
@@ -58,6 +74,34 @@
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
             ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
+            // add-date-picker D16
+            ("date-picker-fields", { DatePickerFixtures.fields() }),
+            ("date-picker-date", { DatePickerFixtures.single(mode: .date) }),
+            ("date-picker-date-time", { DatePickerFixtures.single() }),
+            ("date-picker-date-time-24h", { DatePickerFixtures.single(twentyFourHour: true) }),
+            ("date-picker-date-time-remove", { DatePickerFixtures.single(optional: true) }),
+            ("date-picker-empty-optional", { DatePickerFixtures.single(optional: true, empty: true) }),
+            ("date-picker-typed", { DatePickerFixtures.single(sample: .typed) }),
+            ("date-picker-typed-pending", { DatePickerFixtures.single(mode: .date, sample: .pending) }),
+            ("date-picker-typed-unreadable", { DatePickerFixtures.single(sample: .unreadable) }),
+            ("date-picker-typed-rolled", { DatePickerFixtures.single(optional: true, empty: true, sample: .rolled) }),
+            ("date-picker-typed-time-only", { DatePickerFixtures.single(sample: .timeOnly) }),
+            ("date-picker-time-zone", { DatePickerFixtures.single(sample: .timeZone) }),
+            ("date-picker-time-error", { DatePickerFixtures.single(sample: .timeError) }),
+            ("date-picker-month-four-rows", { DatePickerFixtures.grid(.fourRows) }),
+            ("date-picker-month-six-rows", { DatePickerFixtures.grid(.sixRows) }),
+            ("date-picker-hover", { DatePickerFixtures.grid(.hover) }),
+            ("date-picker-focused-day", { DatePickerFixtures.grid(.focus) }),
+            ("date-picker-flipped", { DatePickerFixtures.edge(.bottom) }),
+            ("date-picker-edge-shifted", { DatePickerFixtures.edge(.right) }),
+            ("date-picker-edge-left", { DatePickerFixtures.edge(.left) }),
+            ("date-picker-nested", { DatePickerFixtures.nested() }),
+            ("date-picker-contrast", { DatePickerFixtures.contrast() }),
+            ("date-picker-range-contrast", { DatePickerFixtures.rangeContrast() }),
+            ("date-picker-range-dragging", { DatePickerFixtures.range(.dragging) }),
+            ("date-picker-range-across-months", { DatePickerFixtures.range(.acrossMonths) }),
+            ("date-picker-range-typed", { DatePickerFixtures.range(.typed) }),
+            ("date-picker-range-unreadable", { DatePickerFixtures.range(.unreadable) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
@@ -284,6 +328,7 @@
             case missingScreen
             case missingWindow
             case missingDisplay
+            case emptyCapture
             case missingPNG
         }
 
@@ -312,29 +357,20 @@
             return true
         }
 
-        /// The window as composited on screen, at backing scale, in sRGB, without shadows. Native child windows
-        /// may extend outside their parent; capture their union on the parent display (add-calendar-views D37).
-        static func capture(_ window: NSWindow) async throws -> CGImage {
+        /// The window and its visible attachments as composited on its display, at backing scale in sRGB,
+        /// clipped to the display and without shadows.
+        static func capture(_ window: NSWindow, requiredChildCount: Int = 0) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                     as? CGDirectDisplayID
             else { throw SnapshotError.missingScreen }
-            let children = (window.childWindows ?? []).filter(\.isVisible)
-            let frame =
-                children.isEmpty
-                ? window.frame : children.reduce(window.frame) { $0.union($1.frame) }.intersection(screen.frame)
-            // ScreenCaptureKit measures from the display's top-left corner.
-            let sourceRect = CGRect(
-                x: frame.minX - screen.frame.minX,
-                y: screen.frame.maxY - frame.maxY,
-                width: frame.width,
-                height: frame.height
-            )
-            let attached = [window.attachedSheet].compactMap { $0 } + children
+            let capture = SnapshotGeometry.capture(window, on: screen.frame)
+            guard !capture.sourceRect.isEmpty else { throw SnapshotError.emptyCapture }
             return try await grab(
-                windowIDs: ([window] + attached).map { CGWindowID($0.windowNumber) },
+                windowIDs: capture.windows.map { CGWindowID($0.windowNumber) },
+                requiredChildCount: requiredChildCount,
                 displayID: displayID,
-                sourceRect: sourceRect,
+                sourceRect: capture.sourceRect,
                 scale: window.backingScaleFactor
             )
         }
@@ -342,15 +378,17 @@
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
             windowIDs: [CGWindowID],
+            requiredChildCount: Int,
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
             let scWindows = content.windows.filter { windowIDs.contains($0.windowID) }
-            guard scWindows.contains(where: { $0.windowID == windowIDs.first }) else {
-                throw SnapshotError.missingWindow
-            }
+            let hasRequiredWindows = SnapshotGeometry.hasRequiredWindows(
+                windowIDs, available: Set(scWindows.map(\.windowID)), requiredChildCount: requiredChildCount
+            )
+            guard hasRequiredWindows else { throw SnapshotError.missingWindow }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
@@ -378,7 +416,7 @@
             window.appearance = NSAppearance(named: appearance)
             // Join the active Space even if another app is full-screen.
             window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
-            window.center()
+            SnapshotGeometry.place(window, on: NSScreen.main)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             window.contentView?.layoutSubtreeIfNeeded()
@@ -397,15 +435,24 @@
 
         static func keyStatus(_ window: NSWindow) -> String {
             if (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true { return "panel" }
-            let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
-            return "\(window.isKeyWindow || attached.contains(where: \.isKeyWindow))"
+            let isKey = SnapshotGeometry.visibleTree(rootedAt: window).contains(where: \.isKeyWindow)
+            return "\(isKey)"
+        }
+
+        static func prepareOutputDirectory(_ folder: String) throws -> URL {
+            // `open` launches with `/` as the working directory, so a relative folder is refused.
+            guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
+            // A trailing slash can make mkdir follow a dangling final symlink on macOS.
+            let path = folder.lastIndex(where: { $0 != "/" }).map { String(folder[...$0]) } ?? "/"
+            // Claim the leaf in one operation. Foundation's intermediate-directory creation accepts an existing leaf.
+            guard mkdir(path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return URL(filePath: path, directoryHint: .isDirectory)
         }
 
         private static func run(folder: String) async throws {
-            // `open` launches with `/` as the working directory, so a relative folder is refused.
-            guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
-            let directory = URL(filePath: folder, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let directory = try prepareOutputDirectory(folder)
             for entry in windows {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
@@ -413,16 +460,30 @@
                     let closePopover = try await show(window, entry: entry, appearance: appearance)
                     defer { closePopover?() }
                     let key = keyStatus(window)
-                    let image = try await capture(window)
+                    let childCount = entry.afterShow == nil ? requiredChildCount(for: entry.name) : 1
+                    let image = try await capture(window, requiredChildCount: childCount)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     let file = "\(entry.name)-\(label).png"
-                    try png.write(to: directory.appending(path: file))
+                    try png.write(to: directory.appending(path: file), options: .withoutOverwriting)
                     // The file name only, never the folder.
-                    let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    var line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    if let child = window.childWindows?.first(where: \.isVisible) {
+                        let size = child.frame.size
+                        line += " popover=\(Int(size.width))x\(Int(size.height))"
+                    }
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
                 }
+            }
+        }
+
+        private static func requiredChildCount(for name: String) -> Int {
+            switch name {
+            case "date-picker-fields": 0
+            case "date-picker-nested": 2
+            case "library-shipping-lens-custom": 1
+            default: name.hasPrefix("date-picker-") ? 1 : 0
             }
         }
 

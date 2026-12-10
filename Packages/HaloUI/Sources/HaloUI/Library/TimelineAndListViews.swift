@@ -522,19 +522,22 @@ struct LibraryTableView: View {
 /// The Lens bar (D5): the range menu, the tag tokens and Home's kinds menu (each only when it can act, D2), and
 /// Clear when the Lens is not All time with no tags. A pinned row on opaque `ground`, never glass.
 struct LensBar: View {
+    private static let rangeIdentifier = "library-lens-range"
     @Binding var state: LibraryWindowState
-    @State private var customShown = false
+    @State private var pickerState: DatePickerState?
+    @FocusState private var rangeFocused: Bool
 
     var body: some View {
-        let calendar = state.calendar
-        let now = state.now
+        let snapshot = state
+        let selected = snapshot.rangeOption
+        let context = pickerContext(for: snapshot)
         HStack(spacing: HaloTokens.Spacing.md) {
             Menu {
                 ForEach(LensRangeOption.allCases, id: \.self) { option in
                     Button {
                         choose(option)
                     } label: {
-                        if option == LensRangeOption.option(for: state.lens.range, now: now, calendar: calendar) {
+                        if option == selected {
                             Label(option.title, systemImage: "checkmark")
                         } else {
                             Text(option.title)
@@ -542,22 +545,23 @@ struct LensBar: View {
                     }
                 }
             } label: {
-                Label(rangeTitle, systemImage: "calendar")
+                Label(snapshot.rangeTitle(for: selected), systemImage: "calendar")
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .fixedSize()
             .help("Range")
-            .popover(isPresented: $customShown, arrowEdge: .bottom) {
-                CustomRangePopover(
-                    initial: CustomRange(
-                        from: state.lens.range?.start ?? now,
-                        to: state.lens.range.map { $0.end.addingTimeInterval(-1) } ?? now),
-                    calendar: calendar
-                ) { range in
-                    customShown = false
-                    if let range { state.lens.range = range }
-                }
+            .accessibilityIdentifier(Self.rangeIdentifier)
+            .focused($rangeFocused)
+            .dateRangePickerPopover(
+                isPresented: $state.isRangePickerOpen,
+                state: Binding(
+                    get: { pickerState ?? state.rangePickerState },
+                    set: { pickerState = $0 }),
+                context: context, marks: { snapshot.daysWithItems(in: $0) }, focus: $rangeFocused,
+                menuIdentifier: Self.rangeIdentifier
+            ) { range, preset in
+                state.applyPickerRange(range, preset: preset)
             }
             if state.registry.showsTagLens(hasTags: !state.snapshot.tags.isEmpty) {
                 TagLens(state: $state)
@@ -593,19 +597,26 @@ struct LensBar: View {
         .background(HaloTokens.Color.ground.color)
     }
 
-    /// The menu's label: the preset's name, or the custom range's days ("1 to 7 December").
-    private var rangeTitle: String {
-        let option = LensRangeOption.option(for: state.lens.range, now: state.now, calendar: state.calendar)
-        guard option == .custom, let range = state.lens.range else { return option.title }
-        let phrase = LibraryFormat.rangePhrase(range, calendar: state.calendar, now: state.now)
-        return String(phrase.drop { $0 != " " }.dropFirst())
+    private func pickerContext(for snapshot: LibraryWindowState) -> DatePickerContext {
+        let calendar = snapshot.calendar
+        if let now = snapshot.fixedNow { return .fixed(now: now, calendar: calendar) }
+        var context = DatePickerContext.system
+        if snapshot.observedDay != nil {
+            context.calendar = { calendar }
+        }
+        // This picker resolves whole days. A stable instant within each day avoids a refresh on every redraw.
+        let now = snapshot.clockNow
+        let pickerCalendar = context.calendar
+        context.now = { pickerCalendar().startOfDay(for: now()) }
+        return context
     }
 
     private func choose(_ option: LensRangeOption) {
         if option == .custom {
-            customShown = true
+            pickerState = state.rangePickerState
+            state.isRangePickerOpen = true
         } else {
-            state.lens.range = option.interval(now: state.now, calendar: state.calendar)
+            state.chooseLensRangePreset(option.preset)
         }
     }
 }
@@ -655,86 +666,20 @@ private struct TagLens: View {
     }
 }
 
-/// Custom… (D5): From and To in stepper fields, an inline error when To is before From, Cancel and Apply.
-public struct CustomRangePopover: View {
-    @State private var range: CustomRange
-    private let calendar: Calendar
-    private let done: @MainActor (DateInterval?) -> Void
-
-    /// `done` receives the interval on Apply and nil on Cancel.
-    public init(initial: CustomRange, calendar: Calendar, done: @escaping @MainActor (DateInterval?) -> Void) {
-        _range = State(initialValue: initial)
-        self.calendar = calendar
-        self.done = done
-    }
-
-    public var body: some View {
-        let error = range.error(calendar: calendar)
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
-            Text("Custom range")
-                .haloTextStyle(HaloTokens.Typography.headline)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-            Grid(alignment: .leading, horizontalSpacing: HaloTokens.Spacing.md, verticalSpacing: HaloTokens.Spacing.sm)
-            {
-                GridRow {
-                    Text("From")
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                    DateField(label: "From", date: $range.from)
-                }
-                GridRow {
-                    Text("To")
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                    DateField(label: "To", date: $range.to)
-                }
-            }
-            .environment(\.calendar, calendar)
-            .environment(\.timeZone, calendar.timeZone)
-            InlineError(message: error)
-            HStack {
-                Spacer()
-                Button("Cancel") { done(nil) }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(HaloButtonStyle(.secondary))
-                Button("Apply") { done(range.interval(calendar: calendar)) }
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(HaloButtonStyle(.primary))
-                    .disabled(error != nil)
-            }
-        }
-        .padding(HaloTokens.Spacing.xl)
-        .frame(width: 300)
-        .background(HaloTokens.Color.surface.color)
-    }
-}
-
-/// A date field with a visible boundary (DESIGN.md Inputs: a field's edge meets 3:1): the system's stepper field,
-/// whose bezel does, where the plain field style draws a borderless well (1.77:1 light, 2.32:1 dark).
-private struct DateField: View {
-    let label: String
-    @Binding var date: Date
-
-    var body: some View {
-        DatePicker(label, selection: $date, displayedComponents: .date)
-            .labelsHidden()
-            .datePickerStyle(.stepperField)
-    }
-}
-
 /// The one-line error under a field (DESIGN.md Inputs): the error glyph and the message in caption. Nothing when
 /// there is no error, so the layout does not jump the default button around.
 struct InlineError: View {
     let message: String?
+    var highContrast = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
             Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(HaloTokens.Color.error.color)
+                .foregroundStyle(HaloTokens.Color.error.color(highContrast: highContrast))
                 .accessibilityHidden(true)
             Text(message ?? " ")
                 .haloTextStyle(HaloTokens.Typography.caption)
-                .foregroundStyle(HaloTokens.Color.ink.color)
+                .foregroundStyle(HaloTokens.Color.ink.color(highContrast: highContrast))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .opacity(message == nil ? 0 : 1)
