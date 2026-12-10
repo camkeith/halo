@@ -108,6 +108,8 @@ struct AskOwnerView: View {
             }
             .coordinateSpace(.named("askColumn"))
         }
+        .onChange(of: target) { session.attachmentPreview.close() }
+        .onDisappear { session.attachmentPreview.close() }
         .task(id: target) {
             if let target {
                 await session.watchChat(target.id, revealing: target.versionID)

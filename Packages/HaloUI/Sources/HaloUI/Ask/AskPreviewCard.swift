@@ -93,13 +93,19 @@ public struct AskCardInput: Identifiable, Equatable {
 public struct AskCardActions {
     public var preview: @MainActor (String) -> Void
     public var remove: @MainActor (String) -> Void
+    public var anchoredPreview: (@MainActor (String, NSView) -> Void)?
+    public var anchoredPreviewIDs: Set<String>
 
     public init(
         preview: @escaping @MainActor (String) -> Void = { _ in },
-        remove: @escaping @MainActor (String) -> Void = { _ in }
+        remove: @escaping @MainActor (String) -> Void = { _ in },
+        anchoredPreview: (@MainActor (String, NSView) -> Void)? = nil,
+        anchoredPreviewIDs: Set<String> = []
     ) {
         self.preview = preview
         self.remove = remove
+        self.anchoredPreview = anchoredPreview
+        self.anchoredPreviewIDs = anchoredPreviewIDs
     }
 }
 
@@ -168,44 +174,20 @@ public struct AskPreviewCard: View {
 
     public var body: some View {
         ZStack(alignment: .topTrailing) {
-            Button {
-                actions.preview(card.id)
-            } label: {
-                content
-                    .frame(width: card.size.width, height: card.size.height, alignment: .leading)
-                    .background(background)
-                    .contentShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
-            }
-            .buttonStyle(.plain)
-            .focused($focused, equals: .body)
-            .accessibilityFocused($accessibilityFocus, equals: .body)
-            .preference(key: AskRowFocusKey.self, value: focused != nil || accessibilityFocus != nil)
-            .help(tooltip)
-            .accessibilityLabel(card.accessibilityLabel)
-            .accessibilityHint(card.kind == .pasted ? "Opens the text to edit" : "Opens a preview")
-            .accessibilityActions {
-                if removable {
-                    Button("Remove") { actions.remove(card.id) }
+            if let preview = actions.anchoredPreview, actions.anchoredPreviewIDs.contains(card.id) {
+                cardFace.accessibilityHidden(true).overlay {
+                    AskPressControl(
+                        label: card.accessibilityLabel, activateFrom: { preview(card.id, $0) },
+                        hint: "Opens a preview"
+                    )
+                    .help(tooltip)
                 }
+            } else {
+                previewButton
             }
 
             if removable {
-                Button {
-                    actions.remove(card.id)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(HaloTokens.Color.onGraphite.color)
-                        .frame(width: 20, height: 20)
-                        .background(Circle().fill(HaloTokens.Color.graphite.color))
-                }
-                .buttonStyle(.plain)
-                .focused($focused, equals: .remove)
-                .accessibilityFocused($accessibilityFocus, equals: .remove)
-                .offset(x: Self.badgeRoom, y: -Self.badgeRoom)
-                .opacity(hovering || focused != nil ? 1 : 0)
-                .help("Remove")
-                .accessibilityLabel("Remove \(card.kind == .pasted ? "pasted text" : card.name)")
+                removeButton
             }
         }
         .padding(.top, removable ? Self.badgeRoom : 0)
@@ -215,6 +197,52 @@ public struct AskPreviewCard: View {
                 hovering = inside
             }
         }
+    }
+
+    private var cardFace: some View {
+        content
+            .frame(width: card.size.width, height: card.size.height, alignment: .leading)
+            .background(background)
+            .contentShape(RoundedRectangle(cornerRadius: HaloTokens.Radius.xl))
+    }
+
+    private var previewButton: some View {
+        Button {
+            actions.preview(card.id)
+        } label: {
+            cardFace
+        }
+        .buttonStyle(.plain)
+        .focused($focused, equals: .body)
+        .accessibilityFocused($accessibilityFocus, equals: .body)
+        .preference(key: AskRowFocusKey.self, value: focused != nil || accessibilityFocus != nil)
+        .help(tooltip)
+        .accessibilityLabel(card.accessibilityLabel)
+        .accessibilityHint(card.kind == .pasted ? "Opens the text to edit" : "Opens a preview")
+        .accessibilityActions {
+            if removable {
+                Button("Remove") { actions.remove(card.id) }
+            }
+        }
+    }
+
+    private var removeButton: some View {
+        Button {
+            actions.remove(card.id)
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(HaloTokens.Color.onGraphite.color)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(HaloTokens.Color.graphite.color))
+        }
+        .buttonStyle(.plain)
+        .focused($focused, equals: .remove)
+        .accessibilityFocused($accessibilityFocus, equals: .remove)
+        .offset(x: Self.badgeRoom, y: -Self.badgeRoom)
+        .opacity(hovering || focused != nil ? 1 : 0)
+        .help("Remove")
+        .accessibilityLabel("Remove \(card.kind == .pasted ? "pasted text" : card.name)")
     }
 
     private var tooltip: String {

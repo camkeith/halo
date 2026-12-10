@@ -191,7 +191,9 @@ private struct AskStarterRow: View {
 struct AskPressControl: NSViewRepresentable {
     let label: String
     var value: String? = nil
-    let activate: () -> Void
+    var activateFrom: ((NSView) -> Void)? = nil
+    var hint: String? = nil
+    var activate: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> Control {
         let control = Control(title: "", target: nil, action: #selector(Control.press))
@@ -205,19 +207,28 @@ struct AskPressControl: NSViewRepresentable {
     func updateNSView(_ control: Control, context: Context) {
         control.setAccessibilityLabel(label)
         control.setAccessibilityValue(value)
+        control.setAccessibilityHelp(hint)
+        control.toolTip = hint
         control.activate = activate
+        control.activateFrom = activateFrom
     }
 
     static func dismantleNSView(_ control: Control, coordinator: ()) {
         control.activate = nil
+        control.activateFrom = nil
     }
 
     final class Control: NSButton {
         var activate: (() -> Void)?
-        @objc func press() { activate?() }
+        var activateFrom: ((NSView) -> Void)?
+        override var acceptsFirstResponder: Bool { activateFrom != nil || super.acceptsFirstResponder }
+
+        @objc func press() {
+            if let activateFrom { activateFrom(self) } else { activate?() }
+        }
 
         override func accessibilityPerformPress() -> Bool {
-            guard isEnabled, activate != nil else { return false }
+            guard isEnabled, activate != nil || activateFrom != nil else { return false }
             press()
             return true
         }

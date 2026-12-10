@@ -127,6 +127,11 @@ enum AskViewInputs {
             let draft = edit.flatMap { $0.versionID == version.id ? $0 : nil }
             let count = canChangeVersion && edit == nil ? (counts[version.turnID] ?? 1) : 1
             let message = message(transcript, version: version, now: now, edit: draft, count: count)
+            let pdfs =
+                draft == nil
+                ? version.attachments.indices.filter {
+                    transcript.blobs[version.attachments[$0].blobHash]?.kind == "pdf"
+                } : []
             let owner = AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "You") {
                 AskMessageRow(
                     message: message,
@@ -143,14 +148,27 @@ enum AskViewInputs {
                         && (draft.map { $0.attachmentCount < AskAttachmentLimits.perMessage } ?? false),
                     canEdit: canChangeVersion && edit == nil,
                     appearance: appearance,
-                    cards: AskCardActions(remove: { card in
-                        guard let draft else { return }
-                        if let index = Int(card) {
-                            session.removeEditCard(draft.id, index: index)
-                        } else {
-                            session.removeAddedEditFile(draft.id, fileID: card)
-                        }
-                    }),
+                    cards: AskCardActions(
+                        remove: { card in
+                            guard let draft else { return }
+                            if let index = Int(card) {
+                                session.removeEditCard(draft.id, index: index)
+                            } else {
+                                session.removeAddedEditFile(draft.id, fileID: card)
+                            }
+                        },
+                        anchoredPreview: { id, anchor in
+                            guard let card = Int(id), let index = pdfs.firstIndex(of: card),
+                                session.transcript?.thread.id == transcript.thread.id,
+                                session.transcript?.thread.selectedPath().contains(where: { $0.id == version.id })
+                                    == true
+                            else { return }
+                            let items = pdfs.map { index in
+                                let reference = version.attachments[index]
+                                return AttachmentPreviewController.Item(hash: reference.blobHash, name: reference.name)
+                            }
+                            session.attachmentPreview.show(items, at: index, from: anchor)
+                        }, anchoredPreviewIDs: Set(pdfs.map(String.init))),
                     toggleLookIn: { kind in
                         guard let draft else { return nil }
                         return session.toggleEditScope(draft.id, kind: kind).map { lookIn($0).menu }

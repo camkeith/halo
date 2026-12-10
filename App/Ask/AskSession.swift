@@ -13,6 +13,7 @@ import Observation
     }
 
     @ObservationIgnored private let store: LocalStore
+    @ObservationIgnored private(set) lazy var attachmentPreview = AttachmentPreviewController(store: store)
     @ObservationIgnored private let runner: AskRunner
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?

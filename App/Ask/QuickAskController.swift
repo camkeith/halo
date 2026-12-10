@@ -51,6 +51,7 @@ import SwiftUI
 
     func hide() {
         guard isPresented else { return }
+        session.attachmentPreview.close()
         isPresented = false
         panel.orderOut(nil)
     }
