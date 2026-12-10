@@ -290,7 +290,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             libraryModel.askNotices = notices
             askSession = AskSession(
                 store: store, runner: runner, languageModels: languageModels,
-                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
+                checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
             askSession?.notices = notices
             if let quickAskRegistration {
                 let state = QuickAskChordState(defaults: defaults)
@@ -378,7 +380,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard quickAsk == nil else { return }
             let session = AskSession(
                 store: store, runner: askRunner, languageModels: languageModels,
-                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
+                checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
             session.dictation = dictation?.controller
             session.notices = askSession?.notices
             quickAsk = QuickAskController(

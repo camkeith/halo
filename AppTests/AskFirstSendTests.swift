@@ -552,7 +552,10 @@ import Testing
         await library.storeOpened()
         library.state.select(.section(.ask))
         let runner = AskRunner(store: fixture.store, service: AskFirstSendTests.RecordingService(), tier: .essentials)
-        let session = AskSession(store: fixture.store, runner: runner)
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            checkSpeechStatus: { .init(engines: [.ultra: .notInstalled], appleLanguages: [.en]) },
+            openSpeechModels: { Issue.record("Available Apple speech is a valid fallback") })
         let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
         let panel =
             quickAsk
@@ -588,10 +591,9 @@ import Testing
         docked.setSelectedRange(NSRange(location: 4, length: 0))
 
         try pressDockedMic(in: window, field: docked)
-        try await AskFirstSendTests.waitForAsk { dictation.presenter == .composer }
-        guard case .listening = dictation.state else {
-            Issue.record("The docked mic did not start listening")
-            return
+        try await AskFirstSendTests.waitForAsk {
+            if case .listening = dictation.state { return dictation.presenter == .composer }
+            return false
         }
         #expect(window.firstResponder === docked)
         docked.keyDown(with: Key.returnKey.event(in: window))
@@ -616,6 +618,15 @@ import Testing
 
     @Test(arguments: [false, true])
     func micWithoutPermissionShowsOpenSettings(quickAsk: Bool) async throws {
+        try await checkMicRecovery(quickAsk: quickAsk, permission: .denied)
+    }
+
+    @Test(arguments: [false, true])
+    func micWithoutSpeechModelShowsOpenModels(quickAsk: Bool) async throws {
+        try await checkMicRecovery(quickAsk: quickAsk, permission: .granted)
+    }
+
+    private func checkMicRecovery(quickAsk: Bool, permission: MicrophoneAccess) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let defaults = LibraryTestStore.defaults()
@@ -624,7 +635,15 @@ import Testing
         library.state.select(.section(.ask))
         let runner = AskRunner(store: fixture.store, service: AskFirstSendTests.RecordingService(), tier: .essentials)
         var settingsOpens = 0
-        let session = AskSession(store: fixture.store, runner: runner, openMicrophoneSettings: { settingsOpens += 1 })
+        var modelsOpens = 0
+        var speechChecks = 0
+        let session = AskSession(
+            store: fixture.store, runner: runner, openMicrophoneSettings: { settingsOpens += 1 },
+            checkSpeechStatus: {
+                speechChecks += 1
+                return .init(engines: [.ultra: .notInstalled, .parakeetV2: .notInstalled], appleLanguages: [.fr])
+            },
+            openSpeechModels: { modelsOpens += 1 })
         let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
         let panel =
             quickAsk
@@ -642,8 +661,9 @@ import Testing
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         var history = DictationHistorySink.none
-        history.willCapture = { Issue.record("The permission popover must not begin a capture session") }
-        let dictation = makeDictation(defaults: defaults, board: board, microphoneAccess: { .denied }, history: history)
+        history.willCapture = { Issue.record("Mic recovery must not begin a capture session") }
+        let dictation = makeDictation(
+            defaults: defaults, board: board, microphoneAccess: { permission }, history: history)
         defer { dictation.stopListening() }
         AskComposerDictation.install(on: dictation, main: { main }, quickAsk: { panel }, isKey: { $0 === window })
         session.dictation = dictation
@@ -662,12 +682,15 @@ import Testing
         try await AskFirstSendTests.waitForAsk { popoverWindow() != nil }
         let child = try #require(popoverWindow())
         #expect(settingsOpens == 0)
+        #expect(modelsOpens == 0)
         // The SwiftUI button is not an NSButton. Click the trailing action in the real popover.
         let content = try #require(child.contentView)
         let bounds = content.convert(content.bounds, to: nil)
         try click(in: child, at: NSPoint(x: bounds.maxX - 60, y: bounds.midY))
         try await AskFirstSendTests.waitForAsk { !child.isVisible }
-        #expect(settingsOpens == 1)
+        #expect(settingsOpens == (permission == .denied ? 1 : 0))
+        #expect(modelsOpens == (permission == .granted ? 1 : 0))
+        #expect(speechChecks == (permission == .granted ? 1 : 0))
         #expect(dictation.state == .idle)
         #expect(session.draft == "Unsent question")
     }

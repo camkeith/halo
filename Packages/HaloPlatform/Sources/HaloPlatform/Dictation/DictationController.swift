@@ -590,6 +590,11 @@ public struct InputEnvironment: Sendable, Equatable {
     /// Read live authorization without requesting permission or starting capture.
     public var hasMicrophoneAccess: Bool { microphoneAccess() == .granted }
 
+    /// Apply the same language and engine selection as the next dictation session.
+    public func canDictate(using status: SpeechServiceStatus) -> Bool {
+        status.engine(for: settings.language, preferred: settings.speechPin) != nil
+    }
+
     /// Start only when the clicked editor is the in-process target. Never fall back to another app.
     public func startFromComposer(fieldID: UUID) {
         let snapshot = machine.snapshot

@@ -20,6 +20,8 @@ import Observation
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
     @ObservationIgnored let openMicrophoneSettings: @MainActor () -> Void
+    @ObservationIgnored let checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)?
+    @ObservationIgnored let openSpeechModels: @MainActor () -> Void
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
@@ -77,6 +79,8 @@ import Observation
         languageModels: LanguageModelCoordinator? = nil,
         openModels: ((ModelSpec.ID) -> Void)? = nil,
         openMicrophoneSettings: @escaping @MainActor () -> Void = { SystemSettingsPane.microphone.open() },
+        checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)? = nil,
+        openSpeechModels: @escaping @MainActor () -> Void = {},
         writeReplyToPasteboard: ((String) -> Bool)? = nil,
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
@@ -88,6 +92,8 @@ import Observation
         self.languageModels = languageModels
         self.openModels = openModels
         self.openMicrophoneSettings = openMicrophoneSettings
+        self.checkSpeechStatus = checkSpeechStatus
+        self.openSpeechModels = openSpeechModels
         self.writeReplyToPasteboard = writeReplyToPasteboard ?? Self.writeToGeneralPasteboard
         self.presentReplyMenu = presentReplyMenu
     }

@@ -351,7 +351,19 @@ struct AskSessionComposer: View {
     let send: @MainActor () -> Void
     @State private var dropTargeted = false
     @State private var pasteEditor: AskSession.DraftFile?
-    @State private var showsMicrophonePermission = false
+    @State private var micRecovery: MicRecovery?
+    @State private var micCheck: Task<Void, Never>?
+
+    private enum MicRecovery {
+        case permission, speechModel
+
+        var popover: AskComposerState.MicPopover {
+            switch self {
+            case .permission: .init(text: "Halo needs microphone access to dictate.", actionTitle: "Open Settings")
+            case .speechModel: .init(text: "Dictation needs a speech model.", actionTitle: "Open Models")
+            }
+        }
+    }
 
     var body: some View {
         let scope = session.scope
@@ -376,8 +388,7 @@ struct AskSessionComposer: View {
                     && (chatID == nil ? session.canSend : canSendInThread),
                 mic: micState,
                 micTooltip: "Click or hold \(dictationKey) to dictate",
-                micPopover: showsMicrophonePermission
-                    ? .init(text: "Halo needs microphone access to dictate.", actionTitle: "Open Settings") : nil,
+                micPopover: micRecovery?.popover,
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
@@ -397,6 +408,7 @@ struct AskSessionComposer: View {
                     Task { await session.stopReply(in: activeChat) }
                 },
                 escape: {
+                    micCheck?.cancel()
                     if let (controller, id) = activeDictation {
                         controller.cancelFromComposer(fieldID: id)
                     } else if host == .main, let text = session.restoreHistoryDraft() {
@@ -428,10 +440,15 @@ struct AskSessionComposer: View {
                 getModel: session.getModel,
                 mic: toggleMic,
                 micPopoverAction: {
-                    showsMicrophonePermission = false
-                    session.openMicrophoneSettings()
+                    let recovery = micRecovery
+                    micRecovery = nil
+                    switch recovery {
+                    case .permission: session.openMicrophoneSettings()
+                    case .speechModel: session.openSpeechModels()
+                    case nil: break
+                    }
                 },
-                dismissMicPopover: { showsMicrophonePermission = false },
+                dismissMicPopover: { micRecovery = nil },
                 noticeAction: undoQueuedRemoval ?? session.getModel,
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
@@ -444,6 +461,7 @@ struct AskSessionComposer: View {
             isLongPaste: { showsFiles && AskPaste.isLong($0) }, fieldHandle: field,
             micLevel: { session.dictation?.level ?? FloatingBarMotion.stoppedLevelDBFS }
         )
+        .onDisappear { micCheck?.cancel() }
         .sheet(
             item: $pasteEditor, onDismiss: { field.focus() },
             content: { card in
@@ -495,14 +513,32 @@ struct AskSessionComposer: View {
             field.focus()
             controller.finishFromComposer(fieldID: id)
         } else {
+            guard micCheck == nil else { return }
             guard controller.hasMicrophoneAccess else {
-                showsMicrophonePermission = true
+                micRecovery = .permission
                 return
             }
-            showsMicrophonePermission = false
+            micRecovery = nil
             field.focus()
             guard let id = field.dictationFieldID else { return }
-            controller.startFromComposer(fieldID: id)
+            guard let checkSpeechStatus = session.checkSpeechStatus else {
+                controller.startFromComposer(fieldID: id)
+                return
+            }
+            micCheck = Task { @MainActor in
+                defer { micCheck = nil }
+                let status = await checkSpeechStatus()
+                guard !Task.isCancelled, pasteEditor == nil, session.dictation === controller,
+                    field.window?.isVisible == true, field.dictationFieldID == id, activeDictation == nil
+                else { return }
+                if !controller.hasMicrophoneAccess {
+                    micRecovery = .permission
+                } else if let status, !controller.canDictate(using: status) {
+                    micRecovery = .speechModel
+                } else {
+                    controller.startFromComposer(fieldID: id)
+                }
+            }
         }
     }
 
