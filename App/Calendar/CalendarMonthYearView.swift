@@ -144,7 +144,15 @@ private struct CalendarMonthPill: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([occurrence.title, pill.time].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAction(named: Text("Show Event Details")) { open(fromPointer: false) }
-        .onDisappear { section.popovers.dismissEvent(at: anchor.view) }
+        .onDisappear {
+            // A sync can remove the pill before resolving the event. Its window anchor survives the read.
+            if model.openPopover == target,
+                model.occurrences[pill.key] == nil || model.service.access != .fullAccess
+            {
+                return
+            }
+            section.popovers.dismissEvent(at: anchor.view)
+        }
     }
 
     private func open(fromPointer: Bool) {

@@ -377,7 +377,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         detailGeneration = generation
         detailRead?.cancel()
         guard let next, deletedWeekEvent != next else { return }
-        if period.view == .week, weekPresentation == nil { weekPresentation = UUID() }
+        if period.view != .day, weekPresentation == nil { weekPresentation = UUID() }
         let presentation = period.view == .day ? dayLedgerPresentation : weekPresentation
         let service = self.service
         guard let occurrence = occurrences[next] else {
@@ -409,7 +409,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             }
             return
         }
-        if period.view == .week {
+        if period.view != .day {
             lastWeekEvent = occurrence
             if resolvedWeekMove != nil { resolvedWeekMove = nil }
         }

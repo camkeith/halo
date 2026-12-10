@@ -8,6 +8,63 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarPopoverLiveTests {
+    @Test func monthDetailsKeepTheirPopoverThroughRenameAndConfirmedDeletion() async throws {
+        let fixture = CalendarSectionHarness(events: [fixture()])
+        let section = fixture.section
+        let harness = fixture.model
+        let model = harness.model
+        let key = CalendarModelHarness.key("review")
+        section.openMonth(FakeCalendar.date(9))
+        try #require(await harness.drawn(["review"]))
+        harness.setAccessibility(reduceMotion: true)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 700, height: 384), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 50, y: 90, width: 100, height: 40))
+        try #require(window.contentView).addSubview(anchor)
+        window.orderFront(nil)
+        defer {
+            section.popovers.dismissEventImmediately()
+            window.close()
+        }
+        model.selection = .event(key)
+        section.popovers.openMonthEvent(
+            try #require(model.occurrences[key]), in: model, calendar: section.calendar, at: anchor
+        ) {}
+        try #require(await eventually { model.openPopover == .event(key) })
+        let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
+        let body = try #require(child.contentView)
+        let projection = CalendarEventPopoverView(model: model, source: .week(key), calendar: section.calendar) {}
+        try #require(await eventually { guests(in: model) == ["First guest"] })
+
+        harness.database.update(itemID: "review") { $0.fields.title = "Renamed review" }
+        harness.refetch()
+        try #require(await eventually { projection.currentEvent?.title == "Renamed review" })
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+
+        let lookupBefore = harness.backend.counters.withLock { $0.identifierReads }
+        harness.backend.counters.withLock { $0.omitItemFromNextFetch = "review" }
+        harness.refetch()
+        try #require(await harness.drawn([]))
+        await Task.yield()
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+        #expect(projection.currentEvent?.title == "Renamed review")
+        #expect(fixture.router.performed.isEmpty)
+        try #require(await eventually { harness.backend.counters.withLock { $0.identifierReads } > lookupBefore })
+
+        harness.database.remove(itemID: "review")
+        harness.refetch()
+        try #require(await eventually { fixture.router.performed == [.forgetRecordIntent(key)] })
+        #expect(window.childWindows?.first(where: \.isVisible) === child)
+        try #require(await eventually { findButton("Close", in: body)?.keyEquivalent == "\r" })
+        #expect(findButton("Open in Calendar", in: body) == nil)
+        try #require(findButton("Close", in: body)).performClick(nil)
+        #expect(await eventually { !child.isVisible && model.openPopover == nil })
+        #expect(model.presentedEventDetail == nil)
+    }
+
     @Test(arguments: [9, 10, 17, 31]) func movedEventKeepsItsNativeChildAtTheNewWeekBlock(day: Int) async throws {
         try await checkMovedEvent(day: day, repeating: false)
     }
