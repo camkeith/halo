@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import Darwin
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
@@ -360,11 +361,20 @@
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
 
-        private static func run(folder: String) async throws {
+        static func prepareOutputDirectory(_ folder: String) throws -> URL {
             // `open` launches with `/` as the working directory, so a relative folder is refused.
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
-            let directory = URL(filePath: folder, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // A trailing slash can make mkdir follow a dangling final symlink on macOS.
+            let path = folder.lastIndex(where: { $0 != "/" }).map { String(folder[...$0]) } ?? "/"
+            // Claim the leaf in one operation. Foundation's intermediate-directory creation accepts an existing leaf.
+            guard mkdir(path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+
+        private static func run(folder: String) async throws {
+            let directory = try prepareOutputDirectory(folder)
             for entry in windows {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
@@ -394,7 +404,7 @@
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     let file = "\(entry.name)-\(label).png"
-                    try png.write(to: directory.appending(path: file))
+                    try png.write(to: directory.appending(path: file), options: .withoutOverwriting)
                     // The file name only, never the folder.
                     var line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
                     if let child = window.childWindows?.first(where: \.isVisible) {

@@ -7,6 +7,39 @@
 
     @MainActor
     struct DatePickerSnapshotTests {
+        @Test func snapshotOutputRequiresAFreshDirectory() throws {
+            let files = FileManager.default
+            let scratch = files.temporaryDirectory.appending(path: "HaloSnapshotTests-\(UUID())")
+            try files.createDirectory(at: scratch, withIntermediateDirectories: false)
+            defer { try? files.removeItem(at: scratch) }
+
+            let existing = scratch.appending(path: "existing", directoryHint: .isDirectory)
+            try files.createDirectory(at: existing, withIntermediateDirectories: false)
+            let fileName = "date-picker-date-light.png"
+            let canary = existing.appending(path: fileName)
+            let marker = Data("preserve me".utf8)
+            try marker.write(to: canary)
+            let link = scratch.appending(path: "link")
+            try files.createSymbolicLink(at: link, withDestinationURL: existing)
+            let missing = scratch.appending(path: "missing")
+            let dangling = scratch.appending(path: "dangling")
+            try files.createSymbolicLink(at: dangling, withDestinationURL: missing)
+
+            for destination in [existing, link, dangling] {
+                #expect(throws: (any Error).self) {
+                    try WindowSnapshot.prepareOutputDirectory(destination.path + "/")
+                }
+            }
+            #expect(try Data(contentsOf: canary) == marker)
+            #expect(try files.contentsOfDirectory(atPath: existing.path) == [fileName])
+            #expect(!files.fileExists(atPath: missing.path))
+
+            let fresh = scratch.appending(path: "fresh")
+            let output = try WindowSnapshot.prepareOutputDirectory(fresh.path)
+            #expect(output.path == fresh.path)
+            #expect(try files.contentsOfDirectory(atPath: output.path).isEmpty)
+        }
+
         @Test func galleryAndSinglePickerModesAreRegistered() throws {
             let names = [
                 "date-picker-fields", "date-picker-date", "date-picker-date-time",
