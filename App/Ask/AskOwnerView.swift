@@ -131,7 +131,7 @@ struct AskOwnerView: View {
             kinds: [.dictations], hasLibraryItems: !dictations.isEmpty,
             dictationKey: library.state.dictationKeyName,
             starters: starterResult?.inputs == inputs ? starterResult?.questions ?? [] : [],
-            chats: session.recent.map { .init(id: $0.id, title: $0.title, updatedAt: $0.updatedAt) })
+            chats: session.recent.map { AskViewInputs.chatRow($0, activity: session.activity[$0.id]) })
         return AskLandingView(
             state: state, appearance: appearance, leaving: chatID != nil,
             fillStarter: { question in
@@ -263,7 +263,7 @@ private struct AskAllChatsView: View {
     let session: AskSession
     let library: LibraryWindowModel
     let open: (String) -> Void
-    @State private var chats: [AskChatRowInput] = []
+    @State private var chats: [AskConversationRow] = []
     @State private var unavailable = false
 
     var body: some View {
@@ -271,14 +271,16 @@ private struct AskAllChatsView: View {
             if unavailable {
                 EmptyStateView(title: "Chats are unavailable", sentence: "Try opening the list again.")
             } else {
-                AskChatListView(chats: chats, now: library.state.now, open: open, moveToTrash: library.moveChatToTrash)
+                AskChatListView(
+                    chats: chats.map { AskViewInputs.chatRow($0, activity: session.activity[$0.id]) },
+                    now: library.state.now, open: open, moveToTrash: library.moveChatToTrash)
             }
         }
         .task(id: library.state.trash.filter { $0.kind == .chat }.map(\.id)) {
             do {
                 let rows = try await session.allChats()
                 guard !Task.isCancelled else { return }
-                chats = rows.map { .init(id: $0.id, title: $0.title, updatedAt: $0.updatedAt) }
+                chats = rows
                 unavailable = false
             } catch {
                 if !Task.isCancelled { unavailable = true }

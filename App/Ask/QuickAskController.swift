@@ -166,6 +166,7 @@ private struct QuickAskContent: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .animation(nil, value: id)
             .transaction { $0.animation = nil }
+            .task { await session.watchActivity() }
             .task(id: id) {
                 if let id { await session.watchChat(id) }
             }

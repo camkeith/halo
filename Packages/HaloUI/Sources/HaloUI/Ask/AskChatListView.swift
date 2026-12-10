@@ -5,12 +5,15 @@ public struct AskChatRowInput: Identifiable, Equatable, Sendable {
         case idle
         case writing(since: Date)
         case waiting, unread
+        case queued(position: Int, predecessor: String?)
 
         public func status(at now: Date) -> String? {
             switch self {
             case .idle: nil
             case .writing(let since): "Writing · \(AskTimeFormat.clock(now.timeIntervalSince(since)))"
             case .waiting: "Waiting"
+            case .queued(let position, let predecessor):
+                (predecessor.map { "Waiting · starts after \($0)" } ?? "Waiting") + " · #\(position)"
             case .unread: "Unread"
             }
         }
@@ -128,7 +131,6 @@ struct AskChatRow: View {
                 }
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -137,8 +139,8 @@ struct AskChatRow: View {
         switch chat.state {
         case .idle:
             EmptyView()
-        case .writing, .waiting:
-            Text(status ?? "")
+        case .writing, .waiting, .queued:
+            Text(status ?? "").multilineTextAlignment(.trailing)
         case .unread:
             Circle()
                 .fill(HaloTokens.Color.graphite.color)

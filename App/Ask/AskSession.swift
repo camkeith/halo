@@ -40,6 +40,7 @@ import Observation
     private(set) var isSending = false
     private(set) var notice: String?
     private(set) var recent: [AskConversationRow] = []
+    private(set) var activity: [String: AskRunner.Activity] = [:]
     private(set) var transcript: Transcript?
     private(set) var preview: AskRunner.Preview?
     private(set) var queuedMessage: AskRunner.QueuedMessage?
@@ -226,6 +227,19 @@ import Observation
 
     func stopReply(in chatID: String) async {
         await runner.stop(chatID: chatID)
+    }
+
+    func cancelQueuedReply(in chatID: String, versionID: String) async {
+        guard !isRevealingSearch, transcript?.thread.id == chatID else { return }
+        await runner.cancelQueuedReply(chatID: chatID, versionID: versionID)
+    }
+
+    func watchActivity(updateCount: (Int) -> Void = { _ in }) async {
+        for await snapshot in await runner.activityUpdates() {
+            guard !Task.isCancelled else { return }
+            if activity != snapshot { activity = snapshot }
+            updateCount(snapshot.count)
+        }
     }
 
     func sendQueuedMessageNow(in chatID: String, versionID: String? = nil) async {

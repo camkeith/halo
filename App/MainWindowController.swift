@@ -28,7 +28,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(),
-                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, ask: ask)))
+                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, ask: ask), ask: ask))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
@@ -201,9 +201,15 @@ private struct MainWindowHost: View {
     @Bindable var model: LibraryWindowModel
     let actions: LibraryActions
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+    let ask: AskSession?
 
     var body: some View {
         MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
+            .task {
+                await ask?.watchActivity { count in
+                    if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
+                }
+            }
     }
 }
 

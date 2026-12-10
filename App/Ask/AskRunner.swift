@@ -46,6 +46,12 @@ actor AskRunner: AskQuitWork {
         var waitingForModelID: ModelSpec.ID?
     }
 
+    enum Activity: Equatable, Sendable {
+        case waitingForModel
+        case queued(position: Int, predecessor: String?)
+        case writing(since: Date)
+    }
+
     struct QueuedMessage: Sendable {
         fileprivate var parentRequestID: UUID
         fileprivate(set) var version: AskVersion
@@ -55,7 +61,7 @@ actor AskRunner: AskQuitWork {
 
     struct RefusedFollowUp: Sendable {
         enum Reason: Sendable {
-            case invalidAttachment, libraryUnavailable, versionChanged
+            case invalidAttachment, libraryUnavailable, versionChanged, replyCancelled
         }
 
         let message: QueuedMessage
@@ -63,7 +69,7 @@ actor AskRunner: AskQuitWork {
         let reason: Reason
 
         func canRetry(after versionID: String?) -> Bool {
-            reason != .versionChanged && parentVersionID == versionID
+            reason != .versionChanged && reason != .replyCancelled && parentVersionID == versionID
         }
     }
 
@@ -78,6 +84,8 @@ actor AskRunner: AskQuitWork {
         let requestID = UUID()
         let model: Model?
         var preview: Preview
+        var title: String?
+        var admittedAt: Date?
         var task: Task<Void, Never>?
         var producer: Task<Void, Never>?
         var followUpSave: Task<Void, Error>?
@@ -90,10 +98,12 @@ actor AskRunner: AskQuitWork {
     private let service: any AskStreamingService
     private let retriever: AskRetriever
     private let appendTurn: AppendTurn
+    private let now: @Sendable () -> Date
     private var admission: AskAdmission<String>
     private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
     private var runs: [String: Run] = [:]
     private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
+    private var activityObservers: [UUID: AsyncStream<[String: Activity]>.Continuation] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
     private var refusedFollowUps: [String: RefusedFollowUp] = [:]
     private var followUpRetries: [String: Task<Void, Never>] = [:]
@@ -102,11 +112,15 @@ actor AskRunner: AskQuitWork {
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
 
-    init(store: LocalStore, service: any AskStreamingService, tier: HardwareTier, appendTurn: AppendTurn? = nil) {
+    init(
+        store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
+        appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now }
+    ) {
         self.store = store
         self.service = service
         retriever = AskRetriever(store: store, tier: tier)
         admission = AskAdmission(tier: tier)
+        self.now = now
         self.appendTurn =
             appendTurn ?? { chat, parent, version, attachments in
                 try await store.appendTurn(
@@ -185,6 +199,39 @@ actor AskRunner: AskQuitWork {
     }
 
     func queuePosition(in chatID: String) -> Int? { admission.position(of: chatID) }
+
+    func activityUpdates() -> AsyncStream<[String: Activity]> {
+        let id = UUID()
+        let (stream, sink) = AsyncStream<[String: Activity]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        activityObservers[id] = sink
+        sink.onTermination = { [weak self] _ in Task { await self?.removeActivityObserver(id) } }
+        sink.yield(activity())
+        return stream
+    }
+
+    private func removeActivityObserver(_ id: UUID) { activityObservers[id] = nil }
+
+    private func activity() -> [String: Activity] {
+        var result: [String: Activity] = [:]
+        for (id, run) in runs where !run.stopping {
+            if let position = queuePosition(in: id) {
+                // A different resident model can make a stream wait even below the cap.
+                let predecessor = (admission.startsAfter(of: id) ?? admission.running.first).flatMap { runs[$0]?.title }
+                result[id] = .queued(position: position, predecessor: predecessor)
+            } else if let date = run.admittedAt {
+                result[id] = .writing(since: date)
+            } else if run.preview.waitingForModelID != nil {
+                result[id] = .waitingForModel
+            }
+        }
+        return result
+    }
+
+    private func publishActivity() {
+        guard !activityObservers.isEmpty else { return }
+        let snapshot = activity()
+        for sink in activityObservers.values { sink.yield(snapshot) }
+    }
 
     func queuedMessage(in chatID: String) -> QueuedMessage? { queuedMessages[chatID] }
     func hasRefusedFollowUp(in chatID: String) -> Bool { refusedFollowUps[chatID] != nil }
@@ -299,9 +346,19 @@ actor AskRunner: AskQuitWork {
         await requestStop(chatID: chatID)?.value
     }
 
+    /// Cancel only if this version is still waiting for a slot when the click reaches the actor.
+    func cancelQueuedReply(chatID: String, versionID: String) async {
+        guard admission.position(of: chatID) != nil, let run = runs[chatID], run.versionID == versionID else { return }
+        await stopKeepingFollowUp(in: chatID, run: run, reason: .replyCancelled)
+    }
+
     /// Changing versions stops the old path without treating it as Send Now.
     func stopForVersionChange(chatID: String) async {
         guard let run = runs[chatID] else { return }
+        await stopKeepingFollowUp(in: chatID, run: run, reason: .versionChanged)
+    }
+
+    private func stopKeepingFollowUp(in chatID: String, run: Run, reason: RefusedFollowUp.Reason) async {
         suppressFollowUp(in: chatID)
         await requestStop(chatID: chatID)?.value
         // A cancelled append puts the unsent message back here. An append that already committed
@@ -309,7 +366,7 @@ actor AskRunner: AskQuitWork {
         guard let message = queuedMessages[chatID], message.parentRequestID == run.requestID else { return }
         queuedMessages[chatID] = nil
         refusedFollowUps[chatID] = RefusedFollowUp(
-            message: message, parentVersionID: run.versionID, reason: .versionChanged)
+            message: message, parentVersionID: run.versionID, reason: reason)
         publishPreview(in: chatID)
     }
 
@@ -355,6 +412,7 @@ actor AskRunner: AskQuitWork {
             admission.cancel(chatID)
             waiter.resume()
         }
+        publishActivity()
         if let producer = run.producer {
             producer.cancel()
             // Cancellation is one-way on XPC. Never let service liveness gate a local terminal write.
@@ -391,6 +449,7 @@ actor AskRunner: AskQuitWork {
     }
 
     private func startAdmitted() {
+        defer { publishActivity() }
         guard stoppingAll == 0 else { return }
         // Changing the service's second slot can evict a resident model. Drain replies using another model first.
         let models = runs.mapValues { $0.model?.id }
@@ -401,6 +460,7 @@ actor AskRunner: AskQuitWork {
                 return active == requested
             }
         }) {
+            runs[id]?.admittedAt = now()
             streamWaiters.removeValue(forKey: id)?.resume()
         }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
@@ -423,6 +483,7 @@ actor AskRunner: AskQuitWork {
             guard let thread = try await store.conversation(id: chatID),
                 let version = thread.selectedPath().first(where: { $0.id == run.versionID })
             else { throw StoreError.invalidChat }
+            runs[chatID]?.title = thread.title
             let replyID = try await store.beginReply(versionID: run.versionID, at: .now)
             if await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID) {
                 followUp = await saveQueuedMessage(in: chatID, after: run)
@@ -521,6 +582,7 @@ actor AskRunner: AskQuitWork {
                         runs[chatID]?.preview.sources = sources
                         runs[chatID]?.preview.waitingForModelID = model.waitUntilReady == nil ? nil : model.id
                         publishPreview(in: chatID)
+                        if model.waitUntilReady != nil { publishActivity() }
                         sourceWatch = watchSources(updates, in: chatID)
                     }
                     let ready = try await model.waitUntilReady?() ?? true

@@ -225,6 +225,140 @@ import Testing
     }
 }
 
+@Suite @MainActor struct AskAdmissionStatusTests {
+    @Test func mountedQueueShowsItsPredecessorAndCancelMovesTheNextChatUp() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let service = HeldStreams()
+        let admissionTime = Date.now.addingTimeInterval(-60)
+        let runner = AskRunner(store: store, service: service, tier: .essentials, now: { admissionTime })
+        defer { Task { await runner.stopAll() } }
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let session = AskSession(store: store, runner: runner)
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+
+        func send(_ title: String) async throws -> String {
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: title, sentAt: .now,
+                lookIn: .init(shipped: [.dictations]))
+            let id = try await store.createConversation(firstVersion: version, attachments: [], at: .now)
+            try await runner.enqueue(chatID: id, versionID: version.id, model: model)
+            return id
+        }
+
+        let first = try await send("Orchard plan")
+        try await waitFor { await service.requestCount == 1 }
+        let cancelled = try await send("Greenhouse plan")
+        try await waitFor { await runner.queuePosition(in: cancelled) == 1 }
+        let next = try await send("Hedge plan")
+        try await waitFor { await runner.queuePosition(in: next) == 2 }
+        await session.refreshRecent()
+        try await AskFirstSendTests.waitForAsk { self.element("Hedge plan", in: content) != nil }
+        #expect(await service.requestCount == 1)
+        try await AskFirstSendTests.waitForAsk {
+            library.state.askWorkingCount == 3
+                && self.value(of: "Hedge plan", in: content).contains("Waiting · starts after Greenhouse plan · #2")
+                && self.value(of: "Orchard plan", in: content).contains("Writing · 1:")
+        }
+        #expect(!value(of: "Hedge plan", in: content).contains("Writing ·"))
+
+        let waiting = try #require(element("Greenhouse plan", in: content))
+        #expect(waiting.accessibilityPerformPress())
+        try await AskFirstSendTests.waitForAsk {
+            session.transcript?.thread.id == cancelled && self.element("Cancel", in: content) != nil
+        }
+        #expect(element("Halo", in: content, containing: "Waiting · starts after Orchard plan · #1") != nil)
+        let cancel = try #require(element("Cancel", in: content))
+        #expect(cancel.accessibilityPerformPress())
+        try await waitFor {
+            try await store.conversation(id: cancelled)?.selectedPath().first?.reply?.state == .stopped
+        }
+        #expect(await service.requestCount == 1)
+        library.perform(.back)
+        try await AskFirstSendTests.waitForAsk {
+            library.state.askWorkingCount == 2
+                && self.value(of: "Hedge plan", in: content).contains("Waiting · starts after Orchard plan · #1")
+        }
+        await service.finishFirst()
+        await runner.waitForReply(in: first)
+        try await waitFor { await service.requestCount == 2 }
+        try await AskFirstSendTests.waitForAsk {
+            library.state.askWorkingCount == 1 && self.value(of: "Hedge plan", in: content).contains("Writing · 1:")
+        }
+        #expect(!value(of: "Orchard plan", in: content).contains("Writing ·"))
+        #expect(!value(of: "Hedge plan", in: content).contains("Waiting"))
+        await service.finishFirst()
+        await runner.waitForReply(in: next)
+        try await AskFirstSendTests.waitForAsk { library.state.askWorkingCount == 0 }
+    }
+
+    private func waitFor(
+        _ condition: () async throws -> Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while try await !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let ready = try await condition()
+        try #require(ready, sourceLocation: sourceLocation)
+    }
+
+    private func value(of label: String, in content: NSView) -> String {
+        element(label, in: content)?.accessibilityValue() as? String ?? ""
+    }
+
+    private func element(
+        _ label: String, in content: NSView, containing value: String? = nil
+    ) -> (any NSAccessibilityProtocol)? {
+        content.layoutSubtreeIfNeeded()
+        var pending: [Any] = [content]
+        var visited = Set<ObjectIdentifier>()
+        while let next = pending.popLast() {
+            guard let element = next as? any NSAccessibilityProtocol,
+                visited.insert(ObjectIdentifier(element)).inserted
+            else { continue }
+            if element.accessibilityLabel() == label,
+                value.map({ (element.accessibilityValue() as? String)?.contains($0) == true }) ?? true
+            {
+                return element
+            }
+            pending.append(contentsOf: element.accessibilityChildren() ?? [])
+            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
+        }
+        return nil
+    }
+
+    private actor HeldStreams: AskStreamingService {
+        private(set) var requestCount = 0
+        private var waiters: [(UUID, CheckedContinuation<Void, Never>)] = []
+
+        func streamAsk(
+            _ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+        ) async throws -> LLMResult {
+            requestCount += 1
+            onEvent(.init(requestID: request.id, sequence: 0, kind: .phase(.writing)))
+            await withCheckedContinuation { waiters.append((request.id, $0)) }
+            return .init(text: "Done.", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func finishFirst() {
+            if !waiters.isEmpty { waiters.removeFirst().1.resume() }
+        }
+
+        func cancel(requestID: UUID) {
+            if let index = waiters.firstIndex(where: { $0.0 == requestID }) {
+                waiters.remove(at: index).1.resume()
+            }
+        }
+    }
+}
+
 @Suite @MainActor struct AskPausedStatusTests {
     @Test func bothMountedRepliesShowDictationPauseAndResumeInPlace() async throws {
         let fixture = try await TemporaryStore()

@@ -61,7 +61,7 @@ public enum AskReplyResult: Equatable {
 }
 
 public enum AskReplyRecovery: Equatable {
-    case retry, openModels, tryAgain, attachAsFile
+    case retry, openModels, tryAgain, attachAsFile, cancelWait
     case useSmaller(model: String)
     public var title: String {
         switch self {
@@ -69,6 +69,7 @@ public enum AskReplyRecovery: Equatable {
         case .openModels: "Open Models"
         case .tryAgain: "Try Again"
         case .attachAsFile: "Attach as File"
+        case .cancelWait: "Cancel"
         case .useSmaller(let model): "Use \(model) for This Reply"
         }
     }
@@ -118,6 +119,7 @@ public struct AskReplyInput {
     public var retryAvailable: Bool
     public var copyAvailable: Bool
     public var branchAvailable: Bool
+    public var canCancelWait: Bool
     public var ordinal: Int
     public var count: Int
 
@@ -127,7 +129,7 @@ public struct AskReplyInput {
         workLine: String, evidence: [String], time: String, timeTooltip: String, spokenText: String,
         spokenValue: String, last: Bool, readAloudAvailable: Bool, reading: Bool = false,
         ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true, copyAvailable: Bool = true,
-        branchAvailable: Bool = false
+        branchAvailable: Bool = false, canCancelWait: Bool = false
     ) {
         self.versionID = versionID
         self.completed = completed
@@ -148,6 +150,7 @@ public struct AskReplyInput {
         self.retryAvailable = retryAvailable
         self.copyAvailable = copyAvailable
         self.branchAvailable = branchAvailable
+        self.canCancelWait = canCancelWait
     }
 
     var actions: [AskReplyAction] {
@@ -216,6 +219,15 @@ private struct VersionReplyView: View {
                 ForEach(reply.evidence.indices, id: \.self) { Text(reply.evidence[$0]) }
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
             }.askRowFocus().font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink3.color)
+            if reply.canCancelWait {
+                let title = AskReplyRecovery.cancelWait.title
+                Text(title)
+                    .padding(.horizontal, HaloTokens.Spacing.sm)
+                    .frame(minHeight: 32)
+                    .accessibilityHidden(true)
+                    .overlay { AskPressControl(label: title, value: "", activate: { recover(.cancelWait) }) }
+                    .askRowFocus()
+            }
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(reply.completed.indices, id: \.self) { block(reply.completed[$0]) }
                 if let open = reply.open { block(open) }

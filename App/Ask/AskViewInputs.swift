@@ -6,6 +6,19 @@ import SwiftUI
 
 /// Map stored values into the package's presentation inputs without giving HaloUI access to the library.
 enum AskViewInputs {
+    static func chatRow(_ row: AskConversationRow, activity: AskRunner.Activity?) -> AskChatRowInput {
+        .init(id: row.id, title: row.title, updatedAt: row.updatedAt, state: chatState(activity))
+    }
+
+    private static func chatState(_ activity: AskRunner.Activity?) -> AskChatRowInput.State {
+        switch activity {
+        case .none: .idle
+        case .waitingForModel: .waiting
+        case .queued(let position, let predecessor): .queued(position: position, predecessor: predecessor)
+        case .writing(let since): .writing(since: since)
+        }
+    }
+
     static func draftCard(_ item: AskSession.DraftFile) -> AskCardInput {
         let draft = item.file.draft
         return card(
@@ -80,6 +93,7 @@ enum AskViewInputs {
             case .invalidAttachment: "Not sent. An attachment changed or couldn’t be read."
             case .libraryUnavailable: "Not sent. Couldn’t save to your library."
             case .versionChanged: "Not sent. Restore the draft to send it again."
+            case .replyCancelled: "Not sent. You cancelled the reply."
             }
         }
         let label = failure ?? "Queued message"
@@ -184,7 +198,13 @@ enum AskViewInputs {
             let blocks = AskMarkdown.blocks(text, final: result != .working)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let pause = live?.phase == .pausedForDictation ? "Paused while you dictate" : nil
-            let status = pause ?? waitingModel.map { "Answers when \($0.name) is ready" }
+            let queueStatus: String?
+            if live != nil, case .queued = session.activity[transcript.thread.id] {
+                queueStatus = chatState(session.activity[transcript.thread.id]).status(at: now)
+            } else {
+                queueStatus = nil
+            }
+            let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.name) is ready" }
             let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
             let input = AskReplyInput(
                 versionID: version.id,
@@ -197,9 +217,11 @@ enum AskViewInputs {
                 readAloudAvailable: false, ordinal: version.ordinal, count: count,
                 retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
                     && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
-                copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil)
+                copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil,
+                canCancelWait: queueStatus != nil && canChangeVersion)
             let answer = AskThreadRow(
-                turn: version.turnID, version: version.id, side: .reply, label: "Halo", accessibilityStatus: pause,
+                turn: version.turnID, version: version.id, side: .reply, label: "Halo",
+                accessibilityStatus: pause ?? queueStatus,
                 finished: result != .working
             ) {
                 AskReplyView(
@@ -208,6 +230,8 @@ enum AskViewInputs {
                         switch recovery {
                         case .retry: Task { await session.retry(version.id) }
                         case .openModels: session.openModelsForFailedReply(reply?.modelID)
+                        case .cancelWait:
+                            Task { await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id) }
                         default: break
                         }
                     },
