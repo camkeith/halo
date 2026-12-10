@@ -21,7 +21,7 @@ enum LibraryOwnerViews {
         return { ref in
             switch ref {
             case .section(.ask):
-                ask.map { AnyView(AskOwnerView(session: $0, library: library)) }
+                ask.map { AnyView(AskOwnerView(session: $0, library: library, dictations: dictations)) }
             case .section(.dictations):
                 if let dictations, let actions {
                     AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))

@@ -108,8 +108,8 @@ import Observation
         !text.isEmpty && writeReplyToPasteboard(text)
     }
 
-    func hasDictationSource(_ id: String) async -> Bool {
-        (try? await store.dictationSummary(id: id)) != nil
+    func dictationSource(_ id: String) async throws -> DictationRecord? {
+        try await store.dictation(id: id)
     }
 
     private func modelForNextReply() -> AskRunner.Model? {

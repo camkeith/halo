@@ -9,8 +9,10 @@ import SwiftUI
 struct AskOwnerView: View {
     @Bindable var session: AskSession
     let library: LibraryWindowModel
+    let dictations: DictationsModel?
     private var field: AskComposerFieldHandle { session.composerField }
     @State private var citationPresenter = AskCitationPresenter()
+    @State private var citationLookup: Task<Void, Never>?
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero
     @State private var starterResult: (inputs: StarterInputs, questions: [String])?
@@ -127,8 +129,8 @@ struct AskOwnerView: View {
             }
             .coordinateSpace(.named("askColumn"))
         }
-        .onChange(of: target) { session.attachmentPreview.close() }
-        .onDisappear { session.attachmentPreview.close() }
+        .onChange(of: target) { closePreviews() }
+        .onDisappear { closePreviews() }
         .task(id: target) {
             if let target {
                 await session.watchChat(target.id, revealing: target.versionID)
@@ -279,22 +281,58 @@ struct AskOwnerView: View {
 
     private func showCitation(_ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String) {
         guard record.kind == ItemKind.dictation.rawValue, chatID == chat else { return }
-        let input: AskCitationInput =
-            record.excerptRemoved
-            ? .deleted(number: source.id)
-            : .available(source: source, words: .init(cited: source.excerpt), recordingDuration: nil)
+        citationLookup?.cancel()
+        if record.excerptRemoved {
+            citationPresenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
+            return
+        }
         let reveal = library.state.askSearchVersionID
-        citationPresenter.show(
-            input, at: anchor, play: {},
-            openInHalo: { [weak library, weak session] in
-                Task {
-                    guard let library, await session?.hasDictationSource(record.itemID) == true,
-                        library.state.destination == .section(.ask), library.state.path.last == .item(.chat, chat),
-                        library.state.askSearchVersionID == reveal
-                    else { return }
-                    library.showDictations(selecting: record.itemID)
-                }
-            })
+        let isCurrent: @MainActor () -> Bool = { [weak library] in
+            guard let state = library?.state else { return false }
+            return state.destination == .section(.ask) && state.path.last == .item(.chat, chat)
+                && state.askSearchVersionID == reveal
+        }
+        citationLookup = Task { [weak anchor] in
+            let dictation: DictationRecord?
+            do {
+                dictation = try await session.dictationSource(record.itemID)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, isCurrent(), let anchor, anchor.window != nil,
+                anchor.accessibilityLabel() == source.label
+            else { return }
+            guard let dictation else {
+                citationPresenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
+                return
+            }
+            let duration =
+                dictations != nil && dictation.hasAudio && !dictation.audioUnreadable
+                ? dictation.audioMilliseconds.map { AskTimeFormat.clock(Double($0) / 1_000) } : nil
+            citationPresenter.show(
+                .available(source: source, words: .init(cited: source.excerpt), recordingDuration: duration),
+                at: anchor,
+                play: { [weak dictations, weak session] in
+                    Task {
+                        guard let latest = try? await session?.dictationSource(record.itemID),
+                            latest.hasAudio, !latest.audioUnreadable, isCurrent()
+                        else { return }
+                        await dictations?.play(id: record.itemID)
+                    }
+                },
+                openInHalo: { [weak library, weak session] in
+                    Task {
+                        guard (try? await session?.dictationSource(record.itemID)) != nil, isCurrent() else { return }
+                        library?.showDictations(selecting: record.itemID)
+                    }
+                })
+        }
+    }
+
+    private func closePreviews() {
+        citationLookup?.cancel()
+        citationPresenter.close()
+        session.attachmentPreview.close()
     }
 
     private func open(_ id: String) {

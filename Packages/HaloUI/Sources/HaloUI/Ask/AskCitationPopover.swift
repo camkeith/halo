@@ -67,11 +67,11 @@ public struct AskCitationPopover: View {
                 }
                 HStack {
                     if let duration = input.duration {
-                        Button("Play", systemImage: "play.fill", action: play)
+                        AskCitationButton(title: "Play", symbol: "play.fill", action: play)
                         Text(duration).haloTextStyle(HaloTokens.Typography.monoMeta)
                     }
                     Spacer()
-                    AskCitationOpenButton(action: openInHalo)
+                    AskCitationButton(title: "Open in Halo", action: openInHalo)
                 }
             } else {
                 Text("This source was deleted.")
@@ -89,13 +89,20 @@ public struct AskCitationPopover: View {
     }
 }
 
-private struct AskCitationOpenButton: NSViewRepresentable {
+private struct AskCitationButton: NSViewRepresentable {
+    let title: String
+    var symbol: String? = nil
     let action: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSButton {
-        NSButton(title: "Open in Halo", target: context.coordinator, action: #selector(Coordinator.open))
+        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        if let symbol {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+        }
+        return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
@@ -105,7 +112,7 @@ private struct AskCitationOpenButton: NSViewRepresentable {
     final class Coordinator: NSObject {
         var action: (() -> Void)?
 
-        @objc func open() { action?() }
+        @objc func press() { action?() }
     }
 }
 

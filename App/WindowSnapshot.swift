@@ -24,6 +24,7 @@
             ("main-window", { MainWindowController.makeWindow() }),
             ("ask-model-check-failed", { askModelCheckFailedWindow() }),
             ("ask-not-enough-memory", { askMemoryRefusalWindow() }),
+            ("ask-citation-play", { askCitationPlayWindow() }),
             ("ask-all-chats", { askAllChatsWindow() }),
             (
                 "ask-delete-immediately-alert",
@@ -297,6 +298,23 @@
                             ).padding(24)
                         }.background(HaloTokens.Color.ground.color.ignoresSafeArea()))
                 })
+        }
+
+        private static func askCitationPlayWindow() -> NSWindow {
+            let source = AskSourceInput(
+                id: 1, sourceID: "orchard", title: "Orchard plan", symbol: "waveform", time: "2:02 PM")
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 150), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Halo"
+            window.contentView = NSHostingView(
+                rootView: AskCitationPopover(
+                    input: .available(
+                        source: source, words: .init(cited: "The orchard plan was approved."), recordingDuration: "0:14"
+                    ),
+                    play: {}, openInHalo: {}, dismiss: {}
+                ).background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+            return window
         }
 
         private static func askAllChatsWindow() -> NSWindow {
