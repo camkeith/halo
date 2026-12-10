@@ -115,6 +115,10 @@ import Testing
         }
         try await rig.press(.commandZ)
         try await requirePickerCondition("Undo to restore the opening day") { rig.host.day == D.date(2026, 12, 7) }
+        let undo = try #require(rig.window.undoManager)
+        try #require(undo.redoActionName == "Change Date")
+        undo.redo()
+        #expect(rig.host.day == D.date(2026, 12, 8))
     }
 
     @Test func seededCharacterSettlesWithoutAnotherKey() async throws {
@@ -528,6 +532,29 @@ import Testing
     }
 
     @Test(arguments: [true, false])
+    func applyWithoutAnUndoManagerOnlyChangesJournalOwnedDates(_ registersUndo: Bool) async throws {
+        let host = PickerHost()
+        host.dueRegistersUndo = registersUndo
+        let rig = try await PickerRig(host: host, hasUndoManager: false)
+        defer { rig.close() }
+        let original = D.date(2026, 12, 11, 15)
+        try #require(host.due == original && rig.window.undoManager == nil)
+
+        try await rig.click("due")
+        if !registersUndo {
+            try await requirePickerCondition { rig.typedLineIsEditing }
+            try await rig.type("tomorrow")
+            try await requirePickerCondition {
+                rig.pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label.contains("Tomorrow") }
+            }
+            try await rig.press(.returnKey)
+            try await rig.waitForCommit { host.due == D.date(2026, 12, 8, 15) }
+        }
+        #expect(rig.pickerWindow == nil)
+        #expect(host.due == (registersUndo ? original : D.date(2026, 12, 8, 15)))
+    }
+
+    @Test(arguments: [true, false])
     func deleteWithoutAnUndoManagerOnlyClearsJournalOwnedDates(_ registersUndo: Bool) async throws {
         let host = PickerHost()
         host.dueRegistersUndo = registersUndo
@@ -536,16 +563,16 @@ import Testing
         let original = D.date(2026, 12, 11, 15)
         try #require(host.due == original && rig.window.undoManager == nil)
         host.requestsDueFocus = true
-        try await requirePickerCondition("initial Due date focus with no picker open") {
-            rig.window.isKeyWindow && host.dueIsFocused && rig.pickerWindow == nil
+        if !registersUndo {
+            try await requirePickerCondition("initial Due date focus with no picker open") {
+                rig.window.isKeyWindow && host.dueIsFocused && rig.pickerWindow == nil
+            }
         }
         try await rig.press(.delete)
         #expect(host.due == (registersUndo ? original : nil))
         #expect(rig.pickerWindow == nil)
         if registersUndo {
-            try await rig.press(.space)
-            try await requirePickerCondition { rig.typedLineIsEditing }
-            #expect(!rig.pickerItems.contains { $0.id == DatePickerIdentifier.removeDate })
+            #expect(!host.dueIsFocused)
         }
     }
 

@@ -4,7 +4,8 @@ import SwiftUI
 /// The shared date field (add-date-picker D12): the calendar symbol and the value in words ("Today, 2:30 PM"),
 /// DESIGN.md Inputs, wrapping rather than cutting, opening the picker popover by click, Space, Return, Down Arrow or a
 /// typed character (D7). An optional field shows its placeholder in ink-2 when empty and clears with Delete. Each
-/// change it makes registers an Undo unless the caller journals its own edits.
+/// change it makes registers an Undo unless the caller journals its own edits. A field that owns Undo is disabled
+/// until its window supplies an undo manager.
 public struct DateField: View {
     private let label: String
     private let value: Binding<Date?>
@@ -99,8 +100,8 @@ public struct DateField: View {
 
     // MARK: Words (D12)
 
-    private var disabled: Bool { isDisabled || !isEnabled }
-    private var canClear: Bool { isOptional && (!registersUndo || undoManager != nil) }
+    private var missingUndoManager: Bool { registersUndo && undoManager == nil }
+    private var disabled: Bool { isDisabled || !isEnabled || missingUndoManager }
     private var focusBinding: FocusState<Bool>.Binding { focus ?? $ownFocus }
 
     private var words: String? {
@@ -160,8 +161,9 @@ public struct DateField: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(label)
         .accessibilityValue(accessibilityValue)
-        .accessibilityHint(DateEntryFormat.fieldHint)
+        .accessibilityHint(missingUndoManager ? "Date editing requires Undo." : DateEntryFormat.fieldHint)
         .accessibilityAction { open(typing: nil) }
+        .disabled(disabled)
         .datePickerPopover(
             isPresented: $isPresented, state: $picker, context: context, marks: marks, focus: focusBinding,
             onApply: change(to:))
@@ -177,7 +179,7 @@ public struct DateField: View {
             return .handled
         // AppKit can deliver the keyboard's backward Delete as DEL instead of SwiftUI's .delete.
         case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
-            guard canClear, value.wrappedValue != nil,
+            guard isOptional, value.wrappedValue != nil,
                 press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty
             else { return .ignored }
             change(to: nil)
@@ -202,7 +204,7 @@ public struct DateField: View {
     private func open(typing characters: String?) {
         guard !disabled else { return }
         var state = DatePickerState(
-            mode: mode, value: value.wrappedValue, timeZone: timeZone, isOptional: canClear,
+            mode: mode, value: value.wrappedValue, timeZone: timeZone, isOptional: isOptional,
             preference: preference, now: context.now(), calendar: context.calendar())
         if let characters { state.type(characters) }
         picker = state
@@ -212,14 +214,15 @@ public struct DateField: View {
 
     /// Sets the value (Apply, Remove Date, Delete) and registers its Undo, named "Change Date" or "Remove Date".
     private func change(to new: Date?) {
+        guard !disabled, new != nil || isOptional else { return }
+        let manager = undoManager
+        guard !registersUndo || manager != nil else { return }
         let old = value.wrappedValue
         guard new != old else { return }
-        // A field-owned clear must be reversible. Journal-owned fields supply their own Undo.
-        guard new != nil || canClear else { return }
         value.wrappedValue = new
-        guard registersUndo, let undoManager else { return }
+        guard registersUndo, let manager else { return }
         DateFieldUndo.register(
-            undoManager, value: value, restore: old, redo: new, name: new == nil ? "Remove Date" : "Change Date")
+            manager, value: value, restore: old, redo: new, name: new == nil ? "Remove Date" : "Change Date")
     }
 }
 

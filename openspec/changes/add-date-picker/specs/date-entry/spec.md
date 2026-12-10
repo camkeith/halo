@@ -78,6 +78,11 @@ An empty optional field SHALL show its placeholder (default "Add Date") in ink-2
 
 A field SHALL register an undo on its window's undo manager for each change it makes to its value (Apply, Remove Date, Delete), unless its caller turns this off because it journals its own edits.
 
+#### Scenario: No window undo manager
+- **WHEN** a field that owns its Undo has no window undo manager
+- **THEN** it shows its current value but is disabled, does not open the picker, and leaves the value unchanged
+- **AND** a field whose caller journals its edits remains editable without a window undo manager unless otherwise disabled
+
 #### Scenario: Undo a cleared date
 - **WHEN** an optional field with a value has keyboard focus and the user presses Delete and then Command-Z
 - **THEN** the field is empty after Delete and holds its old value again after Command-Z
