@@ -91,8 +91,7 @@ import HaloUI
 
     /// The dial's eligibility must describe the same session as the controller's live words.
     private var pasteableTranscript: LastTranscript? {
-        guard let last = deps.lastTranscript(), let session = last.sessionID,
-            host?.snapshot.lastTranscript?.sessionID == session, host?.lastDictationInput?.mayBePasted == true
+        guard let last = deps.lastTranscript(), let session = last.sessionID, host?.canUseTranscript(session) == true
         else { return nil }
         return last
     }

@@ -499,6 +499,114 @@ import Testing
             (fields + fixture.noticeAnnouncements).allSatisfy { !$0.localizedCaseInsensitiveContains(privateWords) })
     }
 
+    @Test func passwordFieldWordsStayOffTheDialAfterAnEmptyDictation() async throws {
+        let privateWords = "Synthetic cobalt orchard phrase"
+        let ordinaryWords = "Synthetic ordinary words"
+        let speech = ScriptedSpeech([
+            .success(privateWords), .success(""), .success(ordinaryWords), .success("New words"),
+        ])
+        let fixture = BarFixture(speech: speech.transcriber, noTextField: true, focus: PasswordOnRelease())
+        let controller = fixture.dictation
+        let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
+        let tools = NotchTools(
+            .init(
+                actions: .init(
+                    start: {}, stop: {}, togglePause: {}, pasteLast: {},
+                    copyLast: { controller.copyLast() }, copyLastAsSpoken: { controller.copyLast(asSpoken: true) }),
+                settings: settings, cleanup: CleanupSettings(defaults: NotchRig.scratchDefaults()),
+                lastTranscript: { controller.lastTranscript }))
+        let link = fixture.liveLink(workspace: NotificationCenter(), perform: tools.perform, read: { .normalWindow })
+        let host = link.host
+        tools.host = host
+        defer {
+            host.setScreenSuppressed(true)
+            fixture.stop()
+        }
+
+        func dictate() async throws -> UUID {
+            let previous = controller.lastOutcomeSessionID
+            controller.startFromMenu()
+            controller.stop()
+            try #require(await eventually { controller.lastOutcomeSessionID != previous })
+            return try #require(controller.lastOutcomeSessionID)
+        }
+
+        func openDial() {
+            link.shortcutsChanged()
+            var snapshot = host.snapshot
+            snapshot.surface = .island
+            snapshot.metrics = .thisMac
+            snapshot.reduceMotion = true
+            snapshot.state = .idle
+            host.update(snapshot)
+            host.showControls()
+        }
+
+        let secure = try await dictate()
+        try #require(controller.lastOutcome == .failed(.notInserted(.secureField, appName: "Notes")))
+        try #require(controller.lastTranscript?.sessionID == secure)
+        try #require(controller.lastTranscript?.rawText == privateWords)
+        openDial()
+        #expect(host.lastDictationInput?.status == .passwordField)
+        host.dialKey(.close)
+
+        let empty = try await dictate()
+        try #require(empty != secure && controller.lastOutcome == .failed(.nothingHeard))
+        try #require(controller.lastTranscript?.sessionID == secure)
+        controller.replaceLastTranscript(id: secure, text: "Cleaned synthetic cobalt phrase")
+        openDial()
+        #expect(host.committed == .dial(withText: false))
+        #expect(host.lastDictationInput?.status == .passwordField)
+        let hiddenContent = try #require(host.committedContent)
+        guard case .dial(let hiddenDial) = hiddenContent.body else {
+            Issue.record("Expected the short dial")
+            return
+        }
+        // The same value feeds both the transcript label and its help tag.
+        #expect(hiddenDial.text == nil)
+        #expect(hiddenDial.hallmark == nil)
+        #expect(hiddenDial.slots[1...3].allSatisfy { $0 == nil })
+        #expect(hiddenContent.accessibilityValue == DialCatalog.Prefix.passwordField)
+        let spokenTitle = "Copy Last Transcript as Spoken"
+        let menu = tools.moreMenu()
+        #expect(menu.item(withTitle: spokenTitle) == nil)
+        host.perform(.copyLast, transcriptSession: secure)
+        #expect(fixture.copiedWords == nil)
+        host.dialKey(.close)
+
+        let ordinary = try await dictate()
+        try #require(controller.lastTranscript?.sessionID == ordinary)
+        controller.replaceLastTranscript(id: ordinary, text: "Cleaned ordinary words")
+        openDial()
+        #expect(host.committed == .dial(withText: true))
+        try #require(host.lastDictationInput?.mayBePasted == true)
+        guard case .dial(let ordinaryDial)? = host.committedContent?.body else {
+            Issue.record("Expected the full dial")
+            return
+        }
+        #expect(ordinaryDial.text == "Cleaned ordinary words")
+        let copy = try #require(ordinaryDial.slots[2])
+        host.dialKey(.right)
+        try #require(host.committedContent?.focus == .slot(2))
+        host.dialKey(.activate)
+        #expect(fixture.copiedWords == "Cleaned ordinary words")
+        let ordinaryMenu = tools.moreMenu()
+        let spoken = try #require(ordinaryMenu.item(withTitle: spokenTitle))
+        let action = try #require(spoken.action)
+        #expect(NSApp.sendAction(action, to: spoken.target, from: spoken))
+        #expect(fixture.copiedWords == ordinaryWords)
+
+        let newer = try await dictate()  // Deliberately leave the ordinary dial mounted with its old session.
+        controller.replaceLastTranscript(id: newer, text: "Newer cleaned words")
+        let clipboard = fixture.copiedWords
+        host.dialKey(.activate)
+        #expect(fixture.copiedWords == clipboard)
+        host.perform(copy.action, transcriptSession: ordinary)
+        #expect(fixture.copiedWords == clipboard)
+        #expect(NSApp.sendAction(action, to: spoken.target, from: spoken))
+        #expect(fixture.copiedWords == clipboard)
+    }
+
     @Test func pasteAndCopyCaptionsFollowLiveShortcutChanges() async throws {
         let fixture = BarFixture(noTextField: true)
         let shortcuts = CaptionShortcuts()
@@ -713,6 +821,24 @@ import Testing
         func caretContext(token: ElementToken) async -> CaretContext? { nil }
     }
 
+    private actor PasswordOnRelease: AccessibilityClient {
+        private var reads = 0
+
+        func focusedTarget(pid: pid_t) -> FocusRead {
+            reads += 1
+            guard reads == 2 else { return .noFocusedElement }
+            return .focused(
+                FocusedElement(
+                    token: ElementToken(rawValue: 1), window: nil, role: "AXTextField", subrole: "AXSecureTextField",
+                    selectedTextSettable: true, hasWebAreaAncestor: false))
+        }
+
+        func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) -> Bool { false }
+        func readBack(token: ElementToken) -> TextState? { nil }
+        func readRole(pid: pid_t) {}
+        func caretContext(token: ElementToken) -> CaretContext? { nil }
+    }
+
     private final class RejectingPasteboard: PasteboardStore {
         let board: NSPasteboard
         init(_ board: NSPasteboard) { self.board = board }
@@ -764,12 +890,13 @@ import Testing
             noticeClock: TestClock? = nil, displays: BarDisplays? = nil,
             history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
             effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false,
-            captureAnnouncements: PresentationAnnouncement? = nil, appNotAllowed: Bool = false
+            captureAnnouncements: PresentationAnnouncement? = nil, appNotAllowed: Bool = false,
+            focus: (any AccessibilityClient)? = nil
         ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
             let accessibility: any AccessibilityClient =
-                noTextField || appNotAllowed ? NoFocusedElement() : LiveAccessibilityClient()
+                focus ?? (noTextField || appNotAllowed ? NoFocusedElement() : LiveAccessibilityClient())
             let scope: @MainActor @Sendable () -> ControlScope = {
                 appNotAllowed ? .chosenAppsOnly : (noTextField ? .full : .notGranted)
             }
@@ -849,6 +976,7 @@ import Testing
             hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             silenceClock: any InsertionClock = SystemInsertionClock(),
+            perform: @escaping @MainActor (DialAction) -> Void = { _ in },
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
@@ -856,7 +984,7 @@ import Testing
             return IslandLiveLink(
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil,
-                    speech: { nil }, keepsDictations: keeps, shortcuts: shortcuts, perform: { _ in },
+                    speech: { nil }, keepsDictations: keeps, shortcuts: shortcuts, perform: perform,
                     notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
                     silenceClock: silenceClock),
                 fullScreenSource: .init(workspace: workspace, read: read))

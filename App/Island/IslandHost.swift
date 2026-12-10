@@ -101,6 +101,7 @@ struct NotchEnvironment: Equatable {
         var reduceMotion = false
         var increaseContrast = false
         var lastTranscript: LastTranscript?
+        var lastTranscriptDisposition: DictationController.TranscriptDisposition?
         var lastOutcome: DictationOutcome?
         var lastOutcomeDate: Date?
         var focus: HotkeyFocusSnapshot?
@@ -140,6 +141,7 @@ struct NotchEnvironment: Equatable {
         }
         /// A dial control (`StatusItemController.Actions` behind it).
         var perform: @MainActor (DialAction) -> Void = { _ in }
+        var canUseLiveTranscript: @MainActor (UUID) -> Bool = { _ in true }
         /// A secondary click on the black, or on the housing at rest: the status menu at the notch.
         var secondaryClick: @MainActor (CGPoint) -> Void = { _ in }
         /// The periodic menu bar gaps read runs only while a compact wing or Aware shows (D6).
@@ -177,7 +179,7 @@ struct NotchEnvironment: Equatable {
     private(set) var hitTester: NotchHitTester?
     /// The shape last committed, nil when the panel is out.
     private(set) var committed: NotchShapeState?
-    private var committedContent: NotchContentState?
+    private(set) var committedContent: NotchContentState?
     private var hovered: DialControlID?
     private var openedByClick = false
     private var trackingNotchMenu = false
@@ -910,7 +912,7 @@ struct NotchEnvironment: Equatable {
             switch focus.position {
             case .slot(let index)?:
                 if dial.slots.indices.contains(index), let slot = dial.slots[index], slot.enabled {
-                    perform(slot.action)
+                    perform(slot.action, transcriptSession: dial.transcriptSession)
                     return
                 }
             case .shelfRow(let index)?:
@@ -947,7 +949,7 @@ struct NotchEnvironment: Equatable {
     // MARK: Dial actions
 
     /// A dial control was chosen.
-    func perform(_ action: DialAction) {
+    func perform(_ action: DialAction, transcriptSession: UUID? = nil) {
         guard bodyFade == nil else { return }
         let now = deps.clock()
         switch action {
@@ -981,7 +983,9 @@ struct NotchEnvironment: Equatable {
                 deps.notices.showStatusFigure()
             }
         case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
-            guard lastDictationInput?.mayBePasted == true else { return }
+            guard let session = transcriptSession ?? snapshot.lastTranscript?.sessionID,
+                canUseTranscript(session)
+            else { return }
             deps.perform(action)
             if case .copyLast = action { confirmCopy() }
         case .showMore, .chooseMicrophone:
@@ -1226,8 +1230,7 @@ struct NotchEnvironment: Equatable {
             },
             performTranscript: { [weak self] action, session in
                 MainActor.assumeIsolated {
-                    guard let self, self.snapshot.lastTranscript?.sessionID == session else { return }
-                    self.perform(action)
+                    self?.perform(action, transcriptSession: session)
                 }
             })
         let canvas = deps.makeCanvas(metrics, actions)
@@ -1726,6 +1729,12 @@ struct NotchEnvironment: Equatable {
         lastDictation(now: deps.date().timeIntervalSinceReferenceDate)
     }
 
+    /// Buttons, pinned Return and More recheck the displayed session before using the controller's words.
+    func canUseTranscript(_ session: UUID) -> Bool {
+        snapshot.lastTranscript?.sessionID == session && lastDictationInput?.mayBePasted == true
+            && deps.canUseLiveTranscript(session)
+    }
+
     /// The last dictation as the dial may use it (D14): the in-memory outcome decides; a password-field dictation is
     /// never shown or pasted.
     private func lastDictation(now: TimeInterval) -> LastDictationInput? {
@@ -1735,6 +1744,12 @@ struct NotchEnvironment: Equatable {
                     status: .notTranscribed, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
             }
             return nil
+        }
+        if snapshot.lastTranscriptDisposition == .pending { return nil }
+        if snapshot.lastTranscriptDisposition == .passwordField {
+            return LastDictationInput(
+                status: .passwordField, time: Self.time(transcript.time),
+                endedAt: transcript.time.timeIntervalSinceReferenceDate)
         }
         let date = snapshot.lastOutcomeDate ?? transcript.time
         let status: LastDictationInput.Status

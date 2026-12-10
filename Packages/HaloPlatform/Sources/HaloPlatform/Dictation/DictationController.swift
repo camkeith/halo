@@ -178,6 +178,9 @@ public struct InputEnvironment: Sendable, Equatable {
     public private(set) var lastOutcomeDate: Date?
     /// The most recent transcript (D9); in memory only.
     public private(set) var lastTranscript: LastTranscript?
+    /// Display eligibility follows the buffered transcript, not a subsequent session's outcome.
+    public enum TranscriptDisposition: Equatable, Sendable { case pending, available, passwordField }
+    public private(set) var lastTranscriptDisposition: TranscriptDisposition = .pending
     /// The target read at the current or last session's key-down (add-notch-island D3 input 4).
     public private(set) var target: InsertionTarget?
     public private(set) var backgroundDelivery = BackgroundDelivery.unknown
@@ -1093,6 +1096,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func keep(_ cleaned: CleanedTranscript, language: DictationLanguage, session: Session, cancelled: Bool) {
         let text = cleaned.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        lastTranscriptDisposition = cancelled ? .available : .pending
         lastTranscript = LastTranscript(
             text: text, rawText: cleaned.transcript, language: language, time: Date(), cancelled: cancelled,
             sessionID: session.id)
@@ -1143,6 +1147,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// Acknowledge adoption only after the retried words become the last transcript for Paste Last.
     public func adoptRetriedTranscript(_ transcript: LastTranscript) -> Bool {
         guard let session = transcript.sessionID, canFinishRetry(sessionID: session) else { return false }
+        lastTranscriptDisposition = .available
         lastTranscript = transcript
         lastOutcome = nil
         lastOutcomeDate = nil
@@ -1252,6 +1257,13 @@ public struct InputEnvironment: Sendable, Equatable {
 
     private func settledSignal(_ number: SessionNumber, outcome: DictationOutcome) {
         guard let session = sessions[number] else { return }
+        if lastTranscript?.sessionID == session.id {
+            if case .failed(.notInserted(.secureField, _)) = outcome {
+                lastTranscriptDisposition = .passwordField
+            } else {
+                lastTranscriptDisposition = .available
+            }
+        }
         let endToInsert = endToInsertMilliseconds(session)
         publish(
             .settled(

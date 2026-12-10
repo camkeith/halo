@@ -191,6 +191,9 @@ struct IslandFullScreenState {
                     })
             }, bar: sources.bar, status: status, notices: sources.notices)
         deps.perform = sources.perform
+        deps.canUseLiveTranscript = { session in
+            controller.lastTranscript?.sessionID == session && controller.lastTranscriptDisposition == .available
+        }
         deps.openRow = sources.openRow
         deps.copyRow = sources.copyRow
         deps.download = { NotchDownload.sample(sources.readiness(), language: sources.settings.language) }
@@ -386,6 +389,7 @@ struct IslandFullScreenState {
         snapshot.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         snapshot.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         snapshot.lastTranscript = controller.lastTranscript
+        snapshot.lastTranscriptDisposition = controller.lastTranscriptDisposition
         snapshot.lastOutcome = controller.lastOutcome
         snapshot.lastOutcomeDate = controller.lastOutcomeDate
         snapshot.focus = controller.hotkeyFocus
