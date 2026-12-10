@@ -182,9 +182,6 @@ extension IslandMovementTests {
         let lastMoving = frames.shapes[frames.shapes.count - 2]
         #expect(abs(lastMoving.d - target(.dial(withText: true)).d) <= 0.5 / metrics.scale + 1e-9)
         #expect(frames.duration > 0.378 && frames.duration < 0.6, "duration \(frames.duration)")
-        let animation = frames.pathAnimation()
-        #expect(animation.values?.count == frames.paths.count)
-        #expect(animation.calculationMode == .linear)
     }
 }
 

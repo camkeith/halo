@@ -77,6 +77,33 @@ import Testing
         #expect(expected.boundingBoxOfPath.minY == 0)
     }
 
+    @Test func hullAndMaskUseTheSameLinearKeyframesWithoutRetainingTheAnimation() throws {
+        let start = NotchLayout.target(.aware(notice: false), metrics: metrics)
+        let target = NotchLayout.target(.dial(withText: true), metrics: metrics)
+        let layer = NotchHullLayer(metrics: metrics, at: 0)
+        layer.apply(start, spring: nil, at: 0)
+        layer.apply(target, spring: .unfold, at: 0)
+
+        let hull = try #require(layer.hull.animation(forKey: "path") as? CAKeyframeAnimation)
+        let mask = try #require(layer.mask.animation(forKey: "path") as? CAKeyframeAnimation)
+        let hullPaths = try #require(hull.values as? [CGPath])
+        let maskPaths = try #require(mask.values as? [CGPath])
+        let times = try #require(hull.keyTimes?.map(\.doubleValue))
+        #expect(times.count == hullPaths.count)
+        #expect(times.count > 2)
+        #expect(times.first == 0)
+        #expect(times.last == 1)
+        #expect(zip(times, times.dropFirst()).allSatisfy { pair in pair.0 < pair.1 })
+        #expect(hull.calculationMode == .linear)
+        #expect(mask.calculationMode == .linear)
+        #expect(hull.fillMode == .removed)
+        #expect(mask.fillMode == .removed)
+        #expect(mask.isRemovedOnCompletion)
+        #expect(mask.duration == hull.duration)
+        #expect(mask.keyTimes == hull.keyTimes)
+        #expect(maskPaths == hullPaths)
+    }
+
     @Test func expiringHoverPreviewDoesNotOvershootTheShortDial() throws {
         let aware = NotchLayout.target(.aware(notice: false), metrics: metrics)
         let full = NotchLayout.target(.dial(withText: true), metrics: metrics)

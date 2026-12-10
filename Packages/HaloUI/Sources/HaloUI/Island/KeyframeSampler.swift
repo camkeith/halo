@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import QuartzCore
 
 /// Samples an analytic spring into keyframe times and values (design.md 13.1 T3, T5).
 public enum KeyframeSampler {
@@ -65,41 +64,6 @@ public enum KeyframeSampler {
         let paths = shapes.map { SilhouettePath.make(w: $0.w, d: $0.d, e: $0.e, r: $0.r, metrics: metrics) }
         return NotchKeyframes(times: times, shapes: shapes, paths: paths)
     }
-
-    /// Builds a linear `CAKeyframeAnimation` for a path key path.
-    public static func pathAnimation(
-        keyPath: String, times: [Double], paths: [CGPath]
-    ) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.calculationMode = .linear
-        animation.values = paths
-        animation.keyTimes = normalizedKeyTimes(times)
-        animation.duration = times.last ?? 0
-        animation.fillMode = .forwards
-        animation.isRemovedOnCompletion = false
-        return animation
-    }
-
-    /// Builds a linear `CAKeyframeAnimation` for a scalar key path (for example translation.x).
-    public static func scalarAnimation(
-        keyPath: String, times: [Double], values: [Double]
-    ) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.calculationMode = .linear
-        animation.values = values.map { NSNumber(value: $0) }
-        animation.keyTimes = normalizedKeyTimes(times)
-        animation.duration = times.last ?? 0
-        animation.fillMode = .forwards
-        animation.isRemovedOnCompletion = false
-        return animation
-    }
-
-    private static func normalizedKeyTimes(_ times: [Double]) -> [NSNumber] {
-        guard let end = times.last, end > 0 else {
-            return times.map { _ in NSNumber(value: 0.0) }
-        }
-        return times.map { NSNumber(value: $0 / end) }
-    }
 }
 
 /// One notch transition sampled at its start (improve-notch-island D9).
@@ -113,9 +77,4 @@ public struct NotchKeyframes {
 
     /// The transition's length in seconds.
     public var duration: Double { times.last ?? 0 }
-
-    /// The hull's `path` animation.
-    public func pathAnimation(keyPath: String = "path") -> CAKeyframeAnimation {
-        KeyframeSampler.pathAnimation(keyPath: keyPath, times: times, paths: paths)
-    }
 }
