@@ -2,6 +2,7 @@
 // availability line on the site and the end of every page description come from it.
 export const availability = 'Coming soon for Mac';
 export const repository = 'https://github.com/camkeith/halo';
+export const licensing = 'https://github.com/camkeith/halo/blob/develop/LICENSING.md';
 
 // Each page's own description sentence; description() adds the availability sentence.
 const descriptions = {
