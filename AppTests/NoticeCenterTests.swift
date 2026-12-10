@@ -156,10 +156,11 @@ import Testing
         rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init())
         let shown = try #require(rig.notices.queue.visible)
         let retained = try #require(rig.canvas.commits.last?.content.noticeSlots[6]?.action)
+        let close = try #require(rig.canvas.commits.last?.content.noticeSlots[7]?.action)
         let dispatch = try #require(rig.canvas.actions?.perform)
 
         switch change {
-        case .dismissed: rig.host.perform(.closeNotice)
+        case .dismissed: dispatch(close)
         case .presenting: rig.update { $0.hide = .hiddenWhilePresenting }
         case .locked: rig.update { $0.locked = true }
         case .replaced:
@@ -175,7 +176,7 @@ import Testing
             }
             try #require(rig.notices.queue.visible?.surface == .floatingBar)
         case .reopened:
-            rig.host.perform(.closeNotice)
+            dispatch(close)
             rig.notices.post(shown.notice)
             try #require(rig.notices.queue.visible?.notice == shown.notice)
         }

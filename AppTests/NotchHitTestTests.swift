@@ -102,13 +102,14 @@ import Testing
         }
     }
 
-    @Test func noticeRetractsAway() async {
+    @Test func noticeRetractsAway() async throws {
         let rig = NotchRig()
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.t + 12)
         rig.host.post(NoticeCatalog.d1(app: "Notes"))
         await NotchRig.turn()
         #expect(rig.canvas.ignoresMouseEvents == false)
-        rig.host.perform(.closeNotice)
+        let close = try #require(rig.canvas.commits.last?.content.noticeSlots[7]?.action)
+        rig.host.perform(close)
         await NotchRig.turn()
         #expect(rig.host.committed == nil)
         #expect(rig.canvas.ignoresMouseEvents)
@@ -414,6 +415,63 @@ import Testing
         host.captureElapsedTick()
         #expect(host.capture == .listening)
         #expect(canvas.acceptsBodyClicks, "a normal timer update must not re-arm the swap gate")
+    }
+
+    @Test func retainedNoticeCloseCannotDismissItsReplacement() throws {
+        let clock = MenuProbe()
+        let rig = NotchRig(clock: { clock.now })
+        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        let outgoing = try #require(rig.canvas.commits.last?.content)
+        let send = try #require(rig.canvas.actions?.perform)
+        let oldClose = try #require(outgoing.noticeSlots[7]?.action)
+        let retainedClose = { send(oldClose) }
+
+        clock.now += 1
+        rig.host.post(NoticeCatalog.d2())
+        let successor = try #require(rig.canvas.commits.last?.content)
+        let successorID = try #require(successor.noticePresentationID)
+        #expect(successorID != outgoing.noticePresentationID)
+        let currentClose = try #require(successor.noticeSlots[7]?.action)
+
+        clock.now += 1
+        retainedClose()
+        #expect(rig.notices.queue.visible?.presentationID == successorID)
+        send(currentClose)
+        #expect(rig.notices.queue.visible == nil)
+    }
+
+    @Test func replacementNoticeActionWaitsForTheSwapGateWithoutRearmingOnRepaint() throws {
+        let clock = MenuProbe()
+        var effects = NoticeCenter.Effects()
+        var opened = 0
+        effects.chooseMicrophone = { opened += 1 }
+        let rig = NotchRig(effects: effects, clock: { clock.now })
+        rig.host.post(NoticeCatalog.d1(app: "Notes"))
+        clock.now += 1
+        rig.update { $0.increaseContrast = true }
+        try #require(rig.canvas.acceptsBodyClicks)
+
+        let swapAt = clock.now
+        rig.host.post(NoticeCatalog.d12())
+        let successor = try #require(rig.canvas.commits.last?.content)
+        let action = try #require(successor.noticeSlots[6]?.action)
+        let send = try #require(rig.canvas.actions?.perform)
+        #expect(!rig.canvas.acceptsBodyClicks)
+
+        clock.now = swapAt + 0.299
+        rig.update { $0.increaseContrast = false }
+        #expect(!rig.canvas.acceptsBodyClicks, "the new action must not take a click at 299 ms")
+        // Like the panel's hosting view, only dispatch the button if body clicks are allowed.
+        if rig.canvas.acceptsBodyClicks { send(action) }
+        #expect(opened == 0)
+        try #require(rig.notices.queue.visible?.presentationID == successor.noticePresentationID)
+
+        clock.now = swapAt + 0.300
+        rig.update { $0.increaseContrast = true }
+        #expect(rig.canvas.acceptsBodyClicks, "the same card's repaint must not restart the wait")
+        if rig.canvas.acceptsBodyClicks { send(action) }
+        #expect(opened == 1)
+        #expect(rig.notices.queue.visible == nil)
     }
 
     @Test func clickOutsideClosesExpandedView() async {

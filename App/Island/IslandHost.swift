@@ -959,8 +959,11 @@ struct NotchEnvironment: Equatable {
         guard bodyFade == nil else { return }
         let now = deps.clock()
         switch action {
-        case .closeNotice:
-            deps.notices.close()
+        case .closeNotice(let presentationID):
+            guard let presentationID, environment.notchDraws, notchNotice?.form == .expanded,
+                committedContent?.noticePresentationID == presentationID
+            else { return }
+            deps.notices.closeCard(presentationID: presentationID, surface: .notch)
         case .notice(let notice, let presentationID):
             guard let presentationID, environment.notchDraws, notchNotice?.form == .expanded,
                 committedContent?.noticePresentationID == presentationID
@@ -1417,7 +1420,7 @@ struct NotchEnvironment: Equatable {
         if shape.isExpanded, from?.isExpanded != true {
             clickGate = BodyClickGate()
             clickGate.openStarted = now
-        } else if shape.isExpanded, let old = committedContent, Self.swapsControls(from: old.body, to: content.body) {
+        } else if shape.isExpanded, let old = committedContent, Self.swapsControls(from: old, to: content) {
             clickGate.swappedAt = now
             canvas?.acceptsBodyClicks = false
         }
@@ -1438,12 +1441,15 @@ struct NotchEnvironment: Equatable {
         }
     }
 
-    private static func swapsControls(from old: NotchContentState.Body, to new: NotchContentState.Body) -> Bool {
-        switch (old, new) {
+    private static func swapsControls(from old: NotchContentState, to new: NotchContentState) -> Bool {
+        switch (old.body, new.body) {
         case (.dial(let oldDial), .dial(let newDial)):
             // Compare what each slot does, not its timer, caption, hover state or glyph.
             return oldDial.slots.map { $0?.action } != newDial.slots.map { $0?.action }
-        case (.notice, .notice), (.none, .none):
+        case (.notice(let oldNotice), .notice(let newNotice)):
+            return old.noticePresentationID != new.noticePresentationID
+                || oldNotice.action?.effect != newNotice.action?.effect
+        case (.none, .none):
             return false
         default:
             return true

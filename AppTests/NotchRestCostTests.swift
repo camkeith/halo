@@ -55,7 +55,8 @@
             try await fixture.waitForRest()
             fixture.expectRest()
 
-            fixture.host.post(NoticeCatalog.h2())
+            let notice = NoticeCatalog.h2()
+            fixture.host.post(notice)
             try #require(fixture.host.committed == .compactNotice(hovered: false))
             try await waitUntil(timeout: timingBudget(.seconds(2))) {
                 !fixture.gapSleeps.durations.isEmpty
@@ -63,7 +64,7 @@
             #expect(fixture.gapSleeps.durations == [.seconds(5)])
             #expect(fixture.gaps.hasPeriodicTimer)
 
-            fixture.host.perform(.closeNotice)
+            fixture.notices.resolve(key: notice.key)
             try await fixture.waitForRest()
             fixture.expectRest()
         }
@@ -84,6 +85,7 @@
             let gaps: MenuBarGaps
             let gapSleeps = GapSleeps()
             let pointer = NotchTestPointer()
+            let notices: NoticeCenter
             let host: IslandHost
 
             init(reduceMotion: Bool = true) {
@@ -95,7 +97,7 @@
                 noticeDeps.defaults = NotchRig.scratchDefaults()
                 noticeDeps.announce = { _ in }
                 noticeDeps.idleSeconds = { 0 }
-                let notices = NoticeCenter(noticeDeps)
+                notices = NoticeCenter(noticeDeps)
                 var deps = IslandHost.Dependencies(makeCanvas: { [canvas] _, _ in canvas }, notices: notices)
                 deps.pointer = pointer.provider
                 deps.monitors = pointer.monitors

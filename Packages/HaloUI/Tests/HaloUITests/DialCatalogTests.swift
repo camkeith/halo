@@ -80,7 +80,7 @@ import Testing
                     case .recent: [.toggleRecent]
                     case .microphone: [.chooseMicrophone]
                     case .more: [.showMore]
-                    case .close: [.closeNotice]
+                    case .close: [.closeNotice(presentationID: nil)]
                     case .noticeAction:
                         if case .notice(let notice) = inputs.layout, notice.action != nil {
                             [.notice(notice)]

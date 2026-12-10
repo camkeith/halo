@@ -273,12 +273,22 @@ import QuartzCore
 
     // MARK: Actions (task 9.2)
 
+    func closeCard(presentationID: UUID, surface: NoticeQueue.Surface) {
+        guard liveCard(presentationID: presentationID, surface: surface) != nil else { return }
+        close()
+    }
+
     /// A rendered button belongs to one live presentation on one surface, not to the durable menu home.
     func actOnCard(_ notice: HaloNotice, presentationID: UUID, surface: NoticeQueue.Surface) {
-        guard let shown = queue.visible, shown.surface == surface, shown.presentationID == presentationID,
-            shown.notice == notice, shown.deadline.map({ deps.clock() < $0 }) ?? true
-        else { return }
+        guard liveCard(presentationID: presentationID, surface: surface)?.notice == notice else { return }
         act(on: notice)
+    }
+
+    private func liveCard(presentationID: UUID, surface: NoticeQueue.Surface) -> NoticeQueue.Shown? {
+        guard let shown = queue.visible, shown.surface == surface, shown.presentationID == presentationID,
+            shown.deadline.map({ deps.clock() < $0 }) ?? true
+        else { return nil }
+        return shown
     }
 
     /// The user chose the notice's action: it closes, then its effect runs.

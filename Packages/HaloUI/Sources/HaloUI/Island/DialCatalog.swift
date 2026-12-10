@@ -27,7 +27,7 @@ public enum DialAction: Sendable, Equatable {
     case toggleRecent
     case chooseMicrophone
     case showMore
-    case closeNotice
+    case closeNotice(presentationID: UUID?)
     case notice(HaloNotice, presentationID: UUID? = nil)
     /// Swap the status figure's notice in place.
     case showNoticeFigure(HaloNotice)
@@ -256,7 +256,8 @@ public enum DialCatalog {
                     id: .noticeAction, symbol: action.symbol, label: action.verb,
                     action: .notice(notice, presentationID: noticePresentationID))
             }
-            row[7] = DialSlot(id: .close, symbol: "xmark", label: "Close", action: .closeNotice)
+            row[7] = DialSlot(
+                id: .close, symbol: "xmark", label: "Close", action: .closeNotice(presentationID: noticePresentationID))
         }
         return row
     }

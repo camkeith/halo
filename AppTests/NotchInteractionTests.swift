@@ -626,7 +626,8 @@ import Testing
         #expect(!rig.host.pinned)
         #expect(SessionKeys.route(.escape, dialPinned: pinned) == .cancel)
 
-        rig.host.perform(.closeNotice)
+        let close = try #require(rig.canvas.commits.last?.content.noticeSlots[7]?.action)
+        rig.host.perform(close)
         #expect(hotkeys.registered == [.escape])
         #expect(rig.host.committed == .compactCapture(hovered: false))
         rig.host.showControls()
