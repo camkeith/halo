@@ -94,10 +94,10 @@ import SwiftUI
         }
     }
 
-    func removeQueuedMessage(in id: String, versionID: String) {
+    func handleQueueRecovery(_ action: AskMessageAction, in id: String, versionID: String) {
         Task {
             guard isPresented, chatID == id else { return }
-            await session.removeQueuedMessage(in: id, versionID: versionID)
+            await session.handleQueueRecovery(action, in: id, versionID: versionID)
         }
     }
 
@@ -175,15 +175,23 @@ private struct QuickAskContent: View {
     private func queuedRows(in id: String, transcript: AskSession.Transcript, appearance: AskAppearance)
         -> [AskThreadRow]
     {
-        guard let queued = session.queuedMessage, transcript.thread.version(id: queued.version.id) == nil else {
+        let refused = session.refusedFollowUp
+        guard let queued = refused?.message ?? session.queuedMessage,
+            transcript.thread.version(id: queued.version.id) == nil
+        else {
             return []
         }
         let versionID = queued.version.id
         return [
-            AskViewInputs.queuedRow(queued, appearance: appearance) { [weak controller] action in
+            AskViewInputs.queuedRow(
+                queued, appearance: appearance, refused: refused,
+                canRetry: refused?.parentVersionID == transcript.thread.selectedPath().last?.id,
+                canRestore: session.canRestoreRefusedFollowUp
+            ) { [weak controller] action in
                 switch action {
                 case .sendNow: controller?.sendQueuedMessageNow(in: id, versionID: versionID)
-                case .remove: controller?.removeQueuedMessage(in: id, versionID: versionID)
+                case .retrySend, .restoreDraft, .remove:
+                    controller?.handleQueueRecovery(action, in: id, versionID: versionID)
                 default: break
                 }
             }

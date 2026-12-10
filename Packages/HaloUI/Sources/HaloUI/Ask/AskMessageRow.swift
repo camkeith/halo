@@ -10,10 +10,14 @@ public struct AskMessageInput {
     public var ordinal: Int
     public var count: Int
     public var queued: Bool
+    public var queueFailure: String?
+    public var canRetryQueue: Bool
+    public var canRestoreQueue: Bool
 
     public init(
         text: String, cards: [AskCardInput], lookIn: AskComposerState.LookIn, time: String,
-        sentTooltip: String, ordinal: Int = 1, count: Int = 1, queued: Bool = false
+        sentTooltip: String, ordinal: Int = 1, count: Int = 1, queued: Bool = false,
+        queueFailure: String? = nil, canRetryQueue: Bool = false, canRestoreQueue: Bool = false
     ) {
         self.text = text
         self.cards = cards
@@ -23,6 +27,9 @@ public struct AskMessageInput {
         self.ordinal = ordinal
         self.count = count
         self.queued = queued
+        self.queueFailure = queueFailure
+        self.canRetryQueue = canRetryQueue
+        self.canRestoreQueue = canRestoreQueue
     }
 
     var spokenLabel: String { "You, \(text)" }
@@ -37,6 +44,8 @@ public enum AskMessageAction: String {
     case previous = "Previous version"
     case next = "Next version"
     case sendNow = "Send Now"
+    case retrySend = "Retry Send"
+    case restoreDraft = "Restore Draft"
     case remove = "Remove"
 }
 
@@ -188,10 +197,24 @@ public struct AskMessageRow: View {
                     }
                 }
                 if message.queued {
-                    HStack {
-                        Text("Sends after this reply")
-                        AskInlineButton(title: "Send Now") { perform(.sendNow) }
-                        AskInlineButton(title: "Remove") { perform(.remove) }
+                    VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xs) {
+                        if let failure = message.queueFailure {
+                            Text(failure).haloTextStyle(HaloTokens.Typography.monoMeta)
+                        }
+                        HStack {
+                            if message.queueFailure == nil {
+                                Text("Sends after this reply")
+                                AskInlineButton(title: "Send Now") { perform(.sendNow) }
+                            } else {
+                                if message.canRetryQueue {
+                                    AskInlineButton(title: "Retry Send") { perform(.retrySend) }
+                                }
+                                if message.canRestoreQueue {
+                                    AskInlineButton(title: "Restore Draft") { perform(.restoreDraft) }
+                                }
+                            }
+                            AskInlineButton(title: "Remove") { perform(.remove) }
+                        }
                     }
                 } else if editing == nil {
                     HStack {

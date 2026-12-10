@@ -199,17 +199,22 @@ struct AskOwnerView: View {
     private func queuedRows(in id: String, transcript: AskSession.Transcript, appearance: AskAppearance)
         -> [AskThreadRow]
     {
-        guard library.state.askSearchVersionID == nil, let queued = session.queuedMessage,
+        let refused = session.refusedFollowUp
+        guard library.state.askSearchVersionID == nil, let queued = refused?.message ?? session.queuedMessage,
             transcript.thread.version(id: queued.version.id) == nil
         else { return [] }
         return [
-            AskViewInputs.queuedRow(queued, appearance: appearance) { action in
+            AskViewInputs.queuedRow(
+                queued, appearance: appearance, refused: refused,
+                canRetry: refused?.parentVersionID == transcript.thread.selectedPath().last?.id,
+                canRestore: session.canRestoreRefusedFollowUp
+            ) { action in
                 switch action {
                 case .sendNow: sendQueuedMessageNow(in: id, versionID: queued.version.id)
-                case .remove:
+                case .retrySend, .restoreDraft, .remove:
                     Task {
                         guard chatID == id, library.state.askSearchVersionID == nil else { return }
-                        await session.removeQueuedMessage(in: id, versionID: queued.version.id)
+                        await session.handleQueueRecovery(action, in: id, versionID: queued.version.id)
                     }
                 default: break
                 }

@@ -43,6 +43,7 @@ import Observation
     private(set) var transcript: Transcript?
     private(set) var preview: AskRunner.Preview?
     private(set) var queuedMessage: AskRunner.QueuedMessage?
+    private(set) var refusedFollowUp: AskRunner.RefusedFollowUp?
     private var removedQueue: (chatID: String, parentID: String, message: AskRunner.QueuedMessage)?
     private(set) var scope = AskScope(shipped: [.dictations, .chats])
     private(set) var composerFocusRequest = 0
@@ -195,6 +196,7 @@ import Observation
         queuedMessage = nil
         removedQueue = nil
         notice = nil
+        refusedFollowUp = nil
     }
 
     private static func openPanel(_ window: NSWindow) async -> [URL] {
@@ -238,13 +240,61 @@ import Observation
         return queuedMessage == nil && preview?.versionID == removedQueue.parentID
     }
 
+    func handleQueueRecovery(_ action: AskMessageAction, in chatID: String, versionID: String) async {
+        switch action {
+        case .retrySend: await retryRefusedFollowUp(in: chatID, versionID: versionID)
+        case .restoreDraft: await restoreRefusedFollowUp(in: chatID, versionID: versionID)
+        case .remove: await removeQueuedMessage(in: chatID, versionID: versionID)
+        default: break
+        }
+    }
+
     func removeQueuedMessage(in chatID: String, versionID: String) async {
-        guard !isRevealingSearch, transcript?.thread.id == chatID, let parentID = preview?.versionID else { return }
+        guard !isRevealingSearch, transcript?.thread.id == chatID else { return }
+        if refusedFollowUp?.message.version.id == versionID {
+            await runner.takeRefusedFollowUp(in: chatID, versionID: versionID)
+            return
+        }
+        guard let parentID = preview?.versionID else { return }
         let read = chatRead
         guard let removed = await runner.removeQueuedMessage(in: chatID, versionID: versionID), chatRead == read else {
             return
         }
         removedQueue = (chatID, parentID, removed)
+    }
+
+    var canRestoreRefusedFollowUp: Bool {
+        canMoveDraft && draft.isEmpty && draftFiles.isEmpty && !isRevealingSearch
+    }
+
+    func restoreRefusedFollowUp(in chatID: String, versionID: String) async {
+        guard canRestoreRefusedFollowUp, transcript?.thread.id == chatID else { return }
+        let read = chatRead
+        isSending = true
+        defer { isSending = false }
+        guard let refused = await runner.takeRefusedFollowUp(in: chatID, versionID: versionID) else { return }
+        guard chatRead == read, draft.isEmpty, draftFiles.isEmpty else {
+            await runner.putBackRefusedFollowUp(refused, in: chatID)
+            return
+        }
+        let message = refused.message
+        _ = history.escape()
+        draft = message.version.text
+        draftFiles = zip(message.version.attachments, message.attachments).map { ref, file in
+            DraftFile(
+                file: .init(reference: ref, draft: file, unreadableMessage: nil, extractedTextWasTruncated: false))
+        }
+        scope = message.version.lookIn
+        requestComposerFocus()
+    }
+
+    func retryRefusedFollowUp(in chatID: String, versionID: String) async {
+        guard !isSending, !isChangingVersion, !isRevealingSearch, edit == nil,
+            transcript?.thread.id == chatID
+        else { return }
+        isSending = true
+        defer { isSending = false }
+        await runner.retryRefusedFollowUp(in: chatID, versionID: versionID)
     }
 
     func undoQueuedRemoval(in chatID: String) async {
@@ -296,6 +346,7 @@ import Observation
         if transcript?.thread.id != id || versionID != nil { transcript = nil }
         preview = nil
         queuedMessage = nil
+        refusedFollowUp = nil
         removedQueue = nil
         defer {
             if chatRead == read {
@@ -303,6 +354,7 @@ import Observation
                 transcript = nil
                 preview = nil
                 queuedMessage = nil
+                refusedFollowUp = nil
                 removedQueue = nil
             }
         }
@@ -311,6 +363,7 @@ import Observation
         for await state in updates {
             guard !Task.isCancelled, chatRead == read else { return }
             queuedMessage = versionID == nil ? state.queued : nil
+            refusedFollowUp = versionID == nil ? state.refused : nil
             if let removedQueue, state.preview?.versionID != removedQueue.parentID || state.queued != nil {
                 self.removedQueue = nil
             }
@@ -479,7 +532,7 @@ import Observation
     }
 
     private func followUpParent(in chatID: String) -> AskVersion? {
-        guard canSend, !isChangingVersion, edit == nil, !isRevealingSearch, preview == nil,
+        guard canSend, refusedFollowUp == nil, !isChangingVersion, edit == nil, !isRevealingSearch, preview == nil,
             let thread = transcript?.thread, thread.id == chatID,
             let parent = thread.selectedPath().last, parent.reply?.state.isFinal == true
         else { return nil }
@@ -517,7 +570,9 @@ import Observation
         }
         do {
             let epoch = try await runner.prepareAdmission()
-            guard chatRead == read, transcript?.thread.selectedPath().last?.id == parent.id else { return }
+            guard await !runner.hasRefusedFollowUp(in: chatID), chatRead == read,
+                transcript?.thread.selectedPath().last?.id == parent.id
+            else { return }
             try await store.appendTurn(
                 conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft),
                 startsReply: true)
@@ -532,7 +587,7 @@ import Observation
     }
 
     private func canQueueFollowUp(after versionID: String) -> Bool {
-        guard canSend, !isChangingVersion, edit == nil, !isRevealingSearch,
+        guard canSend, refusedFollowUp == nil, !isChangingVersion, edit == nil, !isRevealingSearch,
             let parent = transcript?.thread.selectedPath().last
         else { return false }
         return parent.id == versionID && parent.reply?.state.isFinal != true

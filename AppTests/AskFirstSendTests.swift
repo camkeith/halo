@@ -714,6 +714,113 @@ import Testing
         case automatic, shortcut, button
     }
 
+    enum QueueRecovery: String, CaseIterable {
+        case retry = "Retry Send"
+        case remove = "Remove"
+        case restore = "Restore Draft"
+    }
+
+    @Test(arguments: QueueRecovery.allCases)
+    func refusedQueuedSendStaysVisibleAndRequiresAnExplicitAction(recovery: QueueRecovery) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let file = fixture.support.appending(path: "follow-up.txt")
+        let bytes = Data("Synthetic follow-up notes".utf8)
+        try bytes.write(to: file)
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = HeldService()
+        let attempts = RefusedAppend()
+        let runner = AskRunner(store: store, service: service, tier: .essentials) { chat, parent, version, files in
+            try await attempts.check()
+            try await store.appendTurn(
+                conversationID: chat, parentVersionID: parent, version: version, attachments: files,
+                startsReply: true)
+        }
+        let session = AskSession(
+            store: store, runner: runner, chooseFiles: { _ in [file] }, resolveModel: { HeldService.model })
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func field() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        func buttons(_ title: String) -> [NSButton] {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSButton }.filter { $0.title == title }
+        }
+        try await waitForAsk { field() != nil }
+        let composer = try #require(field())
+        func type(_ text: String) {
+            composer.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        type("What did we promise Dev?")
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForStore { await service.isHeld }
+        try await waitForAsk { session.preview != nil && composer.string.isEmpty }
+        let chatID = try #require(session.transcript?.thread.id)
+        let parent = try #require(session.preview?.versionID)
+        await session.attachFiles(in: window)
+        let ref = try #require(session.draftFiles.first?.file.reference)
+        let queuedText = "Which deck was it?"
+        type(queuedText)
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForStore { await runner.queuedMessage(in: chatID)?.version.text == queuedText }
+        let queued = try #require(await runner.queuedMessage(in: chatID))
+        try await waitForAsk { composer.string.isEmpty && !session.isSending && buttons("Send Now").count == 1 }
+        let independentDraft = "Keep this for later"
+        if recovery != .restore { type(independentDraft) }
+
+        await service.finish("A finished reply")
+        await runner.waitForReply(in: chatID)
+        #expect(await attempts.count == 1)
+        #expect(try await store.conversation(id: chatID)?.selectedPath().map(\.id) == [parent])
+        #expect(try await store.blob(hash: ref.blobHash) == nil)
+        try #require(
+            try await askIsReady { buttons("Retry Send").count == 1 },
+            "The refused follow-up must still have a visible action after the parent run retires")
+        #expect(session.refusedFollowUp?.message.version.text == queuedText)
+        #expect(session.refusedFollowUp?.message.version.attachments == [ref])
+        #expect(buttons("Restore Draft").isEmpty == (recovery != .restore))
+        let action = try #require(buttons(recovery.rawValue).first)
+        action.performClick(nil)
+        try await waitForAsk { buttons("Retry Send").isEmpty && !session.isSending }
+        if recovery != .restore { #expect(composer.string == independentDraft) }
+        if recovery == .retry {
+            try await waitForAsk { session.transcript?.thread.version(id: queued.version.id)?.reply?.state == .done }
+            let saved = try #require(try await store.conversation(id: chatID))
+            #expect(saved.selectedPath().map(\.id) == [parent, queued.version.id])
+            #expect(saved.selectedPath().last?.text == queuedText)
+            #expect(saved.selectedPath().last?.attachments == [ref])
+            #expect(try await store.blobData(hash: ref.blobHash) == bytes)
+            #expect(await service.requestCount == 2)
+        } else {
+            #expect(session.refusedFollowUp == nil)
+            if recovery == .restore {
+                try await waitForAsk { composer.string == queuedText }
+                #expect(session.draftFiles.map(\.file.reference) == [ref])
+            }
+            #expect(try await store.conversation(id: chatID)?.selectedPath().map(\.id) == [parent])
+            #expect(try await store.blob(hash: ref.blobHash) == nil)
+            #expect(await service.requestCount == 1)
+        }
+        #expect(await attempts.count == (recovery == .retry ? 2 : 1))
+    }
+
+    private actor RefusedAppend {
+        private(set) var count = 0
+
+        func check() throws {
+            count += 1
+            if count == 1 { throw StoreError.invalidAttachment }
+        }
+    }
+
     @Test(arguments: [QueueSend.automatic, .shortcut, .button])
     func returnQueuesOneFollowUpWithAnAttachmentWhileTheReplyWrites(action: QueueSend) async throws {
         let fixture = try await TemporaryStore()

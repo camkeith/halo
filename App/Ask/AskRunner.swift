@@ -53,9 +53,16 @@ actor AskRunner: AskQuitWork {
         let model: Model?
     }
 
+    struct RefusedFollowUp: Sendable {
+        let message: QueuedMessage
+        let parentVersionID: String
+        let invalidAttachment: Bool
+    }
+
     struct Update: Sendable {
         let preview: Preview?
         let queued: QueuedMessage?
+        let refused: RefusedFollowUp?
     }
 
     private struct Run {
@@ -79,6 +86,8 @@ actor AskRunner: AskQuitWork {
     private var runs: [String: Run] = [:]
     private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
+    private var refusedFollowUps: [String: RefusedFollowUp] = [:]
+    private var followUpRetries: [String: Task<Void, Never>] = [:]
     private var trashingChats: Set<String> = []
     private var recovery: Task<Int, Error>?
     private var stoppingAll = 0
@@ -163,19 +172,23 @@ actor AskRunner: AskQuitWork {
     private func update(in chatID: String) -> Update {
         let run = runs[chatID]
         let queued = queuedMessages[chatID]
-        return Update(preview: run?.preview, queued: queued?.parentRequestID == run?.requestID ? queued : nil)
+        return Update(
+            preview: run?.preview, queued: queued?.parentRequestID == run?.requestID ? queued : nil,
+            refused: refusedFollowUps[chatID])
     }
 
     func queuePosition(in chatID: String) -> Int? { admission.position(of: chatID) }
 
     func queuedMessage(in chatID: String) -> QueuedMessage? { queuedMessages[chatID] }
+    func hasRefusedFollowUp(in chatID: String) -> Bool { refusedFollowUps[chatID] != nil }
 
     /// A follow-up stays in memory until the current reply has been written to the library.
     func queueMessage(
         in chatID: String, version: AskVersion, attachments: [AskDraftAttachment], model: Model?,
         afterVersionID: String? = nil
     ) throws {
-        guard let run = runs[chatID], run.task != nil, !run.stopping, !run.finalizing,
+        guard refusedFollowUps[chatID] == nil,
+            let run = runs[chatID], run.task != nil, !run.stopping, !run.finalizing,
             afterVersionID == nil || run.versionID == afterVersionID
         else {
             throw StoreError.invalidChat
@@ -213,6 +226,57 @@ actor AskRunner: AskQuitWork {
         publishPreview(in: chatID)
     }
 
+    @discardableResult
+    func takeRefusedFollowUp(in chatID: String, versionID: String) -> RefusedFollowUp? {
+        guard followUpRetries[chatID] == nil, let refused = refusedFollowUps[chatID],
+            refused.message.version.id == versionID
+        else { return nil }
+        refusedFollowUps[chatID] = nil
+        publishPreview(in: chatID)
+        return refused
+    }
+
+    func putBackRefusedFollowUp(_ refused: RefusedFollowUp, in chatID: String) {
+        guard refusedFollowUps[chatID] == nil else { return }
+        refusedFollowUps[chatID] = refused
+        publishPreview(in: chatID)
+    }
+
+    func retryRefusedFollowUp(in chatID: String, versionID: String) async {
+        guard stoppingAll == 0, !trashingChats.contains(chatID), runs[chatID] == nil,
+            followUpRetries[chatID] == nil, let refused = refusedFollowUps[chatID],
+            refused.message.version.id == versionID
+        else { return }
+        let epoch = admissionEpoch
+        let retry = Task { await retryFollowUp(refused, in: chatID, epoch: epoch) }
+        followUpRetries[chatID] = retry
+        await retry.value
+    }
+
+    private func retryFollowUp(_ refused: RefusedFollowUp, in chatID: String, epoch: UUID) async {
+        defer { followUpRetries[chatID] = nil }
+        do {
+            guard let thread = try await store.conversation(id: chatID),
+                thread.selectedPath().last?.id == refused.parentVersionID
+            else { return }
+            try await appendFollowUp(refused.message, in: chatID, parent: refused.parentVersionID)
+        } catch is CancellationError {
+            return
+        } catch {
+            retainRefusedFollowUp(refused.message, in: chatID, parent: refused.parentVersionID, error: error)
+            publishPreview(in: chatID)
+            return
+        }
+        refusedFollowUps[chatID] = nil
+        publishPreview(in: chatID)
+        do {
+            try await enqueue(
+                chatID: chatID, versionID: refused.message.version.id, model: refused.message.model, epoch: epoch)
+        } catch {
+            log(AskLogLine.failed(.libraryUnavailable))
+        }
+    }
+
     func sendNow(in chatID: String, versionID: String? = nil) async {
         guard let message = queuedMessages[chatID], message.parentRequestID == runs[chatID]?.requestID,
             versionID == nil || message.version.id == versionID
@@ -232,6 +296,9 @@ actor AskRunner: AskQuitWork {
     func trashConversation(id: String, at time: Date) async throws -> String {
         guard trashingChats.insert(id).inserted else { throw StoreError.invalidChat }
         defer { trashingChats.remove(id) }
+        let retry = followUpRetries[id]
+        retry?.cancel()
+        await retry?.value
         suppressFollowUp(in: id)
         await requestStop(chatID: id)?.value
         return try await store.trashConversation(id: id, at: time)
@@ -242,12 +309,15 @@ actor AskRunner: AskQuitWork {
         stoppingAll += 1
         admissionEpoch = UUID()
         defer { stoppingAll -= 1 }
+        let retries = Array(followUpRetries.values)
+        for retry in retries { retry.cancel() }
         for id in admission.running { suppressFollowUp(in: id) }
         let tasks = runs.keys.sorted().compactMap { requestStop(chatID: $0) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
         for task in tasks {
             await task.value
         }
+        for retry in retries { await retry.value }
     }
 
     private func suppressFollowUp(in chatID: String) {
@@ -325,7 +395,7 @@ actor AskRunner: AskQuitWork {
             else { throw StoreError.invalidChat }
             let replyID = try await store.beginReply(versionID: run.versionID, at: .now)
             if await answer(chatID: chatID, run: run, thread: thread, version: version, replyID: replyID) {
-                followUp = try await saveQueuedMessage(in: chatID, after: run)
+                followUp = await saveQueuedMessage(in: chatID, after: run)
                 if let versionID = followUp?.version.id, runs[chatID]?.suppressFollowUp == true {
                     // The append finished committing before the stop boundary could cancel it.
                     await settleUnadmittedReply(versionID)
@@ -338,7 +408,7 @@ actor AskRunner: AskQuitWork {
         }
     }
 
-    private func saveQueuedMessage(in chatID: String, after run: Run) async throws -> QueuedMessage? {
+    private func saveQueuedMessage(in chatID: String, after run: Run) async -> QueuedMessage? {
         guard runs[chatID]?.suppressFollowUp == false,
             let message = queuedMessages[chatID], message.parentRequestID == run.requestID
         else { return nil }
@@ -346,12 +416,7 @@ actor AskRunner: AskQuitWork {
         publishPreview(in: chatID)
         // The stopped producer is cancelled, but a normal Stop still sends its follow-up.
         // Stop All and Trash can cancel this save until the store commits. A committed question is no longer a draft.
-        let save = Task { [appendTurn] in
-            try Task.checkCancellation()
-            var version = message.version
-            version.sentAt = .now
-            try await appendTurn(chatID, run.versionID, version, message.attachments)
-        }
+        let save = Task { try await appendFollowUp(message, in: chatID, parent: run.versionID) }
         runs[chatID]?.followUpSave = save
         defer { runs[chatID]?.followUpSave = nil }
         do {
@@ -360,10 +425,23 @@ actor AskRunner: AskQuitWork {
             queuedMessages[chatID] = message
             return nil
         } catch {
-            queuedMessages[chatID] = message
-            throw error
+            retainRefusedFollowUp(message, in: chatID, parent: run.versionID, error: error)
+            return nil
         }
         return message
+    }
+
+    private func appendFollowUp(_ message: QueuedMessage, in chatID: String, parent: String) async throws {
+        try Task.checkCancellation()
+        var version = message.version
+        version.sentAt = .now
+        try await appendTurn(chatID, parent, version, message.attachments)
+    }
+
+    private func retainRefusedFollowUp(_ message: QueuedMessage, in chatID: String, parent: String, error: Error) {
+        refusedFollowUps[chatID] = RefusedFollowUp(
+            message: message, parentVersionID: parent, invalidAttachment: (error as? StoreError) == .invalidAttachment)
+        log(AskLogLine.failed(.libraryUnavailable))
     }
 
     private func answer(

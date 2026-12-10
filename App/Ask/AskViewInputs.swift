@@ -65,7 +65,8 @@ enum AskViewInputs {
     }
 
     static func queuedRow(
-        _ queued: AskRunner.QueuedMessage, appearance: AskAppearance, perform: @escaping (AskMessageAction) -> Void
+        _ queued: AskRunner.QueuedMessage, appearance: AskAppearance, refused: AskRunner.RefusedFollowUp? = nil,
+        canRetry: Bool = false, canRestore: Bool = false, perform: @escaping (AskMessageAction) -> Void
     ) -> AskThreadRow {
         let version = queued.version
         let cards = zip(version.attachments, queued.attachments).enumerated().map { index, pair in
@@ -74,10 +75,17 @@ enum AskViewInputs {
                 id: String(index), name: ref.name, kind: file.kind, pages: file.pageCount,
                 lines: file.lineCount, thumbnail: file.thumbnail)
         }
+        let failure = refused.map {
+            $0.invalidAttachment
+                ? "Not sent. An attachment changed or couldn’t be read."
+                : "Not sent. Couldn’t save to your library."
+        }
+        let label = failure ?? "Queued message"
         let message = AskMessageInput(
             text: version.text, cards: cards, lookIn: lookIn(version.lookIn), time: "",
-            sentTooltip: "Queued message", queued: true)
-        return AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "Queued message") {
+            sentTooltip: label, queued: true, queueFailure: failure, canRetryQueue: canRetry,
+            canRestoreQueue: canRestore)
+        return AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: label) {
             AskMessageRow(
                 message: message, canSend: false, appearance: appearance, cards: AskCardActions(),
                 toggleLookIn: { _ in nil }, perform: perform)
