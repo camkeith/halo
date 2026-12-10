@@ -184,13 +184,16 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 
     private func installClick() {
-        guard let table, table.target !== self || table.action != #selector(didClick(_:)) else { return }
-        tableTarget = table.target
-        tableAction = table.action
-        tableDoubleAction = table.doubleAction
+        guard let table else { return }
+        let click = #selector(didClick(_:))
+        let doubleClick = #selector(didDoubleClick(_:))
+        guard table.target !== self || table.action != click || table.doubleAction != doubleClick else { return }
+        if table.target !== self { tableTarget = table.target }
+        if table.action != click { tableAction = table.action }
+        if table.doubleAction != doubleClick { tableDoubleAction = table.doubleAction }
         table.target = self
-        table.action = #selector(didClick(_:))
-        table.doubleAction = #selector(didDoubleClick(_:))
+        table.action = click
+        table.doubleAction = doubleClick
     }
 
     @objc private func didClick(_ sender: NSTableView) {
