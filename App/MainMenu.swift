@@ -96,6 +96,12 @@ enum MainMenu {
         items.append(
             chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
         )
+        if registry.shipped.contains(.ask) {
+            items.append(
+                chordItem(
+                    "Delete Immediately…", #selector(MainWindowController.deleteChatImmediately(_:)),
+                    LibraryShortcuts.deleteChatImmediately))
+        }
         return menu("File", items)
     }
 

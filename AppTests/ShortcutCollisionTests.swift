@@ -46,11 +46,13 @@ import Testing
         #expect(hotkeys.count == dictation.count)
     }
 
-    @Test func askAddsMoveToTrashWithoutNoteCommands() {
+    @Test func askAddsChatDeletionWithoutNoteCommands() {
         let fileMenu = withAppMenusKept { MainMenu.make(registry: .shipping) }
             .item(withTitle: "File")?.submenu
-        #expect(fileMenu?.items.map(\.title) == ["Move to Trash"])
-        #expect(fileMenu?.items.compactMap(ShortcutCollisions.chord) == [LibraryShortcuts.moveToTrash])
+        #expect(fileMenu?.items.map(\.title) == ["Move to Trash", "Delete Immediately…"])
+        #expect(
+            fileMenu?.items.compactMap(ShortcutCollisions.chord)
+                == [LibraryShortcuts.moveToTrash, LibraryShortcuts.deleteChatImmediately])
     }
 
     @Test func reservedChordFailsAndNamesItsOwner() {

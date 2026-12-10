@@ -16,6 +16,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
     private let ask: AskSession?
+    private var confirmingChatDeletion = false
     var askComposerField: AskComposerFieldHandle? { ask?.composerField }
     var askNotices: AskNotices? { ask?.notices }
 
@@ -129,6 +130,39 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.moveToTrash)
     }
 
+    @objc func deleteChatImmediately(_ sender: Any?) {
+        guard let id = chatForImmediateDeletion else { return }
+        confirmingChatDeletion = true
+        Task {
+            defer { confirmingChatDeletion = false }
+            guard let title = await model.titleForChatDeletion(id), window.isVisible,
+                window.attachedSheet == nil, model.state.trashableChatIDs == [id]
+            else { return }
+            let alert = Self.makeDeleteChatAlert(title: title)
+            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
+            model.deleteChatImmediately(id)
+        }
+    }
+
+    static func makeDeleteChatAlert(title: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(title)” immediately?"
+        alert.informativeText =
+            "All messages, versions, replies, and attachments in this chat will be removed. This cannot be undone."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete Immediately").hasDestructiveAction = true
+        return alert
+    }
+
+    private var chatForImmediateDeletion: String? {
+        let ids = model.state.trashableChatIDs
+        guard ask != nil, model.state.registry.shipped.contains(.ask), ids.count == 1,
+            model.state.overlay == nil, window.attachedSheet == nil, !confirmingChatDeletion,
+            !(window.firstResponder is NSText)
+        else { return nil }
+        return ids.first
+    }
+
     /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
     @objc func correctDictation(_ sender: Any?) {
         guard let dictations, let id = correctableDictation else { return }
@@ -145,6 +179,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
+        if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)

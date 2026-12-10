@@ -436,6 +436,33 @@ final class LibraryWindowModel {
         }
     }
 
+    func titleForChatDeletion(_ id: String) async -> String? {
+        do {
+            return try await store?.conversation(id: id)?.title
+        } catch {
+            HaloLog.store.notice("library read failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            state.alert = .changeNotMade(Self.refusal(error))
+            return nil
+        }
+    }
+
+    func deleteChatImmediately(_ id: String) {
+        let didDelete: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            state.selection.remove(LibraryWindowState.rowID(.chat, id))
+            if state.path.last == .item(.chat, id) { state.back() }
+            announce("Chat deleted.")
+        }
+        write(nil, onSuccess: didDelete) { [askRunner] store, _ in
+            if let askRunner {
+                try await askRunner.deleteConversationNow(id: id)
+            } else {
+                try await store.deleteConversationNow(id: id)
+            }
+            return []
+        }
+    }
+
     func moveToTrash(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         state.selection.subtract(ids.map { LibraryWindowState.rowID(.note, $0) })

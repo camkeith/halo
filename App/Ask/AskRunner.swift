@@ -375,6 +375,20 @@ actor AskRunner: AskQuitWork {
 
     /// Stop just this chat and keep its unsent follow-up in memory. Keep admission closed until Trash commits.
     func trashConversation(id: String, at time: Date) async throws -> String {
+        try await removeConversation(id: id) { try await self.store.trashConversation(id: id, at: time) }
+    }
+
+    /// Keep admission closed until the purge completes, then discard that chat's retained follow-up.
+    func deleteConversationNow(id: String) async throws {
+        try await removeConversation(id: id) {
+            try await self.store.deleteConversationNow(id: id)
+            queuedMessages[id] = nil
+            refusedFollowUps[id] = nil
+            publishPreview(in: id)
+        }
+    }
+
+    private func removeConversation<T: Sendable>(id: String, _ remove: () async throws -> T) async throws -> T {
         guard trashingChats.insert(id).inserted else { throw StoreError.invalidChat }
         defer { trashingChats.remove(id) }
         let retry = followUpRetries[id]
@@ -382,7 +396,7 @@ actor AskRunner: AskQuitWork {
         await retry?.value
         suppressFollowUp(in: id)
         await requestStop(chatID: id)?.value
-        return try await store.trashConversation(id: id, at: time)
+        return try await remove()
     }
 
     /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.

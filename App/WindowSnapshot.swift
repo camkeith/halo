@@ -24,6 +24,14 @@
             ("main-window", { MainWindowController.makeWindow() }),
             ("ask-model-check-failed", { askModelCheckFailedWindow() }),
             ("ask-all-chats", { askAllChatsWindow() }),
+            (
+                "ask-delete-immediately-alert",
+                {
+                    let alert = MainWindowController.makeDeleteChatAlert(title: "Planning the next release")
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),

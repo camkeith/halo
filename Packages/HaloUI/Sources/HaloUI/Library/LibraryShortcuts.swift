@@ -86,6 +86,7 @@ public enum LibraryShortcuts {
     public static let newAskChat = KeyChord("n", [.option, .command])
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
+    public static let deleteChatImmediately = KeyChord(KeyChord.deleteKey, [.option, .command])
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
@@ -138,6 +139,7 @@ public enum LibraryShortcuts {
         let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
         add(askAboutThis, "Ask About This", askOwner, ask)
         add(newAskChat, "New Chat", askOwner, ask)
+        add(deleteChatImmediately, "Delete Immediately", askOwner, ask)
         add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
         add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, .reserved)
         add(KeyChord(".", .command), "Stop Reply", askOwner, .reserved)

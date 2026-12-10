@@ -147,6 +147,95 @@ import Testing
         #expect(try await store.trashRows().map(\.kind) == [.note])
     }
 
+    @Test func deleteImmediatelyConfirmsBeforeErasingOnlyTheOpenChat() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let sharedBytes = Data("Shared attachment".utf8)
+        let shared = AskDraftAttachment(data: sharedBytes, kind: "text")
+        let unique = AskDraftAttachment(data: Data("Unique attachment".utf8), kind: "text")
+        let sharedCard = AskAttachmentRef(blobHash: shared.hash, name: "Shared.txt")
+        let uniqueCard = AskAttachmentRef(blobHash: unique.hash, name: "Unique.txt")
+        let scope = AskScope(shipped: [.dictations])
+        func firstVersion(_ text: String, cards: [AskAttachmentRef]) throws -> AskVersion {
+            let thread = AskThread.start(text: text, attachments: cards, lookIn: scope, at: now)
+            return try #require(thread.selectedPath().first)
+        }
+        let id = try await store.createConversation(
+            firstVersion: firstVersion("Erase this chat", cards: [sharedCard, uniqueCard]),
+            attachments: [shared, unique], at: now)
+        let neighbor = try await store.createConversation(
+            firstVersion: firstVersion("Keep this chat", cards: [sharedCard]), attachments: [shared], at: now)
+        let library = await model(store)
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        library.askRunner = runner
+        let controller = MainWindowController(model: library, ask: AskSession(store: store, runner: runner))
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+        controller.show()
+        library.state.open(.item(.chat, id))
+        let menu = withAppMenusKept { MainMenu.make(registry: library.state.registry) }
+        let item = try #require(menu.item(withTitle: "File")?.submenu?.item(withTitle: "Delete Immediately…"))
+        #expect(ShortcutCollisions.chord(item) == KeyChord(KeyChord.deleteKey, [.option, .command]))
+        let action = try #require(item.action)
+        let original = try #require(try await store.conversation(id: id))
+
+        func startDelete() async throws -> NSView {
+            try #require(window.makeFirstResponder(nil))
+            try #require(controller.validateMenuItem(item))
+            try #require(NSApp.sendAction(action, to: controller, from: item))
+            try await waitUntil { window.attachedSheet != nil }
+            return try #require(window.attachedSheet?.contentView)
+        }
+        func button(_ title: String, in sheet: NSView) throws -> NSButton {
+            try #require(allViews(in: sheet).compactMap { $0 as? NSButton }.first { $0.title == title })
+        }
+
+        let sheet = try await startDelete()
+        let copy = allViews(in: sheet).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ")
+        #expect(copy.contains("Erase this chat"))
+        for kind in ["messages", "versions", "replies", "attachments"] { #expect(copy.contains(kind)) }
+        let cancel = try button("Cancel", in: sheet)
+        #expect(cancel.keyEquivalent == "\u{1b}")
+        #expect(try button("Delete Immediately", in: sheet).keyEquivalent.isEmpty)
+        cancel.performClick(nil)
+        try await waitUntil { window.attachedSheet == nil }
+        #expect(try await store.conversation(id: id) == original)
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.blob(hash: unique.hash) != nil)
+        #expect(library.state.path.last == .item(.chat, id))
+
+        let version = try #require(original.selectedPath().first)
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        try await runner.enqueue(chatID: id, versionID: version.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let queued = AskVersion(turnID: UUID().uuidString, ordinal: 1, text: "Unsent", sentAt: now, lookIn: scope)
+        try await runner.queueMessage(in: id, version: queued, attachments: [], model: model)
+
+        let confirmation = try await startDelete()
+        try button("Delete Immediately", in: confirmation).performClick(nil)
+        try await waitUntil { library.state.path.isEmpty }
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(await runner.preview(in: id) == nil)
+        #expect(await runner.queuedMessage(in: id) == nil)
+        #expect(await service.requestCount == 1)
+        #expect(try await store.conversation(id: neighbor)?.selectedPath().first?.attachments == [sharedCard])
+        #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
+        #expect(try await store.blob(hash: unique.hash) == nil)
+        #expect(try await store.trashRows().isEmpty)
+        #expect(window.undoManager?.canUndo == false)
+    }
+
     private func model(_ store: LocalStore) async -> LibraryWindowModel {
         let registry = LibrarySectionRegistry(shipped: [.home, .ask, .notes, .dictations])
         let library = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())
