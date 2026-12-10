@@ -1,7 +1,7 @@
 import AppKit
 import HaloUI
 
-/// The main menu (design.md D4). Every command is nil-targeted, so it travels the responder chain. The library's
+/// The main menu (design.md D4). Most commands are nil-targeted, so they travel the responder chain. The library's
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
@@ -107,7 +107,19 @@ enum MainMenu {
             items.append(
                 chordItem("Go to Date…", #selector(MainWindowController.goToDate(_:)), LibraryShortcuts.goToDate))
         }
-        items += [
+        let menu = LibraryViewMenu(title: "View")
+        items.forEach(menu.addItem)
+        if registry.visibleSections.contains(.calendar) {
+            let refresh = chordItem(
+                "Refresh Calendars", #selector(LibraryViewMenu.refreshCalendars(_:)), LibraryShortcuts.refreshCalendars)
+            refresh.target = menu
+            refresh.isHidden = true
+            refresh.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(refresh)
+            menu.refreshItem = refresh
+            menu.delegate = menu
+        }
+        let windowItems = [
             chordItem("Back", #selector(AppDelegate.libraryBack(_:)), LibraryShortcuts.back),
             .separator(),
             chordItem(
@@ -116,7 +128,8 @@ enum MainMenu {
             item("Show Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
-        return menu("View", items)
+        windowItems.forEach(menu.addItem)
+        return menu
     }
 
     private static func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
@@ -142,5 +155,33 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         return item
+    }
+}
+
+/// A native Calendar popover can be key. Resolve its owning library window, not the last window the app opened.
+private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
+    @MainActor weak var refreshItem: NSMenuItem?
+
+    @MainActor private var refreshController: MainWindowController? {
+        var window = NSApp.keyWindow
+        while let current = window {
+            if let controller = current.delegate as? MainWindowController {
+                return controller.canRefreshCalendars ? controller : nil
+            }
+            window = current.parent
+        }
+        return nil
+    }
+
+    @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
+        refreshItem?.isHidden = refreshController == nil
+    }
+
+    @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        refreshController != nil
+    }
+
+    @MainActor @objc func refreshCalendars(_ sender: Any?) {
+        refreshController?.refreshCalendars()
     }
 }

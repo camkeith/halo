@@ -99,6 +99,14 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return calendar?.activatePeriodTitle
     }
 
+    var canRefreshCalendars: Bool {
+        model.state.destination == .section(.calendar) && calendar?.model.service.access == .fullAccess
+    }
+
+    func refreshCalendars() {
+        calendar?.model.service.refreshCommand()
+    }
+
     @objc func openQuickly(_ sender: Any?) {
         showAndPerform(.openQuickly)
     }

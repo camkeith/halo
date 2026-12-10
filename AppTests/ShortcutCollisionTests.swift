@@ -20,6 +20,80 @@ import Testing
         #expect(problems.isEmpty, "\(problems.joined(separator: "\n"))")
     }
 
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func refreshCalendarShortcutFollowsTheSelectedSectionAndWorksInEventDetails() async throws {
+        let menu = try #require(NSApp.mainMenu)
+        let view = try #require(menu.item(withTitle: "View")?.submenu)
+        let refresh = try #require(view.item(withTitle: "Refresh Calendars"))
+        #expect(ShortcutCollisions.chord(refresh) == KeyChord("r", .command))
+
+        let calendar = CalendarSectionHarness(events: [CalendarModelHarness.event("review", day: 9, hour: 10)])
+        calendar.model.setAccessibility(reduceMotion: true)
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: library, calendar: calendar.section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer {
+            calendar.section.popovers.dismissEventImmediately()
+            window.close()
+        }
+        NSApp.activate()
+        controller.show()
+        try #require(await eventually { window.isKeyWindow }, "The library window was not key.")
+
+        func shortcut(in window: NSWindow) throws -> NSEvent {
+            try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, characters: "r", charactersIgnoringModifiers: "r",
+                    isARepeat: false, keyCode: 15))
+        }
+        func refreshCount() -> Int {
+            calendar.model.backend.counters.withLock { $0.sourceRefreshes }
+        }
+
+        view.delegate?.menuNeedsUpdate?(view)
+        #expect(refresh.isHidden)
+        #expect((refresh.target as? NSMenuItemValidation)?.validateMenuItem(refresh) == false)
+
+        library.state.select(.section(.calendar))
+        try #require(await calendar.model.drawn(["review"]))
+        try #require(await eventually { refreshCount() > 0 })
+        let baseline = refreshCount()
+        // The shortcut must work on entering Calendar without first opening the View menu.
+        #expect(try menu.performKeyEquivalent(with: shortcut(in: window)))
+        try #require(await eventually { refreshCount() == baseline + 1 })
+        view.delegate?.menuNeedsUpdate?(view)
+        #expect(!refresh.isHidden)
+
+        let root = try #require(window.contentView)
+        let anchor = NSView(frame: NSRect(x: 240, y: 160, width: 100, height: 40))
+        root.addSubview(anchor)
+        let model = calendar.model.model
+        let key = CalendarModelHarness.key("review")
+        let event = try #require(model.occurrences[key])
+        model.selection = .event(key)
+        calendar.section.popovers.openWeekEvent(event, in: model, calendar: calendar.section.calendar, at: anchor)
+        let child = try #require(window.childWindows?.first { $0.isVisible })
+        child.makeKey()
+        try #require(await eventually { child.isKeyWindow }, "The calendar popover was not key.")
+        #expect(try menu.performKeyEquivalent(with: shortcut(in: child)))
+        try #require(await eventually { refreshCount() == baseline + 2 })
+        #expect(child.isVisible)
+        #expect(model.openPopover == .event(key))
+
+        calendar.section.popovers.dismissEventImmediately()
+        controller.show()
+        library.state.select(.section(.home))
+        // AppKit can report a key-equivalent match even when its action is unavailable.
+        _ = try menu.performKeyEquivalent(with: shortcut(in: window))
+        view.delegate?.menuNeedsUpdate?(view)
+        #expect(refresh.isHidden)
+        #expect((refresh.target as? NSMenuItemValidation)?.validateMenuItem(refresh) == false)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(refreshCount() == baseline + 2)
+    }
+
     @Test func notesBindTheirChordsOnlyWithNotes() {
         let shipping = Set(menuItems(registry: LibraryFixtures.shipping).compactMap(ShortcutCollisions.chord))
         let fixture = Set(menuItems(registry: LibraryFixtures.registry).compactMap(ShortcutCollisions.chord))
@@ -27,10 +101,12 @@ import Testing
             #expect(!shipping.contains(chord), "\(chord) is bound without Notes")
             #expect(fixture.contains(chord), "\(chord) is not bound with Notes")
         }
-        // Command-digits follow the visible primary sections: Home and Dictations, then Notes in between.
-        #expect(shipping.contains(LibraryShortcuts.section(digit: 2)))
-        #expect(!shipping.contains(LibraryShortcuts.section(digit: 3)))
+        // Calendar and Notes each take the second digit in the registry where they appear.
+        #expect(LibraryFixtures.shipping.section(forDigit: 2) == .calendar)
+        #expect(LibraryFixtures.registry.section(forDigit: 2) == .notes)
+        #expect(shipping.contains(LibraryShortcuts.section(digit: 3)))
         #expect(fixture.contains(LibraryShortcuts.section(digit: 3)))
+        #expect(!fixture.contains(LibraryShortcuts.refreshCalendars))
     }
 
     @Test func globalRowsMatchDictationDefaults() {
