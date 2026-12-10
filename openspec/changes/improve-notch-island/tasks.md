@@ -170,7 +170,7 @@ Conventions for every task:
 - [ ] 19.1 Verify: `make lint` exits 0.
 - [ ] 19.2 Verify: `make build` exits 0, then `make smoke` exits 0.
 - [ ] 19.3 Verify: `make test 2>&1 | tee build/notch-test.log` exits 0 (one run, nothing else heavy running) and `grep -cE 'Suite "?(NotchRestCostTests|NotchFirstFrameTests)"? passed' build/notch-test.log` prints `2`.
-- [ ] 19.4 Record in `openspec/changes/add-notch-island/tasks.md`'s "Workflow follow-up" section one line: "Archive before improve-notch-island: its specs/notch-island REMOVED delta retires 40 of this change's requirements (improve-notch-island D1)." Verify: `grep -c 'improve-notch-island' openspec/changes/add-notch-island/tasks.md` ≥ 1.
+- [x] 19.4 Record in `openspec/changes/add-notch-island/tasks.md`'s "Workflow follow-up" section one line: "Archive before improve-notch-island: its specs/notch-island REMOVED delta retires 40 of this change's requirements (improve-notch-island D1)." Verify: `grep -c 'improve-notch-island' openspec/changes/add-notch-island/tasks.md` ≥ 1.
 - [ ] 19.5 Verify: `make docs-check` exits 0.
-- [ ] 19.6 Verify: `openspec validate improve-notch-island --strict` prints `Change 'improve-notch-island' is valid`.
+- [x] 19.6 Verify: `openspec validate improve-notch-island --strict` prints `Change 'improve-notch-island' is valid`.
 - [ ] 19.7 Verify: `grep -rn "$(printf '\342\200\224')" openspec/changes/improve-notch-island App/Island App/Notices Packages/HaloUI/Sources/HaloUI/Island docs/research/17-notch-island-v2.md` prints nothing.

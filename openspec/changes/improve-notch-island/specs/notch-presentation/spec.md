@@ -38,11 +38,17 @@ While compact capture wings show, the dial SHALL open only on click or shortcut,
 - **THEN** the dial opens
 
 ### Requirement: Compact states acknowledge hover
-When an armed pointer enters the housing or the free part of a compact wing, a compact notice SHALL lean out 6 pt per side and deepen to T while its trailing reading cross-fades to `chevron.down`. It SHALL reverse 100 ms after the pointer leaves. Compact capture wings SHALL deepen once to T + 6 on pointer entry into their base silhouette, hold within the grown silhouette, and contract once on exit without following the pointer. The added area SHALL pass clicks through. The trailing reading lifts from ink-2 to ink except the paused timer, which remains dimmed and readable. When T equals H, both SHALL draw a 1 pt `border-dark` lower edge. Neither SHALL glow, scale or overshoot.
+When an armed pointer enters the housing or the free part of a compact wing, the notch SHALL acknowledge hover without glow, scaling or overshoot. A compact notice SHALL lean out 6 pt per side and deepen to T. Compact capture wings SHALL deepen to T + 6 on entry into their base silhouette, and the added area SHALL pass clicks through. When T equals H, both SHALL draw a 1 pt `border-dark` lower edge.
 
 #### Scenario: Hover over a compact notice
 - **WHEN** an armed pointer enters the housing while L1 "Recovered 1 dictation." shows compact
-- **THEN** the wings widen by 6 pt per side, the shape reaches the menu bar's lower edge, and the tray glyph becomes `chevron.down`
+- **THEN** the wings widen by 6 pt per side, the shape reaches the menu bar's lower edge, and the tray glyph cross-fades to `chevron.down`
+- **AND** the acknowledgement reverses 100 ms after the pointer leaves
+
+#### Scenario: Hover over compact capture wings
+- **WHEN** an armed pointer enters the base silhouette of the compact capture wings
+- **THEN** the wings deepen once, hold while the pointer stays within the grown silhouette, and contract once on exit without following the pointer
+- **AND** the trailing reading lifts from ink-2 to ink except the paused timer, which remains dimmed and readable
 
 ### Requirement: The live mark in the leading wing
 During a dictation the leading wing SHALL show the same live thick-hourglass mark the floating bar draws, over a 45 percent ghost on black: Warming draws the ribbon on from the waist; Listening fills the hourglass from the bottom with the smoothed loudness; Paused freezes, fades to ink-3 over 180 ms and adds the pause badge; Writing shows an ink-3 hourglass with one gold streak looping the figure-eight after 150 ms, holding the fill until then.
@@ -104,11 +110,15 @@ When a shape expands, its content SHALL be laid out once at its final position a
 - **THEN** the click reaches Paste
 
 ### Requirement: Closing and hover guards
-An unpinned dial SHALL close 240 ms after the pointer leaves the shape and its 10 pt keep zone (an exit at the screen's top edge only after two outside samples), at once on a click outside or on a covered band, and SHALL NOT reopen by hover for 400 ms after a pointer-driven close. Aware and hover open SHALL NOT begin while a pop-up menu is on screen or a mouse button is held. At sensor-only rest, a fresh housing re-entry with the pop-up closed SHALL reset the menu guard without polling; closing the pop-up under a parked pointer SHALL NOT arm hover.
+An unpinned dial SHALL close 240 ms after the pointer leaves its shape and 10 pt keep zone, or at once on a click outside or on a covered band. It SHALL NOT reopen by hover for 400 ms after a pointer-driven close. Aware and hover open SHALL NOT begin while a pop-up menu is on screen or a mouse button is held. At sensor-only rest, a fresh housing re-entry with the pop-up closed SHALL reset the menu guard without polling.
 
 #### Scenario: Leaving the dial
-- **WHEN** the pointer leaves an unpinned dial and stays out for 240 ms
+- **WHEN** the pointer leaves an unpinned dial and its keep zone and stays out for 240 ms
 - **THEN** the dial closes, and returning within 400 ms does not reopen it by hover
+
+#### Scenario: Leaving at the screen's top edge
+- **WHEN** the pointer leaves the keep zone at the screen's top edge
+- **THEN** Halo counts an exit only after two outside samples
 
 #### Scenario: Menu open
 - **WHEN** a menu bar menu is open and the pointer passes over the notch

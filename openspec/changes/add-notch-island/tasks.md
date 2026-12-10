@@ -113,5 +113,6 @@ Conventions for every task:
 
 ## Workflow follow-up
 
+- Archive before improve-notch-island: its specs/notch-island REMOVED delta retires 40 of this change's requirements (improve-notch-island D1).
 - Archive the change after review so `openspec/specs/notch-island/spec.md` exists, and only once every task is done or each unfinished follow-up has been moved into its own change with its requirements removed from this delta (design.md D17).
 - The prototype media in the session scratchpad (`notch/proto/media/`, `sheets/`, `review/`) are references only; nothing above depends on them.
