@@ -111,8 +111,14 @@ import SwiftUI
     }
 
     private func updateSurfaceVisibility() {
+        let visible = sectionShown && windowVisible
+        if !visible {
+            // Occlusion does not unmount search. Its results live outside the service's expiring grid caches.
+            searchSnapshot = nil
+            selectedSearchResult = nil
+        }
         model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
-        (clock as? LocalMinuteClock)?.setSurfaceVisible(sectionShown && windowVisible)
+        (clock as? LocalMinuteClock)?.setSurfaceVisible(visible)
         updateDayLedgerDisplay()
     }
 
