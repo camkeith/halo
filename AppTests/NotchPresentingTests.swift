@@ -439,6 +439,57 @@ import Testing
         #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
     }
 
+    @Test func pasteAndCopyCaptionsFollowLiveShortcutChanges() async throws {
+        let fixture = BarFixture(noTextField: true)
+        let shortcuts = CaptionShortcuts()
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(),
+            shortcuts: ShortcutLookup(menuKey: { shortcuts.keys[$0] }, chord: { _ in nil }),
+            read: { .normalWindow })
+        let rig = NotchRig()
+        defer {
+            fixture.stop()
+            rig.host.setScreenSuppressed(true)
+        }
+        fixture.dictation.startFromMenu()
+        fixture.dictation.stop()
+        try #require(
+            await eventually { fixture.dictation.lastOutcome != nil && fixture.dictation.lastTranscript != nil })
+
+        func refreshDial() {
+            link.shortcutsChanged()
+            var snapshot = link.host.snapshot
+            // Feed the live inputs to a notch regardless of the test host's actual displays.
+            snapshot.surface = .island
+            snapshot.metrics = rig.metrics
+            snapshot.reduceMotion = true
+            rig.host.update(snapshot)
+        }
+
+        refreshDial()
+        rig.host.showControls()
+        #expect(rig.canvas.commits.last?.content.captionSlot?.id == .paste)
+        #expect(rig.canvas.commits.last?.content.captionSlot?.chord == "⌥⇧⌘P")
+        rig.host.dialKey(.right)
+        #expect(rig.canvas.commits.last?.content.captionSlot?.id == .copy)
+        #expect(rig.canvas.commits.last?.content.captionSlot?.chord == "⌃⇧⌘Space")
+
+        shortcuts.keys.removeAll()
+        refreshDial()
+        #expect(rig.canvas.commits.last?.content.captionSlot?.id == .copy)
+        #expect(rig.canvas.commits.last?.content.captionSlot?.chord == nil)
+        rig.host.dialKey(.left)
+        #expect(rig.canvas.commits.last?.content.captionSlot?.id == .paste)
+        #expect(rig.canvas.commits.last?.content.captionSlot?.chord == nil)
+    }
+
+    @MainActor private final class CaptionShortcuts {
+        var keys: [ShortcutAction: MenuKeyEquivalent] = [
+            .pasteLastTranscript: .init(keyEquivalent: "p", modifierMask: [.option, .shift, .command]),
+            .copyLastTranscript: .init(keyEquivalent: " ", modifierMask: [.control, .shift, .command]),
+        ]
+    }
+
     @Test func liveSilenceReportsOnceAtTwoPointFiveSecondsPerListeningStretch() async throws {
         let clock = TestClock()
         let announcements = PresentationAnnouncement()
@@ -691,6 +742,7 @@ import Testing
 
         func liveLink(
             workspace: NotificationCenter, keeps: @escaping @MainActor () -> Bool = { false },
+            shortcuts: ShortcutLookup = .fixed(),
             hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             silenceClock: any InsertionClock = SystemInsertionClock(),
@@ -701,7 +753,7 @@ import Testing
             return IslandLiveLink(
                 .init(
                     controller: dictation, settings: settings, bar: bar, status: nil,
-                    speech: { nil }, keepsDictations: keeps, shortcuts: .fixed(), perform: { _ in },
+                    speech: { nil }, keepsDictations: keeps, shortcuts: shortcuts, perform: { _ in },
                     notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
                     silenceClock: silenceClock),
                 fullScreenSource: .init(workspace: workspace, read: read))

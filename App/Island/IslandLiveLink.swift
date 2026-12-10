@@ -402,6 +402,8 @@ struct IslandFullScreenState {
             dictationKey: Self.keyName(settings.key),
             toggleDictation: Self.chord(sources.shortcuts.menuKey(.toggleDictation)),
             pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)),
+            pasteLast: Self.chord(sources.shortcuts.menuKey(.pasteLastTranscript)),
+            copyLast: Self.chord(sources.shortcuts.menuKey(.copyLastTranscript)),
             openDictations: Self.chord(sources.shortcuts.menuKey(.openDictations)))
         snapshot.presentingChord = Self.chord(sources.shortcuts.menuKey(.hideWhilePresenting))
         snapshot.presentingHintShown = settings.presentingHintShown
