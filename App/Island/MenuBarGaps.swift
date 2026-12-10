@@ -17,6 +17,8 @@ import HaloUI
     struct Strip: Sendable, Equatable {
         var housingMinX: CGFloat
         var housingMaxX: CGFloat
+        var displayMinX: CGFloat
+        var displayMaxX: CGFloat
         /// The screen's top edge (0 on the main display).
         var top: CGFloat
         var m: CGFloat
@@ -25,15 +27,10 @@ import HaloUI
         init(metrics: NotchMetrics, primaryHeight: CGFloat) {
             housingMinX = metrics.housing.minX
             housingMaxX = metrics.housing.maxX
+            displayMinX = metrics.frame.minX
+            displayMaxX = metrics.frame.maxX
             top = primaryHeight - metrics.top
             m = metrics.m
-        }
-
-        init(housingMinX: CGFloat, housingMaxX: CGFloat, top: CGFloat = 0, m: CGFloat) {
-            self.housingMinX = housingMinX
-            self.housingMaxX = housingMaxX
-            self.top = top
-            self.m = m
         }
     }
 
@@ -69,16 +66,16 @@ import HaloUI
         self.primaryHeight = primaryHeight
     }
 
-    /// One validity rule (D6): a layer-25 window in the strip right of the housing (top at the screen's top edge,
-    /// height at most M + 1), none spanning the housing. Returns the right gap, or nil when unknown.
+    /// Only status windows in this display's menu bar strip can supply or veto a gap (D6).
+    /// Count a window that straddles a display edge because it can still cover the local strip.
     nonisolated static func measureRight(_ windows: [Window], strip: Strip) -> CGFloat? {
-        let items = windows.filter { $0.layer == statusLayer }
+        let items = windows.filter {
+            $0.layer == statusLayer && $0.frame.maxX > strip.displayMinX && $0.frame.minX < strip.displayMaxX
+                && abs($0.frame.minY - strip.top) < 0.5 && $0.frame.height <= strip.m + 1
+        }
         let spans = items.contains { $0.frame.maxX > strip.housingMinX && $0.frame.minX < strip.housingMaxX }
         guard !spans else { return nil }
-        let right = items.filter {
-            $0.frame.minX >= strip.housingMaxX && abs($0.frame.minY - strip.top) < 0.5
-                && $0.frame.height <= strip.m + 1
-        }
+        let right = items.filter { $0.frame.minX >= strip.housingMaxX }
         guard let nearest = right.map(\.frame.minX).min() else { return nil }
         return nearest - strip.housingMaxX
     }

@@ -8,7 +8,7 @@ import Testing
 /// The menu bar gaps' validity rule, confirmation and cache (improve-notch-island D6), with an injected window
 /// list and sleep. This Mac: housing x 771 to 956, M 34.
 @MainActor @Suite struct MenuBarGapsTests {
-    private static let strip = MenuBarGaps.Strip(housingMinX: 771, housingMaxX: 956, m: 34)
+    private static let strip = MenuBarGaps.Strip(metrics: .thisMac, primaryHeight: 1_117)
 
     private static func item(_ minX: CGFloat, _ maxX: CGFloat, layer: Int = 25, height: CGFloat = 34)
         -> MenuBarGaps.Window
@@ -27,6 +27,23 @@ import Testing
             MenuBarGaps.Window(layer: 25, frame: CGRect(x: 1_200, y: 40, width: 30, height: 34)),
         ]
         #expect(MenuBarGaps.measureRight(windows, strip: Self.strip) == nil)
+    }
+
+    @Test func foreignDisplaysCannotSupplyOrVetoAGap() {
+        let metrics = NotchMetrics(
+            fixture: .init(
+                origin: CGPoint(x: -1_728, y: 240), size: NotchMetrics.thisMac.frame.size,
+                leftAuxWidth: 771, rightAuxWidth: 772, h: 32, m: 34))
+        let strip = MenuBarGaps.Strip(metrics: metrics, primaryHeight: 1_117)
+        let foreignWindows = [
+            MenuBarGaps.Window(layer: 25, frame: CGRect(x: -1_760, y: -240, width: 30, height: 34)),
+            MenuBarGaps.Window(layer: 25, frame: CGRect(x: 0, y: -240, width: 30, height: 34)),
+        ]
+        let above = MenuBarGaps.Window(layer: 25, frame: CGRect(x: -970, y: -700, width: 240, height: 34))
+        let below = MenuBarGaps.Window(layer: 25, frame: CGRect(x: -970, y: 900, width: 240, height: 34))
+        let local = MenuBarGaps.Window(layer: 25, frame: CGRect(x: -723, y: -240, width: 30, height: 34))
+        #expect(MenuBarGaps.measureRight(foreignWindows, strip: strip) == nil)
+        #expect(MenuBarGaps.measureRight(foreignWindows + [above, below, local], strip: strip) == 49)
     }
 
     @Test func windowSpanningHousingIsUnknown() {
