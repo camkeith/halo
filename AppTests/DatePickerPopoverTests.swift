@@ -32,7 +32,9 @@ import Testing
         case "return": try await rig.press(.returnKey)
         default: try await rig.press(.down)
         }
-        try await requirePickerCondition { rig.typedLineIsEditing }
+        try await requirePickerCondition("the typed line to be the focused accessibility element") {
+            rig.typedLineIsEditing
+        }
         #expect(rig.pickerWindow?.isKeyWindow == true, "\(rig.report)")
         #expect(rig.editedText == "")
     }
@@ -447,7 +449,8 @@ import Testing
             try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 10, 15) }
         }
         try await requirePickerCondition("the picker to close and restore Start focus") {
-            rig.host.didClosePicker && rig.pickerWindow == nil && rig.window.isKeyWindow && rig.host.startIsFocused
+            rig.host.didClosePicker && rig.pickerWindow == nil && rig.window.isKeyWindow
+                && rig.focusedIdentifier == "field-start"
         }
         if closer != "return" {
             #expect(rig.host.start == D.date(2026, 12, 11, 15))
@@ -468,7 +471,7 @@ import Testing
         try await rig.clickItem(DatePickerIdentifier.removeDate)
         try await rig.waitForCommit { rig.host.due == nil }
         try await requirePickerCondition("Remove Date to restore focus to the due-date field") {
-            rig.window.isKeyWindow && rig.host.dueIsFocused
+            rig.window.isKeyWindow && rig.focusedIdentifier == "field-due"
                 && rig.window.undoManager?.undoActionName == "Remove Date"
         }
         try await rig.press(.commandZ)
@@ -1015,14 +1018,10 @@ import Testing
         }
     }
 
-    /// True while the picker's typed line (its topmost text field) is being edited in the key popover.
+    /// Require both native editing and the independently reported accessibility identifier.
     var typedLineIsEditing: Bool {
-        guard let picker = pickerWindow, picker.isKeyWindow, let field = editedField(picker),
-            let content = picker.contentView
-        else { return false }
-        let fields = allViews(in: content).compactMap { $0 as? NSTextField }.filter(\.isEditable)
-        let top = fields.max { $0.convert($0.bounds, to: nil).maxY < $1.convert($1.bounds, to: nil).maxY }
-        return field === top
+        guard let picker = pickerWindow, picker.isKeyWindow, editedField(picker) != nil else { return false }
+        return focusedIdentifier == DatePickerIdentifier.typedLine
     }
 
     /// The text in the field being edited in the key window.
@@ -1067,15 +1066,6 @@ import Testing
 
     private func tabFocus(in picker: NSWindow) -> String? {
         guard picker.isKeyWindow else { return nil }
-        if let field = editedField(picker) {
-            // AppKit can report the field editor instead of the SwiftUI element. Match its actual owner.
-            let frame = picker.convertToScreen(field.convert(field.bounds, to: nil))
-            let center = NSPoint(x: frame.midX, y: frame.midY)
-            return pickerItems.first {
-                ($0.id == DatePickerIdentifier.typedLine || $0.id == DatePickerIdentifier.time)
-                    && $0.frame.contains(center)
-            }?.id
-        }
         return AXItem.focusedPickerControl(in: picker) ?? focusedIdentifier
     }
 
