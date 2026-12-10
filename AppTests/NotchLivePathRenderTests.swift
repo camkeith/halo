@@ -7,9 +7,9 @@ import Testing
 @testable import Halo
 
 /// The production panel content, rendered by Core Animation (improve-notch-island D22): the black hull is
-/// symmetric on the notch axis and spans the shape's walls, and no content pixel leaves it, at rest states, open
-/// states and sampled transition frames. Uses `CARenderedView` from `CARendererProofTests`; not behind the
-/// capture-skip flag.
+/// symmetric on the notch axis and spans the shape's walls at settled states and sampled transition frames.
+/// Settled states also require foreground in their designed content regions. Uses `CARenderedView` from
+/// `CARendererProofTests`; not behind the capture-skip flag.
 @MainActor @Suite struct NotchLivePathRenderTests {
     private let metrics = NotchMetrics.thisMac
 
@@ -92,12 +92,6 @@ import Testing
             metrics: metrics, shape: .notice(width: width), leading: .still(badge: d1.role), body: .notice(d1))
     }
 
-    private func hub(_ dial: NotchContentState) -> NotchContentState {
-        var state = dial
-        state.shape = .hub(rows: NotchLayout.shelfRows(metrics: metrics))
-        return state
-    }
-
     @Test func deviceFixtureDoesNotRenderOrReportSyntheticMetrics() {
         var rendered = false
         let receipt = NotchFixtures.showOnDevice("capture-listening-low", liveMetrics: nil) { _ in rendered = true }
@@ -145,19 +139,28 @@ import Testing
     }
 
     @Test func settledStatesAreSymmetricAndContained() throws {
-        let dial = try fixture("dial")
-        let states: [(String, NotchContentState)] = [
-            ("compact capture", try fixture("capture-listening-high")),
-            ("compact notice", try fixture("notice-compact-warning")),
-            ("aware", try fixture("aware-p2")),
-            ("notice 320", notice(width: 320)),
-            ("notice 400", notice(width: 400)),
-            ("dial", dial),
-            ("short dial", try fixture("dial-short")),
-            ("hub", hub(dial)),
+        // D2, D10 and D12 to D15: test windows in notch-axis coordinates, not renderer frames.
+        // Keep them inside the walls, away from the lower edge and separate from neighboring content.
+        let mark = CGRect(x: -116, y: 7, width: 17, height: 18)
+        let awareMark = CGRect(x: -103, y: 7, width: 5, height: 18)
+        let reading = CGRect(x: 99, y: 7, width: 32, height: 18)
+        let noticeTitle = CGRect(x: -145, y: metrics.t + 8, width: 125, height: 16)
+        let wideNoticeTitle = noticeTitle.offsetBy(dx: -40, dy: 0)
+        let controls = CGRect(x: -146, y: metrics.t + 10, width: 36, height: 24)
+        let words = CGRect(x: -146, y: metrics.t + 62, width: 180, height: 36)
+        let shelf = CGRect(x: -146, y: metrics.t + 146, width: 180, height: 28)
+        let states: [(String, NotchContentState, [CGRect])] = [
+            ("compact capture", try fixture("capture-listening-high"), [mark, reading]),
+            ("compact notice", try fixture("notice-compact-warning"), [mark, reading]),
+            ("aware", try fixture("aware-p2"), [awareMark]),
+            ("notice 320", notice(width: 320), [mark, noticeTitle]),
+            ("notice 400", notice(width: 400), [mark, wideNoticeTitle]),
+            ("dial", try fixture("dial"), [mark, controls, words]),
+            ("short dial", try fixture("dial-short"), [mark, controls]),
+            ("hub", try fixture("hub-3"), [mark, controls, shelf]),
         ]
-        for (name, state) in states {
-            try check(name, state, target: NotchLayout.target(state.shape, metrics: metrics))
+        for (name, state, regions) in states {
+            try check(name, state, target: NotchLayout.target(state.shape, metrics: metrics), foreground: regions)
         }
     }
 
@@ -182,7 +185,9 @@ import Testing
 
     /// At y = H/2 the black run spans [Pw/2 − w, Pw/2 + w] within one device pixel and is symmetric; at y = T + 10
     /// no content pixel lies outside the hull's run.
-    private func check(_ name: String, _ state: NotchContentState, target: NotchShape) throws {
+    private func check(
+        _ name: String, _ state: NotchContentState, target: NotchShape, foreground: [CGRect] = []
+    ) throws {
         let content = makeContent()
         show(content, state, target: target)
         let bitmap = try CARenderedView.render(content)
@@ -199,12 +204,19 @@ import Testing
         let centre = CGFloat(run.first + run.last + 1) / 2
         #expect(abs(centre - pw / 2 * scale) <= 1, "\(name): run centred at \(centre), axis \(pw / 2 * scale)")
 
-        // The hull alone at T + 10, then everything: nothing may draw outside the hull's run.
-        let row = Int(((metrics.t + 10) * scale).rounded(.down))
-        guard row < bitmap.height else { return }
+        // Keep the mask and hull unchanged for the foreground comparison.
         content.host.isHidden = true
         let hullOnly = try CARenderedView.render(content)
         content.host.isHidden = false
+
+        for region in foreground {
+            let pixels = foregroundPixels(in: region.offsetBy(dx: pw / 2, dy: 0), bitmap: bitmap, hull: hullOnly)
+            #expect(pixels >= 8, "\(name): only \(pixels) foreground pixels in \(region)")
+        }
+
+        // Nothing may draw outside the hull's run at T + 10.
+        let row = Int(((metrics.t + 10) * scale).rounded(.down))
+        guard row < bitmap.height else { return }
         let hullRun = hullOnly.run(y: row)
         for x in 0..<bitmap.width where bitmap.drawn(x: x, y: row) {
             guard let hullRun else {
@@ -216,6 +228,24 @@ import Testing
                 return
             }
         }
+    }
+
+    /// Count visible RGB differences from the hull-only control, not opaque black or antialiasing noise.
+    private func foregroundPixels(
+        in region: CGRect, bitmap: CARenderedView.Bitmap, hull: CARenderedView.Bitmap
+    ) -> Int {
+        let scale = bitmap.scale
+        var count = 0
+        for y in Int((region.minY * scale).rounded(.up))..<Int((region.maxY * scale).rounded(.down)) {
+            for x in Int((region.minX * scale).rounded(.up))..<Int((region.maxX * scale).rounded(.down)) {
+                guard bitmap.drawn(x: x, y: y), hull.drawn(x: x, y: y) else { continue }
+                let offset = (y * bitmap.width + x) * 4
+                if (offset..<(offset + 3)).contains(where: { Int(bitmap.bytes[$0]) - Int(hull.bytes[$0]) > 24 }) {
+                    count += 1
+                }
+            }
+        }
+        return count
     }
 
     /// One frame of a transition, each scalar on its own spring from the same start.
