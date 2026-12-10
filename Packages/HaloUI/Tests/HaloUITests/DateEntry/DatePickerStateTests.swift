@@ -486,6 +486,49 @@ import Testing
         #expect(state.applyValue == .date(F.date(2026, 12, 8, 16)))
     }
 
+    @Test(arguments: ["typed", "day", "chip"])
+    func choosingADayRevalidatesACorrectedTimeOnTheNewDay(_ method: String) {
+        let beforeGap = F.date(2027, 3, 13, 1, 30)
+        let day = F.date(2027, 3, 14)
+        var state = DatePickerState(mode: .dateAndTime, value: beforeGap, now: beforeGap, calendar: us)
+        state.timeText = "25:99"
+        state.commitTimeText()
+        #expect(state.timeError != nil)
+        state.timeText = "2:37 AM"
+
+        switch method {
+        case "typed": state.type("tomorrow", at: F.editStart)
+        case "day": state.select(day: day)
+        default: state.chooseChip(.day(.tomorrow))
+        }
+
+        let expected = DatePickerState.Value.date(F.date(2027, 3, 14, 3, 37))
+        #expect(state.timeError == nil)
+        #expect(state.focusedDay == day)
+        #expect(state.gridModel.position(of: day) == .selected)
+        #expect(state.applyValue == expected)
+        #expect(state.applyAccessibilityLabel == "Apply Tomorrow, 3:37 AM")
+        if method == "typed" {
+            #expect(state.preview == .resolved("Tomorrow, Sun, Mar 14, 3:37 AM"))
+        } else {
+            #expect(state.timeText == "3:37 AM")
+        }
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == expected)
+    }
+
+    @Test func editingATypedDayDoesNotLoseATimeDraftMatchingTheGapAdjustedTime() {
+        let beforeGap = F.date(2027, 3, 13, 2, 30)
+        var state = DatePickerState(mode: .dateAndTime, value: beforeGap, now: beforeGap, calendar: us)
+        state.timeText = "3:30 AM"
+        state.type("Mar 14", at: F.editStart)
+        #expect(state.applyValue == .date(F.date(2027, 3, 14, 3, 30)))
+
+        state.type("Mar 15", at: F.at(0.1))
+        #expect(state.preview == .resolved("Mon, Mar 15, 3:30 AM"))
+        #expect(state.applyValue == .date(F.date(2027, 3, 15, 3, 30)))
+    }
+
     @Test func typedDatePreviewMatchesTheEditedTimeAndReturn() {
         var state = picker(.dateAndTime, F.date(2026, 12, 7, 14, 30))
         state.type("next fri 3pm", at: F.editStart)

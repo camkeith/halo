@@ -279,6 +279,52 @@ import Testing
         }
     }
 
+    @Test(arguments: ["typed", "day", "chip"])
+    func choosingADayAfterAnInvalidTimeKeepsTheCorrectionAcrossTheSpringGap(_ method: String) async throws {
+        let host = PickerHost()
+        host.start = D.date(2027, 3, 13, 1, 30)
+        host.context = .fixed(now: host.start, calendar: D.calendar)
+        let rig = try await PickerRig(host: host)
+        defer { rig.close() }
+        try await rig.click("start")
+        try await requirePickerCondition { rig.typedLineIsEditing }
+        try await rig.clickItem(DatePickerIdentifier.time)
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+        try await rig.replaceEditedText(with: "25:99")
+
+        func chooseDay() async throws {
+            switch method {
+            case "typed":
+                try await rig.clickItem(DatePickerIdentifier.typedLine)
+                try await requirePickerCondition { rig.typedLineIsEditing }
+                try await rig.replaceEditedText(with: "tomorrow")
+            case "day":
+                let picker = try #require(rig.pickerWindow)
+                try await rig.click(at: rig.pickerDayPoint("Sunday, March 14"), in: picker)
+            default:
+                try await rig.clickItem(DatePickerIdentifier.chip(.day(.tomorrow)))
+            }
+        }
+
+        try await chooseDay()
+        let error = "Type a time like 2:30 PM."
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == error } }
+        try await rig.press(.returnKey)
+        #expect(rig.pickerWindow != nil)
+        #expect(host.start == D.date(2027, 3, 13, 1, 30))
+
+        try await rig.clickItem(DatePickerIdentifier.time)
+        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.time && rig.editedText != nil }
+        try await rig.replaceEditedText(with: "2:37 AM")
+        try await chooseDay()
+        try await requirePickerCondition {
+            rig.pickerItems.contains { $0.label == "Apply Tomorrow, 3:37 AM" }
+                && !rig.pickerItems.contains { $0.label == error }
+        }
+        try await rig.clickItem(DatePickerIdentifier.apply)
+        try await rig.waitForCommit { host.start == D.date(2027, 3, 14, 3, 37) }
+    }
+
     @Test(
         arguments: [
             (.up, "3:10 PM", 15, 10),

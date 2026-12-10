@@ -104,6 +104,8 @@ public struct DatePickerState: Equatable, Sendable {
             }
         }
     }
+    // Compare edits against the text put in the editor, not against a date that may just have changed.
+    private var formattedTimeText = ""
     public private(set) var timeError: String?
     /// The range's anchor (the first click, the press of a drag, the start of a keyboard extension).
     public private(set) var anchor: Date?
@@ -182,6 +184,7 @@ public struct DatePickerState: Equatable, Sendable {
         self.displayedMonth = CalendarGrid.month(containing: start, calendar: local)
         self.focusedDay = local.startOfDay(for: start)
         self.timeText = DateEntryFormat.timeText(start, timeZone: local.timeZone, calendar: mac)
+        self.formattedTimeText = self.timeText
     }
 
     /// A `.range` picker on `range`, or on the opening default (the last 7 days, `DateDefaults.rangeOpening`).
@@ -401,7 +404,7 @@ public struct DatePickerState: Equatable, Sendable {
         case .date, .dateAndTime:
             clearTyped()
             focusedDay = day
-            value = keepingTime(on: day)
+            setDate(keepingTime(on: day), preservingTimeDraft: true, commitDraft: true)
             dayChosen = true
             show(day)
             return mode == .date ? .apply : .stay
@@ -477,12 +480,7 @@ public struct DatePickerState: Equatable, Sendable {
         switch chip {
         case .day(let preset):
             guard mode != .range, let day = preset.day(now: now, calendar: localCalendar) else { return .stay }
-            clearTyped()
-            value = keepingTime(on: day)
-            dayChosen = true
-            focusedDay = day
-            show(day)
-            return mode == .date ? .apply : .stay
+            return select(day: day)
         case .range(let preset):
             guard mode == .range, let interval = preset.interval(now: now, calendar: calendar) else { return .stay }
             clearTyped()
@@ -529,8 +527,7 @@ public struct DatePickerState: Equatable, Sendable {
     }
 
     private var hasTimeDraft: Bool {
-        guard mode == .dateAndTime, let value else { return false }
-        return timeText != DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
+        mode == .dateAndTime && timeText != formattedTimeText
     }
 
     /// Up and Down: plus or minus 5 minutes, snapping to the 5-minute grid first (2:32 PM Up is 2:35 PM); a whole
@@ -597,10 +594,9 @@ public struct DatePickerState: Equatable, Sendable {
         let previous = localCalendar
         let month = previous.dateComponents([.year, .month], from: displayedMonth.interval.start)
         // Reformat the committed time in a new locale, but leave an in-progress edit for Return or blur.
-        if let value, timeError == nil, mac != self.calendar,
-            timeText == DateEntryFormat.timeText(value, timeZone: timeZone, calendar: self.calendar)
-        {
+        if let value, timeError == nil, mac != self.calendar, !hasTimeDraft {
             timeText = DateEntryFormat.timeText(value, timeZone: valueTimeZone ?? mac.timeZone, calendar: mac)
+            formattedTimeText = timeText
         }
         self.now = now
         self.calendar = mac
@@ -632,14 +628,14 @@ public struct DatePickerState: Equatable, Sendable {
     // MARK: Private
 
     private mutating func resolveTyped() {
-        let preservesTimeDraft = hasTimeDraft || timeError != nil
         if !hasTypedText {
             // Erasing the line puts back the value and grid focus typing started from.
             typedPreview = .none
             lastReadablePreview = nil
-            if mode == .range { range = typingBaseRange } else { value = typingBase }
-            if let value, mode == .dateAndTime, !preservesTimeDraft {
-                timeText = DateEntryFormat.timeText(value, timeZone: timeZone, calendar: calendar)
+            if mode == .range {
+                range = typingBaseRange
+            } else if let typingBase {
+                setDate(typingBase, preservingTimeDraft: true)
             }
             if let typingBaseFocus {
                 focusedDay = typingBaseFocus
@@ -655,15 +651,9 @@ public struct DatePickerState: Equatable, Sendable {
             return
         }
         if mode != .range, let (typed, hasTime) = typedValue() {
-            value = typed
+            setDate(typed, preservingTimeDraft: !hasTime)
             focusedDay = localCalendar.startOfDay(for: typed)
             show(focusedDay)
-            // Keep the time editor's draft for a day-only phrase. The candidate interprets it on the new day.
-            if mode == .dateAndTime, hasTime || !preservesTimeDraft {
-                timeText = DateEntryFormat.timeText(typed, timeZone: timeZone, calendar: calendar)
-                timeError = nil
-                timeErrorUnannounced = false
-            }
             typedPreview = .resolved(datePreviewText(typed))
             return
         }
@@ -723,10 +713,33 @@ public struct DatePickerState: Equatable, Sendable {
 
     private mutating func setTime(_ next: Date) {
         clearTyped()
+        setDate(next, preservingTimeDraft: false)
+    }
+
+    /// Revalidate the time on the destination day. Keep raw time input while the typed day can still change;
+    /// choosing a day on the grid or by chip settles a readable time and shows any gap adjustment immediately.
+    private mutating func setDate(_ next: Date, preservingTimeDraft: Bool, commitDraft: Bool = false) {
         value = next
-        timeText = DateEntryFormat.timeText(next, timeZone: timeZone, calendar: calendar)
+        guard mode == .dateAndTime else { return }
+        if preservingTimeDraft, hasTimeDraft {
+            guard let pending = pendingTimeValue else {
+                markUnreadableTime()
+                return
+            }
+            if commitDraft {
+                value = pending
+                formatTime(pending)
+            }
+        } else {
+            formatTime(next)
+        }
         timeError = nil
         timeErrorUnannounced = false
+    }
+
+    private mutating func formatTime(_ date: Date) {
+        timeText = DateEntryFormat.timeText(date, timeZone: timeZone, calendar: calendar)
+        formattedTimeText = timeText
     }
 
     /// `.dateAndTime`: the day at the pending value's wall-clock time (9:00 AM stays 9:00 AM across a daylight
