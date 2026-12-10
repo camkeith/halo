@@ -662,7 +662,8 @@ struct CalendarSectionView: View {
                     isFocused: section.isGridFocused, isLive: section.isLive,
                     scrollRequest: section.scrollRequest, popovers: section.popovers,
                     openDay: { [weak section] in section?.openDay($0) },
-                    goToToday: { [weak section] in section?.today() }
+                    goToToday: { [weak section] in section?.today() },
+                    openPeriodPicker: { [weak section] in section?.activatePeriodTitle?() }
                 ) {
                     section.dismissHiddenList()
                 }

@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloUI
 import Testing
 
 @testable import Halo
@@ -181,6 +182,46 @@ import Testing
         try invoke("Open in Dictations", help: "Opens in Dictations", in: context)
         try #require(await eventually { fixture.controller.model.state.destination == .section(.dictations) })
         #expect(fixture.controller.model.state.path == [.item(.dictation, id)])
+    }
+
+    @Test(arguments: [false, true])
+    func emptyGridMenuOffersOnlyCalendarNavigation(controlClick: Bool) async throws {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        _ = try await fixture.show()
+        let model = fixture.harness.model
+        model.selection = .event(CalendarModelHarness.key("open"))
+        try #require(await eventually { fixture.section.canGetWeekEventInfo })
+        fixture.section.getWeekEventInfo()
+        try #require(model.openPopover != nil)
+
+        let strip = try #require(fixture.section.popovers.weekGrid)
+        let document = try #require(strip.documentView)
+        let x = TimeGutterView.width + 3.5 * strip.configuration.columnWidth
+        let y = 11.5 * fixture.section.settings.hourHeight
+        let inDocument = NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y)
+        try #require(document.visibleRect.contains(inDocument))
+        let point = document.convert(inDocument, to: nil)
+        let window = fixture.controller.window
+        let hit = window.contentView?.hitTest(point)
+        let target = try #require(hit as? CalendarEmptySlotTarget.SlotView)
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: controlClick ? .leftMouseDown : .rightMouseDown, location: point,
+                modifierFlags: controlClick ? [.control] : [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let menu = try #require(target.menu(for: event))
+        #expect(menu.items.map(\.title) == ["Go to Today", "Go to Date…"])
+        #expect(model.selection == nil)
+        #expect(model.openPopover == nil)
+        #expect(model.slotCursor == FakeCalendar.date(10, 11, 30))
+
+        let scrollRequest = fixture.section.scrollRequest
+        try invoke("Go to Today", in: menu)
+        #expect(fixture.section.scrollRequest.id != scrollRequest.id)
+        try invoke("Go to Date…", in: menu)
+        #expect(fixture.section.datePicker.isGoToDateShown)
+        #expect(fixture.workspace.opened.isEmpty)
     }
 
     private func invoke(_ title: String, help: String? = nil, in menu: NSMenu) throws {

@@ -59,6 +59,8 @@ struct CalendarGridContext {
     var blockMotion: [OccurrenceKey: CalendarBlockMotion] = [:]
     var motionGeneration = 0
     var reduceMotion = false
+    var goToToday: (() -> Void)? = nil
+    var openPeriodPicker: (() -> Void)? = nil
 }
 
 /// The fixed gutter and moving columns share one now-line projection in document coordinates (D6).
@@ -172,9 +174,10 @@ struct CalendarDayColumnView: View {
                 dayEnd: grid.settings.dayEnd, hourHeight: grid.layout.hourHeight
             )
             .overlay {
-                CalendarEmptySlotTarget { y in
-                    placeSlot(at: y, on: day.date, hourHeight: grid.layout.hourHeight, calendar: calendar)
-                }
+                CalendarEmptySlotTarget(
+                    placeSlot: { y in
+                        placeSlot(at: y, on: day.date, hourHeight: grid.layout.hourHeight, calendar: calendar)
+                    }, goToToday: context.goToToday, openPeriodPicker: context.openPeriodPicker)
             }
             if context.model.selection == nil, let slot = context.model.slotCursor,
                 calendar.isDate(slot, inSameDayAs: day.date)
@@ -379,22 +382,62 @@ struct CalendarDayColumnView: View {
 
 struct CalendarEmptySlotTarget: NSViewRepresentable {
     let placeSlot: (CGFloat) -> Void
+    let goToToday: (() -> Void)?
+    let openPeriodPicker: (() -> Void)?
 
     func makeNSView(context: Context) -> SlotView { SlotView() }
 
-    func updateNSView(_ view: SlotView, context: Context) { view.placeSlot = placeSlot }
+    func updateNSView(_ view: SlotView, context: Context) {
+        view.placeSlot = placeSlot
+        view.goToToday = goToToday
+        view.openPeriodPicker = openPeriodPicker
+    }
 
     final class SlotView: NSView {
         var placeSlot: ((CGFloat) -> Void)?
+        var goToToday: (() -> Void)?
+        var openPeriodPicker: (() -> Void)?
         override var isFlipped: Bool { true }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
-            guard !event.modifierFlags.contains(.control) else { return }
+            if event.modifierFlags.contains(.control) {
+                if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+            } else {
+                selectSlot(for: event)
+            }
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let menu = NSMenu()
+            for command in CalendarEventActions.GridCommand.allCases where handler(for: command) != nil {
+                let item = NSMenuItem(title: command.title, action: #selector(navigate(_:)), keyEquivalent: "")
+                item.tag = command.rawValue
+                item.target = self
+                menu.addItem(item)
+            }
+            guard !menu.items.isEmpty, selectSlot(for: event) else { return nil }
+            return menu
+        }
+
+        @discardableResult private func selectSlot(for event: NSEvent) -> Bool {
             let point = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(point) else { return }
-            placeSlot?(point.y)
+            guard bounds.contains(point), let placeSlot else { return false }
+            placeSlot(point.y)
+            return true
+        }
+
+        private func handler(for command: CalendarEventActions.GridCommand) -> (() -> Void)? {
+            switch command {
+            case .today: goToToday
+            case .date: openPeriodPicker
+            }
+        }
+
+        @objc private func navigate(_ sender: NSMenuItem) {
+            guard let command = CalendarEventActions.GridCommand(rawValue: sender.tag) else { return }
+            handler(for: command)?()
         }
     }
 }

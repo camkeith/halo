@@ -47,6 +47,18 @@ protocol CalendarLinkRouter: AnyObject {
 
 /// Shared by the Event menu and Calendar context menus.
 enum CalendarEventActions {
+    /// Local navigation belongs only to the empty-grid context menu.
+    enum GridCommand: Int, CaseIterable {
+        case today, date
+
+        var title: String {
+            switch self {
+            case .today: "Go to Today"
+            case .date: "Go to Date…"
+            }
+        }
+    }
+
     enum Command: Int {
         case join, copyLink, openInCalendar, openDictation, copyDictation
 

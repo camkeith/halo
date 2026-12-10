@@ -18,6 +18,7 @@ struct CalendarDayWeekView: View {
     let popovers: CalendarPopoverCoordinator
     let openDay: (Date) -> Void
     let goToToday: (() -> Void)?
+    let openPeriodPicker: (() -> Void)?
     @State private var strip: CalendarStripState
     @State private var fadeOpacity: Double = 1
 
@@ -28,6 +29,7 @@ struct CalendarDayWeekView: View {
         popovers: CalendarPopoverCoordinator = CalendarPopoverCoordinator(),
         openDay: @escaping (Date) -> Void = { _ in },
         goToToday: (() -> Void)? = nil,
+        openPeriodPicker: (() -> Void)? = nil,
         beforeOpenEvent: @escaping () -> Void = {}
     ) {
         self.model = model
@@ -40,6 +42,7 @@ struct CalendarDayWeekView: View {
         self.popovers = popovers
         self.openDay = openDay
         self.goToToday = goToToday
+        self.openPeriodPicker = openPeriodPicker
         self.beforeOpenEvent = beforeOpenEvent
         _strip = State(
             initialValue: CalendarStripState(
@@ -110,7 +113,8 @@ struct CalendarDayWeekView: View {
                 if key == nil { model.openPopover = nil }
             },
             openDay: openDay, popovers: popovers, beforeOpenEvent: beforeOpenEvent,
-            blockMotion: model.blockMotion, motionGeneration: model.motionGeneration, reduceMotion: model.reduceMotion)
+            blockMotion: model.blockMotion, motionGeneration: model.motionGeneration, reduceMotion: model.reduceMotion,
+            goToToday: goToToday, openPeriodPicker: openPeriodPicker)
     }
 }
 
