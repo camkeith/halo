@@ -952,6 +952,59 @@ import Testing
 
 // MARK: Rig
 
+@Suite(.serialized) @MainActor struct PickerRigLifecycleTests {
+    @Test func failedActivationClosesTheOrderedWindow() async throws {
+        var fixture: NSWindow?
+        await #expect(throws: ActivationFailure.self) {
+            _ = try await PickerRig(activate: { window in
+                fixture = window
+                #expect(window.isVisible)
+                throw ActivationFailure.forced
+            })
+        }
+        let window = try #require(fixture)
+        defer { window.close() }
+        #expect(!window.isVisible)
+    }
+
+    @Test func teardownClosesOnlyOwnedPickerDescendants() async throws {
+        let rig = try await PickerRig(activate: { _ in })
+        let parent = fixtureWindow()
+        let owned = fixtureWindow()
+        let unrelated = fixtureWindow()
+        defer {
+            rig.close()
+            parent.close()
+            owned.close()
+            unrelated.close()
+        }
+        for picker in [owned, unrelated] {
+            picker.contentView = LifecycleDatePickerPopoverRoot(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+            picker.orderFront(nil)
+            try #require(PickerRig.isPicker(picker) && picker.isVisible)
+        }
+        parent.orderFront(nil)
+        rig.window.addChildWindow(parent, ordered: .above)
+        parent.addChildWindow(owned, ordered: .above)
+        #expect(rig.pickerWindows == [owned])
+        rig.close()
+        #expect(!owned.isVisible)
+        #expect(unrelated.isVisible)
+    }
+
+    private func fixtureWindow() -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 80, height: 80), styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    // Gives both synthetic windows the same picker-content marker, so only ownership can distinguish them.
+    private final class LifecycleDatePickerPopoverRoot: NSView {}
+    private enum ActivationFailure: Error { case forced }
+}
+
 /// A key window holding the test fields, on a fixed clock and calendar.
 @MainActor final class PickerRig {
     static let zone = TimeZone(identifier: "America/New_York")!
@@ -976,7 +1029,7 @@ import Testing
     /// The fields window, or with `edge` a small window holding one field ("edge") at that edge, placed by `place`.
     init(
         host: PickerHost = PickerHost(), edge: Edge? = nil, height: CGFloat = 160, hasUndoManager: Bool = true,
-        place: ((NSWindow) -> Void)? = nil
+        activate: ((NSWindow) async throws -> Void)? = nil, place: ((NSWindow) -> Void)? = nil
     ) async throws {
         self.host = host
         let size = edge == nil ? NSSize(width: 560, height: 520) : NSSize(width: 360, height: height)
@@ -998,7 +1051,16 @@ import Testing
         window.contentView = hosting
         place?(window)
         window.makeKeyAndOrderFront(nil)
-        try await Self.activate(window)
+        do {
+            if let activate {
+                try await activate(window)
+            } else {
+                try await Self.activate(window)
+            }
+        } catch {
+            close()
+            throw error
+        }
     }
 
     /// Activation is a request another app may hold off for a moment (a snapshot run in another worktree); ask
@@ -1017,14 +1079,19 @@ import Testing
     }
 
     func close() {
-        for picker in pickerWindows { picker.close() }
+        for picker in pickerWindows.reversed() { picker.close() }
         window.close()
     }
 
     // MARK: Windows
 
     /// The shown picker popover windows, innermost last.
-    var pickerWindows: [NSWindow] { NSApp.windows.filter { $0.isVisible && Self.isPicker($0) } }
+    var pickerWindows: [NSWindow] {
+        func descendants(of parent: NSWindow) -> [NSWindow] {
+            (parent.childWindows ?? []).flatMap { [$0] + descendants(of: $0) }
+        }
+        return descendants(of: window).filter { $0.isVisible && Self.isPicker($0) }
+    }
     var pickerWindow: NSWindow? { pickerWindows.last }
 
     /// The window can become invisible before AppKit's close callback delivers Apply to the binding.
