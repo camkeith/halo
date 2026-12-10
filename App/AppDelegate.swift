@@ -143,7 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         #if DEBUG
-            if askSession != nil {
+            if let askSession {
+                askSession.dictation = wiring.controller
                 AskComposerDictation.install(
                     on: wiring.controller, main: { [weak self] in self?.mainWindowController },
                     quickAsk: { [weak self] in self?.quickAsk })
@@ -316,6 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let session = AskSession(
                 store: store, runner: askRunner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+            session.dictation = dictation?.controller
             quickAsk = QuickAskController(
                 session: session,
                 visibleFrame: {

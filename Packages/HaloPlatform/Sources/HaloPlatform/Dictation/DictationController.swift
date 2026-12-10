@@ -272,6 +272,17 @@ public struct InputEnvironment: Sendable, Equatable {
     /// idle again, when the floating bar and the island stay hidden (add-ask D13).
     public private(set) var presenter = DictationPresenter.system
 
+    /// The field latched by the session being presented, not whichever editor gains focus later.
+    public var composerFieldID: UUID? {
+        guard let number = presentedSession else { return nil }
+        return sessions[number]?.composer?.id
+    }
+
+    private var presentedSession: SessionNumber? {
+        let snapshot = machine.snapshot
+        return snapshot.active?.id ?? snapshot.finalizing.first
+    }
+
     /// Forwards the gate-open edge to a realtime-safe wake (the island's paused meter link).
     public func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {
         capture.setGateOpenedHook(hook)
@@ -576,6 +587,27 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.escape)
     }
 
+    /// Start only when the clicked editor is the in-process target. Never fall back to another app.
+    public func startFromComposer(fieldID: UUID) {
+        let snapshot = machine.snapshot
+        guard !suspended, !feeding, snapshot.active == nil, snapshot.finalizing.isEmpty,
+            let target = inProcessTarget?(), target.id == fieldID
+        else { return }
+        composerCommandTarget = target
+        defer { composerCommandTarget = nil }
+        feed(.toggle)
+    }
+
+    public func finishFromComposer(fieldID: UUID) {
+        guard let active = machine.snapshot.active, sessions[active.id]?.composer?.id == fieldID else { return }
+        feed(.finishComposer)
+    }
+
+    public func cancelFromComposer(fieldID: UUID) {
+        guard let number = presentedSession, sessions[number]?.composer?.id == fieldID else { return }
+        feed(.cancelComposer(number))
+    }
+
     /// Stop Dictation in the status item menu: ends a locked session and inserts.
     public func stop() {
         guard machine.snapshot.active != nil else { return }
@@ -835,9 +867,12 @@ public struct InputEnvironment: Sendable, Equatable {
 
     // MARK: Session effects
 
+    private var composerCommandTarget: InProcessTarget?
+
     private func startCapture() {
         // Read before the island paints, so a session into Halo's own field never shows the bar or island (D13).
-        pendingComposer = inProcessTarget?()
+        pendingComposer = composerCommandTarget ?? inProcessTarget?()
+        composerCommandTarget = nil
         presenter = pendingComposer == nil ? .system : .composer
         history.willCapture()
         beforeCapturePaint?()

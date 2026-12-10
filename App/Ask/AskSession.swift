@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloPlatform
 import HaloUI
 import Observation
 
@@ -24,6 +25,7 @@ import Observation
     @ObservationIgnored private var chatRead = UUID()
     private var history = AskHistory(chatID: nil)
     @ObservationIgnored let composerField = AskComposerFieldHandle()
+    weak var dictation: DictationController?
     var draft = ""
     struct DraftFile: Identifiable {
         let id = UUID().uuidString

@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloPlatform
 import HaloUI
 import SwiftUI
 
@@ -344,21 +345,32 @@ struct AskSessionComposer: View {
                     label: model, family: model, tooltip: model,
                     items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
                 sendSlot: activeChat == nil ? .send : .stop,
-                canSend: pasteEditor == nil && (chatID == nil ? session.canSend : canSendInThread),
-                micTooltip: host == .quickAsk ? "Hold \(dictationKey) to dictate" : "Dictate (hold \(dictationKey))",
+                canSend: activeDictation == nil && pasteEditor == nil
+                    && (chatID == nil ? session.canSend : canSendInThread),
+                mic: micState,
+                micTooltip: "Click or hold \(dictationKey) to dictate",
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance),
             actions: AskComposerActions(
-                returnPressed: { if pasteEditor == nil { send() } },
-                sendNow: { if pasteEditor == nil { sendNow() } }, send: send,
+                returnPressed: {
+                    if let (controller, id) = activeDictation {
+                        controller.finishFromComposer(fieldID: id)
+                    } else if pasteEditor == nil {
+                        send()
+                    }
+                },
+                sendNow: { if pasteEditor == nil && activeDictation == nil { sendNow() } },
+                send: { if activeDictation == nil { send() } },
                 stop: {
                     guard let activeChat else { return }
                     Task { await session.stopReply(in: activeChat) }
                 },
                 escape: {
-                    if host == .main, let text = session.restoreHistoryDraft() {
+                    if let (controller, id) = activeDictation {
+                        controller.cancelFromComposer(fieldID: id)
+                    } else if host == .main, let text = session.restoreHistoryDraft() {
                         field.replace(with: text, caretAtStart: false)
                     } else {
                         escape()
@@ -385,6 +397,7 @@ struct AskSessionComposer: View {
                 },
                 chooseModel: { session.chooseModel($0) },
                 getModel: session.getModel,
+                mic: toggleMic,
                 noticeAction: undoQueuedRemoval ?? session.getModel,
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
@@ -394,7 +407,8 @@ struct AskSessionComposer: View {
                         pasteEditor = session.draftFiles.first { $0.id == id && $0.file.draft.kind == "pasted" }
                     },
                     remove: { session.removeDraftFile(id: $0) })),
-            isLongPaste: { showsFiles && AskPaste.isLong($0) }, fieldHandle: field
+            isLongPaste: { showsFiles && AskPaste.isLong($0) }, fieldHandle: field,
+            micLevel: { session.dictation?.level ?? FloatingBarMotion.stoppedLevelDBFS }
         )
         .sheet(
             item: $pasteEditor, onDismiss: { field.focus() },
@@ -416,6 +430,41 @@ struct AskSessionComposer: View {
                             }))
                 }
             })
+    }
+
+    private var activeDictation: (DictationController, UUID)? {
+        guard let controller = session.dictation else { return nil }
+        switch controller.state {
+        case .listening, .paused, .finalizing:
+            guard let id = field.mountedFieldID, controller.composerFieldID == id else { return nil }
+            return (controller, id)
+        case .idle, .inserted, .failed: return nil
+        }
+    }
+
+    private var micState: AskComposerState.Mic {
+        guard let (controller, _) = activeDictation else { return .idle }
+        let kind: FloatingBarKind
+        switch controller.state {
+        case .listening: kind = .listening(labeled: false)
+        case .paused: kind = .paused(labeled: false)
+        case .finalizing: kind = .writing(labeled: false)
+        case .idle, .inserted, .failed: return .idle
+        }
+        let model = FloatingBarModel(kind: kind, reduceMotion: appearance.reduceMotion)
+        return .live(model, timer: nil, value: model.accessibilityLabel)
+    }
+
+    private func toggleMic() {
+        guard pasteEditor == nil, let controller = session.dictation else { return }
+        if let (_, id) = activeDictation {
+            field.focus()
+            controller.finishFromComposer(fieldID: id)
+        } else {
+            field.focus()
+            guard let id = field.dictationFieldID else { return }
+            controller.startFromComposer(fieldID: id)
+        }
     }
 
     private func composerNotice() -> AskComposerState.Notice? {

@@ -60,6 +60,7 @@ public struct AskComposerFieldActions {
 
     public var isFocused: Bool { textView?.isFocused ?? false }
     public var window: NSWindow? { textView?.window }
+    public var mountedFieldID: UUID? { textView?.dictationFieldID }
 
     /// The identity belongs to the mounted editor, not to the handle that can outlive it.
     public var dictationFieldID: UUID? {

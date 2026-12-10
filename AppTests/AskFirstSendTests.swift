@@ -543,6 +543,95 @@ import Testing
         #expect(dictation.inProcessTarget?() == nil)
     }
 
+    @Test(arguments: [false, true])
+    func dockedMicDictatesWithoutSendingAndEscapeCancels(quickAsk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        let library = LibraryWindowModel(store: fixture.store, registry: .shipping, defaults: defaults)
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let runner = AskRunner(store: fixture.store, service: AskFirstSendTests.RecordingService(), tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner)
+        let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
+        let panel =
+            quickAsk
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, openInHalo: { _, _ in false }) : nil
+        panel?.summon()
+        let window = try #require(main?.window ?? panel?.panel)
+        window.setFrameAutosaveName("")
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            panel?.hide()
+            main?.window.close()
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let changeCount = board.changeCount
+        let dictation = makeDictation(defaults: defaults, board: board)
+        defer { dictation.stopListening() }
+        AskComposerDictation.install(on: dictation, main: { main }, quickAsk: { panel }, isKey: { $0 === window })
+        session.dictation = dictation
+
+        let field = try await composer(in: window)
+        field.insertText("First question", replacementRange: NSRange(location: 0, length: 0))
+        field.keyDown(with: Key.returnKey.event(in: window))
+        try await AskFirstSendTests.waitForAsk {
+            session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly
+        }
+        let threadID = try #require(session.transcript?.thread.id)
+        let docked = try await composer(in: window)
+        try #require(window.makeFirstResponder(docked))
+        docked.insertText("the  today", replacementRange: NSRange(location: 0, length: 0))
+        docked.setSelectedRange(NSRange(location: 4, length: 0))
+
+        try pressDockedMic(in: window, field: docked)
+        try await AskFirstSendTests.waitForAsk { dictation.presenter == .composer }
+        guard case .listening = dictation.state else {
+            Issue.record("The docked mic did not start listening")
+            return
+        }
+        #expect(window.firstResponder === docked)
+        docked.keyDown(with: Key.returnKey.event(in: window))
+        try await AskFirstSendTests.waitForAsk { dictation.lastOutcome == .inserted(.verified) }
+        #expect(dictation.lastTranscript?.text == "blue deck")
+        #expect(docked.string == "the blue deck today")
+        #expect(session.draft == "the blue deck today")
+        #expect(try await fixture.store.conversation(id: threadID)?.turns.count == 1)
+
+        try pressDockedMic(in: window, field: docked)
+        try await AskFirstSendTests.waitForAsk {
+            if case .listening = dictation.state { return true }
+            return false
+        }
+        docked.keyDown(with: Key.escape.event(in: window))
+        #expect(dictation.state == .idle)
+        #expect(panel?.isPresented != false)
+        #expect(session.draft == "the blue deck today")
+        #expect(try await fixture.store.conversation(id: threadID)?.turns.count == 1)
+        #expect(board.changeCount == changeCount)
+    }
+
+    private func pressDockedMic(in window: NSWindow, field: AskComposerTextView) throws {
+        window.contentView?.layoutSubtreeIfNeeded()
+        let scroll = try #require(field.enclosingScrollView)
+        let bounds = scroll.convert(scroll.bounds, to: nil)
+        let metrics = AskComposerMetrics.self
+        let point = NSPoint(
+            x: bounds.maxX + metrics.fieldInset - metrics.inset - 1.5 * metrics.control - metrics.micToSend,
+            y: bounds.minY - metrics.fieldToRow - metrics.control / 2)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+    }
+
     @MainActor private final class KeyWindow {
         weak var window: NSWindow?
     }
