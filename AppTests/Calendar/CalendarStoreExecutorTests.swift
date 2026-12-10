@@ -9,6 +9,33 @@ import Testing
 @Suite struct CalendarStoreExecutorTests {
     private let week = DateInterval(start: FakeCalendar.date(7), end: FakeCalendar.date(14))
 
+    @Test func retainedEventWithMissingCalendarCannotSupplyPrivateFields() async throws {
+        let other = FakeCalendar.calendar("private", title: "Private")
+        let database = FakeCalendarDatabase(calendars: [FakeCalendar.work, other])
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "event", start: FakeCalendar.date(9), hasNotes: true, hasAttendees: true, hasAlarms: true),
+                notes: "Original notes"))
+        let backend = FakeCalendarBackend(database: database)
+        let store = CalendarStore(backend: backend)
+        let hidden: Set<HiddenCalendar> = [HiddenCalendar(CalendarEventMapper.calendarInfo(other))]
+        let fetch = try await store.fetch(week, hidden: hidden, depth: .full)
+        let event = try #require(fetch.occurrences.first)
+        let presentation = UUID()
+        #expect(
+            try await store.detail(for: event, presentation: presentation, hidden: hidden)?.notes == "Original notes")
+        func reads() -> [Int] {
+            backend.counters.withLock { [$0.participantSummaryReads, $0.attendeeReads, $0.noteReads, $0.alarmReads] }
+        }
+        let before = reads()
+        database.update(itemID: "event") { $0.fields.calendarID = "private" }
+        database.state.withLock { $0.calendars.removeAll { $0.id == "private" } }
+        #expect(try await store.detail(for: event, presentation: presentation, hidden: hidden) == nil)
+        #expect(try await store.resolve(event, presentation: presentation, hidden: hidden) == .hidden)
+        #expect(reads() == before)
+    }
+
     @Test func everyBackendReadRunsOnTheCalendarQueue() async throws {
         let database = FakeCalendarDatabase()
         database.add(

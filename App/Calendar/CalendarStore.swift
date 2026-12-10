@@ -248,7 +248,9 @@ actor CalendarStore {
         guard !hidden.isEmpty else { return false }
         refreshCalendars()
         try requireReadAccess()
-        return HiddenCalendar.resolvedIDs(hidden, in: calendarsByID.values).contains(record.fields.calendarID)
+        let id = record.fields.calendarID
+        guard calendarsByID[id] != nil else { return true }
+        return HiddenCalendar.resolvedIDs(hidden, in: calendarsByID.values).contains(id)
     }
 
     /// This presentation closed: drop its object without affecting a reopened popover for the same key.
