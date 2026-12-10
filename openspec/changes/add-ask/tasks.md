@@ -98,6 +98,8 @@ Conventions for every task:
 
 ## 10. App: Ask section, library integration, menus
 
+Preview composition progress (10.1): `QuickAskPanelTests` exercises the AppDelegate library launch and main-window factory with isolated roots, in-memory keys, and a fake service. The regression selects Ask in the mounted sidebar, sends from the composer, and reopens the saved Search only reply and citation. The ordinary launch path still uses only the owner namespace and does not register the provisional Ask migration.
+
 Search opening progress (10.1): `AskSearchOpeningTests` drives the library results list to reveal the matching reply on a historical fork without changing the saved branch. Home searches chats when Ask is enabled, but still omits them from its collection. The app's Ask shipping gate is unchanged.
 
 Attachment progress (10.1): the Ask landing can attach files through the system chooser. The draft stays in memory. Send refuses changed large files without losing the draft, and the saved message draws its card from encrypted library metadata on reopen. The app's Ask shipping gate is unchanged.

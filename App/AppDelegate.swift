@@ -16,7 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var speechClient: SpeechServiceClient?
     /// The language models' app side (add-llm-service D9, D12); nil for a test host.
     private var languageModels: LanguageModelCoordinator?
-    private let previewsAsk = AppDelegate.admitsAskPreview(arguments: ProcessInfo.processInfo.arguments)
+    private var previewsAsk = false
+    private var libraryDefaults = UserDefaults.standard
     #if DEBUG
         private var askRunner: AskRunner?
         private var askQuit: AskQuit?
@@ -99,13 +100,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMainWindow()
             return
         }
-        localStore = Self.makeLibraryStore(preview: previewsAsk)
         // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
         HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
         let coordinator = ResourceCoordinator(store: .live(), defaults: .standard)
         resourceCoordinator = coordinator
+        let llmClient = LLMServiceClient.embedded()
+        let llm = LanguageModelCoordinator(
+            client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
+            defaults: .standard)
+        let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
+        configureLibrary(
+            arguments: ProcessInfo.processInfo.arguments, service: llmClient, tier: tier, languageModels: llm)
         let installs = OnboardingInstalls(installer: coordinator, progress: progress)
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
@@ -135,21 +142,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        let llmClient = LLMServiceClient.embedded()
-        let llm = LanguageModelCoordinator(
-            client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
-            defaults: .standard)
-        languageModels = llm
         #if DEBUG
-            if previewsAsk, let localStore {
-                let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
-                let runner = AskRunner(store: localStore, service: llmClient, tier: tier)
-                askRunner = runner
-                askQuit = AskQuit(runner: runner)
-                libraryModel.askRunner = runner
-                askSession = AskSession(
-                    store: localStore, runner: runner, languageModels: llm,
-                    openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+            if askSession != nil {
                 AskComposerDictation.install(
                     on: wiring.controller, main: { [weak self] in self?.mainWindowController },
                     quickAsk: { [weak self] in self?.quickAsk })
@@ -248,8 +242,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return LocalStore(root: root, keys: keys(identifier))
     }
 
+    /// Compose the library before the window's lazy model is first used. The hosted test supplies an isolated
+    /// store and a fake service to this same launch path, without starting onboarding or the capture pipeline.
+    func configureLibrary(
+        arguments: [String], service: any AskStreamingService, tier: HardwareTier,
+        languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
+        makeStore: (Bool) -> LocalStore = { AppDelegate.makeLibraryStore(preview: $0) }
+    ) {
+        previewsAsk = Self.admitsAskPreview(arguments: arguments)
+        libraryDefaults = defaults
+        self.languageModels = languageModels
+        let store = makeStore(previewsAsk)
+        localStore = store
+        #if DEBUG
+            guard previewsAsk else { return }
+            let runner = AskRunner(store: store, service: service, tier: tier)
+            askRunner = runner
+            askQuit = AskQuit(runner: runner)
+            libraryModel.askRunner = runner
+            askSession = AskSession(
+                store: store, runner: runner, languageModels: languageModels,
+                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+        #endif
+    }
+
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
-    private func openStore() async {
+    func openStore() async {
         guard let store = localStore else { return }
         do {
             try await store.open()
@@ -287,7 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
         /// Explicit preview only. Do not register a global shortcut.
         private func installQuickAskPreview(_ store: LocalStore) async {
-            guard previewsAsk, quickAsk == nil, let askRunner, let languageModels else { return }
+            guard previewsAsk, quickAsk == nil, let askRunner else { return }
             do {
                 try await askRunner.start()
             } catch {
@@ -474,7 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeLibraryModel() -> LibraryWindowModel {
         let registry: LibrarySectionRegistry =
             previewsAsk && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
-        let model = LibraryWindowModel(store: localStore, registry: registry)
+        let model = LibraryWindowModel(store: localStore, registry: registry, defaults: libraryDefaults)
         model.host = LibraryWindowModel.Host(
             openSettings: { [weak self] tab in
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
@@ -932,15 +950,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
-    private func showMainWindow() {
+    func makeMainWindowController() -> MainWindowController {
         #if DEBUG
             let ask = askSession
         #else
             let ask: AskSession? = nil
         #endif
-        let controller =
-            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations, ask: ask)
+        return MainWindowController(model: libraryModel, dictations: dictations, ask: ask)
+    }
+
+    /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
+    private func showMainWindow() {
+        let controller = mainWindowController ?? makeMainWindowController()
         mainWindowController = controller
         controller.show()
         NSApp.activate()

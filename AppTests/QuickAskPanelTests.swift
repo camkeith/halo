@@ -15,46 +15,101 @@ import Testing
         let root = StoreLocation.root(applicationSupport: support, bundleIdentifier: identifier)
         let ownerKeys = MemoryKeyStore()
         let previewKeys = MemoryKeyStore()
+        let defaults = LibraryTestStore.defaults()
+        let service = SearchOnlyService()
         var namespaces: [String] = []
         let keys: (String) -> any KeyStore = { name in
             namespaces.append(name)
             return name == identifier ? ownerKeys : previewKeys
         }
-        let ordinary = AppDelegate.admitsAskPreview(arguments: ["Halo"])
-        let preview = AppDelegate.admitsAskPreview(arguments: ["Halo", "-HaloQuickAskPreview"])
-        #expect(!ordinary)
-        try #require(preview)
-        #expect(!LibraryOwnerViews.liveRegistry.shipped.contains(.ask))
-        let owner = AppDelegate.makeLibraryStore(preview: ordinary, root: root, identifier: identifier, keys: keys)
-        try await owner.open()
-        let now = Date()
+        func launch(_ arguments: [String]) async throws -> (AppDelegate, LocalStore) {
+            let app = AppDelegate()
+            var store: LocalStore?
+            app.configureLibrary(
+                arguments: arguments, service: service, tier: .essentials, defaults: defaults,
+                makeStore: { preview in
+                    let library = AppDelegate.makeLibraryStore(
+                        preview: preview, root: root, identifier: identifier, keys: keys)
+                    store = library
+                    return library
+                })
+            await app.openStore()
+            return (app, try #require(store))
+        }
+
+        let (ordinaryApp, owner) = try await launch(["Halo"])
+        #expect(namespaces == [identifier])
+        #expect(!ordinaryApp.libraryModel.state.registry.shipped.contains(.ask))
+        #expect(ordinaryApp.libraryModel.askRunner == nil)
+        #expect(try await owner.migrationIdentifiers() == ["v1", "v2", "v3", "v4-library-views", "v5-personalization"])
         let marker = try await owner.insertDictation(
-            rawText: "Owner library only", cleanedText: nil, bundleID: nil, createdAt: now)
-        let store = AppDelegate.makeLibraryStore(preview: preview, root: root, identifier: identifier, keys: keys)
-        try await store.open()
+            rawText: "Owner library only", cleanedText: nil, bundleID: nil, createdAt: .now)
+
+        let arguments = ["Halo", "-HaloQuickAskPreview"]
+        let (previewApp, store) = try await launch(arguments)
         #expect(try await store.migrationIdentifiers().last == "v6-ask")
         #expect(try await store.dictationRawText(id: marker) == nil)
-        let runner = AskRunner(store: store, service: SearchOnlyService(), tier: .essentials)
-        _ = try await runner.start()
-        let session = AskSession(store: store, runner: runner)
-        session.draft = "Preview question"
-        var savedChat: String?
-        await session.sendFirst { savedChat = $0 }
-        let chatID = try #require(savedChat)
+        let quote = "We promised Dev the deck."
+        let sourceID = try await store.insertDictation(rawText: quote, cleanedText: nil, bundleID: nil, createdAt: .now)
+        let window = previewApp.makeMainWindowController().window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        try #require(previewApp.libraryModel.state.ownedSections.contains(.ask), "The preview window did not mount Ask")
+        try await selectAskInSidebar(of: window, model: previewApp.libraryModel)
+        let composer = try await field(in: window)
+        try #require(window.makeFirstResponder(composer))
+        let question = "What did we promise Dev?"
+        composer.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: window))
+        let model = previewApp.libraryModel
+        try await wait(in: window) { model.state.path.last != nil }
+        guard case .item(.chat, let chatID)? = model.state.path.last else {
+            Issue.record("The preview composer did not open a chat")
+            return
+        }
+        let runner = try #require(model.askRunner)
         await runner.waitForReply(in: chatID)
+        window.close()
         await store.close()
 
-        let reopened = AppDelegate.makeLibraryStore(preview: preview, root: root, identifier: identifier, keys: keys)
-        try await reopened.open()
+        let (reopenedApp, reopened) = try await launch(arguments)
         let thread = try #require(try await reopened.conversation(id: chatID))
-        #expect(thread.selectedPath().first?.text == "Preview question")
-        #expect(thread.selectedPath().first?.reply?.state == .searchOnly)
+        let version = try #require(thread.selectedPath().first)
+        #expect(version.text == question)
+        #expect(version.reply?.state == .searchOnly)
+        let details = try await reopened.replyDetails(conversationID: chatID)[version.id]
+        #expect(details?.sources.map(\.itemID) == [sourceID])
+        let reopenedWindow = reopenedApp.makeMainWindowController().window
+        reopenedWindow.setFrameAutosaveName("")
+        defer { reopenedWindow.close() }
+        try await selectAskInSidebar(of: reopenedWindow, model: reopenedApp.libraryModel)
+        reopenedApp.libraryModel.state.open(.item(.chat, chatID))
+        try await wait(in: reopenedWindow) {
+            guard let content = reopenedWindow.contentView else { return false }
+            return allViews(in: content).contains { $0.toolTip?.contains(quote) == true }
+        }
         #expect(try await owner.migrationIdentifiers() == ["v1", "v2", "v3", "v4-library-views", "v5-personalization"])
         #expect(try await owner.dictationRawText(id: marker) == "Owner library only")
         #expect(try await owner.libraryRows(.chat).isEmpty)
         #expect(namespaces == [identifier, identifier + ".ask-preview", identifier + ".ask-preview"])
         await reopened.close()
         await owner.close()
+    }
+
+    private func selectAskInSidebar(of window: NSWindow, model: LibraryWindowModel) async throws {
+        let content = try #require(window.contentView)
+        let sections = model.state.registry.visibleSections(in: .primary)
+        let row = try #require(sections.firstIndex(of: .ask), "Ask is missing from the preview sidebar")
+        func sidebar() -> NSTableView? {
+            let split = allViews(in: content).compactMap { $0 as? NSSplitView }.first
+            return split?.arrangedSubviews.first.flatMap {
+                allViews(in: $0).compactMap { $0 as? NSTableView }.first
+            }
+        }
+        try await wait(in: window) { (sidebar()?.numberOfRows ?? 0) > row }
+        let table = try #require(sidebar())
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        try await wait(in: window) { model.state.destination == .section(.ask) }
     }
 
     @Test func hiddenDraftReopensAndMovesToHaloWithoutMovingTheBottomEdge() async throws {
