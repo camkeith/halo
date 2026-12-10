@@ -131,6 +131,41 @@ import Testing
         #expect(rig.canvas.ignoresMouseEvents)
     }
 
+    @Test func presentedCaptureHullExcludesCoveredBandsForClicksAndHover() {
+        let canvas = FakeNotchCanvas()
+        let pointer = NotchTestPointer()
+        let metrics = NotchMetrics.thisMac
+        let tester = NotchHitTester(target: canvas, pointer: pointer.provider, monitors: pointer.monitors)
+        defer { tester.setShape(nil, bands: [], metrics: metrics) }
+        let base = NotchLayout.target(.compactCapture(hovered: false), metrics: metrics)
+        let grown = NotchLayout.target(.compactCapture(hovered: true), metrics: metrics)
+        let bands = NotchLayout.coveredBands(
+            .compactCapture(hovered: true), gapL: 0, gapR: 49, metrics: metrics)
+        let panelSize = IslandPanelSpec.panelSize(metrics: metrics)
+        let free = CGPoint(x: metrics.cx + 130, y: metrics.top - 16)
+        let covered = CGPoint(x: metrics.cx - 120, y: metrics.top - 16)
+        let fringe = CGPoint(x: metrics.cx, y: metrics.top - metrics.t - 2)
+
+        canvas.presentedHullPath = NotchHullLayer.path(base, metrics: metrics, panelSize: panelSize)
+        tester.setShape(grown, bands: bands, metrics: metrics, clickShape: base)
+        #expect(!tester.retainsCaptureHover(at: fringe), "the target depth is not painted yet")
+
+        canvas.presentedHullPath = NotchHullLayer.path(grown, metrics: metrics, panelSize: panelSize)
+        #expect(tester.contains(free))
+        #expect(tester.retainsCaptureHover(at: free))
+        #expect(tester.region(at: covered) == .coveredBand)
+        #expect(!tester.retainsCaptureHover(at: covered))
+        #expect(!tester.contains(fringe))
+        #expect(tester.retainsCaptureHover(at: fringe))
+
+        pointer.location = covered
+        tester.setBands([])
+        #expect(!canvas.ignoresMouseEvents, "the covered sample is inside both paths")
+        #expect(tester.retainsCaptureHover(at: covered))
+        tester.setBands(bands)
+        #expect(canvas.ignoresMouseEvents, "a gaps refresh returns the still pointer to click-through")
+    }
+
     @Test func captureMembraneGrowsOnceAndKeepsNearbyClicksOutside() {
         let clock = MenuProbe()
         let rig = NotchRig(clock: { clock.now })

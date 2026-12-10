@@ -128,17 +128,19 @@ struct NotchPointer: Equatable {
 
     /// True when a global point is inside the click target and outside every covered band.
     func contains(_ global: CGPoint) -> Bool {
-        guard let path = visiblePath, let local = local(global), !bands.contains(where: { $0.contains(local) })
-        else { return false }
-        let point = local.applying(panelTransform)
-        return path.contains(point) && (clickLimit?.contains(point) ?? true)
+        guard let point = local(global), insideVisibleHull(at: point) else { return false }
+        return clickLimit?.contains(point.applying(panelTransform)) ?? true
     }
 
     /// The grown capture silhouette retains hover without taking clicks in the added area.
     func retainsCaptureHover(at global: CGPoint) -> Bool {
-        guard let path = visiblePath, let local = local(global), !bands.contains(where: { $0.contains(local) })
-        else { return false }
-        return path.contains(local.applying(panelTransform))
+        guard let point = local(global) else { return false }
+        return insideVisibleHull(at: point)
+    }
+
+    private func insideVisibleHull(at point: CGPoint) -> Bool {
+        guard let path = visiblePath else { return false }
+        return SilhouettePath.contains(point, in: path, excluding: bands, toPath: panelTransform)
     }
 
     /// True when a global point lies in a covered band (click-through, never a target).

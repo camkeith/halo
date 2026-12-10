@@ -62,10 +62,12 @@ public enum SilhouettePath {
         return path
     }
 
-    /// The hit test (D6): true when `point` (shape-local) is inside `path` and outside every covered band.
-    public static func contains(_ point: CGPoint, in path: CGPath, excluding coveredBands: [CGRect] = []) -> Bool {
-        guard path.contains(point, using: .winding) else { return false }
-        return !coveredBands.contains { $0.contains(point) }
+    /// The hit test (D6): the point and bands are shape-local; the path may already be in panel coordinates.
+    public static func contains(
+        _ point: CGPoint, in path: CGPath, excluding coveredBands: [CGRect] = [], toPath: CGAffineTransform = .identity
+    ) -> Bool {
+        guard !coveredBands.contains(where: { $0.contains(point) }) else { return false }
+        return path.contains(point.applying(toPath), using: .winding)
     }
 
     private static func snapUp(_ value: CGFloat, scale: CGFloat) -> CGFloat {
