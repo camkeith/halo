@@ -186,6 +186,7 @@
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("bar-ask-answer-ready", { FloatingBarFixtures.window(.personal(.answerReady(title: "Release plan"))) }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),

@@ -78,11 +78,12 @@ enum FloatingBarStateMap {
     /// A confirmation waits longer, so there is time to read it and choose Add.
     static let confirmSeconds = Duration.seconds(8)
 
-    /// A notice shown while no dictation runs: its words, the dictation its Open selects, and its Undo or Add.
+    /// A notice shown while no dictation runs, with its optional action and source identity.
     private struct OwnNotice {
         var notice: FloatingBarNotice
         var id: String?
         var action: (@MainActor () -> Void)?
+        var askID: UUID?
     }
 
     private let dictation: DictationController
@@ -96,6 +97,8 @@ enum FloatingBarStateMap {
     /// A learning notice asked for during a dictation, shown when it ends (add-personalization D12).
     private var pendingNotice: OwnNotice?
     private var ownNoticeTask: Task<Void, Never>?
+    private weak var askNotices: AskNotices?
+    private var shownAskNoticeID: UUID?
     private var model = FloatingBarModel.hidden
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
@@ -126,7 +129,10 @@ enum FloatingBarStateMap {
     /// When the notch island is the active surface, the bar stays hidden (v1 meetings still use the bar).
     private var yieldsToIsland = false
 
-    func start() { observe() }
+    func start(askNotices: AskNotices? = nil) {
+        self.askNotices = askNotices
+        observe()
+    }
 
     /// Whether the island, not the bar, shows dictation now.
     var showsOnIsland: Bool { yieldsToIsland }
@@ -160,11 +166,16 @@ enum FloatingBarStateMap {
     private func presentPending() {
         guard let pending = pendingNotice else { return }
         pendingNotice = nil
-        ownNotice = pending
+        presentOwn(pending)
+    }
+
+    private func presentOwn(_ notice: OwnNotice) {
+        ownNotice = notice
+        let announcement = notice.askID == nil ? notice.notice.message : "Answer ready"
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: pending.notice.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        let lifetime = pending.notice.cancelTitle == nil ? Self.noticeSeconds : Self.confirmSeconds
+            userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        let lifetime = notice.notice.cancelTitle == nil ? Self.noticeSeconds : Self.confirmSeconds
         ownNoticeTask?.cancel()
         ownNoticeTask = Task { [weak self] in
             try? await Task.sleep(for: lifetime)
@@ -191,13 +202,28 @@ enum FloatingBarStateMap {
     }
 
     private func sync() {
+        let ask = askNotices?.notice.flatMap { $0.destination == .floatingBar ? $0 : nil }
+        if let askID = ownNotice?.askID, askID != ask?.id || yieldsToIsland {
+            ownNotice = nil
+        }
         // The island, or the Ask composer's own capsule (add-ask D13), shows this dictation instead.
         guard DictationSurfaces.barShows(yieldsToIsland: yieldsToIsland, presenter: dictation.presenter) else {
             present(FloatingBarModel.hidden)
             return
         }
         let state = dictation.state
-        if Self.quiet(state) { presentPending() } else { ownNotice = nil }
+        if Self.quiet(state) {
+            presentPending()
+            if ownNotice == nil, let ask, shownAskNoticeID != ask.id {
+                shownAskNoticeID = ask.id
+                presentOwn(
+                    OwnNotice(
+                        notice: .answerReady(title: ask.title), action: { [weak askNotices] in askNotices?.open(ask) },
+                        askID: ask.id))
+            }
+        } else {
+            ownNotice = nil
+        }
         let kind: FloatingBarInput.Kind =
             if let ownNotice { .failed(ownNotice.notice) } else {
                 FloatingBarStateMap.inputKind(state, saved: keepsDictations())
@@ -314,6 +340,8 @@ enum FloatingBarStateMap {
 /// The non-activating panel. Clicks on its buttons work; it does not take key focus from the app being dictated into.
 @MainActor final class FloatingBarPanel: NSPanel {
     private let hosting: FirstMouseHostingView<FloatingBarView>
+    private(set) var displayedNotice: FloatingBarNotice?
+    private(set) var openNotice: () -> Void
     private var placedSize: CGSize = .zero
     /// Bumped by present and dismiss. The fade completion orders out only when it is still current.
     private var presentation = 0
@@ -327,6 +355,7 @@ enum FloatingBarStateMap {
         level: @escaping @MainActor () -> Double, pause: @escaping () -> Void, hide: @escaping () -> Void,
         open: @escaping () -> Void, cancel: @escaping () -> Void
     ) {
+        openNotice = open
         hosting = FirstMouseHostingView(
             rootView: FloatingBarView(
                 model: .hidden, level: level, pause: pause, hide: hide, open: open, cancel: cancel))
@@ -352,8 +381,10 @@ enum FloatingBarStateMap {
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
         hide: @escaping () -> Void, open: @escaping () -> Void, cancel: @escaping () -> Void
     ) {
+        displayedNotice = if case .notice(let notice) = model.kind { notice } else { nil }
+        openNotice = open
         hosting.rootView = FloatingBarView(
-            model: model, level: level, pause: pause, hide: hide, open: open, cancel: cancel)
+            model: model, level: level, pause: pause, hide: hide, open: openNotice, cancel: cancel)
     }
 
     /// Puts the visible bar at the bottom center of the pointer's screen, the first time and whenever the

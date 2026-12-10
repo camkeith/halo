@@ -699,6 +699,77 @@ import Testing
         #expect(try await fixture.store.conversation(id: chat)?.selectedPath().first?.reply?.state == .done)
     }
 
+    @Test func floatingBarOpenReopensTheQuickAskChatAfterAnUnseenReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let service = QuickAskPanelTests.NewChatHeldReply(release: release.stream)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let dictation = makeDictation(defaults: LibraryTestStore.defaults(), board: board)
+        let bar = FloatingBarController(
+            dictation: dictation,
+            openDictations: { _ in
+                Issue.record("Opening an Ask answer must not open Dictations")
+            })
+        let panelTarget = QuickAskNoticeTarget()
+        let notices = AskNotices(
+            visibility: { .init(mainIsActiveAndKey: false, mainChat: panelTarget.chatID, usesIsland: false) },
+            openChat: { id, quick in quick && panelTarget.panel?.openChat(id) == true })
+        bar.start(askNotices: notices)
+        let runner = AskRunner(
+            store: fixture.store, service: service, tier: .essentials,
+            replyCompleted: { chat, title in notices.completed(chatID: chat, title: title) })
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        session.notices = notices
+        let quick = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        panelTarget.panel = quick
+        defer { quick.hide() }
+        quick.summon()
+        let field = try await composer(in: quick.panel)
+        field.insertText("What did we decide?", replacementRange: NSRange(location: 0, length: 0))
+        field.keyDown(with: Key.returnKey.event(in: quick.panel))
+        try await AskFirstSendTests.waitForAsk { session.preview?.text == "Working" }
+        let chat = try #require(quick.chatID)
+        panelTarget.chatID = chat
+        quick.newChat()
+        quick.hide()
+        let existingBars = Set(NSApp.windows.compactMap { ($0 as? FloatingBarPanel)?.windowNumber })
+        release.continuation.finish()
+        await runner.waitForReply(in: chat)
+        let saved = try #require(try await fixture.store.conversation(id: chat))
+        #expect(saved.selectedPath().last?.reply?.state == .done)
+        #expect(notices.unread == [chat])
+        #expect(notices.notice?.destination == .floatingBar)
+
+        func barPanel() -> FloatingBarPanel? {
+            NSApp.windows.compactMap { $0 as? FloatingBarPanel }.first {
+                $0.isVisible && !existingBars.contains($0.windowNumber)
+            }
+        }
+        try await AskFirstSendTests.waitForAsk { barPanel() != nil }
+        let mountedBar = try #require(barPanel(), "The answer-ready notice must present a real floating bar")
+        defer { mountedBar.orderOut(nil) }
+        #expect(mountedBar.displayedNotice?.message == "Answer ready in \(saved.title)")
+        #expect(mountedBar.displayedNotice?.actionTitle == "Open")
+        mountedBar.openNotice()
+        #expect(quick.isPresented)
+        #expect(quick.chatID == chat)
+        #expect(notices.unread.isEmpty)
+        #expect(notices.notice == nil)
+        #expect(mountedBar.displayedNotice == nil)
+    }
+
+    private final class QuickAskNoticeTarget {
+        weak var panel: QuickAskController?
+        var chatID: String?
+    }
+
     private final class MouseDestination: NSWindow {
         override func sendEvent(_ event: NSEvent) {}
     }

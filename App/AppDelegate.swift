@@ -923,7 +923,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let island = IslandHost(
             dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
         self.island = island
-        bar.start()
+        #if DEBUG
+            bar.start(askNotices: askSession?.notices)
+        #else
+            bar.start()
+        #endif
         island.start()
         observeDictation()
     }
