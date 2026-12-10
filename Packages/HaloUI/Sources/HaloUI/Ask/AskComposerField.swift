@@ -24,6 +24,8 @@ public struct AskComposerFieldActions {
     /// Published from `becomeFirstResponder` and `resignFirstResponder`, so a reader never walks the responder
     /// chain (add-ask D13).
     public var onFocusChange: @MainActor (Bool) -> Void
+    public var onFileDropTargeted: @MainActor (Bool) -> Void
+    public var onFileDrop: (@MainActor ([URL]) -> Bool)?
 
     public init(
         onReturn: @escaping @MainActor () -> Void = {},
@@ -32,7 +34,9 @@ public struct AskComposerFieldActions {
         onHistory: @escaping @MainActor (AskHistoryDirection) -> Bool = { _ in false },
         onLongPaste: @escaping @MainActor (String) -> Void = { _ in },
         onBackspaceAtStart: @escaping @MainActor () -> Bool = { false },
-        onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in }
+        onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in },
+        onFileDropTargeted: @escaping @MainActor (Bool) -> Void = { _ in },
+        onFileDrop: (@MainActor ([URL]) -> Bool)? = nil
     ) {
         self.onReturn = onReturn
         self.onCommandReturn = onCommandReturn
@@ -41,6 +45,8 @@ public struct AskComposerFieldActions {
         self.onLongPaste = onLongPaste
         self.onBackspaceAtStart = onBackspaceAtStart
         self.onFocusChange = onFocusChange
+        self.onFileDropTargeted = onFileDropTargeted
+        self.onFileDrop = onFileDrop
     }
 }
 
@@ -237,7 +243,11 @@ public final class AskComposerTextView: NSTextView {
     var dictating = false
     var increaseContrast = false { didSet { if increaseContrast != oldValue { needsDisplay = true } } }
     var isLongPaste: (String) -> Bool = { _ in false }
-    var actions = AskComposerFieldActions()
+    var actions = AskComposerFieldActions() {
+        didSet {
+            if (oldValue.onFileDrop == nil) != (actions.onFileDrop == nil) { updateDragTypeRegistration() }
+        }
+    }
     /// Where pastes read from; tests pass a private pasteboard so the owner's clipboard is never touched.
     var pasteboard: NSPasteboard = .general
     private(set) var isFocused = false
@@ -438,6 +448,47 @@ public final class AskComposerTextView: NSTextView {
     public override func pasteAsPlainText(_ sender: Any?) { paste(sender) }
 
     public override func pasteAsRichText(_ sender: Any?) { paste(sender) }
+
+    // MARK: Drop
+
+    public override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        let types = super.acceptableDragTypes
+        return actions.onFileDrop == nil || types.contains(.fileURL) ? types : types + [.fileURL]
+    }
+
+    private func isFileDrop(_ sender: any NSDraggingInfo) -> Bool {
+        actions.onFileDrop != nil && sender.draggingPasteboard.availableType(from: [.fileURL]) != nil
+    }
+
+    public override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard isFileDrop(sender) else { return super.draggingEntered(sender) }
+        let canCopy = sender.draggingSourceOperationMask.contains(.copy)
+        actions.onFileDropTargeted(canCopy)
+        return canCopy ? .copy : []
+    }
+
+    public override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        isFileDrop(sender) ? draggingEntered(sender) : super.draggingUpdated(sender)
+    }
+
+    public override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        actions.onFileDropTargeted(false)
+        if let sender, isFileDrop(sender) { return }
+        super.draggingExited(sender)
+    }
+
+    public override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        isFileDrop(sender) ? sender.draggingSourceOperationMask.contains(.copy) : super.prepareForDragOperation(sender)
+    }
+
+    public override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard isFileDrop(sender) else { return super.performDragOperation(sender) }
+        actions.onFileDropTargeted(false)
+        guard sender.draggingSourceOperationMask.contains(.copy) else { return false }
+        let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        return actions.onFileDrop?(urls as? [URL] ?? []) ?? false
+    }
 
     // MARK: Focus
 

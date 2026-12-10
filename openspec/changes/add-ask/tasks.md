@@ -104,6 +104,8 @@ Search opening progress (10.1): `AskSearchOpeningTests` drives the library resul
 
 Attachment progress (10.1): the Ask landing can attach files through the system chooser. The draft stays in memory. Send refuses changed large files without losing the draft, and the saved message draws its card from encrypted library metadata on reopen. The app's Ask shipping gate is unchanged.
 
+Attachment drop progress (10.1): the main and Quick Ask composers use the same file reader and draft limits for local file drops and the chooser. The mounted regression delivers file URLs to each composer field and checks the unreadable-file notice, retry, card limit and storage only after Send. Draft byte ownership, inline edit drops and Quick Ask dismissal during a Finder drag are separate work.
+
 Version progress (10.1): the thread can edit a saved message with its own Look in and remove a saved attachment from the new version only. Retry adds a version with the same input. Version arrows return to the original answer and cards. Adding a file in the editor, session history, and editing from a search-only reveal remain open.
 
 Follow-up progress (10.1): the main composer sends an idle follow-up after the selected version, without opening a new chat or replacing the field. During an active reply, Return hands the text and cards to the runner's in-memory queue; a later Return appends to that same message. `AskFirstSendTests` drives the mounted field, checks that no queued attachment is written early, and confirms the single follow-up and its attachment after reopening. The queued bubble, Send Now and Undo controls, and Quick Ask follow-ups remain open.

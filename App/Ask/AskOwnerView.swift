@@ -304,6 +304,7 @@ struct AskSessionComposer: View {
     var undoQueuedRemoval: (@MainActor () -> Void)?
     var sendNow: @MainActor () -> Void = {}
     let send: @MainActor () -> Void
+    @State private var dropTargeted = false
 
     var body: some View {
         let scope = session.scope
@@ -326,6 +327,7 @@ struct AskSessionComposer: View {
                 sendSlot: activeChat == nil ? .send : .stop,
                 canSend: chatID == nil ? session.canSend : canSendInThread,
                 micTooltip: host == .quickAsk ? "Hold \(dictationKey) to dictate" : "Dictate (hold \(dictationKey))",
+                isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance),
@@ -361,6 +363,8 @@ struct AskSessionComposer: View {
                 getModel: session.getModel,
                 noticeAction: undoQueuedRemoval ?? session.getModel,
                 openInHalo: { openInHalo?() },
+                dropTargeted: { dropTargeted = $0 },
+                dropFiles: { showsFiles && session.acceptDroppedFiles($0) },
                 card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
             isLongPaste: { _ in false }, fieldHandle: field
         )

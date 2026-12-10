@@ -213,6 +213,21 @@ import Observation
         isAttaching = true
         defer { isAttaching = false }
         let urls = await chooseFiles(window)
+        await readDraftFiles(urls)
+    }
+
+    func acceptDroppedFiles(_ urls: [URL]) -> Bool {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty, canMoveDraft else { return false }
+        isAttaching = true
+        Task {
+            defer { isAttaching = false }
+            await readDraftFiles(files)
+        }
+        return true
+    }
+
+    private func readDraftFiles(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
         let batch = await AskAttachmentReader.read(urls, existing: draftFiles.count)
         guard !Task.isCancelled else { return }

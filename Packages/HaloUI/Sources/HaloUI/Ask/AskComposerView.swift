@@ -102,7 +102,9 @@ public struct AskComposerView: View {
             onFocusChange: { isFocused in
                 focused = isFocused
                 actions.focusChanged(isFocused)
-            }
+            },
+            onFileDropTargeted: actions.dropTargeted,
+            onFileDrop: actions.dropFiles
         )
     }
 

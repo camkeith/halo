@@ -3,6 +3,7 @@ import HaloCore
 import HaloData
 import HaloModels
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -110,6 +111,80 @@ import Testing
         let table = try #require(sidebar())
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         try await wait(in: window) { model.state.destination == .section(.ask) }
+    }
+
+    @Test(arguments: [false, true]) func mountedComposerAttachesDroppedFiles(quick: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let runner = AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            chooseFiles: { _ in
+                Issue.record("A drop should not open the file chooser")
+                return []
+            })
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let main = quick ? nil : MainWindowController(model: library, ask: session)
+        let panel =
+            quick
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        panel?.summon()
+        let window = try #require(panel?.panel as NSWindow? ?? main?.window)
+        window.setFrameAutosaveName("")
+        defer {
+            panel?.hide()
+            main?.window.close()
+        }
+        let composer = try await field(in: window)
+        let question = "Summarize the dropped files"
+        composer.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
+        let urls = (1...14).map { fixture.support.appending(path: "plan-\($0).txt") }
+        let attachments = fixture.root.appending(path: "Attachments", directoryHint: .isDirectory)
+        func encryptedFiles() throws -> [String] {
+            guard FileManager.default.fileExists(atPath: attachments.path) else { return [] }
+            return try FileManager.default.contentsOfDirectory(atPath: attachments.path).sorted()
+        }
+        let filesBeforeDrop = try encryptedFiles()
+
+        func drop(_ urls: [URL]) throws {
+            let drag = ComposerFileDrag(window: window)
+            defer { drag.draggingPasteboard.releaseGlobally() }
+            try #require(drag.draggingPasteboard.writeObjects(urls.map { $0 as NSURL }))
+            #expect(composer.draggingEntered(drag) == .copy)
+            try #require(composer.performDragOperation(drag), "The mounted field did not accept a file drop")
+        }
+
+        // The source disappears before Halo can read it. The owner can drop it again without retyping.
+        let first = try #require(urls.first)
+        try drop([first])
+        try await wait(in: window) { session.notice == "Couldn't attach plan-1.txt." }
+        #expect(session.draftFiles.isEmpty)
+        #expect(composer.string == question)
+        for url in urls { try Data(url.lastPathComponent.utf8).write(to: url) }
+        try drop(urls)
+        try await wait(in: window) {
+            guard let content = window.contentView else { return false }
+            return !session.isAttaching && allViews(in: content).contains { $0 is NSHostingView<AskPreviewCard> }
+        }
+        #expect(session.draftFiles.map(\.file.reference.name) == urls.prefix(10).map(\.lastPathComponent))
+        #expect(session.notice == "Attached 10 of 14 files. Add up to 10 at a time.")
+        #expect(composer.string == question)
+        #expect(try encryptedFiles() == filesBeforeDrop)
+        #expect(try await fixture.store.recentConversations(limit: 1).isEmpty)
+
+        composer.keyDown(with: key("\r", code: 36, in: window))
+        try await wait(in: window) { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let chatID = try #require(session.transcript?.thread.id)
+        let version = try #require(try await fixture.store.conversation(id: chatID)?.selectedPath().first)
+        #expect(version.text == question)
+        #expect(version.attachments.map(\.name) == urls.prefix(10).map(\.lastPathComponent))
+        let reference = try #require(version.attachments.first)
+        #expect(try await fixture.store.blobData(hash: reference.blobHash) == Data(first.lastPathComponent.utf8))
     }
 
     @Test func hiddenDraftReopensAndMovesToHaloWithoutMovingTheBottomEdge() async throws {
@@ -429,6 +504,32 @@ import Testing
         }
 
         func cancel(requestID: UUID) async { cancellations.append(requestID) }
+    }
+
+    @MainActor private final class ComposerFileDrag: NSObject, NSDraggingInfo {
+        let draggingDestinationWindow: NSWindow?
+        let draggingSourceOperationMask: NSDragOperation = .copy
+        let draggingLocation = NSPoint.zero
+        let draggedImageLocation = NSPoint.zero
+        let draggedImage: NSImage? = nil
+        let draggingPasteboard = NSPasteboard.withUniqueName()
+        let draggingSource: Any? = nil
+        let draggingSequenceNumber = 1
+        var draggingFormation: NSDraggingFormation = .none
+        var animatesToDestination = false
+        var numberOfValidItemsForDrop = 0
+        let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+        init(window: NSWindow) { draggingDestinationWindow = window }
+
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+
+        func resetSpringLoading() {}
+        func enumerateDraggingItems(
+            options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass],
+            searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+            using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+        ) {}
     }
 
     private actor SearchOnlyService: AskStreamingService {
