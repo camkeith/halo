@@ -554,6 +554,36 @@ import Testing
         #expect(noInputCount == 3)
     }
 
+    @Test func sessionEscapeClosesTheCapturingDialBeforeCancelling() throws {
+        let fixture = BarFixture()
+        let controller = fixture.dictation
+        let rig = NotchRig(dialPinned: { controller.setDialPinned($0) })
+        controller.onDialKey = { [weak host = rig.host] key in host?.dialKey(key) }
+        defer {
+            rig.host.setScreenSuppressed(true)
+            fixture.stop()
+        }
+        controller.startFromMenu()
+        guard case .listening(.toggle, let session) = controller.state else {
+            Issue.record("Expected a listening toggle dictation")
+            return
+        }
+        rig.update { $0.state = controller.state }
+        rig.host.showControls()
+        try #require(rig.host.committed == .capturingDial)
+        try #require(rig.host.pinned)
+
+        try #require(fixture.sessionKeys.press(.escape))
+        #expect(!rig.host.pinned)
+        #expect(rig.host.committed == .compactCapture(hovered: false))
+        #expect(controller.state == .listening(.toggle, sessionID: session))
+        #expect(controller.lastOutcome == nil)
+
+        try #require(fixture.sessionKeys.press(.escape))
+        #expect(controller.lastOutcome == .cancelled)
+        #expect(controller.lastOutcomeSessionID == session)
+    }
+
     private struct SilenceClock: InsertionClock {
         let clock: TestClock
         var now: Duration { clock.now.offset }
@@ -660,6 +690,7 @@ import Testing
         let notices: NoticeCenter
         let dictation: DictationController
         let capture = OnboardingModelTests.FakeCapture()
+        let sessionKeys = FixtureSessionKeys()
         let canvas = FakeNotchCanvas()
         let pointer = NotchTestPointer()
         private let pasteboard = NSPasteboard.withUniqueName()
@@ -679,13 +710,19 @@ import Testing
             let accessibility: any AccessibilityClient = noTextField ? NoFocusedElement() : LiveAccessibilityClient()
             let scope: @MainActor @Sendable () -> ControlScope = { noTextField ? .full : .notGranted }
             let destination: any PasteboardStore = failCopy ? RejectingPasteboard(pasteboard) : pasteboard
+            let sessionKeys = sessionKeys
             let inserter = TextInserter(
                 accessibility: accessibility, pasteboard: PasteboardWriter(pasteboard: destination, sourceBundleID: ""),
                 snapshotter: ClipboardSnapshotter(name: pasteboard.name), poster: KeyPoster(), clock: clock,
                 scope: scope, trusted: { _ in false }, pasteKey: { nil }, inputMode: { false })
             dictation = DictationController(
                 .init(
-                    source: KeyEventTap(), hotkeys: { _ in NoSessionKeys() }, shortcuts: .fixed(),
+                    source: OnboardingModelTests.FakeKeySource(),
+                    hotkeys: { press in
+                        sessionKeys.onPress = press
+                        return sessionKeys
+                    },
+                    shortcuts: .fixed(),
                     settings: DictationSettings(defaults: defaults, globe: { .doNothing }),
                     capture: capture, microphoneAccess: { .granted },
                     inputs: { InputEnvironment(defaultInput: nil, devices: [], lidClosed: false) },
@@ -798,9 +835,22 @@ import Testing
             dictation.cancelFromMenu()
         }
 
-        private final class NoSessionKeys: HotkeyRegistering {
-            func register(_ key: SessionHotkey) -> Bool { true }
-            func unregister(_ key: SessionHotkey) {}
+        final class FixtureSessionKeys: HotkeyRegistering {
+            private var registered: Set<SessionHotkey> = []
+            var onPress: (@MainActor (SessionHotkey) -> Void)?
+
+            func register(_ key: SessionHotkey) -> Bool {
+                registered.insert(key)
+                return true
+            }
+
+            func unregister(_ key: SessionHotkey) { registered.remove(key) }
+
+            func press(_ key: SessionHotkey) -> Bool {
+                guard registered.contains(key), let onPress else { return false }
+                onPress(key)
+                return true
+            }
         }
     }
 

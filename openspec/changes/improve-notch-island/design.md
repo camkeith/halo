@@ -208,7 +208,7 @@ Parity is the exact table below, which `NotchMenuParityTests` asserts. "Same lab
 | `start` | Start Dictation | `toggleDictation` |
 | `insert` | Insert Now | `toggleDictation` (stopping a toggle dictation inserts) |
 | `pause` | Pause Dictation / Resume Dictation | `pauseDictation` |
-| `cancel` | Cancel Dictation | Esc (session key, not assignable) |
+| `cancel` | Cancel Dictation | Esc (Carbon session key, no menu key equivalent) |
 | `paste` | Paste Last Transcript | `pasteLastTranscript` |
 | `copy` | Copy Last Transcript | `copyLastTranscript` |
 | `pasteSpoken` | Paste Last Transcript as Spoken (Option alternate) | none |
@@ -216,7 +216,7 @@ Parity is the exact table below, which `NotchMenuParityTests` asserts. "Same lab
 | `dictations` | Open Dictations | `openDictations` (new, unbound) |
 | `microphone` | Microphone ▸ | none (a submenu) |
 
-The existing status menu titles change where the table differs from today ("Insert now", "Cancel dictation") so the strings match.
+The existing status menu titles change where the table differs from today ("Insert now", "Cancel dictation") so the strings match. Cancel Dictation has no AppKit key equivalent: the open menu keeps its normal Esc dismissal, and the session key follows D17 when the menu is closed. Paste as Spoken has no independent shortcut; its alternate row carries the primary Paste key and adds Option (or a distinct modifier if the primary already uses Option).
 
 ### D22. Verification (report 17 §7.2, §7.3)
 

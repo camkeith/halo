@@ -177,14 +177,14 @@ Every dial control in the parity table SHALL also be a status item menu item who
 - **THEN** each id has a status menu item with exactly its menu title and the named shortcut, and each exempt id is absent from the table
 
 ### Requirement: Parity for dictation controls
-The parity table SHALL map start to "Start Dictation" and insert to "Insert Now" (both the Toggle Dictation shortcut), pause to "Pause Dictation" or "Resume Dictation" (Pause Dictation), and cancel to "Cancel Dictation" (Esc while capturing).
+The parity table SHALL map start to "Start Dictation" and insert to "Insert Now" (both the Toggle Dictation shortcut), pause to "Pause Dictation" or "Resume Dictation" (Pause Dictation), and cancel to "Cancel Dictation". Esc while capturing SHALL be a session key, not an AppKit key equivalent for the Cancel Dictation row, so the menu can use Esc for dismissal.
 
 #### Scenario: Insert in both places
 - **WHEN** a toggle dictation is listening
 - **THEN** the dial's Insert and the status menu's "Insert Now" run the same action as the Toggle Dictation shortcut
 
 ### Requirement: The parity table
-The parity table SHALL map paste to "Paste Last Transcript" and copy to "Copy Last Transcript" (their shortcuts), paste as spoken to "Paste Last Transcript as Spoken" (no shortcut), Undo AI Edit to "Undo AI Edit" or "Redo AI Edit" (Undo AI Edit), dictations to "Open Dictations" (Open Dictations), and microphone to the "Microphone" submenu (no shortcut).
+The parity table SHALL map paste to "Paste Last Transcript" and copy to "Copy Last Transcript" (their shortcuts), paste as spoken to "Paste Last Transcript as Spoken" (Paste's Option alternate, no independent shortcut), Undo AI Edit to "Undo AI Edit" or "Redo AI Edit" (Undo AI Edit), dictations to "Open Dictations" (Open Dictations), and microphone to the "Microphone" submenu (no shortcut).
 
 #### Scenario: Paste in both places
 - **WHEN** the dial's Paste caption reads "Paste into Safari ⌃⌘V"

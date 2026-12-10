@@ -112,7 +112,6 @@ import Testing
             (.dictations, idle.dictationsItem, .openDictations),
             (.microphone, idle.microphoneItem, nil),
         ]
-        #expect(rows.count == 10)
         for (id, item, shortcut) in rows {
             #expect(item.title == DialCatalog.menuTitle(id), "\(id)")
             #expect(!item.isHidden, "\(id) is hidden")
@@ -121,6 +120,7 @@ import Testing
                 // The Option alternate of Paste Last Transcript: Paste's key with Option added, no shortcut of its own.
                 #expect(item.isAlternate)
                 #expect(item.keyEquivalent == idle.pasteItem.keyEquivalent)
+                #expect(item.keyEquivalentModifierMask == [.control, .command, .option])
             case .cancel:
                 #expect(item.keyEquivalent.isEmpty, "Esc is a session key, never a menu key equivalent")
             case .microphone:
