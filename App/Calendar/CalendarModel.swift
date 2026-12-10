@@ -158,6 +158,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         }
         service.show(period.interval, scale: Self.scale(period.view))
         rebuild()
+        service.onHiddenCalendarIDsChanged = { [weak self] in self?.reload() }
         observeService()
         tasks.append(Task { [weak self] in await self?.reloadHaloItems() })
     }

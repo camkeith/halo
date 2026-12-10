@@ -575,11 +575,13 @@ import Testing
         database.state.withLock { $0.calendars = [replacement, renamed] }
         await postChange()
         advance(120)
-        try #require(await eventually { service.hiddenCalendarIDs == [replacement.id] && model.occurrences.isEmpty })
-        #expect(await eventually { model.openPopover == nil && !child.isVisible })
+        try #require(await eventually { service.hiddenCalendarIDs == [replacement.id] })
+        #expect(model.occurrences.isEmpty)
+        #expect(model.openPopover == nil)
         let detailWasCleared = model.presentedEventDetail == nil
         #expect(detailWasCleared)
         #expect(model.selection == nil)
+        #expect(await eventually { !child.isVisible })
         #expect(backend.counters.withLock { $0.attendeeReads } == readsBefore)
     }
 
