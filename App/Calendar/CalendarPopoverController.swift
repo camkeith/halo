@@ -22,6 +22,7 @@ import SwiftUI
 
     func show(
         beside anchor: NSView, reduceMotion: Bool, placementKind: AnchorKind = .block, content: some View,
+        fitContent: Bool = false,
         outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
         handleKey: ((NSEvent) -> Bool)? = nil,
         keyboardClose: (() -> Void)? = nil,
@@ -33,15 +34,19 @@ import SwiftUI
         stopMonitoring()
         let width: CGFloat = placementKind == .header ? 280 : 320
         let placement = placement(for: anchor, in: window, width: width, kind: placementKind)
-        let body = content.frame(width: width).frame(maxHeight: max(1, placement.maxHeight))
+        let maxHeight = max(1, placement.maxHeight)
+        let body = content.frame(width: width).frame(maxHeight: maxHeight)
+        let height: CGFloat
         let host: NSViewController
         if keyboardClose != nil {
             let root = KeyboardRoot(rootView: body)
+            height = fitContent ? ceil(root.fittingSize.height) : 360
             root.sizingOptions = []
             host = NSViewController()
             host.view = root
         } else {
             let hostingController = NSHostingController(rootView: body)
+            height = fitContent ? ceil(hostingController.view.fittingSize.height) : 360
             hostingController.sizingOptions = []
             host = hostingController
         }
@@ -49,7 +54,7 @@ import SwiftUI
         popover.animates = !reduceMotion
         popover.delegate = self
         popover.contentViewController = host
-        popover.contentSize = NSSize(width: width, height: min(360, max(1, placement.maxHeight)))
+        popover.contentSize = NSSize(width: width, height: min(max(1, height), maxHeight))
         self.onClose = onClose
         self.afterClose = afterClose
         self.outsideClick = outsideClick
@@ -352,14 +357,18 @@ import SwiftUI
         // The grid drops its block when access is revoked. Keep the popover attached to the window, not that block.
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
         root.addSubview(positioning)
+        // All of the initial rows are already in the occurrence when no extra detail is flagged.
+        // Leave the existing presentation path alone for events whose optional rows still need a read.
+        let fitContent = !event.hasNotes && !event.hasInvitees && !event.hasAlarms
+        if fitContent { model.beginWeekPopover(for: event.key, router: router) }
         let content = CalendarEventPopoverView(
             model: model, source: .week(event.key), calendar: calendar, router: router, goThere: goToWeekEvent,
-            currentTime: currentTime, focusRootOnOpen: period.view == .month
+            currentTime: currentTime, focusRootOnOpen: period.view == .month, fitsInitialContent: fitContent
         ) { [weak self] in
             self?.presenter.close()
         }
         if presenter.show(
-            beside: positioning, reduceMotion: model.reduceMotion, content: content,
+            beside: positioning, reduceMotion: model.reduceMotion, content: content, fitContent: fitContent,
             outsideClick: { [weak self] event in
                 guard event.type == .leftMouseDown, let anchor = self?.eventAnchor else { return false }
                 return anchor.bounds.intersection(anchor.visibleRect).contains(
@@ -398,9 +407,10 @@ import SwiftUI
             eventPositioning = positioning
             eventSpan = span(of: event)
             eventKey = event.key
-            model.beginWeekPopover(for: event.key, router: router)
+            if !fitContent { model.beginWeekPopover(for: event.key, router: router) }
         } else {
             positioning.removeFromSuperview()
+            if fitContent, model.openPopover == target { model.openPopover = nil }
         }
     }
 
@@ -966,6 +976,7 @@ struct CalendarEventPopoverView: View {
     var currentTime: () -> Date = { .now }
     var focusRootOnOpen = false
     var onEscape: (() -> Void)? = nil
+    var fitsInitialContent = false
     let close: () -> Void
     @FocusState private var rootFocused: Bool
     @State private var copyConfirmation: UUID? = nil
@@ -1177,58 +1188,67 @@ struct CalendarEventPopoverView: View {
             .foregroundStyle(detailInk)
             .textSelection(.enabled)
             .accessibilityAddTraits(.isHeader)
-        ScrollView {
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                let dateStyle = Date.FormatStyle(date: .complete, calendar: calendar, timeZone: calendar.timeZone)
-                Text(event.start.formatted(dateStyle))
-                if event.isAllDay {
-                    Text("All day")
-                } else if calendar.isDate(event.start, inSameDayAs: event.end) {
-                    Text("\(time(event.start)) to \(time(event.end))")
-                } else {
-                    Text("\(time(event.start)) to \(event.end.formatted(dateStyle)), \(time(event.end))")
-                }
-                if let location = event.location, !location.isEmpty {
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-                        Text("Location").foregroundStyle(detailLabelInk)
-                        if let url = locationLink(for: event) {
-                            browserLink(to: url, from: .location, for: event)
-                        } else {
-                            Text(verbatim: location)
-                        }
-                    }
-                }
-                copyCallLink(for: event)
-                eventMetadata(for: event)
-                if let detail = model.presentedEventDetail, detail.key == event.key {
-                    if let organizer = detail.organizerName { Text("From \(organizer).") }
-                    if !detail.invitees.isEmpty {
-                        Text("Invitees").foregroundStyle(detailLabelInk)
-                        ForEach(Array(detail.invitees.enumerated()), id: \.offset) { _, invitee in
-                            Text(invitee.displayName)
-                        }
-                    }
-                }
-                if let url = event.url {
-                    Text("URL").foregroundStyle(detailLabelInk)
-                    browserLink(to: url, from: .url, for: event)
-                }
-                if let detail = model.presentedEventDetail, detail.key == event.key,
-                    let notes = detail.notes, !notes.isEmpty
-                {
-                    Text(verbatim: notes)
-                    if isPresenting(event.key) {
-                        ForEach(noteLinks(for: event.key), id: \.self) { url in
-                            browserLink(to: url, from: .notes, for: event)
-                        }
+        if fitsInitialContent {
+            ViewThatFits(in: .vertical) {
+                detailRows(for: event)
+                ScrollView { detailRows(for: event) }
+            }
+        } else {
+            ScrollView { detailRows(for: event) }
+        }
+    }
+
+    private func detailRows(for event: CalendarOccurrence) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            let dateStyle = Date.FormatStyle(date: .complete, calendar: calendar, timeZone: calendar.timeZone)
+            Text(event.start.formatted(dateStyle))
+            if event.isAllDay {
+                Text("All day")
+            } else if calendar.isDate(event.start, inSameDayAs: event.end) {
+                Text("\(time(event.start)) to \(time(event.end))")
+            } else {
+                Text("\(time(event.start)) to \(event.end.formatted(dateStyle)), \(time(event.end))")
+            }
+            if let location = event.location, !location.isEmpty {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                    Text("Location").foregroundStyle(detailLabelInk)
+                    if let url = locationLink(for: event) {
+                        browserLink(to: url, from: .location, for: event)
+                    } else {
+                        Text(verbatim: location)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .haloTextStyle(HaloTokens.Typography.callout)
-            .foregroundStyle(detailInk)
-            .textSelection(.enabled)
+            copyCallLink(for: event)
+            eventMetadata(for: event)
+            if let detail = model.presentedEventDetail, detail.key == event.key {
+                if let organizer = detail.organizerName { Text("From \(organizer).") }
+                if !detail.invitees.isEmpty {
+                    Text("Invitees").foregroundStyle(detailLabelInk)
+                    ForEach(Array(detail.invitees.enumerated()), id: \.offset) { _, invitee in
+                        Text(invitee.displayName)
+                    }
+                }
+            }
+            if let url = event.url {
+                Text("URL").foregroundStyle(detailLabelInk)
+                browserLink(to: url, from: .url, for: event)
+            }
+            if let detail = model.presentedEventDetail, detail.key == event.key,
+                let notes = detail.notes, !notes.isEmpty
+            {
+                Text(verbatim: notes)
+                if isPresenting(event.key) {
+                    ForEach(noteLinks(for: event.key), id: \.self) { url in
+                        browserLink(to: url, from: .notes, for: event)
+                    }
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .haloTextStyle(HaloTokens.Typography.callout)
+        .foregroundStyle(detailInk)
+        .textSelection(.enabled)
     }
 
     private func eventMetadata(for event: CalendarOccurrence) -> some View {
