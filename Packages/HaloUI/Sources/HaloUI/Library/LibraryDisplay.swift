@@ -1,6 +1,6 @@
 import Foundation
 
-/// One Trash row (design.md D13): the title, "Trashed <date>" and when Halo erases the note. The erase instant is
+/// One Trash row: the title, kind, "Trashed <date>" and when Halo erases the item. The erase instant is
 /// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
 /// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
@@ -33,8 +33,7 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     public var trashedText: String { "Trashed " + trashedDate }
 
     public var accessibilityLabel: String {
-        let label = kind == .chat ? "\(title), Chat" : title
-        return "\(label), \(trashedText), \(erasedText)"
+        "\(title), \(kind.title), \(trashedText), \(erasedText)"
     }
 }
 

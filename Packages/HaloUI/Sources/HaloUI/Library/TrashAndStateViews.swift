@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Trash (design.md D13): newest trash first, the title over "Trashed <date>" and when Halo erases the note.
+/// Trash: newest trash first, the title over the kind, "Trashed <date>" and when Halo erases the item.
 /// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
 /// Now… also on the Delete key. Empty: "Trash is
 /// empty" with no button, because there is nothing to act on.
@@ -84,7 +84,7 @@ private struct TrashRow: View {
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
-                if row.kind == .chat { Text(row.kind.title) }
+                Text(row.kind.title)
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
                     Text("Trashed")
                     Text(row.trashedDate)

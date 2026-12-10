@@ -101,7 +101,7 @@ import Testing
         #expect(row.erasedText == "Erased in 16 days")
         #expect(row.trashedText == "Trashed 11/20/2026")
         #expect(row.trashedDate == "11/20/2026")
-        #expect(row.accessibilityLabel == "Q1 planning, Trashed 11/20/2026, Erased in 16 days")
+        #expect(row.accessibilityLabel == "Q1 planning, Note, Trashed 11/20/2026, Erased in 16 days")
         let almost = TrashRowState(
             id: "n", title: "Q1 planning", trashedAt: trashedAt,
             eraseAt: LibraryTestSupport.instant("2026-12-05T11:00:00Z"),

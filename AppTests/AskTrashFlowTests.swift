@@ -3,6 +3,7 @@ import HaloCore
 import HaloData
 import HaloUI
 import Testing
+import Vision
 
 @testable import Halo
 
@@ -115,6 +116,46 @@ import Testing
         #expect(await runner.queuedMessage(in: id)?.attachments.map(\.hash) == [draft.hash])
         #expect(await service.requestCount == 1)
         await runner.stopAll()
+    }
+
+    @Test func mountedTrashRowsNameTheirKindAndRetention() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let deletedAt = try #require(ISO8601DateFormatter().date(from: "2026-11-20T12:00:00Z"))
+        let noteID = try await store.insertNote(title: "Orchard plan", body: "Fixture note", createdAt: deletedAt)
+        let thread = AskThread.start(text: "Harbor question", lookIn: AskScope(shipped: [.dictations]), at: deletedAt)
+        try await store.createConversation(
+            id: noteID, firstVersion: try #require(thread.selectedPath().first), attachments: [], at: deletedAt)
+        try await store.trashNote(id: noteID, at: deletedAt)
+        try await store.trashConversation(id: noteID, at: deletedAt)
+        let library = await model(store)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        library.state.calendar = calendar
+        library.state.fixedNow = deletedAt.addingTimeInterval(14 * 86_400)
+        library.state.select(.section(.trash))
+        let controller = MainWindowController(model: library)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        controller.show()
+        try #require(library.state.section == .trash)
+        try #require(Set(library.state.trashRows.map(\.kind)) == [.note, .chat])
+        var text = ""
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            try await Task.sleep(for: .milliseconds(150))
+            let image = try await WindowSnapshot.capture(window)
+            let request = VNRecognizeTextRequest()
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        } while !text.contains("Erased in 16 days") && ContinuousClock.now < deadline
+        let retention = "Trashed 11/20/2026 Erased in 16 days"
+        #expect(text.contains("Harbor question Chat " + retention), "Mounted Trash copy: \(text)")
+        #expect(text.contains("Orchard plan Note " + retention), "Mounted Trash copy: \(text)")
     }
 
     @Test func trashActionsNeverRestoreOrEraseTheNoteWithTheSameID() async throws {
