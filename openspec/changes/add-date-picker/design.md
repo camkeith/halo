@@ -397,6 +397,12 @@ At `a81e1960`, the hosted `LibraryWindowModelTests` run reached the native range
 
 A diagnostic build splitting child discovery from key status succeeded. Its hosted run stopped earlier because the library window itself never became key, so it did not reproduce the later failure (`build/date-picker-115-hosted-diag.log`). No picker or test behavior changed. Leave 7.3 open. On a GUI lane where the host can become key, check presentation, ownership, key status, field editor and accessibility focus separately before changing production behavior.
 
+#### Native DateField opening and Esc verification (task 6.2)
+
+At `5e3831c3`, the owed hosted Lens retry failed before menu selection because the library host window never became key (20 tests, 1 issue; `build/date-picker-116-owed-lens.log`). The next focused hosted run selected the four `openingFocusesTheTypedLine` cases and the three `closingReturnsFocusToTheField` cases. The diagnostic build succeeded, but all seven cases stopped at fixture activation before sending any input: the host window never became key (`build/date-picker-116-field-build.log`, `build/date-picker-116-field-native.log`). This does not establish a DateField defect. The temporary test diagnostics were not retained and production code is unchanged.
+
+Task 6.2 still needs a GUI lane where the fixture can become key: verify click and Space against the owned picker, then verify its key status, the native typed editor and accessibility focus separately. For Esc, retain the edited-draft check and prove the real field takes the next key. Task 7.3 also stays open. Neither window check should be retried in a loop on the current lane.
+
 ### Snapshot baseline (task 9.1)
 
 The unmodified renderer at `de2e88139be914a24bfbea6d94b5b1b14ecb4515` wrote 392 PNGs (196 light/dark pairs) and ended with `snapshot done` and no `key=false` entries. The sorted `snapshot wrote` lines are in `build/snapshots-baseline.txt`; each filename and size was checked against its PNG. The light and dark `library-shipping-lens-custom` images are both 2100x1360 and show the full picker and arrow inside the existing capture. This fixture does not exercise a picker extending beyond its host window.
