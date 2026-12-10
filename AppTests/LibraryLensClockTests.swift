@@ -22,7 +22,12 @@ import Testing
         let previous = DateInterval(start: dec1, end: dec8)
         let expected = DateInterval(start: dec2, end: dec9)
         let stub = LensClockSearch()
-        defer { Task { await stub.releaseOldReply() } }
+        defer {
+            Task {
+                await stub.releaseOldReply()
+                await stub.releaseReplacement()
+            }
+        }
         let defaults = try #require(UserDefaults(suiteName: "halo-lens-clock-\(UUID())"))
         let model = LibraryWindowModel(store: nil, search: stub.search, defaults: defaults, calendar: calendar)
         let center = NotificationCenter()
@@ -42,6 +47,11 @@ import Testing
         #expect(await stub.requests.map(\.range) == [previous, previous])
         #expect(model.state.showsSearchResults)
 
+        let priorRow = try #require(model.state.search?.groups.first?.rows.first)
+        #expect(priorRow.excerpt != nil)
+        model.state.selection = [priorRow.id]
+        #expect(model.state.selectedDictationIDs == ["first"])
+
         clock.now = dec8
         // A read can happen before macOS delivers its day-change notification.
         #expect(model.state.now == dec8)
@@ -54,6 +64,11 @@ import Testing
         let option = LensRangeOption.option(for: model.state.lens, now: model.state.now, calendar: model.state.calendar)
         #expect(option.title == "Last 7 days")
         #expect(model.state.listRows.map(\.itemID) == ["enters", "stays"])
+        try await waitFor { await stub.requests.count == 3 }
+        #expect(model.state.search == nil)
+        #expect(model.state.visibleRowIDs.isEmpty)
+        #expect(model.state.selectedDictationIDs.isEmpty)
+        await stub.releaseReplacement()
         try await waitFor { model.state.search?.groups.first?.rows.first?.createdAt == dec2 }
         #expect(await stub.requests.map(\.range) == [previous, previous, expected])
 
@@ -123,6 +138,8 @@ private actor LensClockSearch {
     private(set) var requests: [Request] = []
     private(set) var finished = 0
     private var oldReply: CheckedContinuation<Void, Never>?
+    private var replacement: CheckedContinuation<Void, Never>?
+    private var replacementReleased = false
     private var released = false
 
     nonisolated var search: LibrarySearch {
@@ -137,14 +154,22 @@ private actor LensClockSearch {
         oldReply = nil
     }
 
+    func releaseReplacement() {
+        replacementReleased = true
+        replacement?.resume()
+        replacement = nil
+    }
+
     private func answer(text: String, range: DateInterval?, calendar: Calendar) async -> SearchResults {
         requests.append(Request(range: range, calendar: calendar))
         if requests.count == 2 && !released {
             await withCheckedContinuation { oldReply = $0 }
+        } else if requests.count == 3 && !replacementReleased {
+            await withCheckedContinuation { replacement = $0 }
         }
         finished += 1
         guard let range else { return SearchResults(groups: [], problems: []) }
-        let hit = SearchHit(id: text, kind: .dictation, title: text, createdAt: range.start, excerpt: nil)
+        let hit = SearchHit(id: text, kind: .dictation, title: text, createdAt: range.start, excerpt: text)
         return SearchResults(groups: [SearchGroup(kind: .dictation, hits: [hit], total: 1)], problems: [])
     }
 }

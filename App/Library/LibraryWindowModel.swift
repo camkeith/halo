@@ -224,6 +224,7 @@ final class LibraryWindowModel {
         if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds
             || searchContextChanged
         {
+            if searchContextChanged, state.search != nil { state.search = nil }
             runSearch()
         }
         if old.path != state.path { loadTexts() }

@@ -543,7 +543,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// Row ids in drawing order for the current mode, or for the results while searching.
     public var visibleRowIDs: [String] {
-        if isSearching, let search {
+        if isSearching {
+            guard let search else { return [] }
             return mode == .timeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }
