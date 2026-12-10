@@ -342,6 +342,18 @@ import Testing
         try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.typeDifferentStartDraft()
         #expect(rig.host.start == D.date(2026, 12, 11, 15))
+        // The window can hide before AppKit finishes closing the popover. Wait for this picker's
+        // close notification so the next synthetic key isn't sent during its dismissal.
+        let content = try #require(rig.pickerContent)
+        let closeObserver = NotificationCenter.default.addObserver(
+            forName: NSPopover.didCloseNotification, object: nil, queue: .main
+        ) { notification in
+            let popover = notification.object as? NSPopover
+            MainActor.assumeIsolated {
+                if popover?.contentViewController?.view === content { rig.host.didClosePicker = true }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(closeObserver) }
         switch closer {
         case "escape": try await rig.press(.escape)
         case "cancel": try await rig.clickItem(DatePickerIdentifier.cancel)
@@ -351,14 +363,17 @@ import Testing
             try await rig.waitForCommit { rig.host.start == D.date(2026, 12, 10, 15) }
         }
         try await requirePickerCondition("the picker to close and restore Start focus") {
-            rig.pickerWindow == nil && rig.window.isKeyWindow && rig.host.startIsFocused
+            rig.host.didClosePicker && rig.pickerWindow == nil && rig.window.isKeyWindow && rig.host.startIsFocused
         }
         if closer != "return" {
             #expect(rig.host.start == D.date(2026, 12, 11, 15))
         }
-        // The restored field must receive a key without a click or another focus request from the fixture.
-        try await rig.press(.space)
-        try await requirePickerCondition("Space to reopen the restored field") { rig.typedLineIsEditing }
+        // The restored field must receive a printable key without another focus request from the fixture.
+        // A fresh draft also proves the canceled phrase isn't carried over into the next editing session.
+        try await rig.press(.character("t"))
+        try await requirePickerCondition("the restored field to open a fresh draft from the key (\(rig.report))") {
+            rig.typedLineIsEditing && rig.editedText == "t"
+        }
     }
 
     @Test func removeDateEmptiesTheFieldAndUndoRestoresIt() async throws {
@@ -1196,6 +1211,7 @@ struct AXItem: CustomStringConvertible {
     var start = PickerRig.date(2026, 12, 11, 15, 0)
     var focusStartOnOpen = false
     var startIsFocused = false
+    @ObservationIgnored var didClosePicker = false
     var day = PickerRig.date(2026, 12, 7)
     var due: Date? = PickerRig.date(2026, 12, 11, 15, 0)
     var inner = PickerRig.date(2026, 12, 11, 15, 0)
