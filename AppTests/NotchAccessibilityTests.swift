@@ -69,7 +69,9 @@ import Testing
         // The first read connects the client and builds the tree; the second reads it filled in.
         _ = Self.read(identifier)
         try? await Task.sleep(for: .milliseconds(400))
-        return Self.read(identifier)
+        let nodes = Self.read(identifier)
+        if nodes.isEmpty { AXTree.reportEmptyTree(for: window, identifier: identifier) }
+        return nodes
     }
 
     private static func read(_ identifier: String) -> [Node] {

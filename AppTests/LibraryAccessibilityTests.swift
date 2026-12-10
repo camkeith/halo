@@ -76,6 +76,7 @@ import Testing
         _ = AXTree.read(windowIdentifier: identifier)
         try await Task.sleep(for: .milliseconds(500))
         let elements = AXTree.read(windowIdentifier: identifier)
+        if elements.count <= 1 { AXTree.reportEmptyTree(for: window, identifier: identifier) }
         return (window, elements)
     }
 
@@ -112,6 +113,38 @@ struct AXNode: Sendable {
 /// answers a request from its own process on the calling thread, and SwiftUI's tree must be read on the main actor
 /// (from another thread the read does not return).
 @MainActor enum AXTree {
+    /// Diagnose the hosted window and AX transport without dumping any window titles or content.
+    static func reportEmptyTree(for window: NSWindow, identifier: String) {
+        let app = AXUIElementCreateApplication(getpid())
+        AXUIElementSetMessagingTimeout(app, 2)
+        let enumerations = [kAXChildrenAttribute, kAXWindowsAttribute].map { attribute in
+            var value: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(app, attribute as CFString, &value)
+            let elements = (value as? [AnyObject]) ?? []
+            var idStatuses: [Int32] = []
+            var matchingChildren = "missing"
+            for object in elements {
+                let element = object as! AXUIElement
+                var id: CFTypeRef?
+                let status = AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &id)
+                idStatuses.append(status.rawValue)
+                if id as? String == identifier {
+                    var children: CFTypeRef?
+                    let childStatus =
+                        AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
+                    matchingChildren = "status=\(childStatus.rawValue) count=\((children as? [AnyObject])?.count ?? 0)"
+                }
+            }
+            return "\(attribute) status=\(error.rawValue) count=\(elements.count) idStatuses=\(idStatuses) "
+                + "fixtureChildren=\(matchingChildren)"
+        }
+        print(
+            "Hosted AX: trusted=\(AXIsProcessTrusted()) appActive=\(NSApp.isActive) "
+                + "policy=\(NSApp.activationPolicy().rawValue) appWindows=\(NSApp.windows.count) "
+                + "visible=\(window.isVisible) key=\(window.isKeyWindow); " + enumerations.joined(separator: "; ")
+        )
+    }
+
     static func read(windowIdentifier: String) -> [AXNode] {
         let pid = getpid()
         return walkWindow(pid: pid, identifier: windowIdentifier)
