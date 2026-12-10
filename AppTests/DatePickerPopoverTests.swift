@@ -409,15 +409,31 @@ import Testing
     }
 
     @Test func deleteOnTheFieldClearsItAndUndoRestoresIt() async throws {
-        let rig = try await PickerRig()
+        let host = PickerHost()
+        let rig = try await PickerRig(host: host)
         defer { rig.close() }
-        try await rig.focusField("due")
+        let original = D.date(2026, 12, 11, 15)
+        try #require(host.due == original)
+        host.requestsDueFocus = true
+        try await requirePickerCondition("initial Due date focus with no picker open") {
+            rig.window.isKeyWindow && host.dueIsFocused && rig.pickerWindow == nil
+        }
+        try await rig.press(.commandDelete)
+        try #require(host.due == original && rig.pickerWindow == nil)
         try await rig.press(.delete)
-        try await requirePickerCondition { rig.host.due == nil }
-        #expect(rig.window.undoManager?.undoActionName == "Remove Date")
-        try await requirePickerCondition { rig.window.isKeyWindow && rig.focusedIdentifier == "field-due" }
+        try await requirePickerCondition("Delete to clear the date without opening a picker") {
+            host.due == nil && rig.pickerWindow == nil
+        }
+        try await requirePickerCondition("Delete to register Remove Date in the host window") {
+            rig.window.undoManager?.undoActionName == "Remove Date"
+        }
         try await rig.press(.commandZ)
-        try await requirePickerCondition { rig.host.due == D.date(2026, 12, 11, 15, 0) }
+        try await requirePickerCondition("Undo to restore the original due date") { host.due == original }
+        try await rig.press(.character("t"))
+        try await requirePickerCondition("the due-date field to receive the next typed key") {
+            rig.typedLineIsEditing && rig.editedText == "t"
+                && rig.pickerItems.contains { $0.id == DatePickerIdentifier.removeDate }
+        }
     }
 
     @Test func aDayClickInDateModeAppliesAndCloses() async throws {
@@ -1027,15 +1043,6 @@ import Testing
         try await click(at: picker.convertPoint(fromScreen: screen), in: picker)
     }
 
-    /// Focuses a field the way a keyboard user comes back to it: open it with a click, close it with Esc.
-    func focusField(_ key: String) async throws {
-        try await click(key)
-        try await requirePickerCondition { typedLineIsEditing }
-        try await press(.escape)
-        try await requirePickerCondition { pickerWindow == nil && window.isKeyWindow }
-        try await requirePickerCondition { focusedIdentifier == "field-\(key)" }
-    }
-
     /// A key as the key window receives it, key equivalents first.
     func press(_ key: Key) async throws {
         let target = try #require(NSApp.keyWindow, "no key window")
@@ -1230,6 +1237,7 @@ struct AXItem: CustomStringConvertible {
 @MainActor @Observable final class PickerHost {
     var start = PickerRig.date(2026, 12, 11, 15, 0)
     var focusStartOnOpen = false
+    var requestsDueFocus = false
     var startIsFocused = false
     var dueIsFocused = false
     @ObservationIgnored var didClosePicker = false
@@ -1292,6 +1300,9 @@ struct PickerHostView: View {
         }
         .padding(40)
         .defaultFocus($startFocused, host.focusStartOnOpen)
+        .onChange(of: host.requestsDueFocus) { _, requested in
+            if requested { dueFocused = true }
+        }
         .onChange(of: startFocused, initial: true) { _, focused in host.startIsFocused = focused }
         .onChange(of: dueFocused, initial: true) { _, focused in host.dueIsFocused = focused }
         .frame(width: 560, height: 520, alignment: .topLeading)

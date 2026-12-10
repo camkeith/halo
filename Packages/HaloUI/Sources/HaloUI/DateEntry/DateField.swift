@@ -174,8 +174,11 @@ public struct DateField: View {
         case .space, .return, .downArrow:
             open(typing: nil)
             return .handled
-        case .delete, .deleteForward:
-            guard isOptional, value.wrappedValue != nil else { return .ignored }
+        // AppKit can deliver the keyboard's backward Delete as DEL instead of SwiftUI's .delete.
+        case .delete, .deleteForward, KeyEquivalent("\u{7F}"):
+            guard isOptional, value.wrappedValue != nil,
+                press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty
+            else { return .ignored }
             change(to: nil)
             return .handled
         default:
