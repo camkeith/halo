@@ -69,7 +69,7 @@ import Testing
         let firstStarted = try await eventually { await service.requests.count == 1 }
         if firstStarted {
             try await runner.enqueue(chatID: next.0, versionID: next.1, model: replacement)
-            #expect(await runner.queuePosition(in: next.0) == 1)
+            #expect(try await eventually { await runner.queuePosition(in: next.0) == 1 })
             #expect(await service.requests.map(\.expectedModelID) == [model.id])
         }
         await service.completeAll()
@@ -112,6 +112,53 @@ import Testing
         let finished = try await fixture.store.conversation(id: chat.0)?.version(id: chat.1)?.reply
         #expect(finished?.state == .done && finished?.id == waiting?.id)
         #expect(await service.requests.map(\.expectedModelID) == [model.id])
+    }
+
+    @Test(arguments: [false, true])
+    func searchOnlyFinishesWhileAnotherChatWaitsForAModel(cancel: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let deck = try await store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let venue = try await store.insertDictation(
+            rawText: "We reserved the Cedar venue.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let waiting = try await savedQuestion(in: store, text: "What did we promise Dev?")
+        let search = try await savedQuestion(in: store, text: "Where is the Cedar venue?")
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) {
+            await updates.first { _ in true } ?? false
+        }
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: waiting.0, versionID: waiting.1, model: pending)
+        try #require(
+            try await eventually {
+                let preview = await runner.preview(in: waiting.0)
+                return preview?.waitingForModelID == pending.id && preview?.sources.map(\.itemID) == [deck]
+            })
+        let waitingDetails = try await store.replyDetails(conversationID: waiting.0)[waiting.1]
+        #expect(waitingDetails?.evidence?.items == 1)
+
+        try await runner.enqueue(chatID: search.0, versionID: search.1, model: nil)
+        #expect(
+            try await eventually {
+                let details = try? await store.replyDetails(conversationID: search.0)[search.1]
+                return details?.sources.map(\.itemID) == [venue]
+            })
+        let searchReply = try await store.conversation(id: search.0)?.version(id: search.1)?.reply
+        #expect(searchReply?.state == .searchOnly)
+        #expect(await service.requests.isEmpty)
+
+        if cancel { await runner.stop(chatID: waiting.0) }
+        readiness.yield(true)
+        await runner.waitForReply(in: waiting.0)
+        await runner.waitForReply(in: search.0)
+        let reply = try await store.conversation(id: waiting.0)?.version(id: waiting.1)?.reply
+        #expect(reply?.state == (cancel ? .stopped : .done))
+        #expect(await service.requests.map(\.expectedModelID) == (cancel ? [] : [pending.id]))
+        #expect(await service.cancellations.isEmpty)
     }
 
     @Test func readinessRechecksPurgedPassagesBeforeDispatchAndRenumbersTheSurvivor() async throws {
@@ -234,11 +281,12 @@ import Testing
         let third = try await savedQuestion(in: fixture.store, text: "Third question")
         let service = Service(hold: true)
         let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
-        for (chat, version) in [first, second, third] {
+        for (chat, version) in [first, second] {
             try await runner.enqueue(chatID: chat, versionID: version, model: model)
         }
         #expect(try await eventually { await service.requests.count == 2 })
-        #expect(await runner.queuePosition(in: third.0) == 1)
+        try await runner.enqueue(chatID: third.0, versionID: third.1, model: model)
+        #expect(try await eventually { await runner.queuePosition(in: third.0) == 1 })
         await service.completeAll()
         #expect(try await eventually { await service.requests.count == 3 })
         for (chat, version) in [first, second, third] {
@@ -256,7 +304,7 @@ import Testing
         let third = try await savedQuestion(in: fixture.store, text: "Third question")
         let service = Service(hold: true, finalText: "This late answer must not win.")
         let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
-        for (chat, version) in [first, second, third] {
+        for (chat, version) in [first, second] {
             try await runner.enqueue(chatID: chat, versionID: version, model: model)
         }
         let partial = "The deck [1], not [9]."
@@ -266,7 +314,8 @@ import Testing
                 let secondPreview = await runner.preview(in: second.0)
                 return firstPreview?.text == partial && secondPreview?.text == partial
             })
-        #expect(await runner.queuePosition(in: third.0) == 1)
+        try await runner.enqueue(chatID: third.0, versionID: third.1, model: model)
+        #expect(try await eventually { await runner.queuePosition(in: third.0) == 1 })
 
         await runner.stopAll()
         for chat in [first.0, second.0, third.0] {
@@ -447,8 +496,9 @@ import Testing
             if committed { await gate.hold() }
         }
         try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
-        try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: model)
         try #require(try await eventually { await service.requests.count == 1 })
+        try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: model)
+        #expect(try await eventually { await runner.queuePosition(in: otherChat) == 1 })
         let draft = AskDraftAttachment(data: Data("Planning notes".utf8), kind: "text")
         let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
         let followUp = AskVersion(

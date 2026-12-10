@@ -91,6 +91,7 @@ actor AskRunner: AskQuitWork {
     private let retriever: AskRetriever
     private let appendTurn: AppendTurn
     private var admission: AskAdmission<String>
+    private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
     private var runs: [String: Run] = [:]
     private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
@@ -145,9 +146,7 @@ actor AskRunner: AskQuitWork {
             try await store.stopUnadmittedReply(versionID: versionID, at: .now)
             return
         }
-        runs[chatID] = Run(versionID: versionID, model: model, preview: Preview(versionID: versionID))
-        admission.enqueue(chatID)
-        startAdmitted()
+        startRun(chatID: chatID, versionID: versionID, model: model)
     }
 
     func preview(in chatID: String) -> Preview? { runs[chatID]?.preview }
@@ -333,7 +332,7 @@ actor AskRunner: AskQuitWork {
         defer { stoppingAll -= 1 }
         let retries = Array(followUpRetries.values)
         for retry in retries { retry.cancel() }
-        for id in admission.running { suppressFollowUp(in: id) }
+        for id in runs.keys { suppressFollowUp(in: id) }
         let tasks = runs.keys.sorted().compactMap { requestStop(chatID: $0) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
         for task in tasks {
@@ -350,34 +349,45 @@ actor AskRunner: AskQuitWork {
     private func requestStop(chatID: String) -> Task<Void, Never>? {
         guard let run = runs[chatID] else { return nil }
         guard !run.stopping, !run.finalizing else { return run.task }
-        guard let task = run.task else {
-            admission.cancel(chatID)
-            runs[chatID]?.stopping = true
-            let settle = Task {
-                await settleUnadmittedReply(run.versionID)
-                runs[chatID] = nil
-                publishPreview(in: chatID)
-                startAdmitted()
-            }
-            runs[chatID]?.task = settle
-            return settle
-        }
         runs[chatID]?.stopping = true
-        run.producer?.cancel()
-        task.cancel()
-        // Cancellation is one-way on XPC. Never let service liveness gate a local terminal write.
-        Task { [service, requestID = run.requestID] in await service.cancel(requestID: requestID) }
-        return task
+        run.task?.cancel()
+        if let waiter = streamWaiters.removeValue(forKey: chatID) {
+            admission.cancel(chatID)
+            waiter.resume()
+        }
+        if let producer = run.producer {
+            producer.cancel()
+            // Cancellation is one-way on XPC. Never let service liveness gate a local terminal write.
+            Task { [service, requestID = run.requestID] in await service.cancel(requestID: requestID) }
+        }
+        return run.task
     }
 
     private func settleUnadmittedReply(_ versionID: String) async {
-        // An admitted task can also reach this path if Stop cancelled its initial store read.
+        // Stop can cancel a run before it obtains its waiting reply ID.
         let terminal = Task { [store] in try await store.stopUnadmittedReply(versionID: versionID, at: .now) }
         do {
             try await terminal.value
         } catch {
             log(AskLogLine.failed(.libraryUnavailable))
         }
+    }
+
+    private func startRun(chatID: String, versionID: String, model: Model?) {
+        let run = Run(versionID: versionID, model: model, preview: Preview(versionID: versionID))
+        runs[chatID] = run
+        runs[chatID]?.task = Task { await execute(chatID: chatID, run: run) }
+    }
+
+    /// Search and model readiness run before joining the FIFO for streams.
+    private func awaitStreamSlot(in chatID: String) async throws {
+        try Task.checkCancellation()
+        await withCheckedContinuation { waiter in
+            streamWaiters[chatID] = waiter
+            admission.enqueue(chatID)
+            startAdmitted()
+        }
+        try Task.checkCancellation()
     }
 
     private func startAdmitted() {
@@ -391,8 +401,7 @@ actor AskRunner: AskQuitWork {
                 return active == requested
             }
         }) {
-            guard let run = runs[id] else { continue }
-            runs[id]?.task = Task { await execute(chatID: id, run: run) }
+            streamWaiters.removeValue(forKey: id)?.resume()
         }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
     }
@@ -405,13 +414,12 @@ actor AskRunner: AskQuitWork {
             admission.finish(chatID)
             publishPreview(in: chatID)
             if let followUp, !suppressFollowUp {
-                let versionID = followUp.version.id
-                runs[chatID] = Run(versionID: versionID, model: followUp.model, preview: Preview(versionID: versionID))
-                admission.enqueue(chatID)
+                startRun(chatID: chatID, versionID: followUp.version.id, model: followUp.model)
             }
             startAdmitted()
         }
         do {
+            try Task.checkCancellation()
             guard let thread = try await store.conversation(id: chatID),
                 let version = thread.selectedPath().first(where: { $0.id == run.versionID })
             else { throw StoreError.invalidChat }
@@ -493,6 +501,7 @@ actor AskRunner: AskQuitWork {
             evidence = result.evidence
             runs[chatID]?.preview.evidenceLine = result.evidenceLine
             try await store.setReplyEvidence(id: replyID, evidence: evidence)
+            publishPreview(in: chatID)
             if let model = run.model {
                 let system = AskPrompt.systemText(
                     now: version.sentAt, locale: .current, timeZone: calendar.timeZone)
@@ -505,20 +514,22 @@ actor AskRunner: AskQuitWork {
                 if model.waitUntilReady != nil, case .tooLong = prompt(result.passages) {
                     failure = .tooLong
                 } else {
-                    var ready = true
-                    if let wait = model.waitUntilReady {
+                    do {
                         let observation = try await store.observeAskSources(result.sources)
                         var updates = observation.makeAsyncIterator()
                         guard let sources = try await updates.next() else { throw CancellationError() }
                         runs[chatID]?.preview.sources = sources
-                        runs[chatID]?.preview.waitingForModelID = model.id
+                        runs[chatID]?.preview.waitingForModelID = model.waitUntilReady == nil ? nil : model.id
                         publishPreview(in: chatID)
                         sourceWatch = watchSources(updates, in: chatID)
-                        ready = try await wait()
-                        try Task.checkCancellation()
-                        sourceWatch?.cancel()
                     }
+                    let ready = try await model.waitUntilReady?() ?? true
+                    try Task.checkCancellation()
+                    runs[chatID]?.preview.waitingForModelID = nil
+                    publishPreview(in: chatID)
                     if ready {
+                        try await awaitStreamSlot(in: chatID)
+                        sourceWatch?.cancel()
                         try await store.updateReplyText(id: replyID, text: "")
                         // Take a new store snapshot, not the potentially lagging preview from before readiness.
                         let observation = try await store.observeAskSources(result.sources)
@@ -543,7 +554,6 @@ actor AskRunner: AskQuitWork {
                             let numbers = Dictionary(
                                 uniqueKeysWithValues: zip(surviving.map(\.number), passageNumbers))
                             allowedSources = Self.renumberedSources(sources, using: numbers)
-                            runs[chatID]?.preview.waitingForModelID = nil
                             runs[chatID]?.preview.sources = allowedSources
                             publishPreview(in: chatID)
                             sourceWatch = watchSources(updates, in: chatID, numbers: numbers)
