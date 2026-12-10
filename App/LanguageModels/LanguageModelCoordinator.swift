@@ -101,6 +101,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
 /// guard and never launches the service for Settings or for a key-down.
 @MainActor @Observable final class LanguageModelCoordinator {
     static let mainModelKey = "llm.mainModel"
+    private static let askModelKey = "ask.model"
     static let quickChecksKey = "llm.quickChecks"
     static let speedsKey = "llm.speedMeasurements"
     static let loadRatesKey = "llm.loadRates"
@@ -144,6 +145,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     let catalog: ModelCatalog?
     /// The assigned main model (`llm.mainModel`), nil until the selection rule picks one (D16, D17).
     private(set) var selectedModelID: ModelSpec.ID?
+    private var preferredAskModelID: ModelSpec.ID?
     private(set) var serviceStatus: LLMServiceStatus?
     private(set) var runningCheck: Check?
     private(set) var queuedSwitch: QueuedSwitch?
@@ -191,6 +193,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         self.defaults = defaults
         self.sleep = sleep
         selectedModelID = defaults.string(forKey: Self.mainModelKey)
+        preferredAskModelID = defaults.string(forKey: Self.askModelKey)
         quickCheckRecords = Self.load(Self.quickChecksKey, defaults) ?? [:]
         speedRecords = Self.load(Self.speedsKey, defaults) ?? [:]
         loadRates = Self.load(Self.loadRatesKey, defaults) ?? [:]
@@ -306,9 +309,17 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         }
     }
 
-    func askModel(preferred: ModelSpec.ID?) -> AskRunner.Model? {
+    func chooseAskModel(_ id: ModelSpec.ID) -> ModelSpec? {
+        guard let model = qualifiedAskModels.first(where: { $0.id == id }) else { return nil }
+        preferredAskModelID = id
+        defaults.set(id, forKey: Self.askModelKey)
+        return model
+    }
+
+    func askModel(preferred: ModelSpec.ID? = nil) -> AskRunner.Model? {
         let qualified = qualifiedAskModels.map(\.id)
-        if let id = [preferred, mainModelID].compactMap({ $0 }).first(where: qualified.contains) ?? qualified.first {
+        let candidates = [preferred, preferredAskModelID, mainModelID].compactMap { $0 }
+        if let id = candidates.first(where: qualified.contains) ?? qualified.first {
             return .init(id: id, contextTokens: FitEstimator.agentContext)
         }
         let pending = ModelRegistry.languageModels.map(\.id).filter { askReadiness($0) == .pending }

@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloModels
 import HaloUI
 import Testing
 
@@ -175,6 +176,81 @@ import Testing
         #expect(saved.selectedPath().allSatisfy { $0.reply?.state == .searchOnly })
         #expect(try await reopened.recentConversations(limit: 5).map(\.id) == [chatID])
         await reopened.close()
+    }
+
+    @Test(arguments: [true, false])
+    func panelSendUsesTheCurrentAskModelOrSearchesWithoutOne(hasQualifiedModels: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        let main = ModelRegistry.qwen35_4B
+        let preferred = ModelRegistry.qwen35_9B
+        defaults.set(main.id, forKey: LanguageModelCoordinator.mainModelKey)
+        let specs = [main, preferred]
+        let checks = Dictionary(
+            uniqueKeysWithValues: specs.map {
+                (LanguageModelCoordinator.checkKey($0), QuickCheckResult(passed: hasQualifiedModels, stages: [:]))
+            })
+        defaults.set(try JSONEncoder().encode(checks), forKey: LanguageModelCoordinator.quickChecksKey)
+        let models = LanguageModelCoordinator(
+            client: UnusedService(), installs: ModelInstalls(specs),
+            probes: LanguageModelCoordinatorTests().probes(), defaults: defaults)
+        let service = RecordingService()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        let mainSession = AskSession(store: fixture.store, runner: runner, languageModels: models)
+        let panelSession = AskSession(store: fixture.store, runner: runner, languageModels: models)
+        let controller = QuickAskController(
+            session: panelSession, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        controller.summon()
+        let panel = controller.panel
+        let composer = try await field(in: panel)
+        #expect(panelSession.modelID == (hasQualifiedModels ? main.id : nil))
+        mainSession.chooseModel(preferred.id)
+        #expect(mainSession.modelID == (hasQualifiedModels ? preferred.id : nil))
+        #expect(panelSession.modelID == (hasQualifiedModels ? preferred.id : nil))
+        #expect(models.mainModelID == (hasQualifiedModels ? main.id : nil))
+
+        composer.insertText("What did we plan?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        let expectedState: AskReplyState = hasQualifiedModels ? .done : .searchOnly
+        try await wait(in: panel) {
+            panelSession.transcript?.thread.selectedPath().first?.reply?.state == expectedState
+        }
+        let chatID = try #require(controller.chatID)
+        await runner.waitForReply(in: chatID)
+        let saved = try #require(try await fixture.store.conversation(id: chatID)?.selectedPath().first)
+        #expect(saved.reply?.state == expectedState)
+        #expect(saved.reply?.modelID == (hasQualifiedModels ? preferred.id : nil))
+        #expect(await service.boundModels == (hasQualifiedModels ? [preferred.id] : []))
+    }
+
+    private final class ModelInstalls: LanguageModelInstalls {
+        let readiness: [ModelSpec.ID: ModelReadiness]
+        let isGuardHeld = false
+
+        init(_ specs: [ModelSpec]) {
+            readiness = Dictionary(uniqueKeysWithValues: specs.map { ($0.id, .ready(URL(filePath: "/fixture"))) })
+        }
+
+        func register(_ specs: [ModelSpec]) {}
+        func guardChanges() -> AsyncStream<Bool> { AsyncStream { $0.finish() } }
+    }
+
+    private actor RecordingService: AskStreamingService {
+        private(set) var boundModels: [ModelSpec.ID] = []
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            let id = try #require(request.expectedModelID)
+            boundModels.append(id)
+            #expect(request.role == .agent)
+            return .init(text: "Synthetic answer", finish: .stop, stats: .init(modelID: id))
+        }
+
+        func cancel(requestID: UUID) async {}
     }
 
     private func key(

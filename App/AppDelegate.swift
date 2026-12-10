@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 askQuit = AskQuit(runner: runner)
                 libraryModel.askRunner = runner
                 askSession = AskSession(
-                    store: localStore, runner: runner, languageModels: llm, defaults: .standard,
+                    store: localStore, runner: runner, languageModels: llm,
                     openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
                 AskComposerDictation.install(
                     on: wiring.controller, main: { [weak self] in self?.mainWindowController },
@@ -287,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
         /// Explicit preview only. Do not register a global shortcut.
         private func installQuickAskPreview(_ store: LocalStore) async {
-            guard previewsAsk, quickAsk == nil, let askRunner else { return }
+            guard previewsAsk, quickAsk == nil, let askRunner, let languageModels else { return }
             do {
                 try await askRunner.start()
             } catch {
@@ -295,7 +295,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             guard quickAsk == nil else { return }
-            let session = AskSession(store: store, runner: askRunner)
+            let session = AskSession(
+                store: store, runner: askRunner, languageModels: languageModels,
+                openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
             quickAsk = QuickAskController(
                 session: session,
                 visibleFrame: {

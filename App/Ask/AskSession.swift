@@ -16,10 +16,7 @@ import Observation
     @ObservationIgnored private let runner: AskRunner
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
-    @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
-    private var preferredModelID: ModelSpec.ID?
-    private static let modelKey = "ask.model"
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
@@ -67,7 +64,7 @@ import Observation
     init(
         store: LocalStore, runner: AskRunner,
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
-        languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults? = nil,
+        languageModels: LanguageModelCoordinator? = nil,
         openModels: ((ModelSpec.ID) -> Void)? = nil,
         writeReplyToPasteboard: ((String) -> Bool)? = nil,
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
@@ -78,11 +75,9 @@ import Observation
         self.resolveModel = resolveModel
         self.chooseFiles = chooseFiles ?? Self.openPanel
         self.languageModels = languageModels
-        self.defaults = defaults
         self.openModels = openModels
         self.writeReplyToPasteboard = writeReplyToPasteboard ?? Self.writeToGeneralPasteboard
         self.presentReplyMenu = presentReplyMenu
-        preferredModelID = defaults?.string(forKey: Self.modelKey)
     }
 
     private static func writeToGeneralPasteboard(_ text: String) -> Bool {
@@ -100,7 +95,7 @@ import Observation
     }
 
     private func modelForNextReply() -> AskRunner.Model? {
-        if let languageModels { return languageModels.askModel(preferred: preferredModelID) }
+        if let languageModels { return languageModels.askModel() }
         return resolveModel()
     }
 
@@ -123,9 +118,7 @@ import Observation
     func openModelsForFailedReply(_ modelID: ModelSpec.ID?) { openModels?(modelID ?? tierModelID) }
 
     func chooseModel(_ id: ModelSpec.ID) {
-        guard let model = qualifiedModels.first(where: { $0.id == id }) else { return }
-        preferredModelID = id
-        defaults?.set(id, forKey: Self.modelKey)
+        guard let model = languageModels?.chooseAskModel(id) else { return }
         notice = "Next replies use \(model.name)"
     }
 
