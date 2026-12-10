@@ -56,7 +56,6 @@ struct DatePickerContent: View {
         .frame(
             width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: state.mode), alignment: .top
         )
-        .defaultFocus($typedFocused, true)
         .onExitCommand { close(.cancel) }
         .onChange(of: state.displayedMonth.interval.start) { monthChanged() }
         .task(id: state.lastEdit) { [edit = state.lastEdit] in

@@ -341,6 +341,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     /// Makes the popover key and puts the caret at the end of the typed line (D6 "Focus in", K1), again on the
     /// next turn of the run loop in case SwiftUI moved focus while laying out.
     private func focusTypedLine() {
+        // Set opening focus here, not with SwiftUI defaultFocus, which can reclaim it on Down Arrow.
         guard let window = popoverWindow else { return }
         window.makeKey()
         moveFocusToTypedLine(in: window)

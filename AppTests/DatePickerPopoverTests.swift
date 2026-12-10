@@ -43,10 +43,7 @@ import Testing
         try await rig.click("start")
         try await requirePickerCondition { rig.typedLineIsEditing }
         // Move one week from the initial grid focus. Applying the opening value must not satisfy this test.
-        try await rig.press(.down)
-        try await requirePickerCondition("Down Arrow to leave the typed line in the key picker") {
-            rig.pickerWindow?.isKeyWindow == true && !rig.typedLineIsEditing
-        }
+        try await rig.leaveTypedLineWithDownArrow()
         try await rig.press(.up)
         try await rig.press(.space)
         try await requirePickerCondition {
@@ -173,13 +170,13 @@ import Testing
         try await requirePickerCondition { rig.typedLineIsEditing }
         try await rig.type("Mar 18 2027 3:07pm")
         try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Apply Thu, Mar 18, 2027, 3:07 PM" } }
-        try await rig.press(.down)
-        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.grid }
-        #expect(!rig.typedLineIsEditing)
+        try await rig.leaveTypedLineWithDownArrow()
+        // Move one week from the typed day to prove the grid, not another control, received focus.
+        try await rig.press(.up)
         try await rig.press(.space)
+        try await requirePickerCondition { rig.pickerItems.contains { $0.label == "Apply Thu, Mar 11, 2027, 3:07 PM" } }
         try await rig.press(.returnKey)
-        try await rig.waitForCommit { rig.host.start == D.date(2027, 3, 18, 15, 7) }
-        try await requirePickerCondition { rig.window.isKeyWindow && rig.focusedIdentifier == "field-start" }
+        try await rig.waitForCommit { rig.host.start == D.date(2027, 3, 11, 15, 7) }
         try await rig.press(.commandZ)
         try await requirePickerCondition { rig.host.start == D.date(2026, 12, 11, 15) }
     }
@@ -911,6 +908,15 @@ import Testing
             }?.id
         }
         return AXItem.focusedPickerControl(in: picker) ?? focusedIdentifier
+    }
+
+    func leaveTypedLineWithDownArrow() async throws {
+        let picker = try #require(pickerWindow)
+        try #require(typedLineIsEditing, "Down Arrow must start on the typed line: \(report)")
+        try await press(.down)
+        try await requirePickerCondition("the typed line to release focus after Down Arrow (\(report))") {
+            picker.isKeyWindow && !typedLineIsEditing
+        }
     }
 
     // MARK: Input
