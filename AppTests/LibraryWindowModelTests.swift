@@ -122,9 +122,29 @@ import Testing
                 in: window, label: label, fullKeyboardAccess: fullKeyboardAccess, previous: previous)
         }
 
+        let fixedRange = DateInterval(start: PickerRig.date(2026, 12, 2), end: PickerRig.date(2026, 12, 5))
+        let fixedLabel = "Dec 2 to 4"
+        try #require(window.makeFirstResponder(table))
+        let beforeTyping = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
+        let typedPicker = try await openCustomLensRange(in: window, model: model, label: "Last 7 days")
+        for character in fixedLabel { NSApp.sendEvent(Key.character(String(character)).event(in: typedPicker)) }
+        try await requirePickerCondition("the typed fixed range preview") {
+            AXItem.picker(in: typedPicker).contains {
+                $0.id == DatePickerIdentifier.apply && $0.label == "Apply Dec 2 to 4"
+            }
+        }
+        NSApp.sendEvent(Key.returnKey.event(in: typedPicker))
+        try await requirePickerCondition("Return to commit the typed range with an exclusive end") {
+            window.isKeyWindow && !typedPicker.isVisible && !model.state.isRangePickerOpen
+                && model.state.lens.rangePreset == nil && model.state.effectiveLens.range == fixedRange
+                && self.lensRangeButton(in: window, titled: fixedLabel) != nil
+        }
+        try expectLensRangeFocus(
+            in: window, label: fixedLabel, fullKeyboardAccess: fullKeyboardAccess, previous: beforeTyping)
+
         try #require(window.makeFirstResponder(table))
         let previous = try #require(NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol)
-        let picker = try await openCustomLensRange(in: window, model: model, label: "Last 7 days")
+        let picker = try await openCustomLensRange(in: window, model: model, label: fixedLabel, marked: "Custom…")
         let chipID = "date-picker-chip-last-30-days"
         try await requirePickerCondition("a visible Last 30 days chip") {
             AXItem.picker(in: picker).contains { $0.id == chipID && !$0.frame.isEmpty }
@@ -161,14 +181,14 @@ import Testing
         }
     }
 
-    private func openCustomLensRange(in window: NSWindow, model: LibraryWindowModel, label: String) async throws
-        -> NSWindow
-    {
+    private func openCustomLensRange(
+        in window: NSWindow, model: LibraryWindowModel, label: String, marked: String? = nil
+    ) async throws -> NSWindow {
         let range = try #require(lensRangeButton(in: window, titled: label))
         let anchor = window.convertToScreen(range.convert(range.bounds, to: nil))
         let checkedBeforeOpening = try #require(
             trackLensRangeMenu(range, choosing: "Custom…"), "range menu did not track")
-        try #require(checkedBeforeOpening == [label])
+        try #require(checkedBeforeOpening == [marked ?? label])
         try await requirePickerCondition("Custom… to request presentation") { model.state.isRangePickerOpen }
         func keyPicker() -> NSWindow? {
             window.childWindows?.first { $0.isVisible && $0.isKeyWindow && PickerRig.isPicker($0) }
@@ -176,13 +196,16 @@ import Testing
         // AppKit can report both the library and its transient child as key; inspect the host's child directly.
         try await requirePickerCondition("Custom… to open a key picker") { keyPicker() != nil }
         let picker = try #require(keyPicker())
-        try await requirePickerCondition("the range picker's typed line to own focus") {
-            guard picker.isKeyWindow, let field = editedField(picker) else { return false }
-            let editedFrame = picker.convertToScreen(field.convert(field.bounds, to: nil))
-            let editedCenter = NSPoint(x: editedFrame.midX, y: editedFrame.midY)
-            return AXItem.picker(in: picker).contains {
-                $0.id == DatePickerIdentifier.typedLine && $0.frame.contains(editedCenter)
-            }
+        try await requirePickerCondition("the range picker's typed line to own focus (\(responderReport(picker)))") {
+            guard picker.isKeyWindow, let field = editedField(picker),
+                let focused = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol,
+                focused.accessibilityRole() == .textField
+            else { return false }
+            if focused.accessibilityIdentifier() == DatePickerIdentifier.typedLine { return true }
+            // AppKit can expose the native field's cell rather than SwiftUI's labeled AX element.
+            // Match the actual editor's owner, then identify the range field by its prompt, not its position.
+            return (focused.isEqual(field) || focused.isEqual(field.cell))
+                && field.placeholderString == "Type a range, like last 2 weeks"
         }
         #expect(picker.frame.minX < anchor.midX && anchor.midX < picker.frame.maxX)
         #expect(min(abs(picker.frame.maxY - anchor.minY), abs(picker.frame.minY - anchor.maxY)) < 24)
