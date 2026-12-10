@@ -295,6 +295,7 @@ final class LibraryWindowModel {
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
         let kinds = state.currentKinds
         let range = state.effectiveLens.range
+        let rangePreset = state.lens.rangePreset
         requestedSearchRange = range
         let calendar = state.calendar
         let search = self.search
@@ -305,7 +306,7 @@ final class LibraryWindowModel {
                 self.state.search = SearchResultsState(
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
-                    calendar: calendar, now: self.state.now)
+                    calendar: calendar, now: self.state.now, rangePreset: rangePreset)
             } catch is CancellationError {
                 return
             } catch StoreError.notOpen {

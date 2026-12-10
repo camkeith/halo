@@ -13,6 +13,23 @@ import Testing
 @Suite(.serialized) @MainActor struct LibraryWindowModelTests {
     // MARK: Search (D9)
 
+    @Test func emptySearchNamesTheSelectedLensPreset() async throws {
+        let model = LibraryWindowModel(
+            store: nil, search: { _, _, _, _ in SearchResults(groups: [], problems: []) },
+            defaults: LibraryTestStore.defaults())
+        var state = model.state
+        state.calendar = PickerRig.calendar
+        state.calendar.firstWeekday = 1
+        state.fixedNow = PickerRig.date(2026, 12, 5)
+        state.destination = .section(.dictations)
+        state.lens.rangePreset = .last7Days
+        state.lens.query = "pricing"
+        model.state = state
+
+        try await waitUntil { model.state.search?.query == "pricing" }
+        #expect(model.state.search?.noResult?.sentence == "No matches for 'pricing' in dictations in the last 7 days.")
+    }
+
     @Test func outOfOrderCompletionKeepsNewerResults() async throws {
         let stub = SearchStub(holdFirst: true)
         let model = LibraryWindowModel(store: nil, search: stub.search, defaults: LibraryTestStore.defaults())

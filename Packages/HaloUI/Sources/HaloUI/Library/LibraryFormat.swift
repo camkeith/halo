@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// The library's date and time text (design.md D5). Times and numeric dates follow the calendar's locale and hour
 /// cycle; words (weekdays, months in sentences) are English like the rest of Halo's copy, in the order the locale
@@ -115,12 +116,14 @@ public enum LibraryFormat {
             + words(last, "dMMMM" + year, calendar: calendar)
     }
 
-    /// A range relative to now when it is one of the range menu's presets ("today", "this week", "this month"),
-    /// otherwise `rangePhrase`.
-    public static func relativeRangePhrase(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
-        for option in [LensRangeOption.today, .thisWeek, .thisMonth] {
-            if option.interval(now: now, calendar: calendar) == range { return option.title.lowercased() }
+    /// A range in running text, preferring the chosen Lens preset when several describe the same days.
+    public static func relativeRangePhrase(
+        _ range: DateInterval, calendar: Calendar, now: Date, preset: DateRangePreset? = nil
+    ) -> String {
+        guard let named = preset ?? LensRangeOption.option(for: range, now: now, calendar: calendar).preset else {
+            return rangePhrase(range, calendar: calendar, now: now)
         }
-        return rangePhrase(range, calendar: calendar, now: now)
+        let title = named.title.lowercased()
+        return named == .last7Days || named == .last30Days ? "in the " + title : title
     }
 }
