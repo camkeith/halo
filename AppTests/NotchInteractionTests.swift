@@ -703,6 +703,35 @@ import Testing
         #expect(Self.meta(rig) != .presentingHint(chord: "⌃⇧⌘H"))
     }
 
+    @Test func theFirstCapturingDialShowsTheHintWithoutReplacingCaptureControls() throws {
+        var actions: [DialAction] = []
+        let rig = NotchRig(clock: { 10 }, perform: { actions.append($0) })
+        rig.update {
+            $0.presentingChord = "⌃⇧⌘H"
+            $0.state = .listening(.toggle, sessionID: UUID())
+        }
+
+        rig.host.showControls()
+        try #require(rig.host.committed == .capturingDial)
+        let first = try #require(rig.canvas.commits.last?.content)
+        let dial = try #require(Self.renderedDial(rig))
+        #expect(dial.meta == .presentingHint(chord: "⌃⇧⌘H"))
+        #expect(rig.host.snapshot.presentingHintShown)
+        #expect(first.accessibilityValue == "Listening")
+        #expect(first.focus == .slot(0))
+        #expect(dial.slots[0]?.label == "Insert now")
+        #expect(dial.slots[1]?.label == "Pause dictation")
+
+        rig.host.dialKey(.activate)
+        rig.host.dialKey(.right)
+        rig.host.dialKey(.activate)
+        #expect(actions == [.insertNow, .togglePause])
+
+        rig.host.dialKey(.close)
+        rig.host.showControls()
+        #expect(Self.meta(rig) == .text("Listening"))
+    }
+
     @Test func noHintWithoutABoundChordOrOnceShown() {
         let unbound = NotchToolsRig()
         _ = unbound.openDial()

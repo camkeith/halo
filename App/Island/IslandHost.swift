@@ -1181,12 +1181,12 @@ struct NotchEnvironment: Equatable {
         canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
     }
 
-    /// The first dial ever opened at rest shows "Presenting? <chord> hides Halo" as its meta row until it closes, once
+    /// The first dial ever opened shows "Presenting? <chord> hides Halo" as its meta row until it closes, once
     /// ever and only with the chord bound (D8); later opens show the meta row.
     private func updatePresentingHint(_ shape: NotchShapeState) {
         func isDial(_ shape: NotchShapeState?) -> Bool {
             switch shape {
-            case .dial?, .hub?: true
+            case .dial?, .capturingDial?, .hub?: true
             default: false
             }
         }
@@ -1194,8 +1194,8 @@ struct NotchEnvironment: Equatable {
             presentingHintOpen = false
             return
         }
-        guard case .dial = shape, !isDial(committed), !snapshot.presentingHintShown, snapshot.presentingChord != nil
-        else { return }
+        if case .hub = shape { return }
+        guard !isDial(committed), !snapshot.presentingHintShown, snapshot.presentingChord != nil else { return }
         presentingHintOpen = true
         snapshot.presentingHintShown = true
         deps.presentingHintSeen()
@@ -1578,7 +1578,7 @@ struct NotchEnvironment: Equatable {
         let meta: NotchContentState.Meta =
             if case .rest = inputs.layout, let aiEditMeta {
                 aiEditMeta
-            } else if case .rest = inputs.layout, presentingHintOpen, let chord = snapshot.presentingChord {
+            } else if presentingHintOpen, let chord = snapshot.presentingChord {
                 .presentingHint(chord: chord)
             } else {
                 .text(metaRow(inputs))
