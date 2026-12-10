@@ -21,6 +21,7 @@ import Observation
     private static let modelKey = "ask.model"
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
+    @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
     var draft = ""
     struct DraftFile: Identifiable {
@@ -63,6 +64,7 @@ import Observation
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults? = nil,
         openModels: ((ModelSpec.ID) -> Void)? = nil,
         writeReplyToPasteboard: ((String) -> Bool)? = nil,
+        presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
         self.store = store
@@ -73,6 +75,7 @@ import Observation
         self.defaults = defaults
         self.openModels = openModels
         self.writeReplyToPasteboard = writeReplyToPasteboard ?? Self.writeToGeneralPasteboard
+        self.presentReplyMenu = presentReplyMenu
         preferredModelID = defaults?.string(forKey: Self.modelKey)
     }
 

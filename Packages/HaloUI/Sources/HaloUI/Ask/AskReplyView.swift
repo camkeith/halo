@@ -165,12 +165,13 @@ public struct AskReplyView: View {
     public init(
         reply: AskReplyInput, appearance: AskAppearance, recover: @escaping (AskReplyRecovery) -> Void,
         copy: @escaping () -> Bool = { false },
+        presentMenu: ((NSMenu, NSView) -> Void)? = nil,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void
     ) {
         version = VersionReplyView(
             reply: reply, appearance: appearance, recover: recover, copy: copy, perform: perform,
-            selectVersion: selectVersion, citation: citation)
+            selectVersion: selectVersion, citation: citation, presentMenu: presentMenu)
     }
 
     public var body: some View { version.id(version.reply.versionID) }
@@ -184,6 +185,7 @@ private struct VersionReplyView: View {
     let perform: (AskReplyAction) -> Void
     let selectVersion: (Int) -> Void
     let citation: (Int, NSView) -> Void
+    let presentMenu: ((NSMenu, NSView) -> Void)?
     @State private var hover = false
     @State private var expanded = false
     @State private var copyToken: UUID?
@@ -195,7 +197,8 @@ private struct VersionReplyView: View {
         reply: AskReplyInput, appearance: AskAppearance, recover: @escaping (AskReplyRecovery) -> Void,
         copy: @escaping () -> Bool,
         perform: @escaping (AskReplyAction) -> Void,
-        selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void
+        selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
+        presentMenu: ((NSMenu, NSView) -> Void)?
     ) {
         self.reply = reply
         self.appearance = appearance
@@ -204,6 +207,7 @@ private struct VersionReplyView: View {
         self.perform = perform
         self.selectVersion = selectVersion
         self.citation = citation
+        self.presentMenu = presentMenu
     }
 
     public var body: some View {
@@ -328,7 +332,13 @@ private struct VersionReplyView: View {
                 item.target = target
                 item.action = #selector(ReplyMenuTarget.choose(_:))
             }
-            _ = withExtendedLifetime(target) { menu.popUp(positioning: nil, at: .zero, in: anchor) }
+            withExtendedLifetime(target) {
+                if let presentMenu {
+                    presentMenu(menu, anchor)
+                } else {
+                    _ = menu.popUp(positioning: nil, at: .zero, in: anchor)
+                }
+            }
         case .showWork:
             expanded = true
         case .copy:

@@ -36,8 +36,14 @@ import Testing
         await library.storeOpened()
         library.state.select(.section(.ask))
         library.state.open(.item(.chat, id))
+        var choseBranch = false
         let session = AskSession(
-            store: store, runner: AskRunner(store: store, service: NoGeneration(), tier: .essentials))
+            store: store, runner: AskRunner(store: store, service: NoGeneration(), tier: .essentials),
+            presentReplyMenu: { menu, _ in
+                guard let index = menu.items.firstIndex(where: { $0.title == "Branch into New Chat" }) else { return }
+                choseBranch = true
+                menu.performActionForItem(at: index)
+            })
         let controller = MainWindowController(model: library, ask: session)
         let window = controller.window
         window.setFrameAutosaveName("")
@@ -53,13 +59,8 @@ import Testing
         try await waitUntil { moreButtons().count == 2 }
         let button = try #require(moreButtons().first)
         window.makeFirstResponder(button)
-        let menuObserver = BranchMenuObserver()
-        NotificationCenter.default.addObserver(
-            menuObserver, selector: #selector(BranchMenuObserver.chooseBranch(_:)),
-            name: NSMenu.didBeginTrackingNotification, object: nil)
-        defer { NotificationCenter.default.removeObserver(menuObserver) }
         button.performClick(nil)
-        try #require(menuObserver.choseBranch)
+        try #require(choseBranch)
 
         try await waitUntil { library.state.path.last != .item(.chat, id) && undo.canUndo }
         guard case .item(.chat, let copyID)? = library.state.path.last else {
@@ -87,19 +88,6 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(4)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(condition(), sourceLocation: location)
-    }
-
-    private final class BranchMenuObserver: NSObject {
-        var choseBranch = false
-
-        @objc func chooseBranch(_ note: Notification) {
-            guard let menu = note.object as? NSMenu,
-                let index = menu.items.firstIndex(where: { $0.title == "Branch into New Chat" })
-            else { return }
-            choseBranch = true
-            menu.performActionForItem(at: index)
-            menu.cancelTracking()
-        }
     }
 
     private actor NoGeneration: AskStreamingService {

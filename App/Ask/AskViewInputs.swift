@@ -192,6 +192,7 @@ enum AskViewInputs {
                         }
                     },
                     copy: { session.copyReply(text) },
+                    presentMenu: session.presentReplyMenu,
                     perform: { action in
                         switch action {
                         case .retry: Task { await session.retry(version.id) }
