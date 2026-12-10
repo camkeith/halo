@@ -72,7 +72,7 @@ import Testing
     static func menu(_ dictation: Dictation, tools: FakeTools = FakeTools()) -> StatusItemController.Menu {
         let menu = StatusItemController.Menu()
         menu.actions = StatusItemController.Actions(
-            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false })
         menu.tools = tools.tools
         menu.update(
             layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,

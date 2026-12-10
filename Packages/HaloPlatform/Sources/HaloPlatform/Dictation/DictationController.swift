@@ -542,10 +542,10 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
-    /// `asSpoken` copies the raw words instead of the cleaned text.
-    public func copyLast(asSpoken: Bool = false) {
-        guard let last = lastTranscript else { return }
-        inserter.copy(asSpoken ? last.rawText : last.text)
+    /// `asSpoken` copies the raw words instead of the cleaned text. Returns true only after an accepted write.
+    @discardableResult public func copyLast(asSpoken: Bool = false) -> Bool {
+        guard let last = lastTranscript else { return false }
+        return inserter.copy(asSpoken ? last.rawText : last.text)
     }
 
     // MARK: Events

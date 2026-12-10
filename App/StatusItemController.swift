@@ -99,10 +99,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var stop: () -> Void
         var togglePause: () -> Void
         var pasteLast: () -> Void
-        var copyLast: () -> Void
+        var copyLast: () -> Bool
         /// The Option alternates: the raw words, before cleanup (`LastTranscript.rawText`).
         var pasteLastAsSpoken: () -> Void = {}
-        var copyLastAsSpoken: () -> Void = {}
+        var copyLastAsSpoken: () -> Bool = { false }
         var insertNow: () -> Void = {}
         var cancelDictation: () -> Void = {}
     }
@@ -382,9 +382,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
-        @objc private func copyLast() { actions?.copyLast() }
+        @objc private func copyLast() { _ = actions?.copyLast() }
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
-        @objc private func copyLastAsSpoken() { actions?.copyLastAsSpoken() }
+        @objc private func copyLastAsSpoken() { _ = actions?.copyLastAsSpoken() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
         @objc private func toggleAIEdit(_ item: NSMenuItem) {
             guard actions != nil, let command = item.representedObject as? NotchTools.AIEditCommand else { return }

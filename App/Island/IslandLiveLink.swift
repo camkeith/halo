@@ -111,7 +111,7 @@ struct IslandFullScreenState {
         /// History is on and the library is open.
         var keepsDictations: @MainActor () -> Bool
         var shortcuts: ShortcutLookup
-        var perform: @MainActor (DialAction) -> Void
+        var perform: @MainActor (DialAction) -> Bool
         /// The notices' owner (D16): dictation outcomes go to it from the settled signal.
         var notices: NoticeCenter
         /// A shelf row's body and its Copy (D15).

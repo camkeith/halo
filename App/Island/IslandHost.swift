@@ -140,7 +140,7 @@ struct NotchEnvironment: Equatable {
             return { signposter.endInterval(name, interval) }
         }
         /// A dial control (`StatusItemController.Actions` behind it).
-        var perform: @MainActor (DialAction) -> Void = { _ in }
+        var perform: @MainActor (DialAction) -> Bool = { _ in false }
         var canUseLiveTranscript: @MainActor (UUID) -> Bool = { _ in true }
         /// A secondary click on the black, or on the housing at rest: the status menu at the notch.
         var secondaryClick: @MainActor (CGPoint) -> Void = { _ in }
@@ -986,15 +986,23 @@ struct NotchEnvironment: Equatable {
             guard let session = transcriptSession ?? snapshot.lastTranscript?.sessionID,
                 canUseTranscript(session)
             else { return }
-            deps.perform(action)
-            if case .copyLast = action { confirmCopy() }
+            let accepted = deps.perform(action)
+            if case .copyLast = action {
+                if accepted {
+                    confirmCopy()
+                } else {
+                    copyTask?.cancel()
+                    copyTask = nil
+                    copiedAt = nil
+                }
+            }
         case .showMore, .chooseMicrophone:
             // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
             trackingNotchMenu = true
             defer { trackingNotchMenu = false }
-            deps.perform(action)
+            _ = deps.perform(action)
         default:
-            deps.perform(action)
+            _ = deps.perform(action)
             if case .startDictation = action { hover.dismiss(at: now) }
         }
         render(cause: .pointer)

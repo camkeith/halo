@@ -359,7 +359,10 @@ import Testing
         deps.pointer = pointer.provider
         deps.monitors = pointer.monitors
         deps.popUpMenuOnScreen = { false }
-        deps.perform = { probe.calls.append($0) }
+        deps.perform = {
+            probe.calls.append($0)
+            return true
+        }
         let host = IslandHost(deps)
         defer { host.setScreenSuppressed(true) }
         var snapshot = IslandHost.Snapshot()
@@ -778,7 +781,12 @@ import Testing
 
     @Test func notchToolMenusKeepTheirDialAnchorWhileTracking() {
         let menu = MenuProbe()
-        let rig = NotchRig(clock: { menu.now }, popUpMenuOnScreen: { menu.open }, perform: { _ in menu.track() })
+        let rig = NotchRig(
+            clock: { menu.now }, popUpMenuOnScreen: { menu.open },
+            perform: { _ in
+                menu.track()
+                return true
+            })
         rig.pointer.location = rig.global(x: 0, y: rig.metrics.h / 2)
         rig.host.showControls()
         menu.track = {

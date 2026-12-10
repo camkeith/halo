@@ -327,6 +327,68 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func recentCopyConfirmsOnlyAnAcceptedWrite(reject: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let words = "Synthetic explicit Recent copy"
+        let id = DictationHistory.key(try await dictate(fixture.store, words, outcome: .inserted))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let writer = ShelfCopyWriter(board, rejectsWrites: reject)
+        var announcements: [String] = []
+        let model = DictationsModel(
+            retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { DictationsModelTests.status }),
+            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            pasteboard: writer, settings: temporaryHistorySettings(),
+            environment: .init(announce: { announcements.append($0) }))
+        await model.attach(fixture.store)
+        var copies: [Task<Void, Never>] = []
+        let rig = NotchRig(
+            copyRow: { id, isEligible in
+                copies.append(Task { await model.copyFromShelf(id: id, isEligible: isEligible) })
+            })
+        let tools = NotchToolsRig(rig: rig)
+        let cache = RecentDictationsCache(lastSession: { nil })
+        cache.onRows = { rig.host.setShelf($0) }
+        await cache.attach(fixture.store)
+        rig.update { $0.settings.showRecentDictations = true }
+        _ = try #require(tools.openDial())
+        rig.host.perform(.toggleRecent)
+        try #require(tools.dial?.shelf.first?.accessibilityActions == ["Copy"])
+        let copy = try #require(rig.canvas.actions).copyRow
+        copy(id)
+        let attempt = try #require(copies.last)
+        await attempt.value
+
+        #expect(writer.attempts == 1)
+        #expect(board.string(forType: .string) == (reject ? nil : words))
+        #expect(model.copiedID == (reject ? nil : id))
+        #expect(announcements == (reject ? [] : ["Copied"]))
+    }
+
+    private final class ShelfCopyWriter: PasteboardWriting {
+        let writer: PasteboardWriter
+        let rejectsWrites: Bool
+        private(set) var attempts = 0
+
+        init(_ board: NSPasteboard, rejectsWrites: Bool) {
+            writer = PasteboardWriter(pasteboard: board, sourceBundleID: "")
+            self.rejectsWrites = rejectsWrites
+        }
+
+        var changeCount: Int { writer.changeCount }
+        var accessBehavior: PasteboardAccess { writer.accessBehavior }
+        var promiseServed: Bool { writer.promiseServed }
+        func writePromise(_ text: String) -> PasteboardWriteResult { writer.writePromise(text) }
+        func restore(_ snapshot: ClipboardSnapshot) -> Bool { writer.restore(snapshot) }
+        func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
+            attempts += 1
+            if rejectsWrites { return .rejected(previous: changeCount, prepared: nil) }
+            return writer.writePlain(text, markers: markers)
+        }
+    }
+
     @Test func retainedShelfCopyRequiresAnActionableRowAndDeliveredStoredWords() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -440,7 +502,12 @@ import Testing
             retried.append($0)
             return nil
         }
-        let rig = NotchRig(effects: effects, clock: { 10 }, perform: { wordActions.append($0) })
+        let rig = NotchRig(
+            effects: effects, clock: { 10 },
+            perform: {
+                wordActions.append($0)
+                return true
+            })
         let status = StatusItemController(
             openWindow: {}, openOnboarding: {}, openDiagnostics: {}, menuWillShow: {})
         rig.notices.status = status

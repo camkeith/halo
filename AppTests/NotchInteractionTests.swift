@@ -34,12 +34,12 @@ import Testing
     }
 
     @Test func copyShowsTheCheckmarkForOneSecond() async throws {
-        let rig = NotchToolsRig()
+        let rig = NotchToolsRig(rig: NotchRig(perform: { $0 == .copyLast }))
         rig.last = Self.transcript()
         rig.sync()
         let copy = try #require(rig.openDial()?.slots[2])
         #expect(copy.symbol == "doc.on.doc")
-        // The renderer shows the checkmark and hands the action to the tools, as the live link wires it.
+        // The renderer holds the checkmark after the injected write succeeds.
         rig.rig.host.perform(copy.action)
         #expect(rig.dial?.slots[2]?.symbol == "checkmark")
         #expect(rig.dial?.slots[2]?.label == "Copied")
@@ -448,7 +448,10 @@ import Testing
 
     @Test func aShelfThatCannotFitRoutesToDictationsInstead() throws {
         var actions: [DialAction] = []
-        let rig = NotchRig(perform: { actions.append($0) })
+        let rig = NotchRig(perform: {
+            actions.append($0)
+            return true
+        })
         let shallow = NotchMetrics(
             fixture: .init(size: CGSize(width: 1728, height: 700), leftAuxWidth: 771, rightAuxWidth: 772, h: 32, m: 34))
         rig.update {
@@ -515,7 +518,12 @@ import Testing
     }
 
     @Test func arrowsMoveTheFocusAndReturnRunsTheFocusedControl() {
-        let rig = NotchToolsRig()
+        var actions: [DialAction] = []
+        let mounted = NotchRig(perform: {
+            actions.append($0)
+            return $0 == .copyLast
+        })
+        let rig = NotchToolsRig(rig: mounted)
         rig.last = Self.transcript()
         rig.sync()
         rig.rig.host.showControls()
@@ -525,6 +533,7 @@ import Testing
         #expect(rig.dial?.slots[2]?.id == .copy)
         rig.rig.host.dialKey(.activate)
         // Copy ran: its slot shows the checkmark.
+        #expect(actions == [.copyLast])
         #expect(rig.dial?.slots[2]?.symbol == "checkmark")
         #expect(rig.rig.host.pinned)
         // Esc closes.
@@ -583,7 +592,11 @@ import Testing
             dialPinned: {
                 pinned = $0
                 registrar.apply(desired())
-            }, perform: { actions.append($0) })
+            },
+            perform: {
+                actions.append($0)
+                return true
+            })
         func press(_ hotkey: SessionHotkey) throws -> SessionKeyRoute {
             let key = try #require(registrar.key(for: hotkey))
             let route = SessionKeys.route(key, dialPinned: pinned)
@@ -713,7 +726,12 @@ import Testing
 
     @Test func theFirstCapturingDialShowsTheHintWithoutReplacingCaptureControls() throws {
         var actions: [DialAction] = []
-        let rig = NotchRig(clock: { 10 }, perform: { actions.append($0) })
+        let rig = NotchRig(
+            clock: { 10 },
+            perform: {
+                actions.append($0)
+                return true
+            })
         rig.update {
             $0.presentingChord = "⌃⇧⌘H"
             $0.state = .listening(.toggle, sessionID: UUID())

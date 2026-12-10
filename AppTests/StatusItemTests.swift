@@ -29,7 +29,7 @@ import Testing
     ) -> StatusItemController.Menu {
         let menu = StatusItemController.Menu()
         menu.actions = StatusItemController.Actions(
-            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false })
         menu.update(
             layout: .make(attention: attention, onboardingComplete: true), onboardingComplete: true,
             content: Content.make(dictation), shortcuts: shortcuts)
@@ -158,7 +158,8 @@ import Testing
     ) -> StatusItemController {
         let status = StatusItemController(
             openWindow: openWindow, openOnboarding: {}, openDiagnostics: openDiagnostics, menuWillShow: {})
-        status.attach(.init(start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {}), shortcuts: .fixed())
+        status.attach(
+            .init(start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false }), shortcuts: .fixed())
         return status
     }
 
@@ -220,8 +221,14 @@ import Testing
         let menu = Self.menu(Dictation(transcript: Self.transcript))
         menu.actions = StatusItemController.Actions(
             start: {}, stop: {}, togglePause: {}, pasteLast: { calls.append("paste") },
-            copyLast: { calls.append("copy") }, pasteLastAsSpoken: { calls.append("pasteSpoken") },
-            copyLastAsSpoken: { calls.append("copySpoken") })
+            copyLast: {
+                calls.append("copy")
+                return true
+            }, pasteLastAsSpoken: { calls.append("pasteSpoken") },
+            copyLastAsSpoken: {
+                calls.append("copySpoken")
+                return true
+            })
         for item in [menu.pasteItem, menu.pasteSpokenItem, menu.copyItem, menu.copySpokenItem] {
             menu.menu.performActionForItem(at: menu.menu.index(of: item))
         }
@@ -266,7 +273,7 @@ import Testing
         let menu = Self.menu(Dictation(state: .listening(.handsFree, sessionID: Self.session)))
         menu.actions = StatusItemController.Actions(
             start: { calls.append("start") }, stop: { calls.append("stop") }, togglePause: {}, pasteLast: {},
-            copyLast: {}, insertNow: { calls.append("insertNow") }, cancelDictation: { calls.append("cancel") })
+            copyLast: { false }, insertNow: { calls.append("insertNow") }, cancelDictation: { calls.append("cancel") })
         for item in [menu.dictationItem, menu.cancelItem] {
             menu.menu.performActionForItem(at: menu.menu.index(of: item))
         }

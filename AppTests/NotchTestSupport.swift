@@ -117,7 +117,7 @@ import Testing
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
         dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },
         copyRow: @escaping @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in },
-        perform: @escaping @MainActor (DialAction) -> Void = { _ in }
+        perform: @escaping @MainActor (DialAction) -> Bool = { _ in false }
     ) {
         let canvas = canvas
         let log = AnnouncementLog()
@@ -216,12 +216,18 @@ import Testing
                 self.calls.append("pasteLast")
                 if let last = self.last { self.inserted.append(last.text) }
             },
-            copyLast: { [unowned self] in self.calls.append("copyLast") },
+            copyLast: { [unowned self] in
+                self.calls.append("copyLast")
+                return true
+            },
             pasteLastAsSpoken: { [unowned self] in
                 self.calls.append("pasteLastAsSpoken")
                 if let last = self.last { self.inserted.append(last.rawText) }
             },
-            copyLastAsSpoken: { [unowned self] in self.calls.append("copyLastAsSpoken") },
+            copyLastAsSpoken: { [unowned self] in
+                self.calls.append("copyLastAsSpoken")
+                return true
+            },
             insertNow: { [unowned self] in self.calls.append("insertNow") },
             cancelDictation: { [unowned self] in self.calls.append("cancelDictation") })
         var deps = NotchTools.Dependencies(

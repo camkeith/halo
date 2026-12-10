@@ -359,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
             },
             showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
-            copyLastTranscript: { [weak self] in self?.dictation?.controller.copyLast() },
+            copyLastTranscript: { [weak self] in _ = self?.dictation?.controller.copyLast() },
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 Task { await self.storeDidOpen(store) }

@@ -51,8 +51,8 @@ import HaloUI
 
     // MARK: Controls
 
-    /// A dial control (D12): the status menu's action behind it.
-    func perform(_ action: DialAction) {
+    /// Dispatches the status menu's action. For Copy, true means the clipboard accepted the write.
+    @discardableResult func perform(_ action: DialAction) -> Bool {
         let actions = deps.actions
         switch action {
         case .startDictation: actions.start()
@@ -61,15 +61,16 @@ import HaloUI
         // While writing, "Don't insert" is the same cancel: it keeps the words for Paste Last.
         case .cancelDictation, .cancelKeepingWords: actions.cancelDictation()
         case .pasteLast: actions.pasteLast()
-        case .copyLast: actions.copyLast()
+        case .copyLast: return actions.copyLast()
         case .pasteLastAsSpoken: actions.pasteLastAsSpoken()
-        case .copyLastAsSpoken: actions.copyLastAsSpoken()
+        case .copyLastAsSpoken: return actions.copyLastAsSpoken()
         case .openDictations: deps.openDictations(lastID)
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
         case .toggleAIEdit: undoAIEditFromShortcut()
-        case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: break
+        case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: return false
         }
+        return true
     }
 
     struct AIEditCommand: Equatable {

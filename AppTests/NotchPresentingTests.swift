@@ -499,6 +499,66 @@ import Testing
             (fields + fixture.noticeAnnouncements).allSatisfy { !$0.localizedCaseInsensitiveContains(privateWords) })
     }
 
+    @Test(arguments: [false, true])
+    func dialCopyConfirmsOnlyAnAcceptedWrite(reject: Bool) async throws {
+        let fixture = BarFixture(noTextField: true)
+        let controller = fixture.dictation
+        let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
+        let tools = NotchTools(
+            .init(
+                actions: .init(
+                    start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { controller.copyLast() }),
+                settings: settings, cleanup: CleanupSettings(defaults: NotchRig.scratchDefaults()),
+                lastTranscript: { controller.lastTranscript }))
+        let link = fixture.liveLink(workspace: NotificationCenter(), perform: tools.perform, read: { .normalWindow })
+        let host = link.host
+        tools.host = host
+        defer {
+            host.setScreenSuppressed(true)
+            fixture.stop()
+        }
+        controller.startFromMenu()
+        controller.stop()
+        try #require(await eventually { controller.lastOutcomeSessionID != nil })
+        let session = try #require(controller.lastTranscript?.sessionID)
+        let words = "Synthetic explicit dial copy"
+        controller.replaceLastTranscript(id: session, text: words)
+        #expect(fixture.copiedWords != words)
+        fixture.rejectClipboardWrites = reject
+
+        link.shortcutsChanged()
+        var snapshot = host.snapshot
+        snapshot.surface = .island
+        snapshot.metrics = .thisMac
+        snapshot.reduceMotion = true
+        snapshot.state = .idle
+        host.update(snapshot)
+        host.showControls()
+        try #require(host.committed == .dial(withText: true))
+        host.dialKey(.right)
+        try #require(host.committedContent?.focus == .slot(2))
+        host.dialKey(.activate)
+
+        #expect(fixture.copiedWords == (reject ? nil : words))
+        guard case .dial(let dial)? = host.committedContent?.body else {
+            Issue.record("Expected the mounted dial after Copy")
+            return
+        }
+        #expect(dial.slots[2]?.symbol == (reject ? "doc.on.doc" : "checkmark"))
+        #expect(dial.slots[2]?.label == (reject ? "Copy last dictation" : "Copied"))
+        if !reject {
+            fixture.rejectClipboardWrites = true
+            host.dialKey(.activate)
+            #expect(fixture.copiedWords == nil)
+            guard case .dial(let retried)? = host.committedContent?.body else {
+                Issue.record("Expected the mounted dial after a rejected repeat Copy")
+                return
+            }
+            #expect(retried.slots[2]?.symbol == "doc.on.doc")
+            #expect(retried.slots[2]?.label == "Copy last dictation")
+        }
+    }
+
     @Test func passwordFieldWordsStayOffTheDialAfterAnEmptyDictation() async throws {
         let privateWords = "Synthetic cobalt orchard phrase"
         let ordinaryWords = "Synthetic ordinary words"
@@ -839,8 +899,9 @@ import Testing
         func caretContext(token: ElementToken) -> CaretContext? { nil }
     }
 
-    private final class RejectingPasteboard: PasteboardStore {
+    private final class SwitchablePasteboard: PasteboardStore {
         let board: NSPasteboard
+        var rejectsWrites = false
         init(_ board: NSPasteboard) { self.board = board }
         var changeCount: Int { board.changeCount }
         var accessBehavior: NSPasteboard.AccessBehavior { board.accessBehavior }
@@ -848,7 +909,9 @@ import Testing
             board.prepareForNewContents(with: options)
         }
         func clearContents() -> Int { board.clearContents() }
-        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { false }
+        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool {
+            !rejectsWrites && board.writeObjects(objects)
+        }
     }
 
     private final class FullScreenReads {
@@ -880,6 +943,11 @@ import Testing
         let canvas = FakeNotchCanvas()
         let pointer = NotchTestPointer()
         private let pasteboard = NSPasteboard.withUniqueName()
+        private let destination: SwitchablePasteboard
+        var rejectClipboardWrites: Bool {
+            get { destination.rejectsWrites }
+            set { destination.rejectsWrites = newValue }
+        }
         var copiedWords: String? { pasteboard.string(forType: .string) }
         private weak var panel: FloatingBarPanel?
         private(set) var noticeAnnouncements: [String] = []
@@ -900,7 +968,9 @@ import Testing
             let scope: @MainActor @Sendable () -> ControlScope = {
                 appNotAllowed ? .chosenAppsOnly : (noTextField ? .full : .notGranted)
             }
-            let destination: any PasteboardStore = failCopy ? RejectingPasteboard(pasteboard) : pasteboard
+            let destination = SwitchablePasteboard(pasteboard)
+            destination.rejectsWrites = failCopy
+            self.destination = destination
             let sessionKeys = sessionKeys
             let inserter = TextInserter(
                 accessibility: accessibility, pasteboard: PasteboardWriter(pasteboard: destination, sourceBundleID: ""),
@@ -976,7 +1046,7 @@ import Testing
             hasRetryAudio: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             silenceClock: any InsertionClock = SystemInsertionClock(),
-            perform: @escaping @MainActor (DialAction) -> Void = { _ in },
+            perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })

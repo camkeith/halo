@@ -176,8 +176,9 @@ public final class TextInserter {
     }
 
     /// Copy Last Transcript (D9): a normal string with no markers, because the user chose to copy.
-    public func copy(_ text: String) {
-        _ = pasteboard.writePlain(text, markers: false)
+    public func copy(_ text: String) -> Bool {
+        if case .written = pasteboard.writePlain(text, markers: false) { return true }
+        return false
     }
 
     // MARK: Routes

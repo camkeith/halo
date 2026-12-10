@@ -421,7 +421,10 @@ extension LocalStore: DictationsStore {}
     }
 
     private func writeCopy(_ text: String, id: String) {
-        _ = pasteboard.writePlain(text, markers: false)
+        guard case .written = pasteboard.writePlain(text, markers: false) else {
+            if copiedID == id { copiedID = nil }
+            return
+        }
         copiedID = id
         environment.announce(DictationsCopy.copied)
         Task { [weak self] in
