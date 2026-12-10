@@ -19,6 +19,7 @@ import Observation
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
+    @ObservationIgnored let openMicrophoneSettings: @MainActor () -> Void
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
@@ -28,6 +29,7 @@ import Observation
     var quickAskShortcut: QuickAskShortcut?
     @ObservationIgnored var quickAskLookup = ShortcutLookup.fixed()
     weak var dictation: DictationController?
+
     var draft = ""
     struct DraftFile: Identifiable {
         let id = UUID().uuidString
@@ -74,6 +76,7 @@ import Observation
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
         languageModels: LanguageModelCoordinator? = nil,
         openModels: ((ModelSpec.ID) -> Void)? = nil,
+        openMicrophoneSettings: @escaping @MainActor () -> Void = { SystemSettingsPane.microphone.open() },
         writeReplyToPasteboard: ((String) -> Bool)? = nil,
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
@@ -84,6 +87,7 @@ import Observation
         self.chooseFiles = chooseFiles ?? Self.openPanel
         self.languageModels = languageModels
         self.openModels = openModels
+        self.openMicrophoneSettings = openMicrophoneSettings
         self.writeReplyToPasteboard = writeReplyToPasteboard ?? Self.writeToGeneralPasteboard
         self.presentReplyMenu = presentReplyMenu
     }

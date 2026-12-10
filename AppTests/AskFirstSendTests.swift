@@ -614,6 +614,64 @@ import Testing
         #expect(board.changeCount == changeCount)
     }
 
+    @Test(arguments: [false, true])
+    func micWithoutPermissionShowsOpenSettings(quickAsk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        let library = LibraryWindowModel(store: fixture.store, registry: .shipping, defaults: defaults)
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let runner = AskRunner(store: fixture.store, service: AskFirstSendTests.RecordingService(), tier: .essentials)
+        var settingsOpens = 0
+        let session = AskSession(store: fixture.store, runner: runner, openMicrophoneSettings: { settingsOpens += 1 })
+        let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
+        let panel =
+            quickAsk
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, openInHalo: { _, _ in false }) : nil
+        panel?.summon()
+        let window = try #require(main?.window ?? panel?.panel)
+        window.setFrameAutosaveName("")
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            panel?.hide()
+            main?.window.close()
+        }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var history = DictationHistorySink.none
+        history.willCapture = { Issue.record("The permission popover must not begin a capture session") }
+        let dictation = makeDictation(defaults: defaults, board: board, microphoneAccess: { .denied }, history: history)
+        defer { dictation.stopListening() }
+        AskComposerDictation.install(on: dictation, main: { main }, quickAsk: { panel }, isKey: { $0 === window })
+        session.dictation = dictation
+        let field = try await composer(in: window)
+        try #require(window.makeFirstResponder(field))
+        field.insertText("Unsent question", replacementRange: NSRange(location: 0, length: 0))
+
+        let priorWindows = Set(NSApp.windows.map(\.windowNumber))
+        try pressDockedMic(in: window, field: field)
+        func popoverWindow() -> NSWindow? {
+            NSApp.windows.first { child in
+                child.isVisible && !priorWindows.contains(child.windowNumber)
+                    && child.frame.intersects(window.frame)
+            }
+        }
+        try await AskFirstSendTests.waitForAsk { popoverWindow() != nil }
+        let child = try #require(popoverWindow())
+        #expect(settingsOpens == 0)
+        // The SwiftUI button is not an NSButton. Click the trailing action in the real popover.
+        let content = try #require(child.contentView)
+        let bounds = content.convert(content.bounds, to: nil)
+        try click(in: child, at: NSPoint(x: bounds.maxX - 60, y: bounds.midY))
+        try await AskFirstSendTests.waitForAsk { !child.isVisible }
+        #expect(settingsOpens == 1)
+        #expect(dictation.state == .idle)
+        #expect(session.draft == "Unsent question")
+    }
+
     private func pressDockedMic(in window: NSWindow, field: AskComposerTextView) throws {
         window.contentView?.layoutSubtreeIfNeeded()
         let scroll = try #require(field.enclosingScrollView)
@@ -622,6 +680,10 @@ import Testing
         let point = NSPoint(
             x: bounds.maxX + metrics.fieldInset - metrics.inset - 1.5 * metrics.control - metrics.micToSend,
             y: bounds.minY - metrics.fieldToRow - metrics.control / 2)
+        try click(in: window, at: point)
+    }
+
+    private func click(in window: NSWindow, at point: NSPoint) throws {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(
                 NSEvent.mouseEvent(
@@ -646,7 +708,11 @@ import Testing
         return try #require(find())
     }
 
-    private func makeDictation(defaults: UserDefaults, board: NSPasteboard) -> DictationController {
+    private func makeDictation(
+        defaults: UserDefaults, board: NSPasteboard,
+        microphoneAccess: @escaping @MainActor () -> MicrophoneAccess = { .granted },
+        history: DictationHistorySink = .none
+    ) -> DictationController {
         let ax = UnexpectedAX()
         let clock = SystemInsertionClock()
         let inserter = TextInserter(
@@ -661,7 +727,7 @@ import Testing
             .init(
                 source: FixtureKeySource(), hotkeys: { _ in G0NoHotkeys() }, shortcuts: .fixed(),
                 settings: DictationSettings(defaults: defaults, globe: { .doNothing }), capture: FixtureCapture(),
-                microphoneAccess: { .granted },
+                microphoneAccess: microphoneAccess,
                 inputs: { .init(defaultInput: input, devices: [input], lidClosed: false) },
                 transcriber: DictationTranscriber(
                     prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
@@ -674,7 +740,8 @@ import Testing
                 accessibility: ax, scope: { .full }, trusted: { _ in true },
                 frontmost: { .init(pid: 100, bundleID: "test.other-app", name: "Other App", bundleURL: nil) },
                 isActive: { false }, voiceOverRunning: { false }, announcer: Announcer { _ in }, clock: clock,
-                personalization: PersonalizationSettings(defaults: defaults), commonWords: SpellCheckerCommonWords()))
+                history: history, personalization: PersonalizationSettings(defaults: defaults),
+                commonWords: SpellCheckerCommonWords()))
     }
 
     private struct UnexpectedSnapshot: ClipboardSnapshotting {

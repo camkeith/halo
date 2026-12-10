@@ -351,6 +351,7 @@ struct AskSessionComposer: View {
     let send: @MainActor () -> Void
     @State private var dropTargeted = false
     @State private var pasteEditor: AskSession.DraftFile?
+    @State private var showsMicrophonePermission = false
 
     var body: some View {
         let scope = session.scope
@@ -375,6 +376,8 @@ struct AskSessionComposer: View {
                     && (chatID == nil ? session.canSend : canSendInThread),
                 mic: micState,
                 micTooltip: "Click or hold \(dictationKey) to dictate",
+                micPopover: showsMicrophonePermission
+                    ? .init(text: "Halo needs microphone access to dictate.", actionTitle: "Open Settings") : nil,
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
@@ -424,6 +427,11 @@ struct AskSessionComposer: View {
                 chooseModel: { session.chooseModel($0) },
                 getModel: session.getModel,
                 mic: toggleMic,
+                micPopoverAction: {
+                    showsMicrophonePermission = false
+                    session.openMicrophoneSettings()
+                },
+                dismissMicPopover: { showsMicrophonePermission = false },
                 noticeAction: undoQueuedRemoval ?? session.getModel,
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
@@ -487,6 +495,11 @@ struct AskSessionComposer: View {
             field.focus()
             controller.finishFromComposer(fieldID: id)
         } else {
+            guard controller.hasMicrophoneAccess else {
+                showsMicrophonePermission = true
+                return
+            }
+            showsMicrophonePermission = false
             field.focus()
             guard let id = field.dictationFieldID else { return }
             controller.startFromComposer(fieldID: id)
