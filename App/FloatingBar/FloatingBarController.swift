@@ -100,6 +100,9 @@ enum FloatingBarStateMap {
     private var captureDisplay: UInt32?
     private var noticeDisplay: UInt32?
     private var model = FloatingBarModel.hidden
+    #if DEBUG
+        var renderedModel: FloatingBarModel { model }
+    #endif
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?

@@ -439,6 +439,66 @@ import Testing
         #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
     }
 
+    @Test(arguments: [NoticeQueue.Surface.notch, .floatingBar])
+    func failedDictationNoticesDoNotExposeTheWords(surface: NoticeQueue.Surface) async throws {
+        let privateWords = "Synthetic cobalt orchard phrase"
+        let fixture = BarFixture(
+            speech: ScriptedSpeech([.success(privateWords)]).transcriber, appNotAllowed: true)
+        let link = fixture.liveLink(workspace: NotificationCenter(), read: { .normalWindow })
+        defer {
+            link.host.setScreenSuppressed(true)
+            fixture.stop()
+        }
+        link.start()
+        // Route the real settlement to either renderer without relying on the Mac's physical displays.
+        fixture.dictation.beforeCapturePaint = nil
+        fixture.selectSurface(surface == .notch ? .island : .floatingBar)
+        fixture.notices.selectSurface = { surface }
+        fixture.notices.onChange = { [weak host = fixture.host] in
+            if let host { host.update(host.snapshot) }
+        }
+
+        fixture.dictation.startFromMenu()
+        fixture.dictation.stop()
+
+        try #require(await eventually { fixture.notices.queue.visible?.notice.row == .d5 })
+        let outcome = DictationOutcome.failed(.copiedInstead(.appNotAllowed, appName: "Notes"))
+        #expect(fixture.dictation.lastOutcome == outcome)
+        #expect(fixture.dictation.lastTranscript?.rawText == privateWords)
+        let shown = try #require(fixture.notices.queue.visible)
+        #expect(shown.surface == surface)
+
+        let notice: HaloNotice
+        let surfaceLabel: String
+        switch surface {
+        case .notch:
+            let content = try #require(fixture.canvas.commits.last?.content)
+            guard case .notice(let drawn) = content.body else {
+                Issue.record("The notch did not draw the settled notice")
+                return
+            }
+            notice = drawn
+            surfaceLabel = content.accessibilityValue
+        case .floatingBar:
+            _ = try fixture.visiblePanel()
+            let model = fixture.bar.renderedModel
+            notice = try #require(model.notice)
+            surfaceLabel = model.accessibilityLabel
+        }
+        #expect(notice.sourceSessionID == fixture.dictation.lastOutcomeSessionID)
+        #expect(notice.title == "Halo can't type into Notes.")
+        #expect(surfaceLabel.contains("Halo can't type into Notes."))
+        let spoken = try #require(fixture.noticeAnnouncements.last)
+        #expect(spoken.contains("Halo can't type into Notes."))
+
+        let fields = [
+            notice.title, notice.detail, notice.action?.verb, notice.action?.caption,
+            notice.accessibilityTitle, notice.accessibilityDetail, surfaceLabel, notice.announce.text,
+        ].compactMap { $0 }
+        #expect(
+            (fields + fixture.noticeAnnouncements).allSatisfy { !$0.localizedCaseInsensitiveContains(privateWords) })
+    }
+
     @Test func pasteAndCopyCaptionsFollowLiveShortcutChanges() async throws {
         let fixture = BarFixture(noTextField: true)
         let shortcuts = CaptionShortcuts()
@@ -696,6 +756,7 @@ import Testing
         private let pasteboard = NSPasteboard.withUniqueName()
         var copiedWords: String? { pasteboard.string(forType: .string) }
         private weak var panel: FloatingBarPanel?
+        private(set) var noticeAnnouncements: [String] = []
         var visibilityAtPresentingAnnouncement: Bool?
         var sizeAtPresentingAnnouncement: CGSize?
 
@@ -703,12 +764,15 @@ import Testing
             noticeClock: TestClock? = nil, displays: BarDisplays? = nil,
             history: DictationHistorySink = .none, speech: DictationTranscriber? = nil,
             effects: NoticeCenter.Effects = .init(), noTextField: Bool = false, failCopy: Bool = false,
-            captureAnnouncements: PresentationAnnouncement? = nil
+            captureAnnouncements: PresentationAnnouncement? = nil, appNotAllowed: Bool = false
         ) {
             let defaults = NotchRig.scratchDefaults()
             let clock = SystemInsertionClock()
-            let accessibility: any AccessibilityClient = noTextField ? NoFocusedElement() : LiveAccessibilityClient()
-            let scope: @MainActor @Sendable () -> ControlScope = { noTextField ? .full : .notGranted }
+            let accessibility: any AccessibilityClient =
+                noTextField || appNotAllowed ? NoFocusedElement() : LiveAccessibilityClient()
+            let scope: @MainActor @Sendable () -> ControlScope = {
+                appNotAllowed ? .chosenAppsOnly : (noTextField ? .full : .notGranted)
+            }
             let destination: any PasteboardStore = failCopy ? RejectingPasteboard(pasteboard) : pasteboard
             let sessionKeys = sessionKeys
             let inserter = TextInserter(
@@ -733,7 +797,7 @@ import Testing
                     cleaner: .passThrough, cleanupSettings: CleanupSettings(defaults: defaults), lowPower: { false },
                     inserter: inserter, accessibility: accessibility, scope: scope, trusted: { _ in false },
                     frontmost: {
-                        guard noTextField else { return nil }
+                        guard noTextField || appNotAllowed else { return nil }
                         return FrontmostApp(pid: 501, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
                     }, isActive: { false }, voiceOverRunning: { false },
                     announcer: DictationAnnouncer(
@@ -771,7 +835,9 @@ import Testing
             host = IslandHost(island)
             host.update(IslandHost.Snapshot())
             announcement.record = { [weak self] text in
-                guard let self, text == IslandHost.presentingOn else { return }
+                guard let self else { return }
+                self.noticeAnnouncements.append(text)
+                guard text == IslandHost.presentingOn else { return }
                 self.visibilityAtPresentingAnnouncement = self.panel?.isVisible
                 self.sizeAtPresentingAnnouncement = self.panel?.frame.size
             }

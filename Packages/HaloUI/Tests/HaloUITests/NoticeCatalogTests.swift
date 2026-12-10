@@ -57,15 +57,6 @@ enum NoticeFixtures {
         #expect(d9.detail == nil)
     }
 
-    @Test func noFieldCarriesTranscriptText() {
-        let transcript = "meet me at the station at noon"
-        let notices = NoticeFixtures.everyNotice(app: "Mail", device: "Studio Display Microphone")
-        for notice in notices {
-            let fields = [notice.title, notice.detail, notice.action?.verb, notice.announce.text].compactMap { $0 }
-            for field in fields { #expect(!field.contains(transcript)) }
-        }
-    }
-
     @Test func livesFollowTheAction() {
         for notice in all {
             let expected: TimeInterval =
