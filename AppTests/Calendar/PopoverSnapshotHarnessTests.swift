@@ -29,7 +29,7 @@ import Testing
         let frame = window.frame.union(child.frame).intersection(screen.frame)
         try #require(frame.contains(child.frame))
         try #require(!window.frame.contains(child.frame))
-        let image = try await WindowSnapshot.capture(window)
+        let image = try await WindowSnapshot.capture(window, requiredChildCount: 1)
         #expect(image.width == Int(frame.width * window.backingScaleFactor))
         #expect(image.height == Int(frame.height * window.backingScaleFactor))
     }
