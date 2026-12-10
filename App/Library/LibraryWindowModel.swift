@@ -49,6 +49,7 @@ final class LibraryWindowModel {
 
     @ObservationIgnored var host = Host()
     @ObservationIgnored var askRunner: AskRunner?
+    @ObservationIgnored weak var askNotices: AskNotices?
     /// The window's undo manager; the controller points it at its window, tests at their own.
     @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }
     /// A VoiceOver announcement; tests record it.
@@ -451,6 +452,7 @@ final class LibraryWindowModel {
             guard let self else { return }
             state.selection.remove(LibraryWindowState.rowID(.chat, id))
             if state.path.last == .item(.chat, id) { state.back() }
+            askNotices?.chatDeleted(id)
             announce("Chat deleted.")
         }
         write(nil, onSuccess: didDelete) { [askRunner] store, _ in
@@ -563,12 +565,12 @@ final class LibraryWindowModel {
 
     private func deleteTrashRow(_ rowID: String) {
         guard let row = state.trashRows.first(where: { $0.id == rowID }) else { return }
+        if row.kind == .chat {
+            deleteChatImmediately(row.itemID)
+            return
+        }
         write(nil) { store, _ in
-            if row.kind == .chat {
-                try await store.deleteConversationNow(id: row.itemID)
-            } else {
-                try await store.deleteNoteNow(id: row.itemID)
-            }
+            try await store.deleteNoteNow(id: row.itemID)
             return []
         }
     }

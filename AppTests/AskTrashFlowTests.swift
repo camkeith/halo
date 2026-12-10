@@ -147,6 +147,68 @@ import Testing
         #expect(try await store.trashRows().map(\.kind) == [.note])
     }
 
+    @Test func trashDeleteNowClearsRetainedFollowUpAndUnreadNotice() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let id = try await store.insertNote(title: "Same-ID note", body: "Keep this note", createdAt: now)
+        let sharedBytes = Data("Shared attachment".utf8)
+        let shared = AskDraftAttachment(data: sharedBytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: shared.hash, name: "Shared.txt")
+        let scope = AskScope(shipped: [.dictations])
+        func firstVersion(_ text: String) throws -> AskVersion {
+            let thread = AskThread.start(text: text, attachments: [card], lookIn: scope, at: now)
+            return try #require(thread.selectedPath().first)
+        }
+        let first = try firstVersion("Erase this chat")
+        try await store.createConversation(id: id, firstVersion: first, attachments: [shared], at: now)
+        let survivor = try await store.createConversation(
+            firstVersion: firstVersion("Keep this chat"), attachments: [shared], at: now)
+        try await store.trashNote(id: id, at: now)
+
+        let service = HeldGeneration()
+        let app = AppDelegate()
+        app.configureLibrary(
+            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
+            defaults: LibraryTestStore.defaults(), askVisibility: { .init() }, makeStore: { _ in store })
+        await app.openStore()
+        let library = app.libraryModel
+        let runner = try #require(library.askRunner)
+        let controller = app.makeMainWindowController()
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+        let notices = try #require(controller.askNotices)
+
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        try await runner.enqueue(chatID: id, versionID: first.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let followUp = AskVersion(turnID: UUID().uuidString, ordinal: 1, text: "Unsent", sentAt: now, lookIn: scope)
+        try await runner.queueMessage(in: id, version: followUp, attachments: [], model: model)
+        library.moveChatToTrash(id)
+        let chatRow = LibraryWindowState.rowID(.chat, id)
+        try await waitUntil { library.state.trashRows.map(\.id) == [chatRow] }
+        try #require(await runner.queuedMessage(in: id)?.version == followUp)
+        notices.completed(chatID: survivor, title: "Keep this chat")
+        notices.completed(chatID: id, title: "Erase this chat")
+        try #require(notices.notice?.chatID == id)
+
+        library.makeActions().deleteNow(chatRow)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(await runner.queuedMessage(in: id) == nil)
+        #expect(notices.unread == [survivor])
+        #expect(notices.notice == nil)
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(try await store.trashRows().map(\.kind) == [.note])
+        #expect(try await store.conversation(id: survivor)?.selectedPath().first?.attachments == [card])
+        #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
+        #expect(await service.requestCount == 1)
+    }
+
     @Test func deleteImmediatelyConfirmsBeforeErasingOnlyTheOpenChat() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

@@ -271,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             askRunner = runner
             askQuit = AskQuit(runner: runner)
             libraryModel.askRunner = runner
+            libraryModel.askNotices = notices
             askSession = AskSession(
                 store: store, runner: runner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })

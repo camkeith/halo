@@ -58,6 +58,11 @@ import Observation
 
     func quickOpened(_ chatID: String) { quickChats.insert(chatID) }
 
+    func chatDeleted(_ chatID: String) {
+        quickChats.remove(chatID)
+        markSeen(chatID)
+    }
+
     func refreshVisibility() {
         let visible = visibility()
         if visible.mainIsActiveAndKey, let chatID = visible.mainChat {
