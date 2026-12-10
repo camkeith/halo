@@ -127,7 +127,7 @@ import Testing
         let y = strip.contentView.bounds.minY
         let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
         let point = gridPoint(x: x, hour: 10.5, in: document)
-        let block = try #require(blockAnchor(in: document, at: point))
+        let block = try #require(blockAnchor(for: key, in: document, at: point))
         model.selection = .event(key)
         popovers.openWeekEvent(try #require(model.occurrences[key]), in: model, calendar: section.calendar, at: block)
         try #require(await eventually { model.openPopover == .event(key) })
@@ -190,7 +190,7 @@ import Testing
             guard let column else { return false }
             let newX = TimeGutterView.width + (CGFloat(column) + 0.5) * strip.configuration.columnWidth
             let newPoint = gridPoint(x: newX, hour: 11.5, in: document)
-            guard let newBlock = blockAnchor(in: document, at: newPoint) else { return false }
+            guard let newBlock = blockAnchor(for: resolvedKey, in: document, at: newPoint) else { return false }
             let frame = window.convertToScreen(newBlock.convert(newBlock.bounds, to: nil))
             // The arrow can be on either side, depending on the screen edge.
             let gap = min(abs(child.frame.minX - frame.maxX), abs(child.frame.maxX - frame.minX))
@@ -267,7 +267,7 @@ import Testing
         strip.contentView.scroll(to: NSPoint(x: 0, y: 8 * 64))
         strip.reflectScrolledClipView(strip.contentView)
         let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
-        let anchor = try #require(blockAnchor(in: document, at: gridPoint(x: x, hour: 10.5, in: document)))
+        let anchor = try #require(blockAnchor(for: oldKey, in: document, at: gridPoint(x: x, hour: 10.5, in: document)))
         model.selection = .event(oldKey)
         section.popovers.openWeekEvent(
             try #require(model.occurrences[oldKey]), in: model, calendar: section.calendar, at: anchor)
@@ -367,7 +367,7 @@ import Testing
         }
         scroll(to: 8 * 64)
         let x = TimeGutterView.width + strip.configuration.columnWidth * 2.5
-        let block = try #require(blockAnchor(in: document, at: gridPoint(x: x, hour: 10.5, in: document)))
+        let block = try #require(blockAnchor(for: key, in: document, at: gridPoint(x: x, hour: 10.5, in: document)))
         let originalAnchor = block.convert(block.bounds, to: root)
         model.selection = .event(key)
         popovers.openWeekEvent(event, in: model, calendar: section.calendar, at: block)
@@ -459,13 +459,14 @@ import Testing
         return view.subviews.lazy.compactMap { findStrip(in: $0) }.first
     }
 
-    private func blockAnchor(in view: NSView, at point: NSPoint) -> NSView? {
-        if type(of: view) == NSView.self, view.subviews.isEmpty, view.bounds.height == 64,
+    private func blockAnchor(for key: OccurrenceKey, in view: NSView, at point: NSPoint) -> NSView? {
+        if view is CalendarContextMenuAnchor.ContextView,
+            view.identifier?.rawValue == "calendar-event-context-\(key.itemID)", !view.isHiddenOrHasHiddenAncestor,
             view.bounds.intersection(view.visibleRect).contains(view.convert(point, from: nil))
         {
             return view
         }
-        return view.subviews.lazy.compactMap { blockAnchor(in: $0, at: point) }.first
+        return view.subviews.lazy.compactMap { blockAnchor(for: key, in: $0, at: point) }.first
     }
 
     @Test(arguments: [true, false])
