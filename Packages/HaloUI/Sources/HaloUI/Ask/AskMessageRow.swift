@@ -162,7 +162,7 @@ public struct AskMessageRow: View {
                                 .onSubmit { if canSend { perform(.send) } }
                                 .onExitCommand { perform(.cancel) }
                             HStack {
-                                if canAddFiles { Button("Add Files…") { perform(.addFiles) } }
+                                if canAddFiles { AskInlineButton(title: "Add Files…") { perform(.addFiles) } }
                                 Button(message.lookIn.label) {
                                     if let view = anchor.view {
                                         LookInMenu(input: message.lookIn.menu, onToggle: toggleLookIn).popUp(

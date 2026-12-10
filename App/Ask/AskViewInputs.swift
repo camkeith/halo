@@ -48,7 +48,7 @@ enum AskViewInputs {
         _ transcript: AskSession.Transcript, version: AskVersion, now: Date, edit: AskSession.MessageEdit? = nil,
         count: Int = 1
     ) -> AskMessageInput {
-        let cards = (edit?.cards ?? Array(version.attachments.indices)).compactMap { index in
+        let savedCards = (edit?.cards ?? Array(version.attachments.indices)).compactMap { index in
             let ref = version.attachments[index]
             return transcript.blobs[ref.blobHash].map { blob in
                 card(
@@ -58,7 +58,8 @@ enum AskViewInputs {
         }
         let format = AskTimeFormat()
         return AskMessageInput(
-            text: edit?.text ?? version.text, cards: cards, lookIn: lookIn(edit?.lookIn ?? version.lookIn),
+            text: edit?.text ?? version.text, cards: savedCards + (edit?.addedFiles.map(draftCard) ?? []),
+            lookIn: lookIn(edit?.lookIn ?? version.lookIn),
             time: format.time(version.sentAt, now: now), sentTooltip: format.sentTooltip(version.sentAt),
             ordinal: version.ordinal, count: count)
     }
@@ -87,6 +88,7 @@ enum AskViewInputs {
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,
         branch: (@MainActor (String) -> Void)? = nil,
+        addEditFiles: (@MainActor (UUID) -> Void)? = nil,
         showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
@@ -96,6 +98,7 @@ enum AskViewInputs {
         let preview = session.preview
         let edit = session.edit
         let changing = session.isChangingVersion
+        let attaching = session.isAttaching
         return versions.flatMap { version -> [AskThreadRow] in
             let draft = edit.flatMap { $0.versionID == version.id ? $0 : nil }
             let count = canChangeVersion && edit == nil ? (counts[version.turnID] ?? 1) : 1
@@ -108,15 +111,21 @@ enum AskViewInputs {
                             get: { session.edit?.id == draft.id ? session.edit?.text ?? draft.text : draft.text },
                             set: { text in session.changeEdit(draft.id) { $0.text = text } })
                     },
-                    canSend: !changing
+                    canSend: !changing && !attaching
                         && (draft.map {
-                            !$0.cards.isEmpty || !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            $0.attachmentCount > 0 || !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         } ?? false),
-                    canAddFiles: false, canEdit: canChangeVersion && edit == nil,
+                    canAddFiles: canChangeVersion && addEditFiles != nil
+                        && (draft.map { $0.attachmentCount < AskAttachmentLimits.perMessage } ?? false),
+                    canEdit: canChangeVersion && edit == nil,
                     appearance: appearance,
                     cards: AskCardActions(remove: { card in
-                        guard let draft, let index = Int(card) else { return }
-                        session.removeEditCard(draft.id, index: index)
+                        guard let draft else { return }
+                        if let index = Int(card) {
+                            session.removeEditCard(draft.id, index: index)
+                        } else {
+                            session.removeAddedEditFile(draft.id, fileID: card)
+                        }
                     }),
                     toggleLookIn: { kind in
                         guard let draft else { return nil }
@@ -125,6 +134,7 @@ enum AskViewInputs {
                     perform: { action in
                         switch action {
                         case .edit: session.beginEdit(version)
+                        case .addFiles: if let draft { addEditFiles?(draft.id) }
                         case .cancel: if let draft { session.cancelEdit(draft.id) }
                         case .send: if let draft { Task { await session.sendEdit(draft.id) } }
                         case .previous: Task { await session.stepVersion(version.id, by: -1) }

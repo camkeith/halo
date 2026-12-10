@@ -82,6 +82,14 @@ struct AskOwnerView: View {
                                     canChangeVersion: target?.versionID == nil,
                                     moveToTrash: { if chatID == id { library.moveChatToTrash(id) } },
                                     branch: { library.branchChat(id, through: $0) },
+                                    addEditFiles: { editID in
+                                        Task {
+                                            guard chatID == id, library.state.askSearchVersionID == nil,
+                                                let window = field.window
+                                            else { return }
+                                            await session.attachEditFiles(editID, in: window)
+                                        }
+                                    },
                                     showCitation: { record, source, anchor in
                                         showCitation(record, source: source, anchor: anchor, chat: id)
                                     }) + queuedRows(in: id, transcript: $0, appearance: appearance)

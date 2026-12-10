@@ -56,6 +56,9 @@ import Observation
         var text: String
         var lookIn: AskScope
         var cards: [Int]
+        var addedFiles: [DraftFile] = []
+
+        var attachmentCount: Int { cards.count + addedFiles.count }
     }
 
     init(
@@ -344,17 +347,37 @@ import Observation
         changeEdit(id) { $0.cards.removeAll { $0 == index } }
     }
 
+    func removeAddedEditFile(_ id: UUID, fileID: String) {
+        changeEdit(id) { $0.addedFiles.removeAll { $0.id == fileID } }
+    }
+
+    func attachEditFiles(_ id: UUID, in window: NSWindow) async {
+        guard !isAttaching, !isSending, !isChangingVersion, !isRevealingSearch,
+            let edit, edit.id == id, edit.attachmentCount < AskAttachmentLimits.perMessage,
+            visibleVersion(edit.versionID) != nil
+        else { return }
+        isAttaching = true
+        defer { isAttaching = false }
+        let urls = await chooseFiles(window)
+        guard !Task.isCancelled, !urls.isEmpty, let draft = self.edit, draft.id == id else { return }
+        let batch = await AskAttachmentReader.read(urls, existing: draft.attachmentCount)
+        guard !Task.isCancelled, self.edit?.id == id, visibleVersion(edit.versionID) != nil else { return }
+        changeEdit(id) { $0.addedFiles.append(contentsOf: batch.files.map { DraftFile(file: $0) }) }
+        notice = batch.failures.first?.message ?? batch.notice
+    }
+
     func cancelEdit(_ id: UUID) {
         guard !isChangingVersion, edit?.id == id else { return }
         edit = nil
     }
 
     func sendEdit(_ id: UUID) async {
-        guard let edit, edit.id == id, var thread = transcript?.thread,
+        guard !isAttaching, let edit, edit.id == id, var thread = transcript?.thread,
             let original = visibleVersion(edit.versionID),
-            !edit.cards.isEmpty || !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            edit.attachmentCount > 0 || !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return }
-        let refs = edit.cards.map { original.attachments[$0] }
+        let files = edit.addedFiles.map(\.file)
+        let refs = edit.cards.map { original.attachments[$0] } + files.map(\.reference)
         guard
             let fork = thread.edit(
                 versionID: original.id, text: edit.text, attachments: refs, lookIn: edit.lookIn, at: .now)
@@ -362,7 +385,7 @@ import Observation
             cancelEdit(id)
             return
         }
-        await saveFork(fork, from: original.id, closingEdit: id)
+        await saveFork(fork, from: original.id, attachments: files.map(\.draft), closingEdit: id)
     }
 
     func retry(_ versionID: String) async {
@@ -371,12 +394,14 @@ import Observation
         await saveFork(fork, from: versionID)
     }
 
-    private func saveFork(_ fork: AskVersion, from versionID: String, closingEdit: UUID? = nil) async {
+    private func saveFork(
+        _ fork: AskVersion, from versionID: String, attachments: [AskDraftAttachment] = [], closingEdit: UUID? = nil
+    ) async {
         let model = modelForNextReply()
         await changeVersion(of: versionID) { [self] chatID in
             let epoch = try await runner.prepareAdmission()
             try await store.addVersion(
-                turnID: fork.turnID, version: fork, attachments: [], select: true, startsReply: true)
+                turnID: fork.turnID, version: fork, attachments: attachments, select: true, startsReply: true)
             if edit?.id == closingEdit { edit = nil }
             try await runner.enqueue(chatID: chatID, versionID: fork.id, model: model, epoch: epoch)
         }
@@ -407,6 +432,10 @@ import Observation
         guard chatRead == read, visibleVersion(versionID) != nil else { return }
         do {
             try await work(chatID)
+        } catch StoreError.invalidAttachment {
+            if chatRead == read {
+                notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
+            }
         } catch {
             if chatRead == read { notice = "Ask can’t open your library right now." }
         }
