@@ -428,6 +428,12 @@ Rendered contrast, as light / dark. These are glyph cores or dot centers against
 
 The native Increase Contrast captures show the hovered chip and day outlines and the bounded range band. They do not seed a pending preview; the existing offscreen layout regression covers pending text with Increase Contrast on and off. The plain hover fixture shows a quiet fill. The focus ring on December 10 is distinct from selection on December 9 in both appearances, but the light focus capture highlights January 4 instead of the seeded December 11. The dark capture highlights December 11 as intended. The rendered light state therefore disagrees with the fixture model; a likely cause is the live pointer updating the fixture's hover state. Keep 9.5 open until the focus fixture reliably renders the intended day in both appearances and a complete fresh review run passes.
 
+#### Fresh registry capture (task 9.5)
+
+At `875f4774007f03b24a5f09fb32e8462476da00f7`, a slotted Debug build passed and the built app completed the native snapshot run under the shared GUI lock. The run used a new, empty destination under `build/date-picker-83-ViSExC/`; its `snapshots.log` SHA-256 is `d573a2879319a8bf9fcfea2b715a71295b9e0f887243f5ff4c9727240a419980`. The log ends with `snapshot done`. The verifier matched all 446 PNG headers to their receipts, including 54 picker images and both Lens images. All 390 other baseline filenames, key states and dimensions match. The suite recorded 436 key windows and 10 intentionally non-activating panels, with no `key=false`. Both Lens images and every open-picker image have a positive popover size; the field gallery has none. Four- and six-row month popovers both measure 338x498 pt in light and dark.
+
+The two fresh focus images show December 9 selected, December 10 focused and December 11 hovered, with no stray hover on January 4. In both fresh Lens images the arrow points to the range control, the picker is not clipped, and the toolbar and sidebar remain in frame. This verifies capture and these targeted visual checks only. Task 9.5 still needs review of all 28 fresh pairs and a complete native contrast pass, including a pending preview with Increase Contrast enabled.
+
 ### First-time-user review (task 10.1)
 
 Fixture walkthrough, 2026-12-09. Used the retained whole-window captures in `build/date-picker-54-snapshots` and the pending capture in `build/date-picker-55-snapshots` alongside the current state suites. This is a review of discoverability and state behavior, not a live usability session or a new snapshot receipt.
