@@ -118,6 +118,44 @@ import Testing
         #expect(state.effectiveLens.range == rolling)
     }
 
+    @Test func changingCalendarPeriodKeepsTheRollingLens() {
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(id: "before", title: "Earlier dictation", createdAt: december(5)),
+            LibraryItem(id: "current", title: "This week's dictation", createdAt: december(12)),
+            LibraryItem(id: "next", title: "Next week's dictation", createdAt: december(13)),
+        ])
+        var state = state(.shipping, snapshot: snapshot)
+        state.calendar.firstWeekday = 1
+        state.fixedNow = december(13, hour: 0).addingTimeInterval(-1)
+        state.setMode(.timeline)
+        state.setCalendarPeriod(.week)
+        state.chooseLensRangePreset(.thisWeek)
+        #expect(state.timelineDays.flatMap(\.rows).map(\.itemID) == ["current"])
+
+        state.setMode(.calendar)
+        #expect(state.calendarGrid.interval == range(6, 13))
+        #expect(state.calendarGrid.days.flatMap(\.items).map(\.itemID) == ["current"])
+        state.setCalendarPeriod(.month)
+        #expect(state.calendarGrid.period == .month)
+        #expect(state.calendarGrid.days.flatMap(\.items).map(\.itemID) == ["current"])
+        state.setMode(.list)
+        #expect(state.lens.rangePreset == .thisWeek)
+        #expect(state.effectiveLens.range == range(6, 13))
+        #expect(state.listRows.map(\.itemID) == ["current"])
+
+        state.fixedNow = december(13, hour: 0)
+        #expect(state.rangeOption == .thisWeek)
+        #expect(state.effectiveLens.range == range(13, 20))
+        #expect(state.listRows.map(\.itemID) == ["next"])
+        state.setMode(.calendar)
+        state.setCalendarPeriod(.week)
+        #expect(state.calendarGrid.interval == range(13, 20))
+        #expect(state.lens.rangePreset == .thisWeek)
+        state.stepCalendar(by: 1)
+        #expect(state.lens.rangePreset == nil)
+        #expect(state.effectiveLens.range == range(20, 27))
+    }
+
     @Test func aFixedRangeCanMatchAPresetWithoutBecomingRelative() {
         var state = state()
         state.fixedNow = december(7)

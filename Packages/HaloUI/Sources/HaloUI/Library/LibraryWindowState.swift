@@ -586,10 +586,9 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// Week or Month: keeps the period that holds the current anchor.
     public mutating func setCalendarPeriod(_ period: CalendarGrid.Period) {
         guard period != calendarPeriod else { return }
-        let range = effectiveLens.range
-        let anchor = range?.start ?? now
         calendarPeriod = period
-        if range != nil { lens.range = calendarGrid.grid(containing: anchor).interval }
+        // Switching presentation must not turn a rolling preset into a fixed range.
+        if lens.rangePreset == nil, lens.range != nil { lens.range = calendarGrid.interval }
     }
 
     // MARK: Palette
