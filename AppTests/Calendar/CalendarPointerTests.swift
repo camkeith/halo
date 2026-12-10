@@ -52,6 +52,65 @@ import Testing
     }
 }
 
+@MainActor @Suite struct CalendarSlotPointerTests {
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func clickingAnEmptyWeekSlotClosesDetailsAndPlacesTheCursorAtTheClickedDayAndMinute() async throws {
+        let harness = CalendarModelHarness(events: [CalendarModelHarness.event("review", day: 9, hour: 12)])
+        try #require(await harness.drawn(["review"]))
+        harness.setAccessibility(reduceMotion: true)
+        let model = harness.model
+        model.scrollAnchor.minute = 11 * 60
+        let settings = CalendarSettings()
+        let router = CalendarFixtureRouter()
+        let popovers = CalendarPopoverCoordinator(router: router)
+        let window = show(
+            CalendarDayWeekView(
+                model: model, settings: settings, calendar: .current, now: FakeCalendar.date(9, 11),
+                isFocused: true, popovers: popovers),
+            size: CGSize(width: 910, height: 480))
+        defer {
+            popovers.dismissEventImmediately()
+            window.close()
+        }
+        let key = CalendarModelHarness.key("review")
+        model.selection = .event(key)
+        try #require(await eventually { popovers.canOpenSelectedWeekEvent(in: model) })
+        try #require(popovers.openSelectedWeekEvent(in: model, calendar: .current, beforeOpen: {}))
+        let visibleChild = window.childWindows?.first(where: \.isVisible)
+        let child = try #require(visibleChild)
+        let strip = try #require(popovers.weekGrid)
+        let document = try #require(strip.documentView)
+        #expect(strip.contentView.bounds.minY > 0)
+
+        // Thursday is the fourth visible column. Aim just inside its 4:00 PM row, not the event's day.
+        let x = TimeGutterView.width + 3.5 * strip.configuration.columnWidth
+        let y = 16 * settings.hourHeight + 0.25
+        let inDocument = NSPoint(x: x, y: document.isFlipped ? y : document.bounds.height - y)
+        try #require(document.visibleRect.contains(inDocument))
+        let point = document.convert(inDocument, to: nil)
+        let root = try #require(window.contentView)
+        let eventY = 12.5 * settings.hourHeight
+        let eventPoint = document.convert(
+            NSPoint(
+                x: TimeGutterView.width + 2.5 * strip.configuration.columnWidth,
+                y: document.isFlipped ? eventY : document.bounds.height - eventY), to: nil)
+        let eventHit = root.hitTest(eventPoint)
+        #expect(!(eventHit is CalendarEmptySlotTarget.SlotView), "The slot target must not cover an event.")
+        let hit = root.hitTest(point)
+        let target = try #require(hit as? CalendarEmptySlotTarget.SlotView)
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        target.mouseDown(with: event)
+        try #require(await eventually { model.selection == nil }, "The click must reach the empty grid.")
+        #expect(await eventually { !child.isVisible })
+        #expect(model.openPopover == nil)
+        #expect(model.slotCursor == FakeCalendar.date(10, 16))
+        #expect(router.performed.isEmpty)
+    }
+}
+
 @MainActor @Suite(.serialized) struct CalendarPopoverAnchorTests {
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func weekAllDayBarUsesTheClickedDayForPointerAndFirstVisibleDayForKeyboard() async throws {

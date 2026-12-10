@@ -513,6 +513,11 @@ import SwiftUI
     func dismissEventImmediately() {
         if eventPositioning != nil || overflowShown || dictationAnchor != nil { presenter.close(immediately: true) }
     }
+
+    func dismissForEmptySlot() {
+        datePicker?.closeGoToDate()
+        dismissEventImmediately()
+    }
 }
 
 private struct CalendarDictationDetails: View {

@@ -171,8 +171,21 @@ struct CalendarDayColumnView: View {
                 isToday: calendar.isDate(day.date, inSameDayAs: context.now), dayStart: grid.settings.dayStart,
                 dayEnd: grid.settings.dayEnd, hourHeight: grid.layout.hourHeight
             )
-            .contentShape(Rectangle())
-            .onTapGesture { context.select(nil) }
+            .overlay {
+                CalendarEmptySlotTarget { y in
+                    placeSlot(at: y, on: day.date, hourHeight: grid.layout.hourHeight, calendar: calendar)
+                }
+            }
+            if context.model.selection == nil, let slot = context.model.slotCursor,
+                calendar.isDate(slot, inSameDayAs: day.date)
+            {
+                let y = CGFloat(CalendarTimeRules.wallClockMinute(of: slot, in: calendar)) / 60 * grid.layout.hourHeight
+                Rectangle().fill(HaloTokens.Color.graphite.color)
+                    .frame(width: max(0, width - 8), height: 2)
+                    .offset(x: 4, y: y)
+                    .accessibilityLabel("Selected time: \(CalendarTimeText.time(slot, calendar: calendar))")
+                    .allowsHitTesting(false)
+            }
             if context.model.service.skeletonDue, day.blocks.isEmpty, day.more.isEmpty {
                 loadingBlocks(hourHeight: grid.layout.hourHeight)
             }
@@ -199,6 +212,16 @@ struct CalendarDayColumnView: View {
         .onChange(of: timedDay, initial: true) {
             updateDepartures(for: timedDay, canDrawEvents: canDrawEvents, hiddenCalendars: hiddenCalendars)
         }
+    }
+
+    private func placeSlot(at y: CGFloat, on day: Date, hourHeight: CGFloat, calendar: Calendar) {
+        let minute = min(CalendarTimeRules.minutesPerDay - 1, max(0, Int(y / hourHeight * 60)))
+        guard let slot = CalendarTimeRules.resolve(hour: minute / 60, minute: minute % 60, onDay: day, in: calendar)
+        else { return }
+        context.beforeOpenEvent()
+        context.popovers.dismissForEmptySlot()
+        context.select(nil)
+        context.model.slotCursor = slot
     }
 
     private func updateDepartures(for day: TimedDay, canDrawEvents: Bool, hiddenCalendars: Set<String>) {
@@ -350,6 +373,28 @@ struct CalendarDayColumnView: View {
                 }
                 .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
             }
+        }
+    }
+}
+
+struct CalendarEmptySlotTarget: NSViewRepresentable {
+    let placeSlot: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> SlotView { SlotView() }
+
+    func updateNSView(_ view: SlotView, context: Context) { view.placeSlot = placeSlot }
+
+    final class SlotView: NSView {
+        var placeSlot: ((CGFloat) -> Void)?
+        override var isFlipped: Bool { true }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard !event.modifierFlags.contains(.control) else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(point) else { return }
+            placeSlot?(point.y)
         }
     }
 }
