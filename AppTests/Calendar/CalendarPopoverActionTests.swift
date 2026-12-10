@@ -41,7 +41,19 @@ import Testing
         let fixture = try Fixture(hasCalendarApp: true, link: Fixture.callLink)
         defer { fixture.closeDetails() }
         let surface = try await fixture.openDetails(in: view)
-        let join = try #require(await openButton(in: surface, title: "Join"))
+        func primaryJoin(in view: NSView) -> NSButton? {
+            guard !view.isHidden else { return nil }
+            if let button = view as? NSButton, button.title == "Join", button.isEnabled, button.keyEquivalent == "\r" {
+                return button
+            }
+            return view.subviews.lazy.compactMap { primaryJoin(in: $0) }.first
+        }
+        try #require(
+            await eventually {
+                surface.layoutSubtreeIfNeeded()
+                return primaryJoin(in: surface) != nil
+            }, "Expected a visible primary Join button in \(view) details.")
+        let join = try #require(primaryJoin(in: surface))
         #expect(join.toolTip == "Opens the call in your browser")
         #expect(join.keyEquivalent == "\r")
         #expect(fixture.workspace.opened.isEmpty)

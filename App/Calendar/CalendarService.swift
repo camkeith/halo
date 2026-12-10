@@ -52,6 +52,8 @@ nonisolated struct CalendarSyncClock: Sendable {
 
     /// The section's search snapshot lives outside the grid caches and must be purged in the same turn.
     @ObservationIgnored var onEventDataInvalidated: (() -> Void)?
+    /// Publish a catalog-resolved visibility change to the drawn model after both caches are filtered.
+    @ObservationIgnored var onHiddenCalendarIDsChanged: (() -> Void)?
     @ObservationIgnored let store: CalendarStore
     @ObservationIgnored private let clock: CalendarSyncClock
     @ObservationIgnored private var period: (interval: DateInterval, scale: Scale)?
@@ -437,10 +439,12 @@ nonisolated struct CalendarSyncClock: Sendable {
                 cache.retain(in: window)
             }
             if result.calendars != calendars {
+                let previousHiddenIDs = hiddenCalendarIDs
                 calendars = result.calendars
                 let hiddenIDs = hiddenCalendarIDs
                 cache.removeOccurrences(inCalendars: hiddenIDs)
                 yearCache.removeOccurrences(inCalendars: hiddenIDs)
+                if hiddenIDs != previousHiddenIDs { onHiddenCalendarIDsChanged?() }
             }
             fetchFailed = false
         } else {

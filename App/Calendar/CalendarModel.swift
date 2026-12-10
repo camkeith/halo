@@ -121,6 +121,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private var lastWeekEvent: CalendarOccurrence?
     @ObservationIgnored private var weekPresentation: UUID?
     @ObservationIgnored private var weekEventRouter: (any CalendarLinkRouter)?
+    @ObservationIgnored weak var stripCoordinator: CalendarStripRepresentable.Coordinator?
     @ObservationIgnored weak var weekStrip: CalendarStripState?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
@@ -158,6 +159,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         }
         service.show(period.interval, scale: Self.scale(period.view))
         rebuild()
+        service.onHiddenCalendarIDsChanged = { [weak self] in self?.reload() }
         observeService()
         tasks.append(Task { [weak self] in await self?.reloadHaloItems() })
     }

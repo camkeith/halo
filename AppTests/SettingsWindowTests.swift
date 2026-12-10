@@ -156,7 +156,13 @@ import Testing
         }
         let section = harness.section
         let grid = NSHostingView(rootView: CalendarSectionView(section: section))
-        grid.frame = NSRect(x: 0, y: 0, width: 896, height: 500)
+        let gridWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 896, height: 500), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        gridWindow.isReleasedWhenClosed = false
+        gridWindow.contentView = grid
+        gridWindow.orderFront(nil)
+        defer { gridWindow.close() }
         var sources = Self.sources(FakeWorld())
         sources.calendar = section
         let controller = SettingsWindowController(sources: sources)
@@ -169,18 +175,24 @@ import Testing
         try #require(
             await eventually {
                 pane.layoutSubtreeIfNeeded()
-                grid.layoutSubtreeIfNeeded()
                 return self.descendants(NSDatePicker.self, in: pane).count == 2
-                    && self.descendants(DayStripScrollView.self, in: grid).first?.documentView?.bounds.width == 896
             })
         let pickers = descendants(NSDatePicker.self, in: pane)
         let start = try #require(pickers.first { $0.accessibilityLabel() == "Day starts at" })
         let end = try #require(pickers.first { $0.accessibilityLabel() == "Day ends at" })
         #expect(start.dateValue.timeIntervalSinceReferenceDate == 8 * 3600)
         #expect(end.dateValue.timeIntervalSinceReferenceDate == 18 * 3600)
+        try #require(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                guard let strip = self.descendants(DayStripScrollView.self, in: grid).first else { return false }
+                return strip.contentSize.width > TimeGutterView.width
+                    && strip.documentView?.bounds.width == strip.contentSize.width
+                    && strip.documentView?.bounds.height == 24 * harness.section.settings.hourHeight
+            })
         let strip = try #require(descendants(DayStripScrollView.self, in: grid).first)
         let document = try #require(strip.documentView as? NSHostingView<AnyView>)
-        let before = try #require(workingHoursSamples(in: document))
+        let before = try #require(workingHoursSamples(in: document, columnWidth: strip.configuration.columnWidth))
         #expect(before[0] == before[2] && before[0] != before[1])
 
         for (picker, hour) in [(start, 6), (end, 20)] {
@@ -193,7 +205,9 @@ import Testing
         #expect(
             await eventually {
                 grid.layoutSubtreeIfNeeded()
-                return self.workingHoursSamples(in: document) == [before[1], before[1], before[1]]
+                return self.workingHoursSamples(in: document, columnWidth: strip.configuration.columnWidth) == [
+                    before[1], before[1], before[1],
+                ]
             })
         #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
         #expect(strip.documentView === document)
@@ -240,15 +254,17 @@ import Testing
         (view as? T).map { [$0] } ?? view.subviews.flatMap { descendants(type, in: $0) }
     }
 
-    private func workingHoursSamples(in document: NSHostingView<AnyView>) -> [NSColor]? {
+    private func workingHoursSamples(in document: NSHostingView<AnyView>, columnWidth: CGFloat) -> [NSColor]? {
         let renderer = ImageRenderer(
             content: document.rootView.frame(width: document.bounds.width, height: document.bounds.height)
                 .background(HaloTokens.Color.ground.color).environment(\.colorScheme, .light))
         guard let image = renderer.cgImage else { return nil }
         let bitmap = NSBitmapImageRep(cgImage: image)
-        // Sample today's column between rules: 7:15, 10:15 and 19:15 in the 96-pt-per-hour grid.
+        // Wednesday is the third column of the fixture’s Monday-first week.
+        let x = Int(TimeGutterView.width + 2.5 * columnWidth)
+        let hourHeight = document.bounds.height / 24
         let samples = [7, 10, 19].compactMap { hour in
-            bitmap.colorAt(x: Int(TimeGutterView.width) + 2 * 120 + 60, y: hour * 96 + 24)?.usingColorSpace(.sRGB)
+            bitmap.colorAt(x: x, y: Int((CGFloat(hour) + 0.25) * hourHeight))?.usingColorSpace(.sRGB)
         }
         return samples.count == 3 ? samples : nil
     }

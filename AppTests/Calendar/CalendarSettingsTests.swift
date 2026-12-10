@@ -234,6 +234,19 @@ import Testing
                 && section.model.period.interval.start == start
         }
 
+        func expectMountedWeek(start: Date, zone: TimeZone, sourceLocation: SourceLocation = #_sourceLocation) async {
+            guard !(await eventually { showsWeek(start: start, zone: zone) }) else { return }
+            Issue.record(
+                "Mounted week did not converge to \(start) in \(zone.identifier)", sourceLocation: sourceLocation)
+            let picker = descendant(NSDatePicker.self, in: content)
+            let strip = section.model.weekStrip
+            #expect(picker?.timeZone == zone, sourceLocation: sourceLocation)
+            #expect(picker?.dateValue == start, sourceLocation: sourceLocation)
+            #expect(strip?.window.calendar.timeZone == zone, sourceLocation: sourceLocation)
+            #expect(strip?.visibleDays.first == start, sourceLocation: sourceLocation)
+            #expect(section.model.period.interval.start == start, sourceLocation: sourceLocation)
+        }
+
         let key = CalendarModelHarness.key("review")
         try #require(await eventually { showsWeek(start: localStart, zone: calendar.timeZone) })
         try #require(await eventually { section.model.occurrences[key] != nil })
@@ -244,12 +257,12 @@ import Testing
         checkbox.performClick(nil)
         #expect(store.load().timeZoneSupport)
         #expect(section.model.openPopover == nil)
-        #expect(await eventually { showsWeek(start: londonStart, zone: london) })
+        await expectMountedWeek(start: londonStart, zone: london)
 
         checkbox.performClick(nil)
         #expect(!store.load().timeZoneSupport)
         #expect(store.load().displayZoneID == london.identifier)
-        #expect(await eventually { showsWeek(start: localStart, zone: calendar.timeZone) })
+        await expectMountedWeek(start: localStart, zone: calendar.timeZone)
     }
 
     @Test func declinedCheckboxUpdatesTheCalendarEventCount() async throws {

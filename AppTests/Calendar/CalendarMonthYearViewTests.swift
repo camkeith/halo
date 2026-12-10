@@ -88,18 +88,20 @@ import Testing
 
     @Test func aPillTitleWrapsToTwoLinesAtAWord() throws {
         let title = "Quarterly planning review"
-        let layout = month(
-            FakeCalendar.date(1), [occurrence("plan", title: title, day: 8, hour: 10)],
-            cell: CGSize(width: 200, height: 100))
-        let cell = try #require(
-            layout.rows.joined().first { calendar.isDate($0.date, inSameDayAs: FakeCalendar.date(8)) })
-        let pill = try #require(cell.pills.first)
-        #expect(pill.titleLines.count == 2)
-        let first = try #require(pill.titleLines.first)
-        #expect(title.hasPrefix(first))
-        // The break falls at a word: the title continues with a space after the first line.
-        // The break falls at a word, never inside one, with the whole title shown.
-        #expect(pill.titleLines == ["Quarterly planning", "review"])
+        let event = occurrence("plan", title: title, day: 8, hour: 10)
+        func pill(atWidth width: CGFloat) throws -> MonthPill<OccurrenceKey> {
+            let layout = month(FakeCalendar.date(1), [event], cell: CGSize(width: width, height: 100))
+            let day = try #require(layout.rows.joined().first { calendar.isDate($0.date, inSameDayAs: event.start) })
+            return try #require(day.pills.first)
+        }
+        let wide = try pill(atWidth: 320)
+        #expect(wide.titleLines == [title])
+        let time = try #require(wide.time)
+        let measure = FixedMeasure()
+        let chrome = 4 * MonthLayout<OccurrenceKey>.horizontalPadding + MonthLayout<OccurrenceKey>.dotWidth
+        let width =
+            chrome + measure.width(of: time, role: .time) + measure.width(of: "Quarterly planning", role: .title)
+        #expect(try pill(atWidth: width).titleLines == ["Quarterly planning", "review"])
     }
 
     @Test func moreCountsTheHiddenEvents() throws {

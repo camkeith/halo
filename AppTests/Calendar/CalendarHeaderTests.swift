@@ -123,7 +123,7 @@ import Testing
             window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: .current))
         strip.columnWidth = 100
         let coordinator = CalendarStripRepresentable.Coordinator()
-        coordinator.model = model
+        coordinator.attach(to: model)
 
         coordinator.crossed(offset: 40, strip: strip)
         #expect(harness.section.subtitle == "2 events this week")
@@ -179,7 +179,7 @@ import Testing
         let strip = DayStripScrollView(frame: NSRect(x: 0, y: 0, width: 960, height: 400))
         let coordinator = CalendarStripRepresentable.Coordinator()
         coordinator.view = strip
-        coordinator.model = model
+        coordinator.attach(to: model)
         coordinator.applyScrollAnchor(model.scrollAnchor, request: section.scrollRequest)
         #expect(model.scrollAnchor.minute == 14 * 60)
     }
@@ -516,7 +516,7 @@ import Testing
             window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: .current))
         strip.columnWidth = 100
         let coordinator = CalendarStripRepresentable.Coordinator()
-        coordinator.model = model
+        coordinator.attach(to: model)
         var writes = 0
         for offset in stride(from: 0.0, through: 260.0, by: 5.0) {
             let flag = ObservationFlag()
@@ -531,6 +531,44 @@ import Testing
         // Columns 1, 2 and 3 (from 50, 150 and 250): three changes for 53 frames; column 0 is where it was.
         #expect(writes == 3)
         #expect(model.stripPosition.leadingDay == FakeCalendar.date(10))
+    }
+
+    @Test(arguments: [CalendarViewKind.day, .week])
+    func retiredStripCannotCommitItsOldTimeZone(view: CalendarViewKind) throws {
+        let model = CalendarSectionHarness().model.model
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        var london = local
+        london.timeZone = try #require(TimeZone(identifier: "Europe/London"))
+        let day = DateComponents(year: 2026, month: 12, day: 7)
+        let oldStart = try #require(local.date(from: day))
+        let newStart = try #require(london.date(from: day))
+        let oldStrip = CalendarStripState(
+            window: DayStripWindow(around: oldStart, weekdaysOnly: false, calendar: local))
+        let newStrip = CalendarStripState(
+            window: DayStripWindow(around: newStart, weekdaysOnly: false, calendar: london))
+        let oldCoordinator = CalendarStripRepresentable.Coordinator()
+        let newCoordinator = CalendarStripRepresentable.Coordinator()
+        oldCoordinator.attach(to: model)
+        oldCoordinator.calendar = local
+        newCoordinator.attach(to: model)
+        oldCoordinator.detach()  // SwiftUI can dismantle the old strip after making its replacement.
+        newCoordinator.calendar = london
+        newCoordinator.periodColumns = view == .week ? 7 : 1
+        let period = CalendarPeriod(view: view, interval: DateInterval(start: newStart, duration: 86_400))
+        model.show(period)
+        model.stripPosition = CalendarStripPosition(leadingDay: newStart)
+
+        oldCoordinator.crossed(offset: oldStrip.columnWidth, strip: oldStrip)
+        #expect(model.stripPosition.leadingDay == newStart)
+        oldCoordinator.settled(strip: oldStrip)
+        #expect(model.period == period)
+        oldCoordinator.detach()  // SwiftUI can dismantle the old strip after making its replacement.
+        newStrip.offset = newStrip.columnWidth
+        newCoordinator.crossed(offset: newStrip.offset, strip: newStrip)
+        newCoordinator.settled(strip: newStrip)
+        #expect(model.period.interval.start == newStrip.window.date(atColumn: 1))
+        #expect(model.stripPosition.leadingDay == model.period.interval.start)
     }
 
     // MARK: Helpers
