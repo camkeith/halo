@@ -25,7 +25,7 @@
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
             language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil,
-            selectedLanguageModel: ModelSpec.ID? = nil
+            selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -53,7 +53,7 @@
             let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
-            let window = SettingsWindowController.makeWindow(tabs: [
+            var panes: [SettingsWindowController.Tab] = [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
@@ -63,7 +63,9 @@
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
-            ])
+            ]
+            if let ask { panes.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 5) }
+            let window = SettingsWindowController.makeWindow(tabs: panes, selectedIndex: ask == nil ? 1 : 5)
             if startsAtBottom { scrollToEnd(window) }
             if let offset { scroll(window, to: offset) }
             return window
@@ -112,6 +114,9 @@
 
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
         static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
+        static func askDefaultsWindow() -> NSWindow {
+            window(dictation, ask: AskSettingsView(model: nil, storage: AskSettingsHost.storageLine(312_000_000)) {})
+        }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
             paneWindow(5, language: language, scrollTo: offset)
         }

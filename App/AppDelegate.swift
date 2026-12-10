@@ -729,8 +729,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let ultra = ModelRegistry.parakeetUltra.id
         let alwaysOn = AlwaysOnSettings(defaults: .standard)
         let history = historySettingsModel
-        return SettingsWindowController(
-            sources: SettingsWindowController.Sources(
+        return makeSettingsWindow(
+            SettingsWindowController.Sources(
                 settings: dictation.settings,
                 cleanup: dictation.cleanupSettings,
                 personalization: dictation.personalization,
@@ -812,6 +812,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
                 lowPower: LowPowerState()))
+    }
+
+    /// Enrich the actual Settings window only when the isolated Ask library is in use.
+    func makeSettingsWindow(_ base: SettingsWindowController.Sources) -> SettingsWindowController {
+        #if DEBUG
+            if previewsAsk, let store = localStore, let askSession {
+                var sources = base
+                sources.ask = AskSettingsHost.Sources(
+                    model: { [weak askSession, weak languageModels] in
+                        guard let askSession, let id = askSession.modelID,
+                            let spec = askSession.qualifiedModels.first(where: { $0.id == id })
+                        else { return nil }
+                        return id == languageModels?.mainModelID ? "Same as main model (\(spec.name))" : spec.name
+                    },
+                    getModel: { [weak askSession] in askSession?.getModel() },
+                    storageBytes: { try await store.askStorageBytes() })
+                return SettingsWindowController(sources: sources)
+            }
+        #endif
+        return SettingsWindowController(sources: base)
     }
 
     /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and

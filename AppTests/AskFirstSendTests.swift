@@ -144,7 +144,7 @@ import Testing
     }
 }
 
-@Suite @MainActor struct AskSettingsTests {
+@Suite(.serialized) @MainActor struct AskSettingsTests {
     @Test func getModelSelectsTierRow() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

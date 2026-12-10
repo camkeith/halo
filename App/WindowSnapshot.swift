@@ -149,6 +149,7 @@
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
+            ("ask-settings-defaults", { S.askDefaultsWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),

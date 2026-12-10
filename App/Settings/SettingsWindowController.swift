@@ -54,6 +54,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var coordinator: ResourceCoordinator?
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
         var copyReport: @MainActor () -> Void
@@ -236,7 +237,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let panes = [
+        var panes = [
             Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
@@ -251,6 +252,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
         ]
+        if let ask = sources.ask {
+            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(AskSettingsHost(sources: ask))), at: 5)
+        }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
         self.window = window
@@ -607,6 +611,35 @@ private struct ModelsHost: View {
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
         .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
+    }
+}
+
+struct AskSettingsHost: View {
+    struct Sources {
+        let model: @MainActor () -> String?
+        let getModel: @MainActor () -> Void
+        let storageBytes: @MainActor () async throws -> Int64
+    }
+
+    let sources: Sources
+    @State private var storage: String?
+
+    static func storageLine(_ bytes: Int64) -> String {
+        "Chats use \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this Mac"
+    }
+
+    var body: some View {
+        AskSettingsView(model: sources.model(), storage: storage, getModel: sources.getModel)
+            .task {
+                do {
+                    let bytes = try await sources.storageBytes()
+                    guard !Task.isCancelled else { return }
+                    storage = Self.storageLine(bytes)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    storage = "Chat storage is unavailable."
+                }
+            }
     }
 }
 
