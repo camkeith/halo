@@ -26,10 +26,15 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
     /// replies to different queues, so a reply sent right after events may overtake them; the test holds the reply
     /// until its handler saw the events, so the check is about the client's routing, not about that race.
     let streamReplyWhen: (@Sendable () -> Bool)?
+    let streamFinish: LLMFinish
 
-    init(invalidateOnStatus: OSAllocatedUnfairLock<Bool>, streamReplyWhen: (@Sendable () -> Bool)? = nil) {
+    init(
+        invalidateOnStatus: OSAllocatedUnfairLock<Bool>, streamReplyWhen: (@Sendable () -> Bool)? = nil,
+        streamFinish: LLMFinish = .stop
+    ) {
         self.invalidateOnStatus = invalidateOnStatus
         self.streamReplyWhen = streamReplyWhen
+        self.streamFinish = streamFinish
     }
 
     private func record(_ event: LLMEvent) {
@@ -112,7 +117,8 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
             send(3, .text("lo"))
         }
         let result = LLMResult(
-            text: rewrites ? "Hi" : "Hello", finish: .stop, stats: LLMStats(modelID: "fake", generatedTokens: 2))
+            text: rewrites ? "Hi" : "Hello", finish: streamFinish,
+            stats: LLMStats(modelID: "fake", generatedTokens: 2))
         let ready = streamReplyWhen ?? { true }
         DispatchQueue.global().async {
             let deadline = Date().addingTimeInterval(5)
@@ -324,11 +330,12 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
     /// The production delegate with the sink factory, as `HaloLLM.xpc` builds it (add-ask D4).
     private static func serveStreaming(
-        replyWhen: (@Sendable () -> Bool)? = nil
+        finish: LLMFinish = .stop, replyWhen: (@Sendable () -> Bool)? = nil
     ) -> (ServiceListenerDelegate, NSXPCListener) {
         let delegate = ServiceListenerDelegate(
             responder: RecordingLLMResponder(
-                invalidateOnStatus: OSAllocatedUnfairLock(initialState: false), streamReplyWhen: replyWhen),
+                invalidateOnStatus: OSAllocatedUnfairLock(initialState: false), streamReplyWhen: replyWhen,
+                streamFinish: finish),
             makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
             makeRemoteInterface: { NSXPCInterface(with: HaloLLMStreamSinkXPC.self) })
         return (delegate, startListener(delegate))
@@ -353,9 +360,10 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
         withExtendedLifetime(delegate) {}
     }
 
-    @Test func stopReplyCompletesTextBeforeAnOvertakenTailCanArrive() async throws {
+    @Test(arguments: [LLMFinish.stop, .length, .cancelled])
+    func terminalReplyCompletesTextOnlyForSuccessfulFinishes(_ finish: LLMFinish) async throws {
         let log = EventLog()
-        let (delegate, listener) = Self.serveStreaming(replyWhen: { log.all.last?.sequence == 2 })
+        let (delegate, listener) = Self.serveStreaming(finish: finish, replyWhen: { log.all.last?.sequence == 2 })
         defer { listener.invalidate() }
         let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
         let request = LLMRequest(
@@ -364,19 +372,27 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
         let result = try await client.generateStreaming(request, onEvent: log.handler)
 
-        #expect(result.finish == .stop)
-        #expect(log.all.map(\.kind) == [.phase(.prefill), .text("Hel"), .text("lo")])
-        #expect(log.all.map(\.sequence) == [1, 2, 3])
-        #expect(log.all.allSatisfy { $0.requestID == request.id })
-        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 3, kind: .text("lo"))
+        #expect(result.finish == finish)
+        #expect(result.text == "Hello")
+        let events = log.all
+        if finish == .cancelled {
+            #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel")])
+            #expect(events.map(\.sequence) == [1, 2])
+        } else {
+            #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel"), .text("lo")])
+            #expect(events.map(\.sequence) == [1, 2, 3])
+        }
+        #expect(events.allSatisfy { $0.requestID == request.id })
+        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 4, kind: .text("lo"))
         client.sink.deliver(try lateTail.jsonData())
-        #expect(log.all.count == 3)
+        #expect(log.all == events)
         withExtendedLifetime(delegate) {}
     }
 
-    @Test func stopReplyReconcilesARewrittenDecodeBeforeReturning() async throws {
+    @Test(arguments: [LLMFinish.stop, .length])
+    func terminalReplyReconcilesARewrittenDecodeBeforeReturning(_ finish: LLMFinish) async throws {
         let log = EventLog()
-        let (delegate, listener) = Self.serveStreaming(replyWhen: { log.all.last?.sequence == 2 })
+        let (delegate, listener) = Self.serveStreaming(finish: finish, replyWhen: { log.all.last?.sequence == 2 })
         defer { listener.invalidate() }
         let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
         let request = LLMRequest(
@@ -385,15 +401,15 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
 
         let result = try await client.generateStreaming(request, onEvent: log.handler)
 
-        #expect(result.finish == .stop)
+        #expect(result.finish == finish)
         #expect(result.text == "Hi")
         let events = log.all
         #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel"), .replaceText(result.text)])
         #expect(events.map(\.sequence) == [1, 2, 3])
         #expect(events.allSatisfy { $0.requestID == request.id })
-        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 3, kind: .text("lo"))
+        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 4, kind: .text("lo"))
         client.sink.deliver(try lateTail.jsonData())
-        #expect(log.all.count == 3)
+        #expect(log.all == events)
         withExtendedLifetime(delegate) {}
     }
 

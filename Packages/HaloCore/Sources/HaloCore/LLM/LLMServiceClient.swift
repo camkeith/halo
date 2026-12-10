@@ -64,10 +64,10 @@ public actor LLMServiceClient {
     }
 
     /// `generate` with stream events (add-ask D4). `onEvent` gets this request's events in order and none after
-    /// this returns; it should only hand them on. NSXPC can deliver the reply ahead of the last events. On `.stop`,
-    /// the client reconciles the preview with the result before returning, on the client's executor rather than
-    /// the XPC queue. Append `.text` events and replace the preview on `.replaceText`. The result remains
-    /// authoritative. Cancellation or connection loss returns `.cancelled`.
+    /// this returns; it should only hand them on. NSXPC can deliver the reply ahead of the last events. On `.stop`
+    /// or `.length`, the client reconciles the preview with the result on the client's executor before returning.
+    /// Append `.text` events and replace the preview on `.replaceText`, which only the client emits. The result
+    /// remains authoritative. Cancellation or connection loss returns `.cancelled` without reconciliation.
     public func generateStreaming(
         _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
     ) async throws -> LLMResult {
@@ -78,7 +78,9 @@ public actor LLMServiceClient {
             let result: LLMResult = try await request { service, reply in
                 service.generateStreaming(data, withReply: reply)
             }
-            if result.finish == .stop { sink.close(generation.id, finalText: result.text) }
+            if result.finish == .stop || result.finish == .length {
+                sink.close(generation.id, finalText: result.text)
+            }
             return result
         } catch LLMServiceError.cancelled {
             return .cancelled()

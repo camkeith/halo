@@ -10,8 +10,8 @@ Adds the minimal seam Ask needs in `HaloLLM.xpc`: streaming events delivered to 
 The service SHALL offer a streaming generation call that, while it runs, sends one-way events to a sink the client exports on its connection: phase changes (loading with a fraction, waiting for memory, paused for dictation, waiting for its turn, prefill, writing) and text that has become stable since the last event, coalesced to at most one event per 50 ms. The call's reply SHALL still be the full `LLMResult`. Text events SHALL never end inside a UTF-8 sequence, and no text SHALL be logged.
 
 #### Scenario: Streamed text equals the result
-- **WHEN** a streaming request finishes with finish `stop`
-- **THEN** the client delivers any missing suffix before returning, or emits one replacement of the preview if the final decode rewrites earlier text, so the accumulated preview equals the result's text
+- **WHEN** a streaming request finishes with `stop` or `length`
+- **THEN** the client delivers any missing suffix before returning, or emits one client-local replacement of the preview if the final decode rewrites earlier text, so the accumulated preview equals the result's text
 
 #### Scenario: Interrupted stream
 - **WHEN** the service exits during a streaming request

@@ -105,6 +105,7 @@ Why a sink and not polling: one-way XPC messages arrive in order on one connecti
 
 - 2026-12-08 (desk review follow-up): on `.stop`, the client uses the authoritative result to deliver any missing suffix before closing the stream. The close is serialized with incoming events, so an overtaken tail cannot be delivered twice. No wait or wire change is needed. If the tokenizer rewrites an already delivered prefix, it cannot be repaired by appending; the final result still supplies the full text.
 - 2026-12-09 (desk review follow-up): when the final decode does not extend the delivered prefix, the client emits `.replaceText` with the authoritative text instead of appending. This event is local to the client, not sent or accepted over XPC. Consumers must apply it as a full preview replacement; ordinary streams keep their append-only path.
+- The client now applies the same terminal reconciliation on `.length` as on `.stop`. Cancellation closes the route without reconciling, and retired routes discard late service events in all cases.
 
 ### D5. LLM seam 2: fair share between interactive jobs (recorded seam)
 
