@@ -392,8 +392,7 @@ import Testing
         #expect(requests.count == (action.sends ? 2 : 1))
         let firstRequest = try #require(requests.first)
         #expect(await service.cancellations == (action.stops ? [firstRequest.id] : []))
-        let pending = await runner.queuedMessage(in: chatID)
-        #expect(pending?.version.id == (action == .stopAll ? first.id : nil))
+        #expect(await runner.queuedMessage(in: chatID) == nil)
         let thread = try #require(try await fixture.store.conversation(id: chatID))
         let original = try #require(thread.version(id: versionID)?.reply)
         #expect(original.state == (action.stops ? .stopped : .done))
@@ -409,9 +408,9 @@ import Testing
             #expect(thread.selectedPath().map(\.id) == [versionID])
             #expect(try await fixture.store.blob(hash: draft.hash) == nil)
             if action == .stopAll {
-                let restored = await runner.removeQueuedMessage(in: chatID)
-                #expect(restored?.version.text == "Follow-up\n\nAnother paragraph")
-                #expect(restored?.attachments.map(\.hash) == [draft.hash])
+                let restored = await runner.takeRefusedFollowUp(in: chatID, versionID: first.id)
+                #expect(restored?.message.version.text == "Follow-up\n\nAnother paragraph")
+                #expect(restored?.message.attachments.map(\.hash) == [draft.hash])
             }
         }
     }
@@ -527,22 +526,27 @@ import Testing
         await runner.waitForReply(in: otherChat)
 
         let path = try await store.conversation(id: chatID)?.selectedPath()
-        let pending = await runner.queuedMessage(in: chatID)
+        #expect(await runner.queuedMessage(in: chatID) == nil)
         #expect(path?.map(\.id) == (committed ? [versionID, followUp.id] : [versionID]))
         #expect(path?.first?.reply?.state == .done)
         #expect(path?.last?.attachments == (committed ? [ref] : []))
         #expect((try await store.blob(hash: draft.hash) != nil) == committed)
-        #expect(pending?.version.id == (committed ? nil : followUp.id))
-        #expect(pending?.version.text == (committed ? nil : followUp.text))
-        #expect(pending?.attachments.map(\.hash) == (committed ? nil : [draft.hash]))
+
         #expect(await service.requests.count == 1)
         #expect(try await store.conversation(id: otherChat)?.version(id: otherVersion)?.reply?.state == .stopped)
         let firstSend = try #require(await session.transcript?.thread)
         let savedFirst = try #require(try await store.conversation(id: firstSend.id)?.selectedPath().first)
         #expect(savedFirst.reply?.state == .stopped)
+        await MainActor.run { session.draft = "" }
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try #require(try await eventually { await session.transcript?.thread.id == chatID })
         if committed {
+            #expect(await session.refusedFollowUp == nil)
             #expect(path?.last?.reply?.state == .stopped)
             #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+            watch.cancel()
+            await watch.value
             await store.close()
             let reopened = try await fixture.reopened()
             try await retryStoppedQuestion(followUp, in: chatID, store: reopened, service: service)
@@ -550,32 +554,24 @@ import Testing
             return
         }
 
-        // A fresh run leaves the draft available for an explicit Return.
-        await service.holdReplies()
-        let next = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: "New question", sentAt: date, lookIn: followUp.lookIn)
-        try await store.appendTurn(conversationID: chatID, parentVersionID: versionID, version: next, attachments: [])
-        try await runner.enqueue(chatID: chatID, versionID: next.id, model: model)
-        let nextReady = try await eventually { await service.requests.count == 2 }
-        #expect(nextReady)
-        #expect(await runner.queuedMessage(in: chatID)?.version.id == followUp.id)
-        let addition = AskVersion(
-            turnID: UUID().uuidString, ordinal: 1, text: "Another paragraph", sentAt: date, lookIn: followUp.lookIn)
-        do {
-            try await runner.queueMessage(in: chatID, version: addition, attachments: [], model: model)
-        } catch {
-            Issue.record("An explicit Return could not adopt the restored follow-up: \(error)")
-        }
-        #expect(await runner.queuedMessage(in: chatID)?.version.text == "Follow-up\n\nAnother paragraph")
-        await service.completeAll()
-        #expect(
-            try await eventually {
-                let path = try? await store.conversation(id: chatID)?.selectedPath()
-                return path?.map(\.id) == [versionID, next.id, followUp.id] && path?.last?.reply?.state == .done
-            })
-        #expect(await service.requests.count == 3)
-        #expect(await runner.queuedMessage(in: chatID) == nil)
-        #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+        try #require(try await eventually { await session.refusedFollowUp?.message.version.id == followUp.id })
+        let pending = try #require(await session.refusedFollowUp)
+        #expect(pending.parentVersionID == versionID)
+        #expect(!pending.canRetry(after: versionID))
+        #expect(pending.message.version.text == followUp.text)
+        #expect(pending.message.attachments.map(\.hash) == [draft.hash])
+        await MainActor.run { session.draft = "New question" }
+        await session.sendFollowUp(in: chatID)
+        #expect(await session.draft == "New question")
+        #expect(try await store.conversation(id: chatID)?.selectedPath().map(\.id) == [versionID])
+        await MainActor.run { session.draft = "" }
+        await session.restoreRefusedFollowUp(in: chatID, versionID: followUp.id)
+        #expect(await session.draft == followUp.text)
+        let restoredRefs = await MainActor.run { session.draftFiles.map(\.file.reference) }
+        #expect(restoredRefs == [ref])
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        watch.cancel()
+        await watch.value
     }
 
     @MainActor private func retryStoppedQuestion(
@@ -759,7 +755,6 @@ import Testing
 
         func emitLateText() { emitLate?() }
         func markStopReturned() { stopReturned = true }
-        func holdReplies() { hold = true }
 
         func completeAll() {
             hold = false

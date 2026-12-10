@@ -101,6 +101,7 @@ enum AskViewInputs {
             case .libraryUnavailable: "Not sent. Couldn’t save to your library."
             case .versionChanged: "Not sent. Restore the draft to send it again."
             case .replyCancelled: "Not sent. You cancelled the reply."
+            case .stoppedAll: "Not sent. You stopped all replies."
             }
         }
         let label = failure ?? "Queued message"

@@ -1035,6 +1035,88 @@ import Testing
         #expect(await attempts.count == (recovery == .retry ? 2 : 1))
     }
 
+    @Test(arguments: [false, true])
+    func stopAllOffersRestoreDraftInBothHosts(quickAsk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let file = fixture.support.appending(path: "follow-up.txt")
+        try Data("Synthetic follow-up notes".utf8).write(to: file)
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = HeldService()
+        let append = HeldAppend()
+        let runner = AskRunner(store: store, service: service, tier: .essentials) { chat, parent, version, drafts in
+            try await append.waitForCancellation()
+            try await store.appendTurn(
+                conversationID: chat, parentVersionID: parent, version: version, attachments: drafts,
+                startsReply: true)
+        }
+        let session = AskSession(
+            store: store, runner: runner, chooseFiles: { _ in [file] }, resolveModel: { HeldService.model })
+        let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
+        let panel =
+            quickAsk
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, openInHalo: { _, _ in false }) : nil
+        panel?.summon()
+        let window = try #require(main?.window ?? panel?.panel)
+        window.setFrameAutosaveName("")
+        defer {
+            panel?.hide()
+            main?.window.close()
+        }
+        let content = try #require(window.contentView)
+        func views() -> [NSView] {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content)
+        }
+        func composer() -> AskComposerTextView? { views().compactMap { $0 as? AskComposerTextView }.first }
+        func button(_ title: String) -> NSButton? { views().compactMap { $0 as? NSButton }.first { $0.title == title } }
+        func send(_ text: String) throws {
+            let field = try #require(composer())
+            field.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+            field.keyDown(with: Key.returnKey.event(in: window))
+        }
+
+        try await waitForAsk { composer() != nil }
+        try send("First question")
+        try await waitForStore { await service.isHeld }
+        try await waitForAsk { session.preview != nil && composer()?.string == "" }
+        let chatID = try #require(session.transcript?.thread.id)
+        let parent = try #require(session.preview?.versionID)
+        await session.attachFiles(in: window)
+        let ref = try #require(session.draftFiles.first?.file.reference)
+        try send("Unsent follow-up")
+        try await waitForAsk { button("Send Now") != nil && composer()?.string == "" }
+        await service.finish("Finished reply")
+        try await waitForStore { await append.entered }
+        await runner.stopAll()
+
+        try #require(
+            try await askIsReady { button("Restore Draft") != nil },
+            "Stop All should surface the unsent follow-up in the chat")
+        #expect(button("Remove") != nil)
+        #expect(button("Send Now") == nil)
+        try #require(button("Restore Draft")).performClick(nil)
+        try await waitForAsk { composer()?.string == "Unsent follow-up" && button("Restore Draft") == nil }
+        #expect(session.draftFiles.map(\.file.reference) == [ref])
+        #expect(try await store.conversation(id: chatID)?.selectedPath().map(\.id) == [parent])
+        #expect(try await store.blob(hash: ref.blobHash) == nil)
+        #expect(await service.requestCount == 1)
+    }
+
+    private actor HeldAppend {
+        private(set) var entered = false
+
+        func waitForCancellation() async throws {
+            entered = true
+            try await Task.sleep(for: .seconds(30))
+        }
+    }
+
     private actor RefusedAppend {
         private(set) var count = 0
 

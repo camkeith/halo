@@ -61,7 +61,7 @@ actor AskRunner: AskQuitWork {
 
     struct RefusedFollowUp: Sendable {
         enum Reason: Sendable {
-            case invalidAttachment, libraryUnavailable, versionChanged, replyCancelled
+            case invalidAttachment, libraryUnavailable, versionChanged, replyCancelled, stoppedAll
         }
 
         let message: QueuedMessage
@@ -69,7 +69,10 @@ actor AskRunner: AskQuitWork {
         let reason: Reason
 
         func canRetry(after versionID: String?) -> Bool {
-            reason != .versionChanged && reason != .replyCancelled && parentVersionID == versionID
+            switch reason {
+            case .invalidAttachment, .libraryUnavailable: parentVersionID == versionID
+            case .versionChanged, .replyCancelled, .stoppedAll: false
+            }
         }
     }
 
@@ -92,6 +95,7 @@ actor AskRunner: AskQuitWork {
         var stopping = false
         var finalizing = false
         var suppressFollowUp = false
+        var stoppedAll = false
     }
 
     private let store: LocalStore
@@ -253,7 +257,7 @@ actor AskRunner: AskQuitWork {
         let first = QueuedMessage(
             parentRequestID: run.requestID, version: version, attachments: attachments, model: model)
         var message = queuedMessages[chatID] ?? first
-        // A retained draft stays unsent until the owner explicitly queues it again.
+        // Stop All recovery is separate; only a still-queued message can be appended to here.
         message.parentRequestID = run.requestID
         if queuedMessages[chatID] != nil {
             message.version.text = [message.version.text, version.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -406,7 +410,10 @@ actor AskRunner: AskQuitWork {
         defer { stoppingAll -= 1 }
         let retries = Array(followUpRetries.values)
         for retry in retries { retry.cancel() }
-        for id in runs.keys { suppressFollowUp(in: id) }
+        for id in runs.keys {
+            runs[id]?.stoppedAll = true
+            suppressFollowUp(in: id)
+        }
         let tasks = runs.keys.sorted().compactMap { requestStop(chatID: $0) }
         log(AskLogLine.queue(running: admission.running.count, waiting: admission.queued.count))
         for task in tasks {
@@ -487,6 +494,16 @@ actor AskRunner: AskQuitWork {
         var followUp: QueuedMessage?
         defer {
             let suppressFollowUp = runs[chatID]?.suppressFollowUp == true
+            let stoppedAll = runs[chatID]?.stoppedAll == true
+            // Only messages that did not commit can still be here when the parent retires.
+            if stoppedAll || !suppressFollowUp, let message = queuedMessages[chatID],
+                message.parentRequestID == run.requestID
+            {
+                queuedMessages[chatID] = nil
+                refusedFollowUps[chatID] = RefusedFollowUp(
+                    message: message, parentVersionID: run.versionID,
+                    reason: stoppedAll ? .stoppedAll : .libraryUnavailable)
+            }
             runs[chatID] = nil
             admission.finish(chatID)
             publishPreview(in: chatID)
