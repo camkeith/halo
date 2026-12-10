@@ -217,6 +217,90 @@ import Testing
         await reopened.close()
     }
 
+    @Test(arguments: [false, true])
+    func memoryRefusalOffersTryAgainWithoutChangingTheDraft(quickAsk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = MemoryRefusal()
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 8_192)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, resolveModel: { model })
+        let question = "What did we decide about the orchard?"
+        let draft = "An unsent follow-up"
+        var chatID: String?
+        session.draft = question
+        await session.sendFirst { chatID = $0 }
+        let id = try #require(chatID)
+        session.draft = draft
+        let watch = Task { await session.watchChat(id) }
+        defer { watch.cancel() }
+        await runner.waitForReply(in: id)
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.state == .failed }
+
+        let reopened = try await fixture.reopened()
+        let thread = try #require(try await reopened.conversation(id: id))
+        let version = try #require(thread.selectedPath().first)
+        let replies = try await reopened.replyDetails(conversationID: id)
+        let transcript = AskSession.Transcript(thread: thread, replies: replies, blobs: [:])
+        await reopened.close()
+        #expect(version.text == question)
+        #expect(version.reply?.state == .failed)
+        #expect(replies[version.id]?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue)
+        let explanation = "Not enough free memory for Qwen3.5-9B-4bit right now (12.0 GB needed, 4.0 GB free)."
+        let result = AskViewInputs.replyResult(
+            version.reply, details: replies[version.id], canRetry: !quickAsk, canRetryMemory: quickAsk)
+        #expect(result == .failed(explanation, recovery: .tryAgain))
+        let readOnly = AskViewInputs.replyResult(version.reply, details: replies[version.id], canRetry: false)
+        #expect(readOnly == .failed(explanation))
+        #expect(session.draft == draft)
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: !quickAsk, moveToTrash: nil,
+                allowsMemoryRetry: quickAsk),
+            appearance: .init())
+        func recoveryMenu() -> NSMenu? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(of: content).compactMap(\.menu).first { $0.item(withTitle: "Try Again") != nil }
+        }
+        try await waitFor { recoveryMenu() != nil }
+        let menu = try #require(recoveryMenu())
+        let retry = try #require(menu.item(withTitle: "Try Again"))
+        #expect(menu.item(withTitle: "Retry") == nil)
+        #expect(await service.requests == [model.id])
+        #expect(NSApp.sendAction(try #require(retry.action), to: retry.target, from: retry))
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.state == .done }
+        let saved = try #require(try await fixture.store.conversation(id: id))
+        let retried = try #require(saved.selectedPath().first)
+        #expect(saved.turns.first?.versions.map(\.id) == [version.id, retried.id])
+        #expect(saved.version(id: version.id)?.reply?.state == .failed)
+        #expect(retried.text == question)
+        #expect(await service.requests == [model.id, model.id])
+        #expect(session.draft == draft)
+    }
+
+    private actor MemoryRefusal: AskStreamingService {
+        private(set) var requests: [ModelSpec.ID?] = []
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            requests.append(request.expectedModelID)
+            if requests.count == 1 {
+                throw LLMServiceError.notEnoughMemory(neededBytes: 12_000_000_000, freeBytes: 4_000_000_000)
+            }
+            return .init(text: "Three apple trees.", finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen9B))
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+
     actor FileCheckFailure: AskStreamingService {
         private(set) var requests: [ModelSpec.ID] = []
 

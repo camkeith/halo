@@ -23,6 +23,7 @@
             ),
             ("main-window", { MainWindowController.makeWindow() }),
             ("ask-model-check-failed", { askModelCheckFailedWindow() }),
+            ("ask-not-enough-memory", { askMemoryRefusalWindow() }),
             ("ask-all-chats", { askAllChatsWindow() }),
             (
                 "ask-delete-immediately-alert",
@@ -264,9 +265,20 @@
         ]
 
         private static func askModelCheckFailedWindow() -> NSWindow {
+            askFailureWindow(AskViewInputs.modelCheckFailure(modelID: HardwareModelTiers.qwen9B, recovery: .openModels))
+        }
+
+        private static func askMemoryRefusalWindow() -> NSWindow {
+            askFailureWindow(
+                AskViewInputs.memoryFailure(
+                    modelID: HardwareModelTiers.qwen9B,
+                    refusal: .init(neededBytes: 12_000_000_000, freeBytes: 4_000_000_000), recovery: .tryAgain))
+        }
+
+        private static func askFailureWindow(_ result: AskReplyResult) -> NSWindow {
             var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
             state.select(.section(.ask))
-            let result = AskViewInputs.modelCheckFailure(modelID: HardwareModelTiers.qwen9B, recovery: .openModels)
+
             let reply = AskReplyInput(
                 versionID: "fixture", completed: [], open: nil, sources: [], result: result,
                 workLine: "Looked in your dictations · 1 passage in 1 dictation", evidence: [],

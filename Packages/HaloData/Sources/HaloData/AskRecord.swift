@@ -142,6 +142,30 @@ public struct AskSourceRecord: Equatable, Sendable {
     }
 }
 
+/// The service's memory estimate at the time it refused the reply.
+public struct AskMemoryRefusal: Equatable, Sendable {
+    public let neededBytes: Int64
+    public let freeBytes: Int64
+
+    public init(neededBytes: Int64, freeBytes: Int64) {
+        self.neededBytes = neededBytes
+        self.freeBytes = freeBytes
+    }
+
+    private static let code = AskLogLine.FailureReason.notEnoughMemory.rawValue
+
+    // Keep the provisional schema unchanged. Only the store encodes this numeric payload;
+    // the exposed failure code and log line stay unchanged.
+    var storedFailure: String { "\(Self.code):\(neededBytes):\(freeBytes)" }
+
+    init?(storedFailure: String?) {
+        guard let parts = storedFailure?.split(separator: ":"), parts.count == 3, parts[0] == Self.code,
+            let needed = Int64(parts[1]), let free = Int64(parts[2]), needed > 0, free >= 0
+        else { return nil }
+        self.init(neededBytes: needed, freeBytes: free)
+    }
+}
+
 /// The parts of a stored reply that `AskReply` does not carry.
 public struct AskReplyDetails: Equatable, Sendable {
     public let replyID: String
@@ -149,6 +173,7 @@ public struct AskReplyDetails: Equatable, Sendable {
     public let durationMilliseconds: Int?
     /// A failure code (`AskLogLine.FailureReason`, or `interrupted` for a reply cut off by a quit).
     public let failure: String?
+    public let memoryRefusal: AskMemoryRefusal?
     public let evidence: AskEvidenceRecord?
     public let sources: [AskSourceRecord]
 }

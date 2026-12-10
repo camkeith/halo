@@ -245,9 +245,12 @@ extension LocalStore {
     /// An already-final reply throws `invalidChat` without changing the chat.
     public func finishReply(
         id: String, state: AskReplyState, text: String, modelID: String?, durationMs: Int?,
-        sources: [AskSourceRecord], failure: String? = nil, evidence: AskEvidenceRecord? = nil, at time: Date
+        sources: [AskSourceRecord], failure: String? = nil, memoryRefusal: AskMemoryRefusal? = nil,
+        evidence: AskEvidenceRecord? = nil, at time: Date
     ) async throws {
         guard state.isFinal else { throw StoreError.invalidChat }
+        let failureCode = AskLogLine.FailureReason.notEnoughMemory.rawValue
+        let storedFailure = failure == failureCode ? memoryRefusal?.storedFailure ?? failure : failure
         let stamp = StoreTime.string(from: time)
         try await exclusive {
             try await self.write { db in
@@ -271,7 +274,7 @@ extension LocalStore {
                         WHERE id = ? AND state IN ('waiting', 'writing')
                         """,
                     arguments: [
-                        text, state.rawValue, stamp, modelID, durationMs, failure,
+                        text, state.rawValue, stamp, modelID, durationMs, storedFailure,
                         evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items, id,
                     ]
                 )
@@ -1181,9 +1184,12 @@ enum AskStore {
                 AskEvidenceRecord(
                     kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0)
             }
+            let storedFailure: String? = row["failure"]
+            let memoryRefusal = AskMemoryRefusal(storedFailure: storedFailure)
             details[versionID] = AskReplyDetails(
                 replyID: replyID, versionID: versionID, durationMilliseconds: row["duration_ms"],
-                failure: row["failure"], evidence: evidence, sources: sources[replyID] ?? [])
+                failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
+                memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [])
         }
         return details
     }

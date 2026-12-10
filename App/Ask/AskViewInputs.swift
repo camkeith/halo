@@ -119,6 +119,7 @@ enum AskViewInputs {
     static func rows(
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,
+        allowsMemoryRetry: Bool = false,
         branch: (@MainActor (String) -> Void)? = nil,
         addEditFiles: (@MainActor (UUID) -> Void)? = nil,
         showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
@@ -220,7 +221,9 @@ enum AskViewInputs {
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
-            let result = replyResult(reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels)
+            let result = replyResult(
+                reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
+                canRetryMemory: allowsMemoryRetry && edit == nil && !changing)
             let blocks = AskMarkdown.blocks(text, final: result != .working)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let pause = live?.phase == .pausedForDictation ? "Paused while you dictate" : nil
@@ -254,7 +257,7 @@ enum AskViewInputs {
                     reply: input, appearance: appearance,
                     recover: { recovery in
                         switch recovery {
-                        case .retry: Task { await session.retry(version.id) }
+                        case .retry, .tryAgain: Task { await session.retry(version.id) }
                         case .openModels: session.openModelsForFailedReply(reply?.modelID)
                         case .cancelWait:
                             Task { await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id) }
@@ -284,7 +287,8 @@ enum AskViewInputs {
     }
 
     static func replyResult(
-        _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false
+        _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false,
+        canRetryMemory: Bool = false
     ) -> AskReplyResult {
         switch reply?.state {
         case .searchOnly: .searchOnly
@@ -298,6 +302,10 @@ enum AskViewInputs {
             modelCheckFailure(
                 modelID: reply?.modelID,
                 recovery: canOpenModels ? .openModels : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
+            memoryFailure(
+                modelID: reply?.modelID, refusal: details?.memoryRefusal,
+                recovery: canRetry || canRetryMemory ? .tryAgain : nil)
         case .failed: .failed("Ask couldn’t show this reply.")
         default: .working
         }
@@ -306,6 +314,19 @@ enum AskViewInputs {
     static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
         let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "The model"
         return .failed("\(name) didn't load because its file check failed.", recovery: recovery)
+    }
+
+    static func memoryFailure(
+        modelID: ModelSpec.ID?, refusal: AskMemoryRefusal?, recovery: AskReplyRecovery?
+    ) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "this model"
+        var message = "Not enough free memory for \(name) right now"
+        if let refusal {
+            let needed = LanguageModelsViewState.gigabytes(refusal.neededBytes)
+            let free = LanguageModelsViewState.gigabytes(refusal.freeBytes)
+            message += " (\(needed) needed, \(free) free)"
+        }
+        return .failed(message + ".", recovery: recovery)
     }
 
     private static func block(_ value: AskMarkdown.Block, citations: AskCitations) -> AskBlockInput {

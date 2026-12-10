@@ -583,6 +583,7 @@ actor AskRunner: AskQuitWork {
         var allowedSources: [AskSourceRecord] = []
         var state: AskReplyState = .failed
         var failure: AskLogLine.FailureReason?
+        var memoryRefusal: AskMemoryRefusal?
         var modelID: String?
         var firstToken: Int?
         var finalText: String?
@@ -685,7 +686,10 @@ actor AskRunner: AskQuitWork {
             case .integrity, .quickCheckFailed:
                 failure = .modelCheckFailed
                 modelID = run.model?.id
-            case .notEnoughMemory: failure = .notEnoughMemory
+            case .notEnoughMemory(let neededBytes, let freeBytes):
+                failure = .notEnoughMemory
+                modelID = run.model?.id
+                memoryRefusal = AskMemoryRefusal(neededBytes: neededBytes, freeBytes: freeBytes)
             case .cancelled: failure = .serviceQuit
             default: failure = .other
             }
@@ -696,6 +700,7 @@ actor AskRunner: AskQuitWork {
         if runs[chatID]?.stopping == true {
             state = .stopped
             failure = nil
+            memoryRefusal = nil
             finalText = nil
             modelID = nil
             firstToken = nil
@@ -706,10 +711,11 @@ actor AskRunner: AskQuitWork {
         let elapsed = Int(started.duration(to: clock.now) / .milliseconds(1))
         // Stop cancels the producer task; persist the terminal state in a fresh task that is not cancelled.
         let store = self.store
-        let terminal = Task { [state, modelID, failure, refreshedEvidence] in
+        let terminal = Task { [state, modelID, failure, memoryRefusal, refreshedEvidence] in
             try await store.finishReply(
                 id: replyID, state: state, text: text, modelID: modelID, durationMs: elapsed,
-                sources: sources, failure: failure?.rawValue, evidence: refreshedEvidence, at: .now)
+                sources: sources, failure: failure?.rawValue, memoryRefusal: memoryRefusal,
+                evidence: refreshedEvidence, at: .now)
         }
         do {
             try await terminal.value
