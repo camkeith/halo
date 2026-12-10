@@ -83,6 +83,9 @@ import Testing
             #expect(await eventually { harness.model.dayLedgerEvent?.key == expected && !child.isVisible })
             #expect(harness.model.period == period)
             #expect(harness.model.openPopover == nil)
+        } else {
+            try await checkPushAndBack(
+                first: "overlap13", second: "overlap12", model: harness.model, parent: window, child: child)
         }
     }
 
@@ -162,5 +165,48 @@ import Testing
         let clickOnScreen = window.convertPoint(toScreen: point)
         #expect(
             child.frame.insetBy(dx: -24, dy: -24).contains(clickOnScreen), "The popover must meet the clicked cell.")
+        try await checkPushAndBack(first: "all", second: "early", model: harness.model, parent: window, child: child)
+    }
+
+    private func checkPushAndBack(
+        first: String, second: String, model: CalendarModel, parent: NSWindow, child: NSWindow
+    ) async throws {
+        let period = model.period
+        let width = child.contentView?.frame.width
+        let initialFrame = child.frame
+        let secondTarget = CalendarObjectKey.event(CalendarModelHarness.key(second))
+        let firstTarget = CalendarObjectKey.event(CalendarModelHarness.key(first))
+
+        try sendKey("\u{f701}", code: 125, to: child)
+        try sendKey("\r", code: 36, to: child)
+        try #require(await eventually { model.openPopover == secondTarget }, "Return must push the selected row.")
+        try #require(await eventually { model.presentedEventDetail?.key == CalendarModelHarness.key(second) })
+        try #require(await eventually { self.containsDetailsButton(in: child.contentView) })
+        #expect(parent.childWindows?.filter(\.isVisible) == [child])
+        #expect(child.contentView?.frame.width == width)
+        #expect(child.frame == initialFrame)
+
+        try sendKey("\u{f702}", code: 123, to: child)
+        try #require(await eventually { model.openPopover == nil && child.isVisible }, "Left must go back in place.")
+        #expect(model.presentedEventDetail == nil)
+        try sendKey("\r", code: 36, to: child)
+        try #require(await eventually { model.openPopover == secondTarget }, "Back must keep the selected row.")
+        try sendKey("\u{1b}", code: 53, to: child)
+        try #require(await eventually { model.openPopover == nil && child.isVisible }, "Esc must go back in place.")
+        try sendKey("\u{f700}", code: 126, to: child)
+        try sendKey("\r", code: 36, to: child)
+        try #require(await eventually { model.openPopover == firstTarget }, "Up must move to the preceding row.")
+        #expect(parent.childWindows?.filter(\.isVisible) == [child])
+        #expect(child.contentView?.frame.width == width)
+        try sendKey("\u{1b}", code: 53, to: child)
+        try #require(await eventually { model.openPopover == nil && child.isVisible })
+        try sendKey("\u{1b}", code: 53, to: child)
+        #expect(await eventually { !child.isVisible })
+        #expect(model.period == period)
+    }
+
+    private func containsDetailsButton(in view: NSView?) -> Bool {
+        if let button = view as? NSButton, button.title == "Open in Calendar" { return true }
+        return view?.subviews.contains { containsDetailsButton(in: $0) } == true
     }
 }

@@ -17,6 +17,7 @@ import SwiftUI
     func show(
         beside anchor: NSView, reduceMotion: Bool, isGridItem: Bool = false, content: some View,
         outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
+        handleKey: ((NSEvent) -> Bool)? = nil,
         onClose: @escaping () -> Void
     )
         -> Bool
@@ -43,9 +44,14 @@ import SwiftUI
             finishClose()
             return false
         }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
-            [weak self, weak window] event in
+        var mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if handleKey != nil { mask.insert(.keyDown) }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self, weak window, weak host] event in
             guard let self else { return event }
+            if event.type == .keyDown {
+                guard let child = host?.view.window, event.window === child else { return event }
+                return handleKey?(event) == true ? nil : event
+            }
             if suppressesAnchorActivation {
                 stopMonitoring()
             } else if let window, event.window === window {
@@ -352,26 +358,57 @@ import SwiftUI
             }
         }
         let period = model.period
-        let choose: ((OccurrenceKey) -> Void)? =
-            period.view == .day
-            ? { [weak self] key in
-                guard let self, self.overflowShown, model.period == period,
-                    model.service.access == .fullAccess, let event = model.occurrences[key],
+        let rows = CalendarOverflowRows(model: model, keys: keys)
+        let choose: (OccurrenceKey) -> Void = { [weak self] key in
+            guard let self, self.overflowShown, model.period == period,
+                model.service.access == .fullAccess, let event = model.occurrences[key]
+            else { return }
+            if period.view == .day {
+                guard
                     CalendarOccurrenceCache.overlaps(
                         CalendarWeekGrid.project(event, to: calendar.timeZone), period.interval)
                 else { return }
                 model.selection = .event(key)
                 self.dismissOverflow()
-            } : nil
+            } else {
+                rows.selected = key
+                model.beginWeekPopover(for: key, router: self.router)
+            }
+        }
         let content = CalendarOverflowView(
-            day: day, keys: keys, span: span, model: model, calendar: calendar, openDay: navigate, choose: choose
+            day: day, rows: rows, span: span, model: model, calendar: calendar, router: router,
+            currentTime: currentTime, openDay: navigate, choose: choose
         ) { [weak self] in
             self?.dismissOverflow()
         }
         overflowShown = presenter.show(
             beside: anchor, reduceMotion: model.reduceMotion, isGridItem: true, content: content,
-            onClose: { [weak self] in
+            handleKey: { [weak self, weak model] event in
+                guard let self, self.overflowShown, let model,
+                    event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+                else { return false }
+                // The child stays open when its SwiftUI focus targets are replaced.
+                if event.charactersIgnoringModifiers == "\u{1b}" {
+                    if model.openPopover != nil { model.openPopover = nil } else { self.dismissOverflow() }
+                    return true
+                }
+                if model.openPopover != nil {
+                    guard event.specialKey == .leftArrow else { return false }
+                    model.openPopover = nil
+                    return true
+                }
+                switch event.specialKey {
+                case .upArrow: return rows.move(-1)
+                case .downArrow: return rows.move(1)
+                default:
+                    guard event.charactersIgnoringModifiers == "\r", let key = rows.selection else { return false }
+                    choose(key)
+                    return true
+                }
+            },
+            onClose: { [weak self, weak model] in
                 self?.overflowShown = false
+                if period.view != .day { model?.openPopover = nil }
             })
     }
 
@@ -385,7 +422,7 @@ import SwiftUI
     }
 
     func dismissEventImmediately() {
-        if eventPositioning != nil { presenter.close(immediately: true) }
+        if eventPositioning != nil || overflowShown { presenter.close(immediately: true) }
     }
 }
 
@@ -427,32 +464,74 @@ private struct CalendarDictationDetails: View {
     }
 }
 
-private struct CalendarOverflowView: View {
-    let day: Date
-    let keys: [OccurrenceKey]
-    let span: String?
+@MainActor @Observable private final class CalendarOverflowRows {
     let model: CalendarModel
-    let calendar: Calendar
-    let openDay: (() -> Void)?
-    let choose: ((OccurrenceKey) -> Void)?
-    let close: () -> Void
-    @State private var selected: OccurrenceKey?
-    @FocusState private var listFocused: Bool
+    let keys: [OccurrenceKey]
+    var selected: OccurrenceKey?
 
-    private var events: [CalendarOccurrence] {
-        guard model.service.access == .fullAccess else { return [] }
-        return keys.compactMap { model.occurrences[$0] }.map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
+    init(model: CalendarModel, keys: [OccurrenceKey]) {
+        self.model = model
+        self.keys = keys
     }
 
-    private var selection: OccurrenceKey? {
+    var events: [CalendarOccurrence] {
+        guard model.service.access == .fullAccess else { return [] }
+        return keys.compactMap { model.occurrences[$0] }
+    }
+
+    var selection: OccurrenceKey? {
         if let selected, events.contains(where: { $0.key == selected }) { return selected }
         return events.first?.key
     }
 
+    func move(_ step: Int) -> Bool {
+        let visibleKeys = events.map(\.key)
+        guard let selection, let index = visibleKeys.firstIndex(of: selection) else { return false }
+        let next = index + step
+        if visibleKeys.indices.contains(next) { selected = visibleKeys[next] }
+        return true
+    }
+}
+
+private struct CalendarOverflowView: View {
+    let day: Date
+    let rows: CalendarOverflowRows
+    let span: String?
+    let model: CalendarModel
+    let calendar: Calendar
+    let router: (any CalendarLinkRouter)?
+    let currentTime: () -> Date
+    let openDay: (() -> Void)?
+    let choose: (OccurrenceKey) -> Void
+    let close: () -> Void
+    @FocusState private var listFocused: Bool
+
     var body: some View {
+        if case .event = model.openPopover, let origin = rows.selected {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+                    .weekday(.abbreviated).month(.abbreviated).day()
+                Button(action: back) {
+                    Label(day.formatted(dateStyle), systemImage: "chevron.left")
+                }
+                .buttonStyle(CalendarPlainLinkStyle())
+                .accessibilityLabel("Back to events")
+                CalendarEventPopoverView(
+                    model: model, source: .week(origin), calendar: calendar, router: router,
+                    currentTime: currentTime, focusRootOnOpen: true, close: back)
+            }
+            .padding([.top, .leading, .trailing], HaloTokens.Spacing.lg)
+        } else {
+            list
+                .padding(HaloTokens.Spacing.lg)
+                .onExitCommand(perform: close)
+        }
+    }
+
+    private var list: some View {
         let dateStyle = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
             .weekday(.wide).month(.wide).day()
-        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+        return VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             Text([day.formatted(dateStyle), span].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 17, weight: .semibold))
             if let openDay {
@@ -465,54 +544,39 @@ private struct CalendarOverflowView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                        ForEach(events, id: \.key) { event in
-                            if let choose {
-                                Button {
-                                    choose(event.key)
-                                } label: {
-                                    row(event)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(selection == event.key ? HaloTokens.Color.selection.color : .clear)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .focusable(false)
-                                .accessibilityAddTraits(selection == event.key ? .isSelected : [])
-                                .id(event.key)
-                            } else {
-                                row(event)
+                        ForEach(rows.events, id: \.key) { event in
+                            Button {
+                                choose(event.key)
+                            } label: {
+                                row(CalendarWeekGrid.project(event, to: calendar.timeZone))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(rows.selection == event.key ? HaloTokens.Color.selection.color : .clear)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .accessibilityAddTraits(rows.selection == event.key ? .isSelected : [])
+                            .id(event.key)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .focusable(choose != nil)
+                .focusable()
                 .focused($listFocused)
-                .onAppear { if choose != nil { listFocused = true } }
-                .onKeyPress(.upArrow) { move(-1, proxy: proxy) }
-                .onKeyPress(.downArrow) { move(1, proxy: proxy) }
-                .onKeyPress(.return) {
-                    guard let choose, let selection else { return .ignored }
-                    choose(selection)
-                    return .handled
+                .task {
+                    // The detail's focus target must leave before the list can reclaim focus.
+                    await Task.yield()
+                    listFocused = true
+                    if let key = rows.selection { proxy.scrollTo(key) }
+                }
+                .onChange(of: rows.selection) { _, key in
+                    if let key { proxy.scrollTo(key) }
                 }
             }
         }
-        .padding(HaloTokens.Spacing.lg)
-        .onExitCommand(perform: close)
     }
 
-    private func move(_ step: Int, proxy: ScrollViewProxy) -> KeyPress.Result {
-        let visibleKeys = events.map(\.key)
-        guard choose != nil, let selection, let index = visibleKeys.firstIndex(of: selection) else { return .ignored }
-        let next = index + step
-        if visibleKeys.indices.contains(next) {
-            let key = visibleKeys[next]
-            selected = key
-            proxy.scrollTo(key)
-        }
-        return .handled
-    }
+    private func back() { model.openPopover = nil }
 
     private func row(_ event: CalendarOccurrence) -> some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
