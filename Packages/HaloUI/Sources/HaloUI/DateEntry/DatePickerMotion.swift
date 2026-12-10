@@ -54,8 +54,8 @@ public enum DatePickerLayout {
 
     // Parts, top to bottom. Each one has a fixed height, so the sum is the content height.
     public static let typedLineHeight: CGFloat = 28
-    /// One line under the typed field. Empty until a preview or error shows, so it stays short.
-    public static let previewHeight: CGFloat = 16
+    /// Two lines under the typed field, reserved even when there is no preview or error.
+    public static let previewHeight: CGFloat = 32
     /// Chips wrap to at most two rows at this width.
     public static let chipsHeight: CGFloat = 54
     /// The range's own line ("Dec 1 to 7 · 7 days"), range mode only.

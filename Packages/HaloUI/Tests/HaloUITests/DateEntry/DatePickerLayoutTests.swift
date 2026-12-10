@@ -67,8 +67,8 @@ import Testing
     }
 
     @Test func heightIsOneConstantPerMode() {
-        // The content height depends on the mode alone: the grid always draws six rows and the preview reserves
-        // one line, so February 2026 (four weeks) and August 2026 (six) open the same popover.
+        // The content height depends on the mode alone, so February 2026 (four weeks) and August 2026 (six)
+        // open the same popover.
         let calendar = F.calendar()
         let february = DatePickerState(mode: .date, value: F.date(2026, 2, 10), now: F.now, calendar: calendar)
         let august = DatePickerState(mode: .date, value: F.date(2026, 8, 10), now: F.now, calendar: calendar)
@@ -82,6 +82,91 @@ import Testing
         #expect(DatePickerLayout.cellWidth == 36 && DatePickerLayout.cellHeight == 32)
         #expect(DatePickerLayout.cellWidth * 7 + DatePickerLayout.inset * 2 <= DatePickerLayout.width)
         #expect(DatePickerLayout.fieldMinHeight == 28)
+    }
+
+    @MainActor @Test(arguments: [DatePickerState.Mode.date, .dateAndTime, .range])
+    func previewRendersCompleteCopyWithoutResizing(_ mode: DatePickerState.Mode) throws {
+        let now = F.utc("2027-01-01T08:00:00Z")
+        let zone = try #require(TimeZone(secondsFromGMT: 20_700))
+        let calendar = F.calendar()
+        var state =
+            mode == .range
+            ? DatePickerState(range: nil, now: now, calendar: calendar)
+            : DatePickerState(mode: mode, value: now, timeZone: zone, now: now, calendar: calendar)
+        state.reduceMotion = true
+
+        func render<V: View>(_ view: V) throws -> CGImage {
+            let renderer = ImageRenderer(content: view.environment(\.colorScheme, .light))
+            renderer.scale = 2
+            return try #require(renderer.cgImage)
+        }
+
+        func picker(_ state: DatePickerState) throws -> CGImage {
+            try render(
+                DatePickerContent(
+                    state: .constant(state), type: { _ in }, close: { _ in }, monthChanged: {},
+                    postAnnouncement: { _ in })
+            )
+        }
+
+        let opening = try picker(state)
+        let colors = PickerColors(highContrast: false)
+        func check<V: View>(_ reference: V, for draft: DatePickerState, copy: String) throws {
+            // Render the complete copy at the shipping width, without the picker's preview layout constraints.
+            let expected = try render(
+                reference
+                    .frame(width: DatePickerLayout.width - 2 * DatePickerLayout.inset, alignment: .topLeading)
+                    .background(colors(HaloTokens.Color.surface)))
+            let actual = try picker(draft)
+            #expect(actual.width == opening.width && actual.height == opening.height)
+            #expect(expected.height > 32, "Fixture must wrap at the shipping width: \(copy)")
+            #expect(
+                expected.height <= Int(DatePickerLayout.previewHeight * 2), "Preview budget is too short for \(copy)")
+            let top = DatePickerLayout.inset + DatePickerLayout.typedLineHeight + DatePickerLayout.gap
+            let rect = CGRect(
+                x: DatePickerLayout.inset * 2, y: top * 2, width: CGFloat(expected.width),
+                height: CGFloat(expected.height))
+            let crop = try #require(actual.cropping(to: rect))
+            let actualPixels = try previewPixels(crop)
+            let expectedPixels = try previewPixels(expected)
+            // The full picker can round antialiasing differently from the isolated reference.
+            let mismatches = zip(actualPixels, expectedPixels).count { abs(Int($0.0) - Int($0.1)) > 3 }
+            #expect(mismatches == 0, "Preview did not render the full copy: \(copy)")
+        }
+
+        if mode == .dateAndTime {
+            state.type("yesterday 11:59 pm", at: F.at(0))
+            guard case .resolved(let text) = state.preview else {
+                Issue.record("Expected a resolved date, time and zone")
+                return
+            }
+            #expect(text == "Yesterday, Thu, Dec 31, 2026, 11:59 PM GMT+5:45")
+            try check(
+                Text(text)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(colors(HaloTokens.Color.ink))
+                    .fixedSize(horizontal: false, vertical: true),
+                for: state, copy: text)
+        }
+
+        state.type("blue moon", at: F.at(1))
+        state.settle(at: F.at(2))
+        let error =
+            mode == .range
+            ? "Halo can't read that as a range. Try “last 2 weeks” or “Dec 1 to 7”."
+            : "Halo can't read that as a date. Try “tomorrow 3pm” or “Dec 9”."
+        try #require(state.preview == .unreadable(error))
+        try check(InlineError(message: error), for: state, copy: error)
+    }
+
+    private func previewPixels(_ image: CGImage) throws -> Data {
+        let stride = image.width * 4
+        let context = try #require(
+            CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: stride,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Data(bytes: try #require(context.data), count: stride * image.height)
     }
 
     @MainActor @Test func focusStrokeRemainsVisibleOutsideTheGridAtItsCorners() throws {

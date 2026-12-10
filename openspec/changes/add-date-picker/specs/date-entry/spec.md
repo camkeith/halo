@@ -176,7 +176,7 @@ A time typed with no day SHALL keep the pending day when the field had a value o
 
 ### Requirement: Unreadable typed text
 
-While the user types, unresolved text SHALL show no message: the last readable preview stays, dimmed, and Apply keeps its look. After a 500 ms pause, or on Return or Apply, unreadable non-empty text SHALL show "Halo can't read that as a date." (range mode: "as a range.") with an example and the error glyph, and Apply SHALL turn off until the text is readable or empty. Nothing unreadable SHALL be applied. The preview area SHALL reserve one 16 pt line, so typing or an error never changes the popover's size.
+While the user types, unresolved text SHALL show no message: the last readable preview stays, dimmed, and Apply keeps its look. After a 500 ms pause, or on Return or Apply, unreadable non-empty text SHALL show "Halo can't read that as a date." (range mode: "as a range.") with an example and the error glyph, and Apply SHALL turn off until the text is readable or empty. Nothing unreadable SHALL be applied. In every mode the preview area SHALL reserve 32 pt for two lines of wrapping text, including the complete error example when shown, so typing or an error never changes the popover's size.
 
 #### Scenario: No flicker while typing
 - **WHEN** the user types five characters 100 ms apart that do not resolve yet

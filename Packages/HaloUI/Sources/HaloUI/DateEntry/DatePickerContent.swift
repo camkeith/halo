@@ -29,12 +29,10 @@ struct DatePickerContent: View {
             typedLine
                 .frame(height: DatePickerLayout.typedLineHeight)
             previewLine
-                .lineLimit(1)
                 .frame(
                     maxWidth: .infinity, minHeight: DatePickerLayout.previewHeight,
                     maxHeight: DatePickerLayout.previewHeight, alignment: .topLeading
                 )
-                .clipped()
             chips
                 .frame(
                     maxWidth: .infinity, minHeight: DatePickerLayout.chipsHeight,
