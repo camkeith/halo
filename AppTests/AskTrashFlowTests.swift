@@ -149,7 +149,37 @@ import Vision
         await runner.stopAll()
     }
 
-    @Test func mountedTrashRowsNameTheirKindAndRetention() async throws {
+    @Test func mountedTrashRowsExposeTheirKindAndRetention() async throws {
+        try await withMountedTrash { library, _ in
+            let labels = library.state.trashRows.map(\.accessibilityLabel).sorted()
+            #expect(
+                labels == [
+                    "Harbor question, Chat, Trashed 11/20/2026, Erased in 16 days",
+                    "Orchard plan, Note, Trashed 11/20/2026, Erased in 16 days",
+                ])
+        }
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func mountedTrashRowsNameTheirKindAndRetention() async throws {
+        try await withMountedTrash { _, window in
+            var text = ""
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                try await Task.sleep(for: .milliseconds(150))
+                let image = try await WindowSnapshot.capture(window)
+                let request = VNRecognizeTextRequest()
+                request.usesLanguageCorrection = false
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            } while !text.contains("Erased in 16 days") && ContinuousClock.now < deadline
+            let retention = "Trashed 11/20/2026 Erased in 16 days"
+            #expect(text.contains("Harbor question Chat " + retention), "Mounted Trash copy: \(text)")
+            #expect(text.contains("Orchard plan Note " + retention), "Mounted Trash copy: \(text)")
+        }
+    }
+
+    private func withMountedTrash(_ check: (LibraryWindowModel, NSWindow) async throws -> Void) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -174,19 +204,7 @@ import Vision
         controller.show()
         try #require(library.state.section == .trash)
         try #require(Set(library.state.trashRows.map(\.kind)) == [.note, .chat])
-        var text = ""
-        let deadline = ContinuousClock.now + .seconds(3)
-        repeat {
-            try await Task.sleep(for: .milliseconds(150))
-            let image = try await WindowSnapshot.capture(window)
-            let request = VNRecognizeTextRequest()
-            request.usesLanguageCorrection = false
-            try VNImageRequestHandler(cgImage: image).perform([request])
-            text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        } while !text.contains("Erased in 16 days") && ContinuousClock.now < deadline
-        let retention = "Trashed 11/20/2026 Erased in 16 days"
-        #expect(text.contains("Harbor question Chat " + retention), "Mounted Trash copy: \(text)")
-        #expect(text.contains("Orchard plan Note " + retention), "Mounted Trash copy: \(text)")
+        try await check(library, window)
     }
 
     @Test func trashActionsNeverRestoreOrEraseTheNoteWithTheSameID() async throws {
