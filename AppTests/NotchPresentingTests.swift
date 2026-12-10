@@ -271,6 +271,43 @@ import Testing
         #expect(fixture.canvas.isShown && !panel.isVisible)
     }
 
+    @Test(arguments: [false, true]) func retainedBarButtonRequiresTheCurrentUnexpiredCard(repost: Bool) throws {
+        let clock = TestClock()
+        var calls = 0
+        var effects = NoticeCenter.Effects()
+        effects.chooseMicrophone = { calls += 1 }
+        let fixture = BarFixture(noticeClock: clock, effects: effects)
+        defer { fixture.stop() }
+        fixture.selectSurface(.floatingBar)
+
+        let notice = NoticeCatalog.b2(device: "Synthetic input")
+        fixture.host.post(notice)
+        let shown = try #require(fixture.notices.queue.visible)
+        #expect(shown.surface == .floatingBar)
+        let panel = try fixture.visiblePanel()
+        let retained = try #require(panel.noticeAction)
+
+        if repost {
+            fixture.host.post(notice)
+        } else {
+            let deadline = try #require(shown.deadline)
+            clock.advance(by: .seconds(deadline))
+        }
+        let current = try #require(fixture.notices.queue.visible)
+        #expect(current.notice == notice)
+        #expect((current.presentationID != shown.presentationID) == repost)
+        retained()
+        #expect(calls == 0)
+        #expect(fixture.notices.queue.visible == current)
+
+        if repost {
+            let fresh = try #require(panel.noticeAction)
+            fresh()
+            #expect(calls == 1)
+            #expect(fixture.notices.queue.visible == nil)
+        }
+    }
+
     @Test func losingTheNotchDisplayMovesTheNoticeAndResumesItsTimer() throws {
         let fixture = BarFixture()
         defer { fixture.stop() }

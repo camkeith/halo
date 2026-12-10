@@ -7,9 +7,9 @@ import HaloPlatform
 import HaloUI
 import QuartzCore
 
-/// The floating bar as `NoticeCenter` drives it: the notice the bar draws, or nil.
+/// The floating bar as `NoticeCenter` drives it: the presentation the bar draws, or nil.
 @MainActor protocol NoticeBarSink: AnyObject {
-    func setNotice(_ notice: HaloNotice?)
+    func setNotice(_ notice: NoticeQueue.Shown?)
 }
 
 /// Halo's one notice center (improve-notch-island D16). It owns the `NoticeQueue`, feeds it through `NoticeMapping`
@@ -103,7 +103,7 @@ import QuartzCore
     #if DEBUG
         var scheduledTimerCount: Int { [noticeTask, idleTask].compactMap { $0 }.count }
     #endif
-    private var barNotice: HaloNotice?
+    private var barNotice: NoticeQueue.Shown?
     /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
     private var latestSession: UUID?
     private var savedSession: UUID?
@@ -273,6 +273,14 @@ import QuartzCore
 
     // MARK: Actions (task 9.2)
 
+    /// A rendered button belongs to one live presentation on one surface, not to the durable menu home.
+    func actOnCard(_ notice: HaloNotice, presentationID: UUID, surface: NoticeQueue.Surface) {
+        guard let shown = queue.visible, shown.surface == surface, shown.presentationID == presentationID,
+            shown.notice == notice, shown.deadline.map({ deps.clock() < $0 }) ?? true
+        else { return }
+        act(on: notice)
+    }
+
     /// The user chose the notice's action: it closes, then its effect runs.
     func act(on notice: HaloNotice) {
         switch notice.row {
@@ -399,8 +407,8 @@ import QuartzCore
     private func sync() {
         for announcement in queue.takeAnnouncements() { deps.announce(announcement) }
         let now = deps.clock()
-        let forBar = queue.visible.flatMap { $0.surface == .floatingBar ? $0.notice : nil }
-        if forBar != barNotice {
+        let forBar = queue.visible.flatMap { $0.surface == .floatingBar ? $0 : nil }
+        if forBar?.presentationID != barNotice?.presentationID || forBar?.notice != barNotice?.notice {
             barNotice = forBar
             bar?.setNotice(forBar)
         }

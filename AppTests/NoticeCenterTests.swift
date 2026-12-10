@@ -51,7 +51,7 @@ import Testing
 
     @MainActor final class FakeNoticeBar: NoticeBarSink {
         var notices: [HaloNotice?] = []
-        func setNotice(_ notice: HaloNotice?) { notices.append(notice) }
+        func setNotice(_ notice: NoticeQueue.Shown?) { notices.append(notice?.notice) }
     }
 
     private static let session = UUID()

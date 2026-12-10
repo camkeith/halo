@@ -953,12 +953,10 @@ struct NotchEnvironment: Equatable {
         case .closeNotice:
             deps.notices.close()
         case .notice(let notice, let presentationID):
-            guard environment.notchDraws, let shown = notchNotice, shown.form == .expanded,
-                shown.notice == notice, shown.presentationID == presentationID,
-                committedContent?.noticePresentationID == presentationID,
-                shown.deadline.map({ now < $0 }) ?? true
+            guard let presentationID, environment.notchDraws, notchNotice?.form == .expanded,
+                committedContent?.noticePresentationID == presentationID
             else { return }
-            deps.notices.act(on: notice)
+            deps.notices.actOnCard(notice, presentationID: presentationID, surface: .notch)
         case .toggleRecent:
             guard
                 hover.phase == .hub

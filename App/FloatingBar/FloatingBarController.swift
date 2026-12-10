@@ -94,8 +94,8 @@ enum FloatingBarStateMap {
     private let pointer: () -> CGPoint
     /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
     private let notices: NoticeCenter
-    /// The notice `NoticeCenter` shows on the bar, nil when none.
-    private var notice: HaloNotice?
+    /// The presentation `NoticeCenter` shows on the bar, nil when none.
+    private var notice: NoticeQueue.Shown?
     private var captureSession: UUID?
     private var captureDisplay: UInt32?
     private var noticeDisplay: UInt32?
@@ -180,7 +180,7 @@ enum FloatingBarStateMap {
             return
         }
         let input = FloatingBarStateMap.input(
-            state, presentation: presentation, notice: notice,
+            state, presentation: presentation, notice: notice?.notice,
             levelDBFS: dictation.level,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
             at: Date())
@@ -239,16 +239,17 @@ enum FloatingBarStateMap {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        let presentationID = notice?.presentationID
         panel.update(
             model: model,
             level: { [weak self] in self?.dictation.level ?? FloatingBarMotion.loudnessFloorDBFS },
             pause: { [weak self] in self?.dictation.togglePause() },
             hide: { [weak self] in self?.hideCurrent() },
             open: { [weak self] in
-                guard let self, case .notice(let notice) = model.kind,
-                    self.presentation.allowsNotice(notice), self.notice == notice
+                guard let self, case .notice(let notice) = model.kind, let presentationID,
+                    self.presentation.allowsNotice(notice)
                 else { return }
-                self.notices.act(on: notice)
+                self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
             })
         panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
@@ -331,6 +332,10 @@ enum FloatingBarStateMap {
     }
 
     private let hosting: FirstMouseHostingView<FloatingBarView>
+    #if DEBUG
+        /// The exact callback passed to the hosted button, for testing retained actions.
+        private(set) var noticeAction: (() -> Void)?
+    #endif
     private var placedFrame: CGRect?
     /// Bumped by present and dismiss. The fade completion orders out only when it is still current.
     private var presentation = 0
@@ -368,6 +373,9 @@ enum FloatingBarStateMap {
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
         hide: @escaping () -> Void, open: @escaping () -> Void
     ) {
+        #if DEBUG
+            noticeAction = model.notice?.action == nil ? nil : open
+        #endif
         hosting.rootView = FloatingBarView(model: model, level: level, pause: pause, hide: hide, open: open)
     }
 
@@ -552,9 +560,8 @@ private final class NoticeHoverTracker: NSResponder {
 }
 
 extension FloatingBarController: NoticeBarSink {
-    func setNotice(_ notice: HaloNotice?) {
-        guard self.notice != notice else { return }
-        if self.notice?.key != notice?.key { noticeDisplay = nil }
+    func setNotice(_ notice: NoticeQueue.Shown?) {
+        if self.notice?.notice.key != notice?.notice.key { noticeDisplay = nil }
         self.notice = notice
         sync()
     }
