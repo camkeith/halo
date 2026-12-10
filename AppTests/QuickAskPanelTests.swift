@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
+import HaloPlatform
 import SwiftUI
 import Testing
 
@@ -9,6 +10,65 @@ import Testing
 @testable import HaloUI
 
 @Suite(.serialized) @MainActor struct QuickAskPanelTests {
+    @Test(arguments: [true, false]) func mountedLandingOffersOneTimeShortcutAcknowledgement(accepted: Bool) async throws
+    {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        let recorded = MenuKeyEquivalent(keyEquivalent: "j", modifierMask: [.control, .option])
+        let lookup = ShortcutLookup.fixed(menuKeys: [.quickAsk: recorded])
+        var registrations = 0
+        let registration = QuickAskRegistration(
+            register: { _ in registrations += 1 }, unregister: {}, hasShortcut: { true }, isEnabled: { accepted })
+        func launch() async -> AppDelegate {
+            let app = AppDelegate()
+            app.configureLibrary(
+                arguments: ["Halo", "-HaloQuickAskPreview"], service: SearchOnlyService(), tier: .essentials,
+                defaults: defaults, quickAskRegistration: registration, quickAskLookup: lookup,
+                makeStore: { _ in fixture.store })
+            await app.openStore()
+            return app
+        }
+        let app = await launch()
+        let shortcut = try #require(app.quickAskShortcut)
+        let menu = StatusItemController.Menu()
+        var opens = 0
+        menu.installQuickAskPreview(shortcut: shortcut, lookup: lookup) { opens += 1 }
+        let item = try #require(menu.menu.item(withTitle: "Ask Halo…"))
+        #expect(item.keyEquivalent.isEmpty)
+        let window = app.makeMainWindowController().window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        try await selectAskInSidebar(of: window, model: app.libraryModel)
+        _ = try await field(in: window)
+
+        func doneButton() -> NSButton? {
+            window.contentView.flatMap { root in
+                allViews(in: root).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Done" }
+            }
+        }
+        #expect(registrations == 0)
+        #expect(!defaults.bool(forKey: QuickAskChordState.Key.seen))
+        try await wait(in: window) { doneButton() != nil }
+        let done = try #require(doneButton())
+        #expect(done.accessibilityPerformPress())
+        try await wait(in: window) { doneButton() == nil }
+        #expect(registrations == 1)
+        #expect(shortcut.quickAskChordRefused == !accepted)
+        menu.refreshQuickAskChord()
+        #expect(item.keyEquivalent == (accepted ? recorded.keyEquivalent : ""))
+        #expect(item.keyEquivalentModifierMask == (accepted ? recorded.modifierMask : []))
+        menu.menu.performActionForItem(at: menu.menu.index(of: item))
+        #expect(opens == 1)
+
+        let reopened = await launch()
+        let restored = try #require(reopened.quickAskShortcut)
+        #expect(restored.state.seen)
+        #expect(restored.state.checked)
+        #expect(restored.isRegistered == accepted)
+        #expect(registrations == 2)
+    }
+
     @Test func appCompositionKeepsOwnerAndAskPreviewLibrariesSeparate() async throws {
         let support = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }

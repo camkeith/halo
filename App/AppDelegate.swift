@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         private var askQuit: AskQuit?
         private var askSession: AskSession?
         private var quickAsk: QuickAskController?
+        private(set) var quickAskShortcut: QuickAskShortcut?
     #endif
     /// The live dictation pipeline; nil for a test host and a snapshot run (add-dictation D3).
     private var dictation: DictationWiring?
@@ -112,7 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults: .standard)
         let tier = HardwareModelTiers.recommend(memoryBytes: HardwareMemory.bytes ?? 0).tier
         configureLibrary(
-            arguments: ProcessInfo.processInfo.arguments, service: llmClient, tier: tier, languageModels: llm)
+            arguments: ProcessInfo.processInfo.arguments, service: llmClient, tier: tier, languageModels: llm,
+            quickAskRegistration: DictationShortcuts.live.quickAskRegistration,
+            quickAskLookup: DictationShortcuts.live.lookup)
         let installs = OnboardingInstalls(installer: coordinator, progress: progress)
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
@@ -248,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func configureLibrary(
         arguments: [String], service: any AskStreamingService, tier: HardwareTier,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
+        quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
         makeStore: (Bool) -> LocalStore = { AppDelegate.makeLibraryStore(preview: $0) }
     ) {
         previewsAsk = Self.admitsAskPreview(arguments: arguments)
@@ -264,6 +268,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             askSession = AskSession(
                 store: store, runner: runner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+            if let quickAskRegistration {
+                let state = QuickAskChordState(defaults: defaults)
+                let shortcut = QuickAskShortcut(state: state, registration: quickAskRegistration) { [weak self] in
+                    self?.quickAsk?.summon()
+                }
+                quickAskShortcut = shortcut
+                askSession?.quickAskLookup = quickAskLookup
+            }
         #endif
     }
 
@@ -304,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
-        /// Explicit preview only. Do not register a global shortcut.
+        /// Explicit preview only. Restore an acknowledged shortcut once the panel can receive it.
         private func installQuickAskPreview(_ store: LocalStore) async {
             guard previewsAsk, quickAsk == nil, let askRunner else { return }
             do {
@@ -333,7 +345,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     showMainWindow()
                     return true
                 })
-            statusItemController?.menu.installQuickAskPreview { [weak self] in self?.quickAsk?.summon() }
+            quickAskShortcut?.apply()
+            askSession?.quickAskShortcut = quickAskShortcut
+            statusItemController?.menu.installQuickAskPreview(
+                shortcut: quickAskShortcut, lookup: askSession?.quickAskLookup ?? .fixed()
+            ) { [weak self] in self?.quickAsk?.summon() }
         }
     #endif
 

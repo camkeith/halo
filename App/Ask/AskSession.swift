@@ -25,6 +25,8 @@ import Observation
     @ObservationIgnored private var chatRead = UUID()
     private var history = AskHistory(chatID: nil)
     @ObservationIgnored let composerField = AskComposerFieldHandle()
+    var quickAskShortcut: QuickAskShortcut?
+    @ObservationIgnored var quickAskLookup = ShortcutLookup.fixed()
     weak var dictation: DictationController?
     var draft = ""
     struct DraftFile: Identifiable {

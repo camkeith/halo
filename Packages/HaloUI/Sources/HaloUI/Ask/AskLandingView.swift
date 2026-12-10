@@ -245,11 +245,11 @@ struct AskPressControl: NSViewRepresentable {
 
 /// Pass this only until the owner acknowledges the row. The host supplies the recorder and persists the choice.
 public struct AskLandingShortcut {
-    public let key: String
+    public let key: String?
     public let record: () -> Void
     public let done: (Bool) -> Void
 
-    public init(key: String = "⌃⌘K", record: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+    public init(key: String? = "⌃⌘K", record: @escaping () -> Void, done: @escaping (Bool) -> Void) {
         self.key = key
         self.record = record
         self.done = done
@@ -274,7 +274,7 @@ private struct AskLandingShortcutRow: View {
     }
 
     private var checkbox: some View {
-        Toggle("Ask from any app with \(shortcut.key)", isOn: $enabled)
+        Toggle(shortcut.key.map { "Ask from any app with \($0)" } ?? "Ask from any app", isOn: $enabled)
             .toggleStyle(.checkbox)
     }
 
@@ -284,6 +284,9 @@ private struct AskLandingShortcutRow: View {
                 .buttonStyle(HaloButtonStyle(.plain))
             Button("Done") { shortcut.done(enabled) }
                 .buttonStyle(HaloButtonStyle(.secondary))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .overlay { AskPressControl(label: "Done", activate: { shortcut.done(enabled) }) }
         }
     }
 }

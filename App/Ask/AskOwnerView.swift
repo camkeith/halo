@@ -14,6 +14,8 @@ struct AskOwnerView: View {
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero
     @State private var starterResult: (inputs: StarterInputs, questions: [String])?
+    @State private var recordsQuickAskShortcut = false
+    @State private var shortcutRevision = 0
 
     private struct StarterInputs: Equatable {
         let dictations: [HaloUI.LibraryItem]
@@ -152,7 +154,7 @@ struct AskOwnerView: View {
             starters: starterResult?.inputs == inputs ? starterResult?.questions ?? [] : [],
             chats: session.recent.map { AskViewInputs.chatRow($0, activity: session.activity[$0.id]) })
         return AskLandingView(
-            state: state, appearance: appearance, leaving: chatID != nil,
+            state: state, appearance: appearance, leaving: chatID != nil, shortcut: landingShortcut,
             fillStarter: { question in
                 session.updateDraft(question)
                 field.focus()
@@ -162,6 +164,18 @@ struct AskOwnerView: View {
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("askColumn")) }) { landingFrame = $0 }
             }
         )
+        .sheet(isPresented: $recordsQuickAskShortcut) {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
+                Text("Record Shortcut…").haloTextStyle(HaloTokens.Typography.headline)
+                ShortcutRecorder(.quickAsk, inApp: InAppShortcuts.chords(registry: library.state.registry)) {
+                    shortcutRevision += 1
+                }
+                Button("Done") { recordsQuickAskShortcut = false }
+                    .buttonStyle(HaloButtonStyle(.secondary))
+            }
+            .padding(HaloTokens.Layout.contentInset)
+            .background(HaloTokens.Color.ground.color)
+        }
         .task(id: inputs) {
             guard let inputs else {
                 starterResult = nil
@@ -172,6 +186,18 @@ struct AskOwnerView: View {
                 now: now, calendar: calendar)
             if !Task.isCancelled { starterResult = (inputs, questions) }
         }
+    }
+
+    private var landingShortcut: AskLandingShortcut? {
+        guard let shortcut = session.quickAskShortcut, !shortcut.state.seen, chatID == nil else { return nil }
+        _ = shortcutRevision
+        return AskLandingShortcut(
+            key: SettingsInputs.shortcutText(.quickAsk, lookup: session.quickAskLookup),
+            record: { recordsQuickAskShortcut = true },
+            done: { checked in
+                guard !shortcut.state.seen else { return }
+                shortcut.rowSeen(checked: checked)
+            })
     }
 
     private func composer(_ appearance: AskAppearance) -> some View {
