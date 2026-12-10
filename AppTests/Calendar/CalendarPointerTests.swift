@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import HaloCore
+import HaloUI
 import SwiftUI
 import Testing
 
@@ -48,6 +49,95 @@ import Testing
         }
         try #require(await eventually { model.selection == .event(key) }, "The click must reach the event block.")
         #expect(await eventually { model.openPopover == .event(key) })
+    }
+}
+
+@MainActor @Suite(.serialized) struct CalendarPopoverAnchorTests {
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func weekAllDayBarUsesTheClickedDayForPointerAndFirstVisibleDayForKeyboard() async throws {
+        let key = CalendarModelHarness.key("retreat")
+        let harness = CalendarModelHarness(events: [
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "retreat", title: "Retreat", start: FakeCalendar.date(6), end: FakeCalendar.date(12), allDay: true))
+        ])
+        try #require(await harness.drawn(["retreat"]))
+        harness.setAccessibility(reduceMotion: true)
+        let model = harness.model
+        let popovers = CalendarPopoverCoordinator()
+        let calendar = Calendar.current
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: calendar))
+        let grid = CalendarWeekGrid(
+            days: strip.realizedDays, occurrences: Array(model.occurrences.values), calendar: calendar,
+            settings: CalendarSettings(), dayWidth: strip.columnWidth - 8, allDayOpen: false)
+        let context = CalendarGridContext(
+            grid: grid, model: model, selection: nil, isFocused: true, now: FakeCalendar.date(5),
+            increaseContrast: false, select: { model.selection = $0 }, openDay: { _ in },
+            popovers: popovers, beforeOpenEvent: {})
+        let headerHeight = CalendarDayHeaderView.dayRowHeight + CalendarDayHeaderView.allDayRowHeight + 1
+        let size = CGSize(width: strip.viewport, height: 200)
+        let window = show(
+            CalendarDayHeaderView(context: context, strip: strip, allDayOpen: .constant(false))
+                .frame(height: headerHeight).frame(width: size.width, height: size.height, alignment: .top),
+            size: size)
+        defer {
+            popovers.dismissEventImmediately()
+            window.close()
+        }
+        window.makeKeyAndOrderFront(nil)
+        let root = try #require(window.contentView)
+        let width = strip.columnWidth
+        // The retreat starts in the prefetched column before this viewport and spans several visible days.
+        func segment(_ index: Int) -> NSRect {
+            NSRect(
+                x: CGFloat(index) * width,
+                y: root.isFlipped
+                    ? CalendarDayHeaderView.dayRowHeight
+                    : root.bounds.height - CalendarDayHeaderView.dayRowHeight - CalendarDayHeaderView.allDayRowHeight,
+                width: width, height: CalendarDayHeaderView.allDayRowHeight)
+        }
+        let clicked = segment(2)
+        let point = root.convert(NSPoint(x: clicked.midX, y: clicked.midY), to: nil)
+        try await Task.sleep(for: .milliseconds(200))
+        func click(_ count: Int) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count,
+                        pressure: type == .leftMouseDown ? 1 : 0))
+                window.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        let originalSubviews = root.subviews
+        func expectPopover(at expectedSegment: NSRect) throws {
+            let children = window.childWindows?.filter(\.isVisible) ?? []
+            #expect(children.count == 1)
+            let positioning = try #require(root.subviews.first { view in !originalSubviews.contains { $0 === view } })
+            #expect(expectedSegment.insetBy(dx: -1, dy: -1).contains(positioning.frame))
+            #expect(positioning.frame.width >= width - 3)
+        }
+
+        model.selection = .event(key)
+        try #require(
+            popovers.openSelectedWeekEvent(in: model, calendar: calendar, beforeOpen: {}),
+            "Keyboard activation must open the selected all-day bar.")
+        try #require(await eventually { model.openPopover == .event(key) })
+        try expectPopover(at: segment(0))
+        popovers.dismissEventImmediately()
+        model.selection = nil
+
+        try await click(1)
+        try #require(await eventually { model.selection == .event(key) }, "Single click must reach the all-day bar.")
+        #expect(model.openPopover == nil)
+        #expect(window.childWindows?.contains(where: \.isVisible) != true)
+
+        try await click(1)
+        try await click(2)
+        try #require(await eventually { model.openPopover == .event(key) }, "Double-click must open the all-day bar.")
+        try expectPopover(at: clicked)
     }
 }
 

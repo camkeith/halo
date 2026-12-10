@@ -124,6 +124,8 @@ import SwiftUI
     private weak var eventAnchor: NSView?
     private weak var eventPositioning: NSView?
     private var weekAnchors: [OccurrenceKey: CalendarAnchor] = [:]
+    private var weekAllDayAnchors: [OccurrenceKey: [Date: CalendarAnchor]] = [:]
+    weak var weekGrid: DayStripScrollView?
     weak var dayGrid: DayStripScrollView?
     weak var dayLedgerRoot: NSView?
     private weak var dictationAnchor: NSView?
@@ -206,6 +208,16 @@ import SwiftUI
         if weekAnchors[key] === anchor { weekAnchors[key] = nil }
     }
 
+    func registerWeekAllDayAnchor(_ anchor: CalendarAnchor, for key: OccurrenceKey, on day: Date) {
+        weekAllDayAnchors[key, default: [:]][day] = anchor
+    }
+
+    func unregisterWeekAllDayAnchor(_ anchor: CalendarAnchor, for key: OccurrenceKey, on day: Date) {
+        guard weekAllDayAnchors[key]?[day] === anchor else { return }
+        weekAllDayAnchors[key]?[day] = nil
+        if weekAllDayAnchors[key]?.isEmpty == true { weekAllDayAnchors[key] = nil }
+    }
+
     func canOpenSelectedWeekEvent(in model: CalendarModel) -> Bool {
         model.openPopover == nil && selectedWeekAnchor(in: model) != nil
     }
@@ -229,8 +241,16 @@ import SwiftUI
     private func selectedWeekAnchor(in model: CalendarModel) -> (CalendarOccurrence, NSView)? {
         guard model.period.view == .week, model.service.access == .fullAccess,
             case .event(let key) = model.selection,
-            let event = model.occurrences[key], let anchor = weekAnchors[key]?.view,
-            anchor.window != nil, !anchor.bounds.intersection(anchor.visibleRect).isEmpty
+            let event = model.occurrences[key]
+        else { return nil }
+        let candidates =
+            event.isAllDay
+            ? weekAllDayAnchors[key]?.sorted { $0.key < $1.key }.map(\.value) ?? []
+            : [weekAnchors[key]].compactMap { $0 }
+        guard
+            let anchor = candidates.compactMap(\.view).first(where: {
+                $0.window != nil && !$0.bounds.intersection($0.visibleRect).isEmpty
+            })
         else { return nil }
         return (event, anchor)
     }

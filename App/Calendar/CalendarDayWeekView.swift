@@ -179,6 +179,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         model.weekStrip = model.period.view == .week ? strip : nil
         coordinator.popovers = self.context.popovers
         view.goToToday = goToToday
+        self.context.popovers.weekGrid = model.period.view == .week ? view : nil
         self.context.popovers.dayGrid = model.period.view == .day ? view : nil
         let beforeOpen = self.context.beforeOpenEvent
         let calendar = self.calendar

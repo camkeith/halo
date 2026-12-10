@@ -515,7 +515,7 @@ struct CalendarDayHeaderView: View {
             .clipped()
             if allDay.rowCount > 0 {
                 ZStack(alignment: .topLeading) {
-                    ForEach(Array(allDay.segments.enumerated()), id: \.offset) { _, segment in
+                    ForEach(allDay.segments, id: \.key) { segment in
                         allDayBar(segment)
                     }
                     ForEach(Array(grid.days.enumerated()), id: \.offset) { index, day in
@@ -573,19 +573,102 @@ struct CalendarDayHeaderView: View {
         if let occurrence = context.grid.occurrences[segment.key], segment.firstColumn < context.grid.days.count {
             let day = context.grid.days[segment.firstColumn]
             let width = CGFloat(segment.columnCount) * strip.columnWidth - 2
-            let selected = context.selection == .event(segment.key)
+            let showingDetail = context.model.openPopover == .event(segment.key)
             EventBlockView(
                 content: CalendarBlockContent.content(occurrence, calendar: context.grid.calendar),
                 state: CalendarBlockContent.state(
-                    occurrence, now: context.now, selected: selected, focused: context.isFocused),
+                    occurrence, now: context.now,
+                    selected: context.selection == .event(segment.key) || showingDetail,
+                    focused: context.isFocused || showingDetail),
                 swatch: CalendarBlockContent.swatch(occurrence.color),
                 size: CGSize(width: width, height: Self.allDayRowHeight - 2),
                 titleSize: HaloTokens.Typography.callout.size, increaseContrast: context.increaseContrast
             )
-            .onTapGesture { context.select(.event(segment.key)) }
+            .overlay(alignment: .topLeading) {
+                let lastColumn = segment.firstColumn + segment.columnCount - 1
+                let barX = strip.x(ofColumn: strip.window.column(of: day)) + 1
+                ZStack(alignment: .topLeading) {
+                    ForEach(segment.firstColumn...lastColumn, id: \.self) { index in
+                        let segmentDay = context.grid.days[index]
+                        let x = strip.x(ofColumn: strip.window.column(of: segmentDay))
+                        let leading = max(0, x + (index == segment.firstColumn ? 1 : 0))
+                        let trailing = min(strip.viewport, x + strip.columnWidth - (index == lastColumn ? 1 : 0))
+                        if trailing > leading {
+                            CalendarAllDayHitArea(event: occurrence, day: segmentDay, context: context)
+                                .id(segmentDay)
+                                .frame(width: trailing - leading, height: Self.allDayRowHeight - 2)
+                                .offset(x: leading - barX)
+                        }
+                    }
+                }
+                .frame(width: width, height: Self.allDayRowHeight - 2, alignment: .topLeading)
+            }
             .offset(
                 x: strip.x(ofColumn: strip.window.column(of: day)) + 1,
                 y: CGFloat(segment.row) * Self.allDayRowHeight + 1)
         }
+    }
+}
+
+/// One interaction rect per visible day, over a single continuous bar face.
+private struct CalendarAllDayHitArea: View {
+    let event: CalendarOccurrence
+    let day: Date
+    let context: CalendarGridContext
+    @State private var anchor = CalendarAnchor()
+
+    var body: some View {
+        CalendarAllDayPointerView(anchor: anchor, activate: activate)
+            .onAppear {
+                if context.model.period.view == .week {
+                    context.popovers.registerWeekAllDayAnchor(anchor, for: event.key, on: day)
+                }
+            }
+            .onDisappear {
+                context.popovers.unregisterWeekAllDayAnchor(anchor, for: event.key, on: day)
+                if context.model.service.access == .fullAccess, context.model.occurrences[event.key] != nil {
+                    context.popovers.dismissEvent(at: anchor.view)
+                }
+            }
+            .onChange(of: context.model.openPopover == .event(event.key)) { _, shown in
+                if !shown { context.popovers.dismissEvent(at: anchor.view) }
+            }
+    }
+
+    private func activate(open: Bool) {
+        let model = context.model
+        let target = CalendarObjectKey.event(event.key)
+        let popovers = context.popovers
+        guard model.occurrences[event.key] != nil else { return }
+        context.select(target)
+        if model.period.view == .day {
+            if open { popovers.focusDayLedger(in: model) } else { popovers.returnFocusToDayGrid() }
+            return
+        }
+        guard model.period.view == .week, let view = anchor.view else { return }
+        if let grid = popovers.weekGrid { view.window?.makeFirstResponder(grid) }
+        guard open, model.openPopover != target, !popovers.dismissedByClick(on: target) else { return }
+        context.beforeOpenEvent()
+        popovers.openWeekEvent(event, in: model, calendar: context.grid.calendar, at: view)
+    }
+}
+
+private struct CalendarAllDayPointerView: NSViewRepresentable {
+    let anchor: CalendarAnchor
+    let activate: (Bool) -> Void
+
+    func makeNSView(context: Context) -> HitView { HitView() }
+
+    func updateNSView(_ view: HitView, context: Context) {
+        anchor.view = view
+        view.activate = activate
+    }
+
+    final class HitView: NSView {
+        var activate: ((Bool) -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) { activate?(event.clickCount == 2) }
     }
 }
