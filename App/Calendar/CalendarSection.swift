@@ -40,6 +40,7 @@ import SwiftUI
     private(set) var requestingCalendarAccess = false
     private(set) var searchSnapshot: CalendarSearchSnapshot?
     var selectedSearchResult: CalendarObjectKey?
+    private var searchEpoch = 0
     private var searching = false
 
     init(
@@ -58,6 +59,7 @@ import SwiftUI
         settings = settingsStore.load()
         now = clock.now
         model.setHiddenCalendars(settingsStore.loadHiddenCalendars())
+        model.service.onEventDataInvalidated = { [weak self] in self?.invalidateSearch() }
         popovers.goToWeekEvent = { [weak self] event in self?.goToMovedWeekEvent(event) }
         popovers.currentTime = { [weak self] in self?.now ?? .now }
         updateTodayInterval()
@@ -114,8 +116,7 @@ import SwiftUI
         let visible = sectionShown && windowVisible
         if !visible {
             // Occlusion does not unmount search. Its results live outside the service's expiring grid caches.
-            searchSnapshot = nil
-            selectedSearchResult = nil
+            invalidateSearch()
         }
         model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
         (clock as? LocalMinuteClock)?.setSurfaceVisible(visible)
@@ -275,15 +276,14 @@ import SwiftUI
         return CalendarSearchScope(
             interval: DateInterval(start: start, end: end), calendar: calendar, access: service.access,
             visible: service.isVisible, hidden: model.hiddenCalendars, kinds: settings.haloKinds,
-            generation: max(service.cache.latestGeneration ?? 0, service.yearCache.latestGeneration ?? 0))
+            generation: max(service.cache.latestGeneration ?? 0, service.yearCache.latestGeneration ?? 0),
+            epoch: searchEpoch)
     }
 
     func loadSearch(_ scope: CalendarSearchScope) async {
-        guard scope.visible else {
-            searchSnapshot = nil
-            return
-        }
+        guard scope.visible, !Task.isCancelled, searchScope == scope else { return }
         let halo = await model.searchHaloItems(in: scope.interval, kinds: scope.kinds)
+        guard !Task.isCancelled, searchScope == scope else { return }
         let interval = CalendarTimeRules.fetchInterval(for: scope.interval, in: scope.calendar)
         let fetch = await model.service.searchEvents(in: interval)
         guard !Task.isCancelled, searchScope == scope else { return }
@@ -298,10 +298,15 @@ import SwiftUI
     }
 
     func closeSearch() {
-        searchSnapshot = nil
-        selectedSearchResult = nil
+        invalidateSearch()
         searching = false
         updateDayLedgerDisplay()
+    }
+
+    private func invalidateSearch() {
+        searchSnapshot = nil
+        selectedSearchResult = nil
+        searchEpoch += 1
     }
 
     func searchRows(query: String) -> [CalendarSearchRow]? {
@@ -543,9 +548,10 @@ struct CalendarSectionView: View {
             if search.isEmpty {
                 content
             } else {
+                let scope = section.searchScope
                 CalendarSearchResultsView(section: section, query: search) { query = "" }
-                    .task(id: section.searchScope) {
-                        if let scope = section.searchScope { await section.loadSearch(scope) }
+                    .task(id: scope) {
+                        if let scope { await section.loadSearch(scope) }
                     }
                     .onAppear { section.beginSearch() }
                     .onDisappear { section.closeSearch() }
@@ -649,6 +655,7 @@ struct CalendarSearchScope: Equatable {
     let hidden: Set<HiddenCalendar>
     let kinds: Set<CalendarHaloKind>
     let generation: Int
+    let epoch: Int
 }
 
 struct CalendarSearchRow: Identifiable {

@@ -28,6 +28,66 @@ import Testing
         #expect(section.searchSnapshot == nil, "A hidden search must not retain its original event payload.")
     }
 
+    @Test(arguments: [true, false])
+    func mountedSearchDropsItsSnapshotBeforeReplacementReadsFinish(revokeAccess: Bool) async throws {
+        let marker = "CalendarScopeSentinel"
+        let source = SearchScopeHaloSource(title: "\(marker) old dictation")
+        let (section, backend) = makeSection(clock: TestClock(), marker: marker, sources: [source])
+        let service = section.model.service
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: library, calendar: section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        library.state.select(.section(.calendar))
+        NSApp.activate()
+        controller.show()
+        try #require(await eventually { !service.calendars.isEmpty })
+        let calendar = try #require(service.calendars.first)
+        library.state.lens.query = marker
+        try #require(await eventually { section.searchRows(query: marker)?.count == 2 })
+        section.selectedSearchResult = .event(CalendarModelHarness.key("private"))
+
+        let oldGate = SearchScopeReadGate()
+        let newGate = SearchScopeReadGate()
+        await source.set(title: "\(marker) old dictation", gate: oldGate)
+        let oldScope = try #require(section.searchScope)
+        // Keep one real search in flight even when SwiftUI cancels its own task on scope change.
+        let staleRead = Task { await section.loadSearch(oldScope) }
+        defer {
+            staleRead.cancel()
+            Task {
+                await oldGate.release()
+                await newGate.release()
+            }
+        }
+        try #require(await eventually { oldGate.entered.fired })
+        await source.set(title: "\(marker) new dictation", gate: newGate)
+
+        if revokeAccess {
+            backend.database.setAuthorization(.denied)
+            await service.checkAccess()
+        } else {
+            section.setHiddenCalendars([HiddenCalendar(calendar)])
+        }
+        #expect(section.searchSnapshot == nil, "Purge EventKit data while the Halo source is blocked.")
+        #expect(section.selectedSearchResult == nil)
+        try #require(await eventually { newGate.entered.fired })
+
+        if revokeAccess {
+            backend.database.update(itemID: "private") { $0.fields.title = "\(marker) new event" }
+            backend.database.setAuthorization(.fullAccess)
+            await service.checkAccess()
+            #expect(section.searchSnapshot == nil)
+        }
+        let expected = revokeAccess ? ["\(marker) new event", "\(marker) new dictation"] : ["\(marker) new dictation"]
+        await newGate.release()
+        try #require(await eventually { section.searchRows(query: marker)?.map(\.title) == expected })
+        await oldGate.release()
+        await staleRead.value
+        #expect(section.searchRows(query: marker)?.map(\.title) == expected)
+    }
+
     @Test func calendarReadsKeepSentinelFieldsOutOfLogsAndTheLibrary() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }
@@ -161,5 +221,47 @@ import Testing
                 clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)), router: CalendarFixtureRouter(),
                 datePicker: SystemCalendarDatePickerProvider()), backend
         )
+    }
+}
+
+private actor SearchScopeHaloSource: CalendarHaloItemSource {
+    nonisolated let kind = CalendarHaloKind.dictation
+    private var title: String
+    private var gate: SearchScopeReadGate?
+
+    init(title: String) { self.title = title }
+
+    func set(title: String, gate: SearchScopeReadGate) {
+        self.title = title
+        self.gate = gate
+    }
+
+    func items(in interval: DateInterval) async throws -> [CalendarHaloItem] {
+        // Only the year-spanning search read waits, not the grid's reads.
+        guard interval.duration > 365 * 24 * 60 * 60 else { return [] }
+        let capturedTitle = title
+        await gate?.wait()
+        let start = FakeCalendar.date(9, 11)
+        return [CalendarHaloItem(id: "dictation", kind: kind, start: start, end: start, title: capturedTitle)]
+    }
+
+    nonisolated func changes() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+}
+
+private actor SearchScopeReadGate {
+    nonisolated let entered = ObservationFlag()
+    private var open = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        entered.fire()
+        guard !open else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        open = true
+        for waiter in waiters { waiter.resume() }
+        waiters.removeAll()
     }
 }

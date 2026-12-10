@@ -50,6 +50,8 @@ nonisolated struct CalendarSyncClock: Sendable {
     private(set) var isVisible = false
     private(set) var skeletonDue = false
 
+    /// The section's search snapshot lives outside the grid caches and must be purged in the same turn.
+    @ObservationIgnored var onEventDataInvalidated: (() -> Void)?
     @ObservationIgnored let store: CalendarStore
     @ObservationIgnored private let clock: CalendarSyncClock
     @ObservationIgnored private var period: (interval: DateInterval, scale: Scale)?
@@ -60,7 +62,9 @@ nonisolated struct CalendarSyncClock: Sendable {
     @ObservationIgnored private var skeletonTask: Task<Void, Never>?
     @ObservationIgnored private var followUp = false
     /// A read started before a purge or visibility filter change cannot publish.
-    @ObservationIgnored private var eventDataEpoch = 0
+    @ObservationIgnored private var eventDataEpoch = 0 {
+        didSet { onEventDataInvalidated?() }
+    }
     /// A grid read started before a disjoint jump or depth change cannot restore the evicted window.
     @ObservationIgnored private var gridEpoch = 0
     /// A fetch started since the surface last appeared, so appearing need not start another.
