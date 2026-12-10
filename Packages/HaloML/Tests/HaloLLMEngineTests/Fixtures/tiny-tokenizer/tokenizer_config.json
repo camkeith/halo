@@ -1,0 +1,10 @@
+{
+  "tokenizer_class": "Qwen2Tokenizer",
+  "bos_token": null,
+  "eos_token": "<|im_end|>",
+  "pad_token": "<|endoftext|>",
+  "unk_token": null,
+  "model_max_length": 4096,
+  "clean_up_tokenization_spaces": false,
+  "chat_template": "{%- if tools %}\n{{- '<|im_start|>system\\n# Tools\\n' }}\n{%- for tool in tools %}\n{{- tool | tojson }}\n{{- '\\n' }}\n{%- endfor %}\n{{- '<|im_end|>\\n' }}\n{%- endif %}\n{%- for message in messages %}\n{{- '<|im_start|>' + message.role + '\\n' + message.content + '<|im_end|>\\n' }}\n{%- endfor %}\n{%- if add_generation_prompt %}\n{{- '<|im_start|>assistant\\n' }}\n{%- if enable_thinking is defined and enable_thinking is false %}\n{{- '<think>\\n\\n</think>\\n\\n' }}\n{%- else %}\n{{- '<think>\\n' }}\n{%- endif %}\n{%- endif %}\n"
+}

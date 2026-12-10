@@ -178,7 +178,9 @@ struct SettingsInputs: Equatable {
 
     private static func cleanupModel(_ readiness: ModelReadiness?) -> CleanupRowsState.Model {
         switch readiness {
-        case .missing, nil: .missing
+        // A paused download keeps its bytes; Download S1-mini resumes it (add-llm-service D12).
+        case .missing, .paused, nil: .missing
+        case .queued: .downloading(percent: 0)
         case .downloading(let completed, let total):
             .downloading(percent: total > 0 ? Int(min(completed, total) * 100 / total) : 0)
         case .verifying: .verifying

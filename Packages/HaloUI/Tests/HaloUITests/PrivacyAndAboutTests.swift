@@ -21,6 +21,10 @@ import Testing
         #expect(software.contains("SIL Open Font License 1.1"))
         #expect(software.contains("MIT"))
         #expect(software.contains("Apache License 2.0"))
+        // The language model service's libraries (add-llm-service review finding).
+        let names = Set(AboutSettingsViewState.software.map(\.name))
+        #expect(
+            names.isSuperset(of: ["mlx-swift-lm", "swift-transformers", "swift-jinja", "swift-collections", "yyjson"]))
         // llama.cpp is statically linked into HaloSpeech.xpc, which carries its MIT notice (smoke check 17).
         #expect(
             AboutSettingsViewState.software.contains { $0.name.hasPrefix("llama.cpp") && $0.detail.hasPrefix("MIT") })
@@ -34,6 +38,33 @@ import Testing
         #expect(state.versionLine == "Version 0.1.0 (1)")
         #expect(state.models[0].detail.contains("S1-mini by Superwhisper"))
         #expect(AboutSettingsView.sourceTitle.contains("GitHub"))
+    }
+
+    @MainActor @Test func aboutNamesHaloLicenseAndTheCorrectedAcknowledgements() {
+        #expect(AboutSettingsView.copyrightLine == "Copyright 2026 CSK Venture Holdings, Inc.")
+        let line = AboutSettingsView.licenseLine
+        #expect(line.contains("PolyForm Small Business License 1.0.0"))
+        #expect(line.contains("fewer than 100"))
+        #expect(line.contains("1,000,000 USD (2019)"))
+        #expect(line.contains("commercial license"))
+        // Personal use comes from the Terms of Service, not from the PolyForm license.
+        #expect(line.contains("Terms of Service also allow personal use"))
+        #expect(!line.contains("free for personal use"))
+        #expect(AboutSettingsView.licenseTitle == "License text on GitHub")
+        #expect(AboutSettingsView.licensingTitle == "Free use and commercial licenses on GitHub")
+
+        let software = AboutSettingsViewState.software
+        func detail(_ name: String) -> String? { software.first { $0.name == name }?.detail }
+        #expect(detail("mlx-swift")?.hasPrefix("MIT") == true)
+        #expect(detail("mlx-swift")?.contains("Apache") == false)
+        #expect(detail("GRDB")?.hasPrefix("MIT") == true)
+        #expect(detail("SQLCipher")?.hasPrefix("BSD 3-Clause") == true)
+        #expect(detail("swift-crypto")?.hasPrefix("Apache License 2.0") == true)
+        // swift-asn1 is resolved only for swift-crypto's CryptoExtras, which no Halo target links.
+        #expect(detail("swift-asn1") == nil)
+        #expect(detail("EventSource")?.hasPrefix("MIT") == true)
+        #expect(detail("Swift Numerics")?.hasPrefix("Apache License 2.0") == true)
+        #expect(Set(software.map(\.id)).count == software.count)
     }
 
     @Test func generalStatesAppearanceAndTheMenuBarWithoutAControlForEither() {

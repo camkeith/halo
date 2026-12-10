@@ -139,11 +139,30 @@
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
+            ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
+            ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
+            ("settings-models-llm-downloading", { S.modelsWindow(language: LM.downloading) }),
+            // Scrolled to the paused and SHA-256 rows below the first fold.
+            ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
+            ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
+            ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
+            // Scrolled to Best for this Mac, below the two installed rows.
+            ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
+            ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),
+            // Scrolled past This Mac, so the five stacked rows show.
+            ("settings-models-llm-states-upper", { S.modelsWindow(language: LM.states) }),
+            ("settings-models-llm-states", { S.modelsWindow(language: LM.states, scrollTo: 300) }),
+            ("settings-models-llm-restarted", { S.modelsWindow(language: LM.restarted) }),
+            ("settings-models-switch", { LM.switchWindow() }),
+            ("settings-models-catalog", { LM.catalogWindow() }),
+            ("settings-models-remove", { LM.removeWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
             ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
+            ("settings-about-license", { S.aboutLicenseWindow() }),
+            ("settings-about-credits", { S.aboutCreditsWindow() }),
             (
                 "legal-privacy",
                 { LegalWindowController.makeWindow(markdown: legal("privacy"), title: "Privacy Policy") }
@@ -151,6 +170,11 @@
             (
                 "legal-terms",
                 { LegalWindowController.makeWindow(markdown: legal("terms"), title: "Terms of Service") }
+            ),
+            // The Terms' license sections, which the full window shows below its first 640 pt (add-license D8).
+            (
+                "legal-terms-license",
+                { LegalWindowController.makeWindow(markdown: termsLicenseExcerpt, title: "Terms of Service") }
             ),
             ("floating-bar-listening", { FloatingBarFixtures.window(.listening) }),
             ("floating-bar-writing", { FloatingBarFixtures.window(.writing) }),
@@ -238,10 +262,21 @@
             LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."
         }
 
+        /// The bundled Terms cut to its title plus "Permission to use the app" through the end of "Third-party
+        /// models and components", drawn by the same view as the real window.
+        private static var termsLicenseExcerpt: String {
+            let terms = legal("terms")
+            guard let start = terms.range(of: "## Permission to use the app"),
+                let end = terms.range(of: "## AI output can be wrong", range: start.upperBound..<terms.endIndex)
+            else { return terms }
+            return "# Terms of Service\n\n" + terms[start.lowerBound..<end.lowerBound]
+        }
+
         private typealias F = OnboardingFixtures
         private typealias S = SettingsFixtures
         private typealias L = LibraryFixtures
         private typealias D = DictationsFixtures
+        private typealias LM = LanguageModelFixtures
         private typealias B = FloatingBarFixtures
 
         private enum SnapshotError: String, Error {
