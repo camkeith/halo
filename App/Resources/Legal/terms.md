@@ -1,5 +1,5 @@
 # Terms of Service
-Effective date: 2026-12-07
+Effective date: 2026-12-10
 
 These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch.
 
@@ -46,6 +46,8 @@ This build uses the microphone for dictation and does not record the audio of a 
 ## Agent actions
 
 Ask is not in this build. This build does not change your calendars, contacts or notes, and it keeps no record of such changes.
+
+If you allow access, Halo displays your events while its Calendar is open. Event details stay in memory on your Mac. Halo reads your own reply status and displays invitee names only while you are looking at that event's details. Halo does not save these details to its library, log them, or send them off your Mac.
 
 ## Acceptable use
 
