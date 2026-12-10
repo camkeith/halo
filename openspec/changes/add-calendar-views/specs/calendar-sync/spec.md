@@ -240,4 +240,3 @@ The Privacy Policy and Terms in `docs/legal/` and their app copies SHALL describ
 #### Scenario: Legal copies
 - **WHEN** `make lint` runs
 - **THEN** guard 12 passes with the amended `docs/legal/privacy.md` and `terms.md` byte-identical to `App/Resources/Legal/`, and no sentence says Calendar is not in this build
-
