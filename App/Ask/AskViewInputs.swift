@@ -119,7 +119,7 @@ enum AskViewInputs {
     static func rows(
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,
-        allowsMemoryRetry: Bool = false,
+        allowsFailedReplyRetry: Bool = false,
         branch: (@MainActor (String) -> Void)? = nil,
         addEditFiles: (@MainActor (UUID) -> Void)? = nil,
         showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
@@ -223,7 +223,7 @@ enum AskViewInputs {
             let canRetry = canChangeVersion && edit == nil && !changing
             let result = replyResult(
                 reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
-                canRetryMemory: allowsMemoryRetry && edit == nil && !changing)
+                canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing)
             let blocks = AskMarkdown.blocks(text, final: result != .working)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let pause = live?.phase == .pausedForDictation ? "Paused while you dictate" : nil
@@ -288,7 +288,7 @@ enum AskViewInputs {
 
     static func replyResult(
         _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false,
-        canRetryMemory: Bool = false
+        canRetryFailedReply: Bool = false
     ) -> AskReplyResult {
         switch reply?.state {
         case .searchOnly: .searchOnly
@@ -297,7 +297,9 @@ enum AskViewInputs {
         case .stopped: .stopped
         case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
         case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
-            .failed("The model service quit while answering. Your question is kept.", recovery: canRetry ? .retry : nil)
+            .failed(
+                "The model service quit while answering. Your question is kept.",
+                recovery: canRetry || canRetryFailedReply ? .retry : nil)
         case .failed where details?.failure == AskLogLine.FailureReason.modelCheckFailed.rawValue:
             modelCheckFailure(
                 modelID: reply?.modelID,
@@ -305,7 +307,7 @@ enum AskViewInputs {
         case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
             memoryFailure(
                 modelID: reply?.modelID, refusal: details?.memoryRefusal,
-                recovery: canRetry || canRetryMemory ? .tryAgain : nil)
+                recovery: canRetry || canRetryFailedReply ? .tryAgain : nil)
         case .failed: .failed("Ask couldn’t show this reply.")
         default: .working
         }

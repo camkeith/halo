@@ -298,7 +298,7 @@ private struct QuickAskContent: View {
                             rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }.map {
                                 AskViewInputs.rows(
                                     $0, session: session, appearance: appearance, canChangeVersion: false,
-                                    moveToTrash: nil, allowsMemoryRetry: true)
+                                    moveToTrash: nil, allowsFailedReplyRetry: true)
                                     + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
                     }

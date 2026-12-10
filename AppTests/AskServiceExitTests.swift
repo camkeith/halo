@@ -86,6 +86,67 @@ import Testing
         await reopened.close()
     }
 
+    @Test func quickAskServiceExitRetryKeepsTheChatAndOriginalPartial() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let service = ExitingService()
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let session = AskSession(store: store, runner: runner, resolveModel: { model })
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        controller.summon()
+        let content = try #require(controller.panel.contentView)
+        let question = "What did we decide about the orchard?"
+        session.draft = question
+        controller.send()
+        try await waitFor { controller.chatID != nil }
+        let chatID = try #require(controller.chatID)
+        try await waitFor { await service.received.count == 1 }
+        let partial = "We agreed to plant"
+        await service.emit(partial)
+        try await waitFor { session.preview?.text == partial }
+        await service.exit()
+        await runner.waitForReply(in: chatID)
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.state == .failed }
+        let failed = try #require(session.transcript?.thread.selectedPath().first)
+        #expect(failed.reply?.text == partial)
+        #expect(try await store.replyDetails(conversationID: chatID)[failed.id]?.failure == "serviceQuit")
+        let draft = "Keep this unsent follow-up"
+        session.draft = draft
+
+        func retryItem() -> NSMenuItem? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(of: content).compactMap(\.menu).compactMap { $0.item(withTitle: "Retry") }.first
+        }
+        try await waitFor { retryItem() != nil }
+        let retry = try #require(retryItem())
+        #expect(await service.received.count == 1)
+        #expect(NSApp.sendAction(try #require(retry.action), to: retry.target, from: retry))
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.state == .done }
+        await runner.waitForReply(in: chatID)
+
+        let saved = try #require(try await store.conversation(id: chatID))
+        let retried = try #require(saved.selectedPath().first)
+        #expect(controller.chatID == chatID)
+        #expect(try await store.recentConversations(limit: 2).map(\.id) == [chatID])
+        #expect(saved.turns.count == 1)
+        #expect(saved.turns.first?.versions.map(\.id) == [failed.id, retried.id])
+        #expect(retried.id != failed.id)
+        #expect(retried.text == question)
+        #expect(retried.reply?.text == "We agreed to plant three apple trees.")
+        #expect(saved.version(id: failed.id)?.reply?.state == .failed)
+        #expect(saved.version(id: failed.id)?.reply?.text == partial)
+        let requests = await service.received
+        try #require(requests.count == 2)
+        #expect(requests[0].id != requests[1].id)
+        #expect(session.draft == draft)
+    }
+
     @Test func interruptedRepliesExplainTheQuitAndOfferExplicitRetry() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -248,7 +309,7 @@ import Testing
         #expect(replies[version.id]?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue)
         let explanation = "Not enough free memory for Qwen3.5-9B-4bit right now (12.0 GB needed, 4.0 GB free)."
         let result = AskViewInputs.replyResult(
-            version.reply, details: replies[version.id], canRetry: !quickAsk, canRetryMemory: quickAsk)
+            version.reply, details: replies[version.id], canRetry: !quickAsk, canRetryFailedReply: quickAsk)
         #expect(result == .failed(explanation, recovery: .tryAgain))
         let readOnly = AskViewInputs.replyResult(version.reply, details: replies[version.id], canRetry: false)
         #expect(readOnly == .failed(explanation))
@@ -263,7 +324,7 @@ import Testing
         content.update(
             rows: AskViewInputs.rows(
                 transcript, session: session, appearance: .init(), canChangeVersion: !quickAsk, moveToTrash: nil,
-                allowsMemoryRetry: quickAsk),
+                allowsFailedReplyRetry: quickAsk),
             appearance: .init())
         func recoveryMenu() -> NSMenu? {
             content.layoutSubtreeIfNeeded()
