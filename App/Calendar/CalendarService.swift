@@ -207,14 +207,16 @@ nonisolated struct CalendarSyncClock: Sendable {
     }
 
     func detail(for occurrence: CalendarOccurrence, presentation: UUID?) async -> CalendarEventDetail? {
-        await readPresentedEvent(fallback: nil) { store throws(CalendarReadNotAuthorized) in
-            try await store.detail(for: occurrence, presentation: presentation)
+        let hidden = self.hidden
+        return await readPresentedEvent(fallback: nil) { store throws(CalendarReadNotAuthorized) in
+            try await store.detail(for: occurrence, presentation: presentation, hidden: hidden)
         }
     }
 
     func resolve(_ occurrence: CalendarOccurrence, presentation: UUID?) async -> PopoverResolve {
-        await readPresentedEvent(fallback: .unresolved) { store throws(CalendarReadNotAuthorized) in
-            try await store.resolve(occurrence, presentation: presentation)
+        let hidden = self.hidden
+        return await readPresentedEvent(fallback: .unresolved) { store throws(CalendarReadNotAuthorized) in
+            try await store.resolve(occurrence, presentation: presentation, hidden: hidden)
         }
     }
 

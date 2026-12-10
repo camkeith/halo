@@ -25,6 +25,41 @@ import Testing
         #expect(model.selection == target)
     }
 
+    @Test func movingAnOpenEventToAHiddenCalendarDropsSelectionWithoutReadingItsPrivateFields() async throws {
+        let fields = FakeCalendar.fields(
+            "event", start: FakeCalendar.date(9, 9), hasNotes: true, hasAttendees: true, hasAlarms: true)
+        let harness = CalendarModelHarness(events: [FakeCalendar.event(fields, notes: "Original notes")])
+        harness.database.state.withLock { $0.calendars.append(FakeCalendar.calendar("private", title: "Private")) }
+        harness.refetch()
+        try #require(await eventually { harness.service.calendars.contains { $0.id == "private" } })
+        let privateCalendar = try #require(harness.service.calendars.first { $0.id == "private" })
+        harness.model.setHiddenCalendars([HiddenCalendar(privateCalendar)])
+        await harness.refetchAndSettle()
+        let key = CalendarModelHarness.key("event")
+        let event = try #require(harness.model.occurrences[key])
+        harness.model.selection = .event(key)
+        harness.model.openPopover = .event(key)
+        try #require(await eventually { harness.model.presentedEventDetail?.notes == "Original notes" })
+        func reads() -> [Int] {
+            harness.backend.counters.withLock {
+                [$0.participantSummaryReads, $0.attendeeReads, $0.noteReads, $0.alarmReads]
+            }
+        }
+        let before = reads()
+        harness.database.update(itemID: "event") {
+            $0.fields.calendarID = "private"
+            $0.fields.start = FakeCalendar.date(31, 9)
+            $0.fields.end = FakeCalendar.date(31, 10)
+            $0.notes = "Hidden notes"
+        }
+        #expect(await harness.service.detail(for: event, presentation: nil) == nil)
+        harness.refetch()
+        try #require(await eventually { harness.model.openPopover == nil })
+        #expect(harness.model.selection == nil)
+        #expect(harness.model.presentedEventDetail == nil)
+        #expect(reads() == before)
+    }
+
     @Test func dayLedgerReadsOnlyTheVisibleSelectionAndDropsNamesWhenHidden() async throws {
         let first = FakeCalendar.event(
             FakeCalendar.fields("first", start: FakeCalendar.date(9, 9), hasAttendees: true),

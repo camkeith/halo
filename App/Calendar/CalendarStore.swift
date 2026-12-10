@@ -172,7 +172,8 @@ actor CalendarStore {
 
     /// The popover's extra fields for exactly this occurrence, or nil when it no longer resolves to exactly one
     /// (review E1). Invitee names are read here and only here (L7); the store keeps the object, never the names.
-    func detail(for occurrence: CalendarOccurrence, presentation: UUID? = nil) throws(CalendarReadNotAuthorized)
+    func detail(for occurrence: CalendarOccurrence, presentation: UUID? = nil, hidden: Set<HiddenCalendar> = [])
+        throws(CalendarReadNotAuthorized)
         -> CalendarEventDetail?
     {
         guard !Task.isCancelled else { return nil }
@@ -180,7 +181,7 @@ actor CalendarStore {
         let fetchZone = TimeZone.current
         let match = try? locate(occurrence, fetchZone: fetchZone)
         try requireReadAccess()
-        guard !Task.isCancelled, let record = match else { return nil }
+        guard !Task.isCancelled, let record = match, try !isHidden(record, by: hidden) else { return nil }
         if let presentation { held[presentation] = record }
         let fields = record.fields
         let detail = CalendarEventMapper.detail(
@@ -196,17 +197,20 @@ actor CalendarStore {
     /// `refresh()` is false (E2); when `refresh()` succeeds the event still exists, so it moved: a whole series moved
     /// changes every `occurrenceDate`, and the occurrence is the one of the same item on the same day (review E4),
     /// else the refreshed object itself.
-    func resolve(_ occurrence: CalendarOccurrence, presentation: UUID? = nil) throws(CalendarReadNotAuthorized)
+    func resolve(_ occurrence: CalendarOccurrence, presentation: UUID? = nil, hidden: Set<HiddenCalendar> = [])
+        throws(CalendarReadNotAuthorized)
         -> PopoverResolve
     {
         guard !Task.isCancelled else { return .unresolved }
         try requireReadAccess()
-        let result = try resolveAuthorizedOccurrence(occurrence, presentation: presentation)
+        let result = try resolveAuthorizedOccurrence(occurrence, presentation: presentation, hidden: hidden)
         try requireReadAccess()
         return Task.isCancelled ? .unresolved : result
     }
 
-    private func resolveAuthorizedOccurrence(_ occurrence: CalendarOccurrence, presentation: UUID?)
+    private func resolveAuthorizedOccurrence(
+        _ occurrence: CalendarOccurrence, presentation: UUID?, hidden: Set<HiddenCalendar>
+    )
         throws(CalendarReadNotAuthorized) -> PopoverResolve
     {
         let fetchZone = TimeZone.current
@@ -220,6 +224,7 @@ actor CalendarStore {
         }
         try requireReadAccess()
         if let record = match {
+            guard try !isHidden(record, by: hidden) else { return .hidden }
             if let presentation { held[presentation] = record }
             let now = map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts)
             if now.start != occurrence.start || now.end != occurrence.end { return .moved(now) }
@@ -232,8 +237,18 @@ actor CalendarStore {
         let record = sameDayOccurrence(of: occurrence, fetchZone: fetchZone) ?? last
         // A replacement local ID must pass the unique external-ID lookup above, not just refresh().
         guard record.fields.itemID == occurrence.key.itemID else { return .unresolved }
+        guard try !isHidden(record, by: hidden) else { return .hidden }
         held[presentation] = record
         return .moved(map(record, depth: .full, fetchZone: fetchZone, seriesStarts: &seriesStarts))
+    }
+
+    private func isHidden(_ record: any CalendarEventRecord, by hidden: Set<HiddenCalendar>)
+        throws(CalendarReadNotAuthorized) -> Bool
+    {
+        guard !hidden.isEmpty else { return false }
+        refreshCalendars()
+        try requireReadAccess()
+        return HiddenCalendar.resolvedIDs(hidden, in: calendarsByID.values).contains(record.fields.calendarID)
     }
 
     /// This presentation closed: drop its object without affecting a reopened popover for the same key.

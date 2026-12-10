@@ -292,6 +292,7 @@ public enum CalendarAccessState: String, Sendable, CaseIterable {
 /// What an open popover's occurrence resolves to after a change (D14).
 public enum PopoverResolve: Hashable, Sendable {
     case accessLost
+    case hidden
     /// The lookup could not confirm what happened to this occurrence.
     case unresolved
     /// Still there; its values may have changed.

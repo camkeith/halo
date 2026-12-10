@@ -229,6 +229,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             service.hiddenCalendarIDs.contains(event.calendarID)
         {
             openPopover = nil
+            if selection == .event(key) { selection = nil }
         }
         defer { readPresentedEvent() }
         let interval = drawnInterval
@@ -390,6 +391,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
                 let result = await service.resolve(previous, presentation: presentation)
                 guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
                 switch result {
+                case .hidden:
+                    openPopover = nil
+                    if selection == .event(next) { selection = nil }
                 case .deleted:
                     resolvedWeekMove = nil
                     deletedWeekEvent = next
@@ -468,6 +472,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private func followResolvedWeekEvent(_ event: CalendarOccurrence, replacing key: OccurrenceKey) {
         if service.hiddenCalendarIDs.contains(event.calendarID) {
             openPopover = nil
+            if selection == .event(key) { selection = nil }
             return
         }
         if resolvedWeekMove != event { resolvedWeekMove = event }
