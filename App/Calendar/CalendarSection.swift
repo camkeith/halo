@@ -799,7 +799,7 @@ struct CalendarDayLedgerView: View {
                 CalendarEventPopoverView(model: model, source: .ledgerAccessLost, calendar: calendar, router: router) {
                     model.selection = nil
                 }
-            } else if let event = model.dayLedgerEvent {
+            } else if let event = model.dayLedgerEvent ?? model.deletedDayLedgerEvent {
                 CalendarEventPopoverView(
                     model: model, source: .ledger(event), calendar: calendar, router: router, currentTime: currentTime
                 ) {

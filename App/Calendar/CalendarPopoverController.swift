@@ -790,10 +790,14 @@ struct CalendarEventPopoverView: View {
     }
 
     private var isDeleted: Bool {
-        guard let key = weekEventKey, model.service.access == .fullAccess else {
-            return false
+        guard model.service.access == .fullAccess else { return false }
+        switch source {
+        case .week:
+            guard let key = weekEventKey else { return false }
+            return model.deletedWeekEvent == key
+        case .ledger(let event): return model.deletedDayLedgerEvent?.key == event.key
+        case .ledgerAccessLost: return false
         }
-        return model.deletedWeekEvent == key
     }
 
     private func isPresenting(_ key: OccurrenceKey) -> Bool {

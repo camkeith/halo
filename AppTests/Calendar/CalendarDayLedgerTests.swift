@@ -108,6 +108,52 @@ import Testing
         }
     }
 
+    @Test func confirmedDeletionKeepsTheDayLedgerOpenWithoutPrivateRowsOrActions() async throws {
+        let calendar = Calendar.current
+        let start = FakeCalendar.date(9, 10)
+        let interval = try #require(calendar.dateInterval(of: .day, for: start))
+        let fixture = FakeCalendar.event(
+            FakeCalendar.fields("review", title: "Ledger review", start: start, hasNotes: true, hasAttendees: true),
+            participants: .init(organizer: nil, attendees: [FakeCalendar.person("Private guest", email: "guest@test")]),
+            notes: "Private notes")
+        let harness = CalendarModelHarness(events: [fixture])
+        try #require(await harness.drawn(["review"]))
+        let model = harness.model
+        model.show(CalendarPeriod(view: .day, interval: interval))
+        model.setDayLedgerDisplay(calendar: calendar, showDeclined: false)
+        let router = CalendarFixtureRouter()
+        let host = NSHostingView(
+            rootView: CalendarDayLedgerView(
+                model: model, settings: CalendarSettings(), calendar: calendar, router: router))
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 360, height: 360), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        let key = CalendarModelHarness.key("review")
+        model.selection = .event(key)
+        try #require(await eventually { model.presentedEventDetail?.notes == "Private notes" })
+        try #require(await eventually { button("Open in Calendar", in: host) != nil })
+
+        harness.database.remove(itemID: "review")
+        harness.refetch()
+        try #require(await eventually { model.occurrences[key] == nil })
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return button("Close", in: host)?.keyEquivalent == "\r"
+            }, "A confirmed deletion must leave the selected ledger open with Close, not switch to Agenda.")
+        #expect(model.selection == .event(key))
+        #expect(harness.backend.counters.withLock { $0.refreshReads } == 1)
+        #expect(model.presentedEventDetail == nil)
+        #expect(button("Open in Calendar", in: host) == nil)
+        #expect(window.childWindows?.isEmpty != false)
+        try #require(button("Close", in: host)).performClick(nil)
+        #expect(await eventually { model.selection == nil && button("Close", in: host) == nil })
+    }
+
     private func button(_ title: String, in view: NSView) -> NSButton? {
         if let button = view as? NSButton, button.title == title { return button }
         return view.subviews.lazy.compactMap { self.button(title, in: $0) }.first

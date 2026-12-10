@@ -125,6 +125,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
     private var presentedDayLedgerKey: OccurrenceKey?
+    @ObservationIgnored private var dayLedgerPresentation: UUID?
+    @ObservationIgnored private var lastDayLedgerEvent: CalendarOccurrence?
+    private(set) var deletedDayLedgerEvent: CalendarOccurrence?
     @ObservationIgnored private let workspaceCenter: NotificationCenter
 
     init(
@@ -165,6 +168,10 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             let store = service.store
             Task { await store.forget(weekPresentation) }
         }
+        if let dayLedgerPresentation {
+            let store = service.store
+            Task { await store.forget(dayLedgerPresentation) }
+        }
         for task in tasks { task.cancel() }
         if let observer { workspaceCenter.removeObserver(observer) }
     }
@@ -204,6 +211,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     func show(_ period: CalendarPeriod, keepingWeekEvent key: OccurrenceKey? = nil) {
         guard period != self.period else { return }
         presentedDayLedgerKey = nil
+        clearDayLedgerPresentation()
         if let key, period.view == .week, openPopover == .event(key), service.access == .fullAccess {
             weekPopoverNavigation = key
         } else {
@@ -233,7 +241,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             blockMotion = motions
             motionGeneration += 1
         }
-        if case .event(let key)? = selection, diff.leftRange.contains(key), !dayLedgerLostAccess {
+        if case .event(let key)? = selection, diff.leftRange.contains(key), presentedDayLedgerKey != key {
             clearSelectionSilently()
         }
     }
@@ -327,8 +335,26 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private func readPresentedEvent() {
         // After revocation keep only the selection identity, never a copy of the event or its detail.
         let ledgerKey = dayLedgerEvent?.key
-        if !dayLedgerLostAccess, presentedDayLedgerKey != ledgerKey {
+        if let ledgerKey, let occurrence = occurrences[ledgerKey] {
+            if presentedDayLedgerKey != ledgerKey || deletedDayLedgerEvent != nil { clearDayLedgerPresentation() }
             presentedDayLedgerKey = ledgerKey
+            lastDayLedgerEvent = occurrence
+            if dayLedgerPresentation == nil { dayLedgerPresentation = UUID() }
+        } else if dayLedgerLostAccess {
+            clearDayLedgerPresentation()
+        } else if period.view == .day, dayLedgerCalendar != nil, let previous = lastDayLedgerEvent,
+            selection == .event(previous.key), occurrences[previous.key] == nil,
+            !service.hiddenCalendarIDs.contains(previous.calendarID)
+        {
+            if deletedDayLedgerEvent == nil { resolveMissingDayLedgerEvent(previous) }
+            return
+        } else {
+            let hadSelection = presentedDayLedgerKey.map { selection == .event($0) } ?? false
+            presentedDayLedgerKey = nil
+            clearDayLedgerPresentation()
+            if hadSelection, case .event(let key)? = selection, occurrences[key] == nil {
+                clearSelectionSilently()
+            }
         }
         let next: OccurrenceKey?
         if service.access != .fullAccess {
@@ -352,7 +378,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         detailRead?.cancel()
         guard let next, deletedWeekEvent != next else { return }
         if period.view == .week, weekPresentation == nil { weekPresentation = UUID() }
-        let presentation = weekPresentation
+        let presentation = period.view == .day ? dayLedgerPresentation : weekPresentation
         let service = self.service
         guard let occurrence = occurrences[next] else {
             // A far move has no block in the prefetch. Absence alone says nothing about what happened.
@@ -393,6 +419,42 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             guard !Task.isCancelled, let self, service.access == .fullAccess else { return }
             // A failed refresh is not proof that the event was deleted. Keep the rows that are already visible.
             if let detail, detail.key == next, detail != presentedEventDetail { presentedEventDetail = detail }
+        }
+    }
+
+    private func clearDayLedgerPresentation() {
+        lastDayLedgerEvent = nil
+        if deletedDayLedgerEvent != nil { deletedDayLedgerEvent = nil }
+        if let presentation = dayLedgerPresentation {
+            dayLedgerPresentation = nil
+            detailRead?.cancel()
+            detailKey = nil
+            detailGeneration = nil
+            presentedEventDetail = nil
+            let store = service.store
+            Task { await store.forget(presentation) }
+        }
+    }
+
+    private func resolveMissingDayLedgerEvent(_ previous: CalendarOccurrence) {
+        let generation = service.cache.latestGeneration
+        guard detailKey != nil || detailGeneration != generation else { return }
+        detailKey = nil
+        detailGeneration = generation
+        presentedEventDetail = nil
+        detailRead?.cancel()
+        let service = self.service
+        let presentation = dayLedgerPresentation
+        detailRead = Task { [weak self] in
+            let result = await service.resolve(previous, presentation: presentation)
+            guard !Task.isCancelled, let self, dayLedgerPresentation == presentation,
+                service.access == .fullAccess
+            else { return }
+            if case .deleted = result, let calendar = dayLedgerCalendar {
+                deletedDayLedgerEvent = CalendarWeekGrid.project(previous, to: calendar.timeZone)
+            } else {
+                clearSelectionSilently()
+            }
         }
     }
 
