@@ -161,11 +161,7 @@ nonisolated struct CalendarSyncClock: Sendable {
     }
 
     var hiddenCalendarIDs: Set<String> {
-        var ids = Set(hidden.map(\.id))
-        for calendar in calendars where hidden.contains(where: { $0.matches(calendar) }) {
-            ids.insert(calendar.id)
-        }
-        return ids
+        HiddenCalendar.resolvedIDs(hidden, in: calendars)
     }
 
     private struct DisplayDay: Equatable {
@@ -434,7 +430,12 @@ nonisolated struct CalendarSyncClock: Sendable {
                 cache.apply(result)
                 cache.retain(in: window)
             }
-            if result.calendars != calendars { calendars = result.calendars }
+            if result.calendars != calendars {
+                calendars = result.calendars
+                let hiddenIDs = hiddenCalendarIDs
+                cache.removeOccurrences(inCalendars: hiddenIDs)
+                yearCache.removeOccurrences(inCalendars: hiddenIDs)
+            }
             fetchFailed = false
         } else {
             fetchFailed = true

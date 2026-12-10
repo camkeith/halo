@@ -11,11 +11,11 @@ import SwiftUI
     static func click(_ calendar: CalendarInfo, _ click: Click, in section: CalendarSection) {
         let calendars = section.model.service.calendars
         var hidden = section.model.hiddenCalendars
-        let isHidden = hidden.contains { $0.matches(calendar) }
+        let isHidden = section.model.service.hiddenCalendarIDs.contains(calendar.id)
         switch click {
         case .plain:
             if isHidden {
-                hidden = hidden.filter { !$0.matches(calendar) }
+                hidden = hidden.filter { $0.resolvedID(in: calendars) != calendar.id }
             } else {
                 hidden.insert(HiddenCalendar(calendar))
             }
@@ -62,6 +62,7 @@ struct CalendarListView: View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             if showsCalendars {
                 let groups = accounts
+                let hiddenIDs = section.model.service.hiddenCalendarIDs
                 if inSidebar, !groups.isEmpty {
                     Text("Calendars")
                         .haloTextStyle(HaloTokens.Typography.caption)
@@ -74,7 +75,7 @@ struct CalendarListView: View {
                         .foregroundStyle(HaloTokens.Color.ink3.color)
                         .padding(.top, HaloTokens.Spacing.xs)
                     ForEach(account.calendars) { calendar in
-                        calendarRow(calendar)
+                        calendarRow(calendar, shown: !hiddenIDs.contains(calendar.id))
                     }
                 }
             }
@@ -112,8 +113,7 @@ struct CalendarListView: View {
         return order.compactMap { groups[$0] }
     }
 
-    @ViewBuilder private func calendarRow(_ calendar: CalendarInfo) -> some View {
-        let shown = !section.model.hiddenCalendars.contains { $0.matches(calendar) }
+    @ViewBuilder private func calendarRow(_ calendar: CalendarInfo, shown: Bool) -> some View {
         let swatch = CalendarBlockContent.swatch(calendar.color)
         HStack(spacing: HaloTokens.Spacing.sm) {
             CalendarVisibilityCheckbox(title: calendar.title, isOn: shown) {

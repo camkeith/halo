@@ -14,8 +14,14 @@ nonisolated struct HiddenCalendar: Hashable, Codable, Sendable {
         title = calendar.title
     }
 
-    func matches(_ calendar: CalendarInfo) -> Bool {
-        calendar.id == id || (calendar.sourceID == sourceID && calendar.title == title)
+    func resolvedID(in catalog: some Collection<CalendarInfo>) -> String? {
+        if catalog.contains(where: { $0.id == id }) { return id }
+        let candidates = catalog.filter { $0.sourceID == sourceID && $0.title == title }
+        return candidates.count == 1 ? candidates.first?.id : nil
+    }
+
+    static func resolvedIDs(_ hidden: Set<Self>, in catalog: some Collection<CalendarInfo>) -> Set<String> {
+        Set(hidden.compactMap { $0.resolvedID(in: catalog) })
     }
 }
 
@@ -127,7 +133,8 @@ actor CalendarStore {
         let started = ContinuousClock.now
         refreshCalendarsIfStale()
         try requireReadAccess()
-        let shown = calendarsByID.values.filter { calendar in !hidden.contains { $0.matches(calendar) } }.map(\.id)
+        let hiddenIDs = HiddenCalendar.resolvedIDs(hidden, in: calendarsByID.values)
+        let shown = calendarsByID.keys.filter { !hiddenIDs.contains($0) }
         var occurrences: [CalendarOccurrence] = []
         if !shown.isEmpty {
             let calendarIDs = shown.count == calendarsByID.count ? nil : shown.sorted()

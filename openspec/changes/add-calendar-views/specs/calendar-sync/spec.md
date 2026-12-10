@@ -202,11 +202,16 @@ The bulk read SHALL load attendees only for events that have them and notes only
 - **THEN** the mapper returns its original occurrence date in the key, the invitation flag, the user's own status and the read-only reason "Invitation: change it in Calendar"
 
 ### Requirement: Hidden calendars survive a re-sync
-Hidden calendars SHALL be stored by calendar identifier with the source identifier and calendar title as a fallback match.
+Hidden calendars SHALL be stored by calendar identifier with the source identifier and calendar title as a fallback match. An exact identifier in the full catalog SHALL take precedence. If that identifier is missing, the fallback SHALL apply only to a unique source and title match.
 
 #### Scenario: Identifier changed by a full sync
-- **WHEN** a hidden calendar comes back from an account re-sync with a new identifier and the same source and title
+- **WHEN** a hidden calendar comes back from an account re-sync with a new identifier and is the only calendar with the saved source and title
 - **THEN** it stays hidden
+
+#### Scenario: Two calendars share a title within one account
+- **WHEN** the user hides one of the calendars or uses Solo on the other
+- **THEN** only the calendar with the hidden identifier is hidden
+- **AND** if the hidden identifier disappears while the catalog still has multiple fallback matches, none is hidden by that preference
 
 ### Requirement: Calendar logs carry codes and counts
 Every calendar log line SHALL be built by `CalendarLogLine` with codes and counts only, never a title, location, note, URL, attendee, calendar or account name, or a length.

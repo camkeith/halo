@@ -210,10 +210,7 @@ import SwiftUI
     var subtitle: String { CalendarHeaderText.subtitle(count: periodEventCount, view: model.period.view) }
 
     /// The hidden calendars that still exist, by identifier or by source and title (review E12).
-    var hiddenCalendarCount: Int {
-        let hidden = model.hiddenCalendars
-        return model.service.calendars.filter { calendar in hidden.contains { $0.matches(calendar) } }.count
-    }
+    var hiddenCalendarCount: Int { model.service.hiddenCalendarIDs.count }
 
     var hiddenKinds: [CalendarHaloKind] {
         sourcedKinds.subtracting(settings.haloKinds).sorted { $0.rawValue < $1.rawValue }
@@ -234,15 +231,14 @@ import SwiftUI
             dismissHiddenList()
             return
         }
-        let hidden = model.hiddenCalendars
-        let ids = model.service.calendars.filter { calendar in hidden.contains { $0.matches(calendar) } }.map(\.id)
+        let ids = model.service.hiddenCalendarIDs
         let kinds = Set(hiddenKinds)
         guard !ids.isEmpty || !kinds.isEmpty else { return }
         popovers.dismissOverflow()
         popovers.dismissEventImmediately()
         datePicker.closeGoToDate()
         model.openPopover = nil
-        hiddenListRows = HiddenListRows(calendarIDs: Set(ids), kinds: kinds)
+        hiddenListRows = HiddenListRows(calendarIDs: ids, kinds: kinds)
     }
 
     func dismissHiddenList() { hiddenListRows = nil }
