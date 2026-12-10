@@ -124,6 +124,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     @ObservationIgnored weak var weekStrip: CalendarStripState?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false
+    private var presentedDayLedgerKey: OccurrenceKey?
     @ObservationIgnored private let workspaceCenter: NotificationCenter
 
     init(
@@ -202,6 +203,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     /// query stay.
     func show(_ period: CalendarPeriod, keepingWeekEvent key: OccurrenceKey? = nil) {
         guard period != self.period else { return }
+        presentedDayLedgerKey = nil
         if let key, period.view == .week, openPopover == .event(key), service.access == .fullAccess {
             weekPopoverNavigation = key
         } else {
@@ -231,7 +233,9 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             blockMotion = motions
             motionGeneration += 1
         }
-        if case .event(let key)? = selection, diff.leftRange.contains(key) { clearSelectionSilently() }
+        if case .event(let key)? = selection, diff.leftRange.contains(key), !dayLedgerLostAccess {
+            clearSelectionSilently()
+        }
     }
 
     /// A nil calendar means the Day ledger is not visible. Names are never fetched for a hidden ledger.
@@ -248,6 +252,13 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         else { return nil }
         let projected = CalendarWeekGrid.project(event, to: calendar.timeZone)
         return CalendarOccurrenceCache.overlaps(projected, period.interval) ? projected : nil
+    }
+
+    var dayLedgerLostAccess: Bool {
+        guard period.view == .day, dayLedgerCalendar != nil, service.access != .fullAccess,
+            let key = presentedDayLedgerKey
+        else { return false }
+        return selection == .event(key)
     }
 
     func weekPopoverEvent(for key: OccurrenceKey, in calendar: Calendar) -> CalendarOccurrence? {
@@ -314,6 +325,11 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
 
     /// Names belong to an open popover or the visible Day ledger, not the prefetch cache.
     private func readPresentedEvent() {
+        // After revocation keep only the selection identity, never a copy of the event or its detail.
+        let ledgerKey = dayLedgerEvent?.key
+        if !dayLedgerLostAccess, presentedDayLedgerKey != ledgerKey {
+            presentedDayLedgerKey = ledgerKey
+        }
         let next: OccurrenceKey?
         if service.access != .fullAccess {
             lastWeekEvent = nil
@@ -321,7 +337,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             if deletedWeekEvent != nil { deletedWeekEvent = nil }
             next = nil
         } else if period.view == .day {
-            next = dayLedgerEvent?.key
+            next = ledgerKey
         } else if case .event(let key)? = openPopover, period.view == .week || period.view == .month {
             next = key
         } else {

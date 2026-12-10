@@ -664,6 +664,7 @@ struct CalendarEventPopoverView: View {
     enum Source {
         case week(OccurrenceKey)
         case ledger(CalendarOccurrence)
+        case ledgerAccessLost
     }
 
     let model: CalendarModel
@@ -756,10 +757,10 @@ struct CalendarEventPopoverView: View {
 
     @ViewBuilder private var accessLostActions: some View {
         let action = CalendarAction.openCalendarAccessSettings
-        if isWeekPopoverOpen, let router, case .shown(let help) = router.availability(action) {
+        if presentsAccessLoss, let router, case .shown(let help) = router.availability(action) {
             CalendarDetailActionButton(title: "Open System Settings", help: help, isPrimary: true) {
                 Task { @MainActor in
-                    guard model.service.access != .fullAccess, isWeekPopoverOpen else { return }
+                    guard model.service.access != .fullAccess, presentsAccessLoss else { return }
                     await router.perform(action)
                 }
             }
@@ -768,6 +769,10 @@ struct CalendarEventPopoverView: View {
         } else {
             CalendarBannerButton(title: "Close", keyEquivalent: "\r", action: close).fixedSize()
         }
+    }
+
+    private var presentsAccessLoss: Bool {
+        if case .ledgerAccessLost = source { model.dayLedgerLostAccess } else { isWeekPopoverOpen }
     }
 
     private var isWeekPopoverOpen: Bool {
@@ -795,6 +800,7 @@ struct CalendarEventPopoverView: View {
         switch source {
         case .week: !isDeleted && movedEvent == nil && model.weekPopoverEvent(for: key, in: calendar) != nil
         case .ledger: model.dayLedgerEvent?.key == key
+        case .ledgerAccessLost: false
         }
     }
 
@@ -806,6 +812,7 @@ struct CalendarEventPopoverView: View {
             if !isDeleted, let event = model.weekPopoverEvent(for: key, in: calendar) { return event }
             return model.lastPresentedWeekEvent(for: key, in: calendar)
         case .ledger(let event): return event
+        case .ledgerAccessLost: return nil
         }
     }
 

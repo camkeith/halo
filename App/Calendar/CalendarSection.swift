@@ -795,7 +795,11 @@ struct CalendarDayLedgerView: View {
 
     var body: some View {
         Group {
-            if let event = model.dayLedgerEvent {
+            if model.dayLedgerLostAccess {
+                CalendarEventPopoverView(model: model, source: .ledgerAccessLost, calendar: calendar, router: router) {
+                    model.selection = nil
+                }
+            } else if let event = model.dayLedgerEvent {
                 CalendarEventPopoverView(
                     model: model, source: .ledger(event), calendar: calendar, router: router, currentTime: currentTime
                 ) {

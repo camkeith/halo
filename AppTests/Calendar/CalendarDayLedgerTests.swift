@@ -21,8 +21,13 @@ import Testing
         let model = harness.model
         model.show(CalendarPeriod(view: .day, interval: interval))
         model.setDayLedgerDisplay(calendar: calendar, showDeclined: false)
+        let workspace = FakeCalendarWorkspace()
+        let defaults = try #require(UserDefaults(suiteName: "CalendarDayLedgerTests.\(UUID())"))
+        let library = LibraryWindowModel(store: nil, defaults: defaults)
+        let router = CalendarDefaultRouter(workspace: workspace, library: library)
         let host = NSHostingView(
-            rootView: CalendarDayLedgerView(model: model, settings: CalendarSettings(), calendar: calendar))
+            rootView: CalendarDayLedgerView(
+                model: model, settings: CalendarSettings(), calendar: calendar, router: router))
         let window = NSWindow(
             contentRect: NSRect(x: 240, y: 240, width: 360, height: 360), styleMask: [.titled], backing: .buffered,
             defer: false)
@@ -82,7 +87,30 @@ import Testing
         await harness.service.checkAccess()
         try #require(await eventually { model.presentedEventDetail == nil })
         #expect(model.dayLedgerEvent == nil)
-        if revokeAccess { #expect(harness.service.access == .denied) }
+        if revokeAccess {
+            #expect(harness.service.access == .denied)
+            try #require(
+                await eventually {
+                    host.layoutSubtreeIfNeeded()
+                    return button("Open System Settings", in: host) != nil
+                }, "Revoking access must replace the selected detail, not return to Agenda.")
+            #expect(button("Open in Calendar", in: host) == nil)
+            try #require(button("Open System Settings", in: host)).performClick(nil)
+            try #require(await eventually { !workspace.opened.isEmpty })
+            #expect(
+                workspace.opened.map(\.absoluteString) == [
+                    "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+                ])
+            try #require(button("Close", in: host)).performClick(nil)
+            #expect(await eventually { model.selection == nil && button("Open System Settings", in: host) == nil })
+        } else {
+            #expect(button("Open System Settings", in: host) == nil)
+        }
+    }
+
+    private func button(_ title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        return view.subviews.lazy.compactMap { self.button(title, in: $0) }.first
     }
 
     private final class DetailGate: Sendable {
