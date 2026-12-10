@@ -840,10 +840,11 @@ struct NotchEnvironment: Equatable {
                 readyTask, writingTask, gateTask, settleTask, hoverTask, elapsedTask, focusTask,
                 copyTask, aiEditTask, downloadTask,
             ].compactMap { $0 }.filter { !$0.isCancelled }
-            let view = (canvas as? LiveNotchCanvas)?.panel.content.host
+            let liveCanvas = canvas as? LiveNotchCanvas
+            let meterLinkRunning = liveCanvas.map { NotchWingMark.hasRunningDisplayLink(in: $0.panel.content.host) }
             return (
                 hitTester?.eventMonitorCount ?? 0,
-                view.map { NotchWingMark.hasRunningDisplayLink(in: $0) } ?? false,
+                liveCanvas?.hullLinkRunning == true || meterLinkRunning == true,
                 timers.count + deps.notices.scheduledTimerCount
             )
         }
@@ -1870,6 +1871,10 @@ struct NotchEnvironment: Equatable {
     private var hullLink: CADisplayLink?
     private var lastHullPath: CGPath?
     private var awaitingHullFrame = false
+
+    #if DEBUG
+        var hullLinkRunning: Bool { hullLink != nil }
+    #endif
 
     @MainActor private final class HullFrameTarget: NSObject {
         weak var canvas: LiveNotchCanvas?

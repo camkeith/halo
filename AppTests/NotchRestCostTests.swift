@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import HaloUI
+    import Synchronization
     import Testing
 
     @testable import Halo
@@ -25,6 +26,29 @@
             fixture.expectRest()
         }
 
+        @Test func animatedDialCountsTheHullLinkUntilItReturnsToRest() async throws {
+            let fixture = Fixture(reduceMotion: false)
+            defer { fixture.stop() }
+            try await fixture.waitForRest()
+            fixture.expectRest()
+
+            let hull = fixture.canvas.panel.content.hull
+            fixture.host.showControls()
+            try #require(hull.hull.animation(forKey: "path") != nil)
+            #expect(fixture.host.restCost.displayLinkRunning, "the opening hull has a live display link")
+            try await waitUntil(timeout: timingBudget(.seconds(2))) {
+                hull.hull.animation(forKey: "path") == nil
+            }
+
+            fixture.host.dialKey(.close)
+            let rest = NotchLayout.target(.rest, metrics: .thisMac)
+            try await waitUntil(timeout: timingBudget(.seconds(2))) { hull.target == rest }
+            try #require(hull.hull.animation(forKey: "path") != nil)
+            #expect(fixture.host.restCost.displayLinkRunning, "the retracting hull has a live display link")
+            try await fixture.waitForRest()
+            fixture.expectRest()
+        }
+
         @Test func gapTimerRunsForACompactWingAndStopsAtRest() async throws {
             let fixture = Fixture()
             defer { fixture.stop() }
@@ -33,7 +57,10 @@
 
             fixture.host.post(NoticeCatalog.h2())
             try #require(fixture.host.committed == .compactNotice(hovered: false))
-            #expect(MenuBarGaps.periodicInterval == .seconds(5))
+            try await waitUntil(timeout: timingBudget(.seconds(2))) {
+                !fixture.gapSleeps.durations.isEmpty
+            }
+            #expect(fixture.gapSleeps.durations == [.seconds(5)])
             #expect(fixture.gaps.hasPeriodicTimer)
 
             fixture.host.perform(.closeNotice)
@@ -41,13 +68,26 @@
             fixture.expectRest()
         }
 
+        private final class GapSleeps: Sendable {
+            private let recorded = Mutex<[Duration]>([])
+
+            var durations: [Duration] { recorded.withLock { $0 } }
+
+            func sleep(for duration: Duration) async {
+                recorded.withLock { $0.append(duration) }
+                try? await Task.sleep(for: duration)
+            }
+        }
+
         @MainActor private final class Fixture {
             let canvas: LiveNotchCanvas
-            let gaps = MenuBarGaps(reader: { [] })
+            let gaps: MenuBarGaps
+            let gapSleeps = GapSleeps()
             let pointer = NotchTestPointer()
             let host: IslandHost
 
-            init() {
+            init(reduceMotion: Bool = true) {
+                gaps = MenuBarGaps(reader: { [] }, sleep: gapSleeps.sleep(for:))
                 let metrics = NotchMetrics.thisMac
                 canvas = LiveNotchCanvas(
                     metrics: metrics, level: { -12 }, actions: NotchContentActions(), sensor: { _ in })
@@ -66,7 +106,7 @@
                 var snapshot = IslandHost.Snapshot()
                 snapshot.surface = .island
                 snapshot.metrics = metrics
-                snapshot.reduceMotion = true
+                snapshot.reduceMotion = reduceMotion
                 host.update(snapshot)
             }
 
