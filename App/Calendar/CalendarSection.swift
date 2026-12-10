@@ -24,6 +24,7 @@ import SwiftUI
     @ObservationIgnored var onSubtitle: (@MainActor (String) -> Void)?
     /// The mounted title's action, also invoked by the View menu.
     @ObservationIgnored var activatePeriodTitle: (() -> Void)?
+    @ObservationIgnored var activateHiddenList: (() -> Void)?
 
     @ObservationIgnored let router: any CalendarLinkRouter
     @ObservationIgnored let datePicker: any CalendarDatePickerProvider
@@ -249,29 +250,23 @@ import SwiftUI
     var hiddenLabel: String? { CalendarHeaderText.hidden(calendars: hiddenCalendarCount, kinds: hiddenKinds) }
 
     /// Keep the opening set of rows while the popover is up. Their check states and the count remain live.
-    private(set) var hiddenListRows: HiddenListRows?
+    var hiddenListRows: HiddenListRows?
 
     struct HiddenListRows {
         let calendarIDs: Set<String>
         let kinds: Set<CalendarHaloKind>
     }
 
-    func showHiddenList() {
-        if hiddenListRows != nil {
-            dismissHiddenList()
-            return
-        }
+    var hiddenRowsToShow: HiddenListRows? {
         let ids = model.service.hiddenCalendarIDs
         let kinds = Set(hiddenKinds)
-        guard !ids.isEmpty || !kinds.isEmpty else { return }
-        popovers.dismissOverflow()
-        popovers.dismissEventImmediately()
-        datePicker.closeGoToDate()
-        model.openPopover = nil
-        hiddenListRows = HiddenListRows(calendarIDs: ids, kinds: kinds)
+        guard !ids.isEmpty || !kinds.isEmpty else { return nil }
+        return HiddenListRows(calendarIDs: ids, kinds: kinds)
     }
 
-    func dismissHiddenList() { hiddenListRows = nil }
+    func showHiddenList() { activateHiddenList?() }
+
+    func dismissHiddenList() { popovers.dismissHiddenList() }
 
     var eventMenuActions: [CalendarEventActions.Item] {
         guard !searching else { return [] }
@@ -301,7 +296,6 @@ import SwiftUI
     func getEventInfo() {
         guard canGetEventInfo else { return }
         if case .halo(.dictation, let id) = model.openPopover ?? model.selection {
-            dismissHiddenList()
             popovers.toggleDictation(id, in: model, calendar: calendar)
         } else if model.period.view == .day {
             popovers.focusDayLedger(in: model)
@@ -321,7 +315,7 @@ import SwiftUI
         if case .event = model.openPopover {
             popovers.dismissEventImmediately()
         } else {
-            popovers.openSelectedWeekEvent(in: model, calendar: calendar, beforeOpen: dismissHiddenList)
+            popovers.openSelectedWeekEvent(in: model, calendar: calendar)
         }
     }
 
@@ -443,7 +437,6 @@ import SwiftUI
     func toggleGoToDate(below anchor: NSView?, restoreTitleFocus: @escaping () -> Void = {}) {
         guard let anchor else { return }
         let day = visibleDays.first ?? yearDateFocus ?? model.period.interval.start
-        dismissHiddenList()
         popovers.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -687,9 +680,7 @@ struct CalendarSectionView: View {
                     openDay: { [weak section] in section?.openDay($0) },
                     goToToday: { [weak section] in section?.today() },
                     openPeriodPicker: { [weak section] in section?.activatePeriodTitle?() }
-                ) {
-                    section.dismissHiddenList()
-                }
+                )
                 // Rebuild the strip's mapping when its display calendar or number of weekdays changes.
                 .id(model.period.view == .week && section.settings.weekdaysOnly)
                 .id(section.calendar)

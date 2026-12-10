@@ -15,7 +15,7 @@ import SwiftUI
     isolated deinit { stopMonitoring() }
 
     func show(
-        beside anchor: NSView, reduceMotion: Bool, isGridItem: Bool = false, content: some View,
+        beside anchor: NSView, reduceMotion: Bool, placementKind: AnchorKind = .block, content: some View,
         outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
         handleKey: ((NSEvent) -> Bool)? = nil,
         onClose: @escaping () -> Void
@@ -24,8 +24,8 @@ import SwiftUI
     {
         guard !popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return false }
         stopMonitoring()
-        let width: CGFloat = 320
-        let placement = placement(for: anchor, in: window, width: width, isGridItem: isGridItem)
+        let width: CGFloat = placementKind == .header ? 280 : 320
+        let placement = placement(for: anchor, in: window, width: width, kind: placementKind)
         let host = NSHostingController(
             rootView: content.frame(width: width).frame(maxHeight: max(1, placement.maxHeight)))
         host.sizingOptions = []
@@ -56,7 +56,7 @@ import SwiftUI
                 stopMonitoring()
             } else if let window, event.window === window {
                 suppressesAnchorActivation = outsideClick?(event) == true
-                close(immediately: suppressesAnchorActivation)
+                close(immediately: placementKind == .header || suppressesAnchorActivation)
             }
             return event
         }
@@ -71,16 +71,24 @@ import SwiftUI
 
     func reposition(beside anchor: NSView) {
         guard popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return }
-        let placement = placement(for: anchor, in: window, width: popover.contentSize.width, isGridItem: false)
+        let placement = placement(for: anchor, in: window, width: popover.contentSize.width, kind: .block)
         popover.show(
             relativeTo: placement.rect, of: anchor, preferredEdge: placement.edge.rectEdge(flipped: anchor.isFlipped))
     }
 
-    private func placement(for anchor: NSView, in window: NSWindow, width: CGFloat, isGridItem: Bool)
+    enum AnchorKind { case block, gridItem, header }
+
+    private func placement(for anchor: NSView, in window: NSWindow, width: CGFloat, kind: AnchorKind)
         -> PopoverPlacement
     {
-        PopoverPlacement(
-            anchor: isGridItem ? .gridItem(anchor.bounds) : .block(segments: [anchor.bounds], clicked: 0),
+        let target: PopoverAnchor =
+            switch kind {
+            case .block: .block(segments: [anchor.bounds], clicked: 0)
+            case .gridItem: .gridItem(anchor.bounds)
+            case .header: .header(anchor.bounds)
+            }
+        return PopoverPlacement(
+            anchor: target,
             visibleRect: anchor.visibleRect,
             leadingInset: 0, topInset: 0, isFlipped: anchor.isFlipped,
             viewOnScreen: window.convertToScreen(anchor.convert(anchor.bounds, to: nil)),
@@ -134,6 +142,9 @@ import SwiftUI
     private var eventKey: OccurrenceKey?
     private var dismissedEvent: CalendarObjectKey?
     private var overflowShown = false
+    private var hiddenListShown = false
+    private weak var dismissedHiddenAnchor: NSView?
+    private var restoreHiddenFocus = false
     var goToWeekEvent: ((CalendarOccurrence) -> Void)?
     var currentTime: () -> Date = { .now }
     private final class PositioningView: NSView {
@@ -256,7 +267,7 @@ import SwiftUI
     }
 
     @discardableResult
-    func openSelectedWeekEvent(in model: CalendarModel, calendar: Calendar, beforeOpen: () -> Void) -> Bool {
+    func openSelectedWeekEvent(in model: CalendarModel, calendar: Calendar, beforeOpen: () -> Void = {}) -> Bool {
         guard model.openPopover == nil, let (event, anchor) = selectedWeekAnchor(in: model) else { return false }
         beforeOpen()
         openWeekEvent(event, in: model, calendar: calendar, at: anchor)
@@ -388,6 +399,54 @@ import SwiftUI
         datePicker?.toggleGoToDate(below: anchor, day: day, trigger: trigger, onClose: onClose)
     }
 
+    func toggleHiddenList(below anchor: NSView, in section: CalendarSection, restoreFocus: @escaping () -> Void) {
+        if hiddenListShown {
+            dismissHiddenList(restoreFocus: true)
+            return
+        }
+        guard !(dismissedHiddenAnchor === anchor && presenter.suppressesAnchorActivation),
+            let rows = section.hiddenRowsToShow, anchor.window != nil, !anchor.visibleRect.isEmpty
+        else { return }
+        datePicker?.closeGoToDate()
+        presenter.close(immediately: true)
+        section.hiddenListRows = rows
+        hiddenListShown = presenter.show(
+            beside: anchor, reduceMotion: section.model.reduceMotion, placementKind: .header,
+            content: CalendarHiddenList(section: section),
+            outsideClick: { [weak self, weak anchor] event in
+                guard event.type == .leftMouseDown, let anchor,
+                    anchor.visibleRect.contains(anchor.convert(event.locationInWindow, from: nil))
+                else { return false }
+                self?.dismissedHiddenAnchor = anchor
+                self?.restoreHiddenFocus = true
+                return true
+            },
+            afterClose: { [weak self, weak window = anchor.window] in
+                guard let self, restoreHiddenFocus else { return }
+                restoreHiddenFocus = false
+                window?.makeKey()
+                restoreFocus()
+            },
+            handleKey: { [weak self] event in
+                let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+                let key = event.charactersIgnoringModifiers
+                guard (flags.isEmpty && key == "\u{1b}") || (flags == .command && key == "w") else { return false }
+                self?.dismissHiddenList(restoreFocus: true)
+                return true
+            },
+            onClose: { [weak self, weak section] in
+                self?.hiddenListShown = false
+                section?.hiddenListRows = nil
+            })
+        if !hiddenListShown { section.hiddenListRows = nil }
+    }
+
+    func dismissHiddenList(restoreFocus: Bool = false) {
+        guard hiddenListShown else { return }
+        restoreHiddenFocus = restoreFocus
+        presenter.close(immediately: true)
+    }
+
     func openDictation(_ item: CalendarHaloItem, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         let target = CalendarObjectKey.halo(.dictation, item.id)
         guard model.openPopover != target,
@@ -399,7 +458,7 @@ import SwiftUI
             [weak self] in self?.presenter.close(immediately: true)
         }
         if presenter.show(
-            beside: anchor, reduceMotion: model.reduceMotion, isGridItem: true, content: content,
+            beside: anchor, reduceMotion: model.reduceMotion, placementKind: .gridItem, content: content,
             onClose: { [weak self, weak model] in
                 self?.dictationAnchor = nil
                 if model?.openPopover == target { model?.openPopover = nil }
@@ -471,7 +530,7 @@ import SwiftUI
             self?.dismissOverflow()
         }
         overflowShown = presenter.show(
-            beside: anchor, reduceMotion: model.reduceMotion, isGridItem: true, content: content,
+            beside: anchor, reduceMotion: model.reduceMotion, placementKind: .gridItem, content: content,
             handleKey: { [weak self, weak model] event in
                 guard let self, self.overflowShown, let model,
                     event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
@@ -516,6 +575,7 @@ import SwiftUI
 
     func dismissGridPopovers() {
         datePicker?.closeGoToDate()
+        dismissHiddenList()
         dismissEventImmediately()
     }
 }

@@ -92,9 +92,7 @@ import Testing
                 content.layoutSubtreeIfNeeded()
                 return rows.map(\.state) == [.off, .on]
             })
-        section.showHiddenList()
-        #expect(section.hiddenListRows?.calendarIDs == [first.id])
-        section.dismissHiddenList()
+        #expect(section.hiddenRowsToShow?.calendarIDs == [first.id])
 
         rows[0].performClick(nil)
         try #require(await eventually { section.model.occurrences.count == 2 })

@@ -138,7 +138,10 @@ extension CalendarViewKind {
 struct CalendarSectionHeader: View {
     @Bindable var section: CalendarSection
     @State private var titleAnchor = CalendarAnchor()
-    @FocusState private var titleFocused: Bool
+    @State private var hiddenAnchor = CalendarAnchor()
+    @FocusState private var focused: FocusTarget?
+
+    private enum FocusTarget { case title, hidden }
 
     var body: some View {
         let items = CalendarHeaderItem.items(
@@ -161,12 +164,19 @@ struct CalendarSectionHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Calendar")
         .onAppear {
-            section.activatePeriodTitle = { [weak section, titleAnchor, focus = $titleFocused] in
-                section?.toggleGoToDate(below: titleAnchor.view) { focus.wrappedValue = true }
+            section.activatePeriodTitle = { [weak section, titleAnchor, focus = $focused] in
+                section?.toggleGoToDate(below: titleAnchor.view) { focus.wrappedValue = .title }
+            }
+            section.activateHiddenList = { [weak section, hiddenAnchor, focus = $focused] in
+                guard let section, let anchor = hiddenAnchor.view else { return }
+                section.popovers.toggleHiddenList(below: anchor, in: section) { [weak section, weak anchor] in
+                    focus.wrappedValue = section?.hiddenLabel != nil && anchor?.window != nil ? .hidden : .title
+                }
             }
         }
         .onDisappear {
             section.activatePeriodTitle = nil
+            section.activateHiddenList = nil
             section.datePicker.closeGoToDate()
             section.dismissHiddenList()
         }
@@ -212,7 +222,7 @@ struct CalendarSectionHeader: View {
                 }
             }
             .buttonStyle(.plain)
-            .focused($titleFocused)
+            .focused($focused, equals: .title)
             .background(CalendarAnchorView(anchor: titleAnchor))
             .help("Go to Date")
             .accessibilityLabel(section.title)
@@ -220,23 +230,9 @@ struct CalendarSectionHeader: View {
         case .hidden:
             Button(section.hiddenLabel ?? "Nothing hidden") { section.showHiddenList() }
                 .controlSize(.small)
+                .focused($focused, equals: .hidden)
+                .background(CalendarAnchorView(anchor: hiddenAnchor))
                 .help("Choose which calendars show")
-                .popover(
-                    isPresented: Binding(
-                        get: { section.hiddenListRows != nil },
-                        set: { if !$0 { section.dismissHiddenList() } }),
-                    arrowEdge: .bottom
-                ) {
-                    VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-                        Text(section.hiddenLabel ?? "Nothing hidden")
-                            .haloTextStyle(HaloTokens.Typography.callout)
-                            .accessibilityAddTraits(.isHeader)
-                        ScrollView { CalendarListView(section: section) }
-                    }
-                    .padding(HaloTokens.Spacing.md)
-                    .frame(width: 280, alignment: .leading)
-                    .frame(maxHeight: 420)
-                }
         case .timeZone:
             Menu(
                 section.displayZone.localizedName(for: .shortGeneric, locale: .current)
@@ -262,6 +258,21 @@ struct CalendarSectionHeader: View {
             .controlSize(.small)
             .fixedSize()
         }
+    }
+}
+
+struct CalendarHiddenList: View {
+    let section: CalendarSection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            Text(section.hiddenLabel ?? "Nothing hidden")
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView { CalendarListView(section: section) }
+        }
+        .padding(HaloTokens.Spacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

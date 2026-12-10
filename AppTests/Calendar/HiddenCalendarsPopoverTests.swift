@@ -63,8 +63,14 @@ import Testing
         #expect(checkbox("Work", in: content) === workRow)
         #expect(checkbox("Dictations", in: content) === dictationsRow)
 
-        section.dismissHiddenList()
+        let escape = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: child.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+                keyCode: 53))
+        NSApp.sendEvent(escape)
         #expect(await eventually { self.visibleChild(of: window) == nil })
+        #expect(section.hiddenListRows == nil)
         section.showHiddenList()
         #expect(section.hiddenListRows == nil)
     }

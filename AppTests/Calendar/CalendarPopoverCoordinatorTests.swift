@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -65,6 +66,66 @@ import Testing
         #expect(picker.closedImmediately)
         let reopened = try #require(window.childWindows?.first(where: { $0.isVisible }))
         #expect(reopened.frame.origin == originalOrigin, "Reopening uses the original Week block anchor.")
+    }
+
+    @Test func hiddenListAndOtherCalendarPopoversReplaceEachOther() async throws {
+        let source = CalendarFixtureSource(kind: .dictation, items: [])
+        let harness = CalendarSectionHarness(
+            events: [CalendarModelHarness.event("review", title: "Review", day: 9, hour: 10)], haloSources: [source]
+        ) { $0.haloKinds.remove(.dictation) }
+        let section = harness.section
+        let model = section.model
+        harness.model.setAccessibility(reduceMotion: true)
+        try #require(await harness.model.drawn(["review"]))
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 920, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: CalendarSectionHeader(section: section))
+        window.contentView = host
+        let eventAnchor = NSView(frame: NSRect(x: 100, y: 120, width: 100, height: 40))
+        host.addSubview(eventAnchor)
+        window.orderFront(nil)
+        defer {
+            section.dismissHiddenList()
+            section.popovers.dismissGridPopovers()
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        try #require(await eventually { window.isVisible && section.activatePeriodTitle != nil })
+
+        func children() -> [NSWindow] { window.childWindows?.filter(\.isVisible) ?? [] }
+        section.showHiddenList()
+        try #require(await eventually { children().count == 1 })
+        let hidden = try #require(children().first)
+        section.activatePeriodTitle?()
+        try #require(section.datePicker.isGoToDateShown)
+        #expect(!hidden.isVisible, "Go to Date must not overlap the hidden list while it closes.")
+        // The transient picker can be shown without appearing in childWindows on a non-key test window.
+        #expect(children().count <= 1)
+
+        let key = CalendarModelHarness.key("review")
+        let event = try #require(model.occurrences[key])
+        model.selection = .event(key)
+        section.popovers.openWeekEvent(event, in: model, calendar: section.calendar, at: eventAnchor)
+        try #require(model.openPopover == .event(key))
+        #expect(!section.datePicker.isGoToDateShown)
+        try #require(children().count == 1)
+        let weekWidth = try #require(children().first?.contentView?.frame.width)
+
+        section.showHiddenList()
+        try #require(await eventually { children().count == 1 && section.hiddenListRows != nil })
+        #expect(model.openPopover == nil)
+        let hiddenWidth = try #require(children().first?.contentView?.frame.width)
+        #expect(hiddenWidth < weekWidth, "The shared native window must now contain the narrower hidden list.")
+
+        // A timed Week block opens through the coordinator, not through a header action that clears the list.
+        section.popovers.openWeekEvent(event, in: model, calendar: section.calendar, at: eventAnchor)
+        try #require(model.openPopover == .event(key))
+        #expect(section.hiddenListRows == nil)
+        #expect(children().count == 1)
+        #expect(children().first?.contentView?.frame.width == weekWidth)
     }
 
     private final class PickerPresenter: CalendarGoToDatePresenting {
