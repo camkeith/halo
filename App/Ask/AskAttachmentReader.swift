@@ -30,6 +30,21 @@ struct AskAttachmentReader {
         let notice: String?
     }
 
+    static func pastedText(_ text: String, ownWriting: Bool) -> File? {
+        let name = "Pasted text"
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            text.utf8.count <= AskAttachmentLimits.maxFileBytes
+        else { return nil }
+        var excerpt = Excerpt()
+        excerpt.append(text)
+        let draft = AskDraftAttachment(
+            data: Data(text.utf8), kind: "pasted", uti: UTType.utf8PlainText.identifier,
+            extractedText: excerpt.value, lineCount: AskPaste.lineCount(text))
+        return File(
+            reference: AskAttachmentRef(blobHash: draft.hash, name: name, ownWriting: ownWriting), draft: draft,
+            unreadableMessage: nil, extractedTextWasTruncated: excerpt.truncated)
+    }
+
     private enum ReadError: Error { case unreadable, tooLarge }
     nonisolated private static let inlineByteLimit = 8_000_000
     nonisolated private static let thumbnailPixels = 192

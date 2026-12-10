@@ -307,6 +307,7 @@ struct AskSessionComposer: View {
     var sendNow: @MainActor () -> Void = {}
     let send: @MainActor () -> Void
     @State private var dropTargeted = false
+    @State private var pasteEditor: AskSession.DraftFile?
 
     var body: some View {
         let scope = session.scope
@@ -327,14 +328,15 @@ struct AskSessionComposer: View {
                     label: model, family: model, tooltip: model,
                     items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
                 sendSlot: activeChat == nil ? .send : .stop,
-                canSend: chatID == nil ? session.canSend : canSendInThread,
+                canSend: pasteEditor == nil && (chatID == nil ? session.canSend : canSendInThread),
                 micTooltip: host == .quickAsk ? "Hold \(dictationKey) to dictate" : "Dictate (hold \(dictationKey))",
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance),
             actions: AskComposerActions(
-                returnPressed: send, sendNow: sendNow, send: send,
+                returnPressed: { if pasteEditor == nil { send() } },
+                sendNow: { if pasteEditor == nil { sendNow() } }, send: send,
                 stop: {
                     guard let activeChat else { return }
                     Task { await session.stopReply(in: activeChat) }
@@ -353,6 +355,10 @@ struct AskSessionComposer: View {
                     field.replace(with: text, caretAtStart: direction == .up)
                     return true
                 },
+                longPaste: { text in
+                    guard showsFiles, pasteEditor == nil else { return }
+                    pasteEditor = session.attachPastedText(text)
+                },
                 attach: {
                     guard showsFiles, let window = field.window else { return }
                     Task { await session.attachFiles(in: window) }
@@ -367,9 +373,33 @@ struct AskSessionComposer: View {
                 openInHalo: { openInHalo?() },
                 dropTargeted: { dropTargeted = $0 },
                 dropFiles: { showsFiles && session.acceptDroppedFiles($0) },
-                card: AskCardActions(remove: { session.removeDraftFile(id: $0) })),
-            isLongPaste: { _ in false }, fieldHandle: field
+                card: AskCardActions(
+                    preview: { id in
+                        pasteEditor = session.draftFiles.first { $0.id == id && $0.file.draft.kind == "pasted" }
+                    },
+                    remove: { session.removeDraftFile(id: $0) })),
+            isLongPaste: { showsFiles && AskPaste.isLong($0) }, fieldHandle: field
         )
+        .sheet(
+            item: $pasteEditor, onDismiss: { field.focus() },
+            content: { card in
+                if case .data(let bytes) = card.file.draft.content {
+                    PastedTextEditor(
+                        state: .init(
+                            text: String(decoding: bytes, as: UTF8.self), ownWriting: card.file.reference.ownWriting),
+                        actions: .init(
+                            done: { text, ownWriting in
+                                if session.editPastedText(id: card.id, text: text, ownWriting: ownWriting) {
+                                    pasteEditor = nil
+                                }
+                            },
+                            cancel: { pasteEditor = nil },
+                            remove: {
+                                session.removeDraftFile(id: card.id)
+                                pasteEditor = nil
+                            }))
+                }
+            })
     }
 
     private func composerNotice() -> AskComposerState.Notice? {

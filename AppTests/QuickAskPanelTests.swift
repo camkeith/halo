@@ -2,11 +2,11 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
-import HaloUI
 import SwiftUI
 import Testing
 
 @testable import Halo
+@testable import HaloUI
 
 @Suite(.serialized) @MainActor struct QuickAskPanelTests {
     @Test func appCompositionKeepsOwnerAndAskPreviewLibrariesSeparate() async throws {
@@ -185,6 +185,107 @@ import Testing
         #expect(version.attachments.map(\.name) == urls.prefix(10).map(\.lastPathComponent))
         let reference = try #require(version.attachments.first)
         #expect(try await fixture.store.blobData(hash: reference.blobHash) == Data(first.lastPathComponent.utf8))
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func mountedLongPasteStaysInDraftUntilSend(quick: Bool, byLines: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let session = AskSession(
+            store: store, runner: AskRunner(store: store, service: SearchOnlyService(), tier: .essentials))
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let main = quick ? nil : MainWindowController(model: library, ask: session)
+        let panel =
+            quick
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        panel?.summon()
+        let window = try #require(panel?.panel as NSWindow? ?? main?.window)
+        window.setFrameAutosaveName("")
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            panel?.hide()
+            main?.window.close()
+        }
+        let composer = try await field(in: window)
+        window.makeKeyAndOrderFront(nil)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        composer.pasteboard = board
+        func paste(_ text: String) throws {
+            board.clearContents()
+            try #require(board.setString(text, forType: .string))
+            composer.paste(nil)
+        }
+        let short =
+            byLines ? Array(repeating: "line", count: 20).joined(separator: "\n") : String(repeating: "x", count: 1_000)
+        let long = short + (byLines ? "\nextra" : "y")
+        try paste(short)
+        #expect(composer.string == short)
+        #expect(session.draftFiles.isEmpty)
+        #expect(window.attachedSheet == nil)
+        try paste(long)
+        try #require(composer.string == short, "Long paste must leave the mounted field unchanged")
+        let originalCard = try #require(session.draftFiles.first)
+        let originalHash = originalCard.file.reference.blobHash
+        #expect(originalCard.file.reference.name == "Pasted text")
+        try await wait(in: window) { window.attachedSheet != nil }
+        let sheet = try #require(window.attachedSheet)
+        let sheetRoot = try #require(sheet.contentView)
+        func editor() -> NSTextView? {
+            allViews(in: sheetRoot).compactMap { $0 as? NSTextView }.first { $0.isEditable }
+        }
+        try await wait(in: sheet) { editor()?.string == long }
+        let textView = try #require(editor())
+        func replaceEditorText(_ text: String) {
+            textView.insertText(text, replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
+            sheetRoot.layoutSubtreeIfNeeded()
+        }
+        func done() {
+            _ = sheetRoot.performKeyEquivalent(with: key("\r", code: 36, flags: .command, in: sheet))
+        }
+        replaceEditorText(" \n")
+        await Task.yield()
+        done()
+        #expect(window.attachedSheet === sheet)
+        #expect(session.draftFiles.first?.file.reference.blobHash == originalHash)
+        #expect(try await store.recentConversations(limit: 1).isEmpty)
+        let edited = "Edited first line\nSecond line"
+        replaceEditorText(edited)
+        await Task.yield()
+        done()
+        try await wait(in: window) { window.attachedSheet == nil }
+        let editedCard = try #require(session.draftFiles.first)
+        #expect(editedCard.id == originalCard.id)
+        let ref = editedCard.file.reference
+        #expect(ref.blobHash != originalHash)
+        #expect(!ref.ownWriting)
+        #expect(AskViewInputs.draftCard(editedCard).firstLine == "Edited first line")
+        #expect(AskViewInputs.draftCard(editedCard).wordCount == 5)
+        #expect(try await store.recentConversations(limit: 1).isEmpty)
+        let attachmentRoot = fixture.root.appending(path: "Attachments")
+        let filesBeforeSend = (try? FileManager.default.contentsOfDirectory(atPath: attachmentRoot.path)) ?? []
+        #expect(filesBeforeSend.isEmpty)
+        composer.keyDown(with: key("\r", code: 36, in: window))
+        try await wait(in: window) { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let version = try #require(session.transcript?.thread.selectedPath().first)
+        let chatID = try #require(session.transcript?.thread.id)
+        #expect(version.attachments == [ref])
+        session.beginEdit(version)
+        let edit = try #require(session.edit)
+        session.changeEdit(edit.id) { $0.text = "An edited question" }
+        await session.sendEdit(edit.id)
+        let persisted = try #require(try await store.conversation(id: chatID))
+        let fork = try #require(persisted.selectedPath().first)
+        #expect(fork.id != version.id)
+        #expect(fork.attachments == [ref])
+        #expect(persisted.version(id: version.id)?.attachments == [ref])
+        #expect(try await store.blobData(hash: ref.blobHash) == Data(edited.utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: attachmentRoot.path).count == 1)
     }
 
     @Test func hiddenDraftReopensAndMovesToHaloWithoutMovingTheBottomEdge() async throws {

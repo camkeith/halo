@@ -27,7 +27,7 @@ import Observation
     var draft = ""
     struct DraftFile: Identifiable {
         let id = UUID().uuidString
-        let file: AskAttachmentReader.File
+        var file: AskAttachmentReader.File
     }
 
     struct Draft {
@@ -239,6 +239,33 @@ import Observation
     func removeDraftFile(id: String) {
         guard !isSending, !isAttaching else { return }
         draftFiles.removeAll { $0.id == id }
+    }
+
+    func attachPastedText(_ text: String) -> DraftFile? {
+        guard canMoveDraft else { return nil }
+        let limit = AskAttachmentLimits.accept(count: 1, existing: draftFiles.count)
+        guard limit.accepted == 1 else {
+            notice = limit.message
+            return nil
+        }
+        guard let file = AskAttachmentReader.pastedText(text, ownWriting: false) else {
+            notice =
+                text.utf8.count > AskAttachmentLimits.maxFileBytes
+                ? AskAttachmentLimits.tooLargeMessage(name: "Pasted text") : PastedTextEditorState.emptyHelp
+            return nil
+        }
+        let card = DraftFile(file: file)
+        draftFiles.append(card)
+        notice = nil
+        return card
+    }
+
+    func editPastedText(id: String, text: String, ownWriting: Bool) -> Bool {
+        guard canMoveDraft, let index = draftFiles.firstIndex(where: { $0.id == id && $0.file.draft.kind == "pasted" }),
+            let file = AskAttachmentReader.pastedText(text, ownWriting: ownWriting)
+        else { return false }
+        draftFiles[index].file = file
+        return true
     }
 
     func stopReply(in chatID: String) async {

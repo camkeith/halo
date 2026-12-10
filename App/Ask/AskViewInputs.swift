@@ -21,6 +21,11 @@ enum AskViewInputs {
 
     static func draftCard(_ item: AskSession.DraftFile) -> AskCardInput {
         let draft = item.file.draft
+        if draft.kind == "pasted", let text = draft.extractedText {
+            return AskCardInput(
+                id: item.id, kind: .pasted, name: item.file.reference.name, typeName: "Text",
+                firstLine: AskPaste.firstLine(text), wordCount: AskPaste.wordCount(text))
+        }
         return card(
             id: item.id, name: item.file.reference.name, kind: draft.kind, pages: draft.pageCount,
             lines: draft.lineCount, thumbnail: draft.thumbnail)
