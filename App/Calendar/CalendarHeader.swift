@@ -271,8 +271,13 @@ struct CalendarHiddenList: View {
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .accessibilityAddTraits(.isHeader)
             ScrollView { CalendarListView(section: section) }
-            CalendarBannerButton(title: "Show All", enabled: section.hiddenLabel != nil) {
-                section.showAllCalendars()
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                CalendarBannerButton(title: "Show All", enabled: section.hiddenLabel != nil) {
+                    section.showAllCalendars()
+                }
+                if section.revealCalendarSidebar != nil {
+                    CalendarBannerButton(title: "Show Calendar List") { section.showCalendarList() }
+                }
             }
         }
         .padding(HaloTokens.Spacing.md)

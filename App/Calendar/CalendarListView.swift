@@ -57,6 +57,8 @@ struct CalendarListView: View {
     @Bindable var section: CalendarSection
     var showsCalendars = true
     var inSidebar = false
+    @FocusState private var headerFocused: Bool
+    @State private var flashingHeader = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
@@ -64,10 +66,7 @@ struct CalendarListView: View {
                 let groups = accounts
                 let hiddenIDs = section.model.service.hiddenCalendarIDs
                 if inSidebar, !groups.isEmpty {
-                    Text("Calendars")
-                        .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .accessibilityAddTraits(.isHeader)
+                    sidebarHeader
                 }
                 ForEach(groups, id: \.id) { account in
                     Text(account.title)
@@ -91,6 +90,31 @@ struct CalendarListView: View {
                 }
             }
         }
+    }
+
+    private var sidebarHeader: some View {
+        let revealID = section.calendarListRevealID
+        return Text("Calendars")
+            .haloTextStyle(HaloTokens.Typography.caption)
+            .foregroundStyle(HaloTokens.Color.ink2.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                flashingHeader ? HaloTokens.Color.selection.color : .clear,
+                in: RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+            )
+            .accessibilityAddTraits(.isHeader)
+            .focusable()
+            .focused($headerFocused)
+            .task(id: revealID) {
+                flashingHeader = false
+                guard section.beginCalendarListFlash(for: revealID) else { return }
+                headerFocused = true
+                flashingHeader = true
+                let duration = section.model.reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick
+                try? await Task.sleep(for: .seconds(duration))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: duration)) { flashingHeader = false }
+            }
     }
 
     private struct Account: Identifiable {

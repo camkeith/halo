@@ -25,6 +25,9 @@ import SwiftUI
     /// The mounted title's action, also invoked by the View menu.
     @ObservationIgnored var activatePeriodTitle: (() -> Void)?
     @ObservationIgnored var activateHiddenList: (() -> Void)?
+    @ObservationIgnored var revealCalendarSidebar: (() -> Void)?
+    private(set) var calendarListRevealID = 0
+    private(set) var calendarListFlashID = 0
 
     @ObservationIgnored let router: any CalendarLinkRouter
     @ObservationIgnored let datePicker: any CalendarDatePickerProvider
@@ -265,6 +268,20 @@ import SwiftUI
     }
 
     func showHiddenList() { activateHiddenList?() }
+
+    func showCalendarList() {
+        guard let revealCalendarSidebar else { return }
+        dismissHiddenList()
+        revealCalendarSidebar()
+        if !model.service.calendars.isEmpty { calendarListRevealID += 1 }
+    }
+
+    /// Consume the request only when the sidebar header has mounted, and only once across remounts.
+    func beginCalendarListFlash(for id: Int) -> Bool {
+        guard id == calendarListRevealID, id > calendarListFlashID else { return false }
+        calendarListFlashID = id
+        return true
+    }
 
     func showAllCalendars() {
         setHiddenCalendars([])

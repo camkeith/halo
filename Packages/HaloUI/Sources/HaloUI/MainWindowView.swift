@@ -11,6 +11,7 @@ extension EnvironmentValues {
 /// or a section root without HaloUI importing its types.
 public struct MainWindowView: View {
     @Binding private var state: LibraryWindowState
+    private let columnVisibility: Binding<NavigationSplitViewVisibility>?
     private let actions: LibraryActions
     private let sidebarAccessory: AnyView?
     private let sidebarFooterAccessory: AnyView?
@@ -18,16 +19,19 @@ public struct MainWindowView: View {
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
     @State private var searchPresented = false
+    @State private var localColumnVisibility: NavigationSplitViewVisibility = .automatic
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
         state: Binding<LibraryWindowState>, actions: LibraryActions = .none,
+        columnVisibility: Binding<NavigationSplitViewVisibility>? = nil,
         sidebarAccessory: AnyView? = nil, sidebarFooterAccessory: AnyView? = nil,
         submitSearch: @escaping () -> Void = {},
         ownerView: @escaping @MainActor (LibraryItemRef) -> AnyView? = { _ in nil }
     ) {
         _state = state
+        self.columnVisibility = columnVisibility
         self.actions = actions
         self.sidebarAccessory = sidebarAccessory
         self.sidebarFooterAccessory = sidebarFooterAccessory
@@ -36,7 +40,7 @@ public struct MainWindowView: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: columnVisibility ?? $localColumnVisibility) {
             LibrarySidebar(
                 state: $state, actions: actions, accessory: sidebarAccessory, footerAccessory: sidebarFooterAccessory
             )

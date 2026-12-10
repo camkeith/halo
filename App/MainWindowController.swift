@@ -33,6 +33,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         self.window = window
         super.init()
         window.delegate = self
+        calendar?.revealCalendarSidebar = { [weak self] in
+            self?.model.columnVisibility = .all
+            self?.window.makeKey()
+        }
         calendar?.setWindowVisible(window.occlusionState.contains(.visible))
         model.undoManager = { [weak window] in window?.undoManager }
         // Retry's "Undo Retry" goes on the window's own undo stack (add-dictation-history D9).
@@ -130,6 +134,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         guard isShowingCalendar, model.state.overlay == nil, model.state.sheet == nil else { return nil }
         return calendar
     }
+
+    var canShowCalendarList: Bool { calendarForMenuActions != nil }
+
+    func showCalendarList() { calendarForMenuActions?.showCalendarList() }
 
     var calendarEventMenuActions: [CalendarEventActions.Item] { calendarForMenuActions?.eventMenuActions ?? [] }
 
@@ -245,7 +253,8 @@ private struct MainWindowHost: View {
 
     var body: some View {
         MainWindowView(
-            state: $model.state, actions: actions, sidebarAccessory: sidebarAccessory,
+            state: $model.state, actions: actions, columnVisibility: $model.columnVisibility,
+            sidebarAccessory: sidebarAccessory,
             sidebarFooterAccessory: sidebarFooterAccessory, submitSearch: submitSearch, ownerView: ownerView)
     }
 

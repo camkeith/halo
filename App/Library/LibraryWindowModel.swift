@@ -4,6 +4,7 @@ import HaloData
 import HaloModels
 import HaloUI
 import Observation
+import SwiftUI
 
 /// The search the model runs (design.md D1): the store's `searchLibrary` by default. Hosted tests inject one to
 /// drive out-of-order completions.
@@ -49,6 +50,7 @@ final class LibraryWindowModel {
         didSet { stateChanged(from: oldValue) }
     }
 
+    var columnVisibility: NavigationSplitViewVisibility = .automatic
     @ObservationIgnored var host = Host()
     /// The window's undo manager; the controller points it at its window, tests at their own.
     @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }

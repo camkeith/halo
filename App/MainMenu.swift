@@ -107,7 +107,10 @@ enum MainMenu {
 
     /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and
     /// the palette, then the window items.
-    private static func viewMenu(registry: LibrarySectionRegistry) -> NSMenu {
+    static func viewMenu(
+        registry: LibrarySectionRegistry = .shipping,
+        controller: @escaping @MainActor () -> MainWindowController? = keyLibraryController
+    ) -> NSMenu {
         var items: [NSMenuItem] = []
         for section in registry.visibleSections(in: .primary) {
             guard let digit = registry.primaryShortcutDigit(for: section) else { continue }
@@ -128,7 +131,7 @@ enum MainMenu {
             items.append(
                 chordItem("Go to Date…", #selector(MainWindowController.goToDate(_:)), LibraryShortcuts.goToDate))
         }
-        let menu = LibraryViewMenu(title: "View")
+        let menu = LibraryViewMenu(controller: controller)
         items.forEach(menu.addItem)
         if registry.visibleSections.contains(.calendar) {
             let today = item("Go to Today", #selector(LibraryViewMenu.goToToday(_:)))
@@ -136,6 +139,11 @@ enum MainMenu {
             today.isHidden = true
             menu.addItem(today)
             menu.todayItem = today
+            let showList = item("Show Calendar List", #selector(LibraryViewMenu.showCalendarList(_:)))
+            showList.target = menu
+            showList.isHidden = true
+            menu.addItem(showList)
+            menu.showListItem = showList
             let refresh = chordItem(
                 "Refresh Calendars", #selector(LibraryViewMenu.refreshCalendars(_:)), LibraryShortcuts.refreshCalendars)
             refresh.target = menu
@@ -273,26 +281,39 @@ private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMen
 }
 
 private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
+    @MainActor private let controller: @MainActor () -> MainWindowController?
     @MainActor weak var todayItem: NSMenuItem?
+    @MainActor weak var showListItem: NSMenuItem?
     @MainActor weak var refreshItem: NSMenuItem?
 
+    @MainActor init(controller: @escaping @MainActor () -> MainWindowController?) {
+        self.controller = controller
+        super.init(title: "View")
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
     @MainActor private var todayController: MainWindowController? {
-        guard let controller = keyLibraryController(), controller.canGoToCalendarToday else { return nil }
+        guard let controller = controller(), controller.canGoToCalendarToday else { return nil }
         return controller
     }
 
     @MainActor private var refreshController: MainWindowController? {
-        guard let controller = keyLibraryController(), controller.canRefreshCalendars else { return nil }
+        guard let controller = controller(), controller.canRefreshCalendars else { return nil }
         return controller
     }
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
-        todayItem?.isHidden = keyLibraryController()?.isShowingCalendar != true
+        let showingCalendar = controller()?.isShowingCalendar == true
+        todayItem?.isHidden = !showingCalendar
+        showListItem?.isHidden = !showingCalendar
         refreshItem?.isHidden = refreshController == nil
     }
 
     @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem === todayItem ? todayController != nil : refreshController != nil
+        if menuItem === todayItem { return todayController != nil }
+        if menuItem === showListItem { return controller()?.canShowCalendarList == true }
+        return refreshController != nil
     }
 
     @MainActor @objc func goToToday(_ sender: Any?) {
@@ -301,5 +322,9 @@ private nonisolated final class LibraryViewMenu: NSMenu, NSMenuDelegate, NSMenuI
 
     @MainActor @objc func refreshCalendars(_ sender: Any?) {
         refreshController?.refreshCalendars()
+    }
+
+    @MainActor @objc func showCalendarList(_ sender: Any?) {
+        controller()?.showCalendarList()
     }
 }

@@ -1,10 +1,85 @@
 import AppKit
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
 
-@MainActor @Suite struct CalendarSidebarTests {
+@MainActor @Suite(.serialized) struct CalendarSidebarTests {
+    @Test(arguments: [false, true])
+    func showCalendarListRevealsTheSidebar(fromPopover: Bool) async throws {
+        _ = NSApplication.shared
+        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("work-event", day: 9, hour: 14)])
+        let section = harness.section
+        harness.model.setAccessibility(reduceMotion: true)
+        let library = LibraryWindowModel(store: nil, defaults: harness.defaults)
+        let controller = MainWindowController(model: library, calendar: section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        library.state.select(.section(.calendar))
+        library.columnVisibility = .detailOnly
+        window.orderFront(nil)
+        section.setWindowVisible(true)
+        defer {
+            section.dismissHiddenList()
+            window.close()
+        }
+        let content = try #require(window.contentView)
+        try #require(await harness.model.drawn(["work-event"]))
+        let work = try #require(section.model.service.calendars.first)
+        CalendarVisibility.click(work, .plain, in: section)
+        try #require(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return self.checkbox(in: content)?.visibleRect.isEmpty != false
+            })
+        let previousFlash = section.calendarListFlashID
+
+        if fromPopover {
+            try #require(await eventually { section.activateHiddenList != nil })
+            try #require(
+                await eventually {
+                    content.layoutSubtreeIfNeeded()
+                    section.showHiddenList()
+                    return window.childWindows?.contains(where: \.isVisible) == true
+                })
+            let childContent = try #require(window.childWindows?.first(where: \.isVisible)?.contentView)
+            try #require(
+                await eventually {
+                    childContent.layoutSubtreeIfNeeded()
+                    return self.button("Show Calendar List", in: childContent) != nil
+                }, "The hidden calendars popover must offer Show Calendar List.")
+            let reveal = try #require(button("Show Calendar List", in: childContent))
+            reveal.performClick(nil)
+        } else {
+            let view = MainMenu.viewMenu(controller: { controller })
+            let reveal = try #require(
+                view.items.first { $0.title == "Show Calendar List" }, "The View menu must offer Show Calendar List.")
+            view.delegate?.menuNeedsUpdate?(view)
+            #expect(!reveal.isHidden)
+            #expect((reveal.target as? NSMenuItemValidation)?.validateMenuItem(reveal) == true)
+            let action = try #require(reveal.action)
+            #expect(NSApp.sendAction(action, to: reveal.target, from: reveal))
+        }
+
+        #expect(section.hiddenCalendarCount == 1)
+        #expect(await eventually { window.childWindows?.contains(where: \.isVisible) != true })
+        #expect(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                guard let row = self.checkbox(in: content) else { return false }
+                return !row.visibleRect.isEmpty && row.state == .off
+            })
+        #expect(library.columnVisibility == .all)
+        #expect(await eventually { section.calendarListFlashID == previousFlash + 1 })
+        #expect(!section.beginCalendarListFlash(for: section.calendarListRevealID))
+    }
+
+    private func button(_ title: String, in view: NSView) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        return view.subviews.lazy.compactMap { self.button(title, in: $0) }.first
+    }
+
     @Test func calendarCheckboxHidesEventsAndRemembersARenamedIdentifier() async throws {
         _ = NSApplication.shared
         let suite = "CalendarSidebarTests.\(UUID())"
