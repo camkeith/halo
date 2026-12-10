@@ -61,6 +61,8 @@ import Testing
         #expect(CalendarTimeText.range(at(14), at(15), calendar: britain) == "14 to 15")
         #expect(CalendarTimeText.time(at(9, 5), calendar: la) == "9:05 AM")
         #expect(CalendarTimeText.clock(at(14, 18), calendar: britain) == "14:18")
+        #expect(CalendarTimeText.clock(at(14), calendar: la) == "2:00")
+        #expect(CalendarTimeText.clockWithDayPeriod(at(14), calendar: la) == "2:00 PM")
     }
 
     @Test func armedNextOnlyWhenTheRecordIntentIsServed() {
@@ -90,6 +92,7 @@ import Testing
         #expect(result.column == 1)
         #expect(abs(result.y - CGFloat(14 * 60 + 18) / 60 * 48) < 0.001)
         #expect(result.pillText == "2:18")
+        #expect(result.lineText == "2:18 PM")
         #expect(result.accessibilityLabel == "Now, 2:18 PM")
         let later = try #require(line(CalendarTestSupport.at(la, 2026, 12, 7, 14, 19), days: week(from: 6)))
         #expect(later.pillText == "2:19" && later.y > result.y)
@@ -112,10 +115,21 @@ import Testing
         #expect(line(now, days: week(from: 13)) == nil)
     }
 
+    @Test func pillHidesBothOverlappingLabelsOnShortRows() throws {
+        let now = CalendarTestSupport.at(la, 2026, 12, 7, 14, 30)
+        let result = try #require(
+            NowLine(now: now, days: week(from: 6), calendar: la, rules: rules, hourHeight: 24, isLive: false))
+        #expect(result.hiddenHours == [14, 15])
+    }
+
     @Test func pillHidesTheHourLabelItCovers() throws {
         let close = try #require(line(CalendarTestSupport.at(la, 2026, 12, 7, 14, 5), days: week(from: 6)))
-        #expect(close.hiddenHour == 14)
+        #expect(close.hiddenHours == [14])
+        let onTheHour = try #require(line(CalendarTestSupport.at(la, 2026, 12, 7, 14, 0), days: week(from: 6)))
+        #expect(onTheHour.pillText == "2:00")
+        #expect(onTheHour.lineText == "2:00 PM")
+        #expect(onTheHour.hiddenHours.contains(14))
         let clear = try #require(line(CalendarTestSupport.at(la, 2026, 12, 7, 14, 30), days: week(from: 6)))
-        #expect(clear.hiddenHour == nil)
+        #expect(clear.hiddenHours.isEmpty)
     }
 }

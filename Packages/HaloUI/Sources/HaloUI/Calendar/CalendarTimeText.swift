@@ -5,12 +5,22 @@ import Foundation
 public enum CalendarTimeText {
     /// "3:30 PM" in en_US, "15:30" in en_GB. An exact hour drops the zero minutes: "3 PM", "15".
     public static func time(_ date: Date, calendar: Calendar) -> String {
-        format(date, Date.FormatStyle(date: .omitted, time: .shortened), calendar: calendar)
+        omittingZeroMinutes(clockWithDayPeriod(date, calendar: calendar))
     }
 
-    /// The now pill's clock without a day period: "2:18" in en_US, "14:18" in en_GB.
+    /// A full clock for Now and Next: "2:00 PM", "2:18 PM", "14:00".
+    public static func clockWithDayPeriod(_ date: Date, calendar: Calendar) -> String {
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.locale = calendar.locale ?? .current
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        // ICU puts a narrow no-break space before the day period; Martian Mono reads a plain space.
+        return date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    /// The gutter clock without a day period, minutes kept: "2:00", "2:18", "14:18". Never a bare hour.
     public static func clock(_ date: Date, calendar: Calendar) -> String {
-        let text = time(date, calendar: calendar)
+        let text = clockWithDayPeriod(date, calendar: calendar)
         return String(text.dropLast(suffix(text).count))
     }
 
@@ -39,14 +49,5 @@ public enum CalendarTimeText {
     private static func suffix(_ text: String) -> String {
         guard let last = text.lastIndex(where: \.isNumber) else { return "" }
         return String(text[text.index(after: last)...])
-    }
-
-    private static func format(_ date: Date, _ style: Date.FormatStyle, calendar: Calendar) -> String {
-        var style = style
-        style.locale = calendar.locale ?? .current
-        style.calendar = calendar
-        style.timeZone = calendar.timeZone
-        // ICU puts a narrow no-break space before the day period; labels and Martian Mono read a plain space.
-        return omittingZeroMinutes(date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " "))
     }
 }

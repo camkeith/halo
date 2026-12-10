@@ -241,29 +241,34 @@ public struct DayColumnGroundView: View {
 /// covers left out.
 public struct TimeGutterView: View {
     public static let width: CGFloat = 56
+    nonisolated static let labelHours = 1..<24
+
+    nonisolated static func labelTop(hour: Int, hourHeight: CGFloat) -> CGFloat {
+        CGFloat(hour) * hourHeight - 7
+    }
 
     let hourHeight: CGFloat
     let calendar: Calendar
-    let hiddenHour: Int?
+    let hiddenHours: Set<Int>
 
-    public init(hourHeight: CGFloat, calendar: Calendar, hiddenHour: Int?) {
+    public init(hourHeight: CGFloat, calendar: Calendar, hiddenHours: Set<Int>) {
         self.hourHeight = hourHeight
         self.calendar = calendar
-        self.hiddenHour = hiddenHour
+        self.hiddenHours = hiddenHours
     }
 
     public var body: some View {
         let day = calendar.startOfDay(for: Date(timeIntervalSinceReferenceDate: 0))
         ZStack(alignment: .topTrailing) {
-            ForEach(1..<24, id: \.self) { hour in
-                if hour != hiddenHour, let date = calendar.date(byAdding: .hour, value: hour, to: day) {
+            ForEach(Self.labelHours, id: \.self) { hour in
+                if !hiddenHours.contains(hour), let date = calendar.date(byAdding: .hour, value: hour, to: day) {
                     Text(CalendarTimeText.time(date, calendar: calendar))
                         .haloTextStyle(HaloTokens.Typography.monoMeta)
                         .foregroundStyle(HaloTokens.Color.ink3.color)
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.trailing, HaloTokens.Spacing.sm)
-                        .offset(y: CGFloat(hour) * hourHeight - 7)
+                        .offset(y: Self.labelTop(hour: hour, hourHeight: hourHeight))
                 }
             }
         }

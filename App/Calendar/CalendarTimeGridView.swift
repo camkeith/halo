@@ -78,7 +78,8 @@ struct CalendarHoursDocument: View {
         HStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 TimeGutterView(
-                    hourHeight: grid.layout.hourHeight, calendar: grid.calendar, hiddenHour: line?.hiddenHour)
+                    hourHeight: grid.layout.hourHeight, calendar: grid.calendar,
+                    hiddenHours: line?.hiddenHours ?? [])
                 if let line {
                     Text(line.pillText)
                         .haloTextStyle(HaloTokens.Typography.monoMeta)
@@ -279,23 +280,35 @@ struct CalendarDayColumnView: View {
         let isToday = line.column == dayIndex
         let ink = isToday ? line.ink.color : line.otherDays.color
         let y = line.y.rounded()
-        return Canvas { canvas, size in
-            for block in context.grid.layout.days[dayIndex].blocks
-            where block.frame.minY <= y + 1 && block.frame.maxY >= y - 1 {
-                let knockout = CGRect(x: block.frame.minX, y: y - 1, width: block.frame.width, height: 3)
-                canvas.fill(Path(knockout), with: .color(line.knockout.color))
+        return ZStack(alignment: .topLeading) {
+            Canvas { canvas, size in
+                for block in context.grid.layout.days[dayIndex].blocks
+                where block.frame.minY <= y + 1 && block.frame.maxY >= y - 1 {
+                    let knockout = CGRect(x: block.frame.minX, y: y - 1, width: block.frame.width, height: 3)
+                    canvas.fill(Path(knockout), with: .color(line.knockout.color))
+                }
+                canvas.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(ink))
+                if isToday {
+                    let dot = NowLine.dotSize
+                    canvas.fill(
+                        Path(ellipseIn: CGRect(x: 0, y: y + (1 - dot) / 2, width: dot, height: dot)),
+                        with: .color(ink))
+                }
             }
-            canvas.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(ink))
+            .accessibilityHidden(true)
             if isToday {
-                let dot = NowLine.dotSize
-                canvas.fill(
-                    Path(ellipseIn: CGRect(x: 0, y: y + (1 - dot) / 2, width: dot, height: dot)),
-                    with: .color(ink))
+                Text(line.lineText)
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(ink)
+                    .fixedSize()
+                    .padding(.horizontal, HaloTokens.Spacing.xs)
+                    .background(line.knockout.color, in: Capsule())
+                    .offset(x: NowLine.dotSize + 4, y: max(0, y - NowLine.pillHeight / 2))
+                    .accessibilityHidden(true)
             }
         }
         .frame(width: width, height: height)
         .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private func loadingBlocks(hourHeight: CGFloat) -> some View {

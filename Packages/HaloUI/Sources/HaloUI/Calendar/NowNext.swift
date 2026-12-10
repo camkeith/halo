@@ -63,7 +63,7 @@ public struct NowNext<Key: Hashable & Sendable>: Equatable, Sendable {
             let minutes = Int((upcoming.start.timeIntervalSince(now) / 60).rounded(.up))
             let when =
                 running == nil && minutes <= 60
-                ? "in \(minutes) min" : "at \(CalendarTimeText.time(upcoming.start, calendar: calendar))"
+                ? "in \(minutes) min" : "at \(CalendarTimeText.clockWithDayPeriod(upcoming.start, calendar: calendar))"
             parts += [.text("Next: "), .event(upcoming.key, upcoming.title), .text(" \(when)")]
             if upcoming.isArmed, recordServed { parts.append(.text(" · Halo will record")) }
         } else {
@@ -87,13 +87,16 @@ public struct NowLine: Equatable, Sendable {
     public let column: Int
     public let y: CGFloat
     public let pillText: String
+    /// The time drawn on the line itself, minutes and day period kept: "2:18 PM".
+    public let lineText: String
     public let accessibilityLabel: String
     /// Today's line, the dot and the pill text.
     public let ink: ColorToken
     public let otherDays: ColorToken
     public let knockout: ColorToken
-    /// The gutter's hour label the pill covers, hidden while it does.
-    public let hiddenHour: Int?
+
+    /// Every hour label whose frame intersects the pill, including a neighbor when the row is short.
+    public let hiddenHours: Set<Int>
 
     public init?(
         now: Date, days: [Date], calendar: Calendar, rules: TimeGridRules, hourHeight: CGFloat, isLive: Bool
@@ -104,13 +107,21 @@ public struct NowLine: Equatable, Sendable {
         self.column = column
         y = CGFloat(minutes.lowerBound) / 60 * hourHeight
         pillText = CalendarTimeText.clock(now, calendar: calendar)
-        accessibilityLabel = "Now, \(CalendarTimeText.time(now, calendar: calendar))"
+        lineText = CalendarTimeText.clockWithDayPeriod(now, calendar: calendar)
+        accessibilityLabel = "Now, \(lineText)"
         ink = isLive ? HaloTokens.Color.goldInk : HaloTokens.Color.ink2
         otherDays = HaloTokens.Color.rule
         knockout = HaloTokens.Color.ground
         let labelHeight = HaloTokens.Typography.monoMeta.lineHeight
-        let nearest = Int((y / hourHeight).rounded())
-        hiddenHour =
-            abs(CGFloat(nearest) * hourHeight - y) < (Self.pillHeight + labelHeight) / 2 ? nearest : nil
+        let pillTop = max(0, y - Self.pillHeight / 2)
+        let pillBottom = pillTop + Self.pillHeight
+        var covered: Set<Int> = []
+        if hourHeight > 0 {
+            for hour in TimeGutterView.labelHours {
+                let top = TimeGutterView.labelTop(hour: hour, hourHeight: hourHeight)
+                if pillTop < top + labelHeight && pillBottom > top { covered.insert(hour) }
+            }
+        }
+        hiddenHours = covered
     }
 }
