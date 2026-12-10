@@ -222,6 +222,7 @@ struct CalendarSectionHeader: View {
                 }
             }
             .buttonStyle(.plain)
+            .focusable()
             .focused($focused, equals: .title)
             .background(CalendarAnchorView(anchor: titleAnchor))
             .help("Go to Date")
@@ -270,6 +271,9 @@ struct CalendarHiddenList: View {
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .accessibilityAddTraits(.isHeader)
             ScrollView { CalendarListView(section: section) }
+            CalendarBannerButton(title: "Show All", enabled: section.hiddenLabel != nil) {
+                section.showAllCalendars()
+            }
         }
         .padding(HaloTokens.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)

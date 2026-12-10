@@ -36,11 +36,11 @@ import Testing
         let content = try #require(child.contentView)
         let didMountRows = await eventually {
             content.layoutSubtreeIfNeeded()
-            return self.checkbox("Work", in: content) != nil && self.checkbox("Dictations", in: content) != nil
+            return self.button("Work", in: content) != nil && self.button("Dictations", in: content) != nil
         }
         try #require(didMountRows)
-        let workRow = try #require(checkbox("Work", in: content))
-        let dictationsRow = try #require(checkbox("Dictations", in: content))
+        let workRow = try #require(button("Work", in: content))
+        let dictationsRow = try #require(button("Dictations", in: content))
         #expect(workRow.state == .off)
         #expect(dictationsRow.state == .off)
 
@@ -60,8 +60,8 @@ import Testing
         // Let SwiftUI reconcile the header after the count reaches zero.
         try await Task.sleep(for: .milliseconds(400))
         #expect(visibleChild(of: window) === child)
-        #expect(checkbox("Work", in: content) === workRow)
-        #expect(checkbox("Dictations", in: content) === dictationsRow)
+        #expect(button("Work", in: content) === workRow)
+        #expect(button("Dictations", in: content) === dictationsRow)
 
         let escape = try #require(
             NSEvent.keyEvent(
@@ -75,12 +75,84 @@ import Testing
         #expect(section.hiddenListRows == nil)
     }
 
+    @Test func showAllRestoresCalendarsAndDictationsAndFocusesThePeriodTitle() async throws {
+        let item = CalendarHaloItem(
+            id: "fixture-dictation", kind: .dictation, start: FakeCalendar.date(9, 11),
+            end: FakeCalendar.date(9, 11, 1), title: "Synthetic dictation")
+        let harness = CalendarSectionHarness(
+            events: [CalendarModelHarness.event("work-event", day: 9, hour: 14)],
+            haloSources: [CalendarFixtureSource(kind: .dictation, items: [item])]
+        ) { $0.haloKinds.remove(.dictation) }
+        let section = harness.section
+        harness.model.setAccessibility(reduceMotion: true)
+        section.show(.day, containing: item.start)
+        try #require(await harness.model.drawn(["work-event"]))
+        let work = try #require(section.model.service.calendars.first)
+        CalendarVisibility.click(work, .plain, in: section)
+        let hiddenLabel = "1 calendar and Dictations hidden"
+        #expect(section.hiddenLabel == hiddenLabel)
+        #expect(section.model.occurrences.isEmpty)
+        func ledgerItems() -> [CalendarHaloItem] {
+            CalendarDayLedgerView(model: section.model, settings: section.settings, calendar: section.calendar)
+                .haloItems
+        }
+        #expect(ledgerItems().isEmpty)
+
+        // There is no sidebar in this fixture, so the header is the only recovery path.
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 920, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: CalendarSectionHeader(section: section))
+        window.contentView = host
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            section.datePicker.closeGoToDate()
+            section.dismissHiddenList()
+            window.close()
+        }
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return section.activateHiddenList != nil
+            })
+        let previousFocus = NSTextView(frame: .zero)
+        host.addSubview(previousFocus)
+        try #require(window.makeFirstResponder(previousFocus))
+        section.showHiddenList()
+        try #require(await eventually { self.visibleChild(of: window) != nil })
+        let content = try #require(visibleChild(of: window)?.contentView)
+        try #require(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return self.button("Show All", in: content)?.isEnabled == true
+            }, "The hidden list must offer Show All.")
+        try #require(button("Show All", in: content)).performClick(nil)
+
+        #expect(section.hiddenLabel == nil)
+        #expect(section.hiddenListRows == nil)
+        let store = CalendarSettingsStore(defaults: harness.defaults)
+        #expect(store.loadHiddenCalendars().isEmpty)
+        #expect(store.load().haloKinds.contains(.dictation))
+        #expect(await harness.model.drawn(["work-event"]))
+        #expect(await eventually { ledgerItems() == [item] })
+        try #require(await eventually { self.visibleChild(of: window) == nil })
+        // The title is the header's focus fallback. The hosted window can record its responder without being key.
+        #expect(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                guard let responder = window.firstResponder else { return false }
+                return responder !== previousFocus && responder !== window && responder !== host
+            })
+    }
+
     private func visibleChild(of window: NSWindow) -> NSWindow? {
         window.childWindows?.first { $0.isVisible }
     }
 
-    private func checkbox(_ title: String, in view: NSView) -> NSButton? {
+    private func button(_ title: String, in view: NSView) -> NSButton? {
         if let button = view as? NSButton, button.title == title { return button }
-        return view.subviews.lazy.compactMap { self.checkbox(title, in: $0) }.first
+        return view.subviews.lazy.compactMap { self.button(title, in: $0) }.first
     }
 }

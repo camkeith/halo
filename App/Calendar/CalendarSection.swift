@@ -266,6 +266,12 @@ import SwiftUI
 
     func showHiddenList() { activateHiddenList?() }
 
+    func showAllCalendars() {
+        setHiddenCalendars([])
+        update { $0.haloKinds.formUnion(sourcedKinds) }
+        popovers.dismissHiddenList(restoreFocus: true)
+    }
+
     func dismissHiddenList() { popovers.dismissHiddenList() }
 
     var eventMenuActions: [CalendarEventActions.Item] {
