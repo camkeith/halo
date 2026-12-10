@@ -322,6 +322,18 @@ import Testing
         #expect(state.isApplyEnabled)
     }
 
+    @Test func oversizedRangePasteDoesNotApplyThePreviousPreview() {
+        var state = DatePickerState(range: nil, now: F.now, calendar: F.calendar())
+        state.type("Dec 1 to 3", at: F.editStart)
+        #expect(state.applyValue == .range(DateInterval(start: F.date(2026, 12, 1), end: F.date(2026, 12, 4))))
+
+        state.type("Dec 1 to 3 " + String(repeating: "to the next paragraph ", count: 1_000), at: F.at(0.1))
+        #expect(state.applyValue == nil)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.preview == .unreadable(state.unreadableMessage))
+        #expect(!state.isApplyEnabled)
+    }
+
     @Test(arguments: [false, true])
     func editingAfterASettledErrorRestartsThePreviewDebounce(isRange: Bool) throws {
         var state = isRange ? DatePickerState(range: nil, now: F.now, calendar: F.calendar()) : picker(.date, F.now)

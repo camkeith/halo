@@ -30,6 +30,8 @@ Years, months and days SHALL be Gregorian whatever calendar the Mac uses: the re
 
 `resolve` SHALL succeed only when the whole trimmed input is one phrase (an optional leading "on" or "at", any letter case, runs of spaces and a comma between the day and the time allowed), and SHALL return nil otherwise, including for invalid dates.
 
+`resolve`, `resolveTime` and `resolveRange` SHALL reject input longer than 256 UTF-8 bytes, including whitespace, before tokenizing it. They SHALL NOT parse or apply a truncated prefix.
+
 #### Scenario: Extra words
 - **WHEN** "lunch tomorrow" is resolved
 - **THEN** the result is nil

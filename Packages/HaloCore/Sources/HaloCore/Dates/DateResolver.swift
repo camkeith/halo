@@ -42,6 +42,7 @@ extension Calendar {
 /// Reads a typed date, time or range against an injected `now` (add-date-picker D3, D4): English phrase words,
 /// numeric dates in the locale's day and month order, Gregorian days, bare hours by the locale's hour cycle.
 /// The whole input must be one phrase; anything else is nil, never a guess. No I/O and no logging.
+/// Input over 256 UTF-8 bytes, including whitespace, is unreadable.
 public struct DateResolver: Sendable {
     public enum Preference: Sendable {
         /// The next matching day or span (a due date, a meeting).
@@ -155,6 +156,7 @@ public struct DateResolver: Sendable {
     }
 
     private static let ordinalSuffixes: Set<String> = ["st", "nd", "rd", "th"]
+    private static let maximumPhraseBytes = 256
     private static let connectors: Set<Token> = [.symbol(","), .symbol("@"), .word("at"), .word("on")]
     private static let rangeSeparators: Set<Token> = [
         .word("to"), .word("through"), .word("thru"), .symbol("-"), .symbol("\u{2013}"),
@@ -163,6 +165,8 @@ public struct DateResolver: Sendable {
     /// Keep ordinal suffixes and periods attached to their tokens so only the matching grammar consumes them.
     /// Preserve en dashes for range parsing without accepting them inside numeric dates.
     static func tokens(_ text: String, acceptsLocalizedDigits: Bool = false) -> [Token] {
+        // Look at only enough bytes to reject a large paste before allocating tokens or trying splits.
+        guard text.utf8.prefix(maximumPhraseBytes + 1).count <= maximumPhraseBytes else { return [] }
         let characters = Array(text.lowercased())
         var tokens: [Token] = []
         var index = 0

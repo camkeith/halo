@@ -42,6 +42,22 @@ import Testing
         #expect(upcoming("  on   fri ") == day(2026, 12, 11))
     }
 
+    @Test func phraseByteLimitAppliesToEveryEntryPoint() {
+        // U+2003 is a three-byte space the tokenizer normally accepts.
+        let padding = String(repeating: "\u{2003}", count: 81)
+        let date = padding + "next fri 3pm "
+        let time = padding + "3:30 p.m.    "
+        let range = padding + "Dec 1 to 7   "
+        #expect(upcoming(date) == at(2026, 12, 11, 15))
+        #expect(us.resolveTime(time) == TimeOfDay(hour: 15, minute: 30))
+        #expect(
+            us.resolveRange(range, now: now, preference: .recent)
+                == DateInterval(start: DateFixture.date(2026, 12, 1), end: DateFixture.date(2026, 12, 8)))
+        #expect(upcoming(date + " ") == nil)
+        #expect(us.resolveTime(time + " ") == nil)
+        #expect(us.resolveRange(range + " ", now: now, preference: .recent) == nil)
+    }
+
     @Test(arguments: [
         "tomorrow at at 3pm",
         "3pm on, fri",
