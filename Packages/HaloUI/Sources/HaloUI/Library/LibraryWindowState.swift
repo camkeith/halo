@@ -300,6 +300,18 @@ public struct LibraryWindowState: Equatable, Sendable {
         path.append(route)
     }
 
+    /// Keep the Home collection mounted underneath a dictation opened from one of its rows.
+    mutating func openRow(_ route: LibraryRoute) {
+        if destination == .section(.home), mode != .calendar, !isSearching,
+            case .item(.dictation, _) = route
+        {
+            guard path.isEmpty else { return }
+            path.append(route)
+            return
+        }
+        open(route)
+    }
+
     // MARK: What the collection shows
 
     /// The current destination's items as a view state: a folder lists its own notes, a tag its notes and those

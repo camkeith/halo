@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Dictations section root (add-dictation-history D10, add-library-views D18): the library ledger's day headers
 /// and rows in a `List` with the system's selection, `ground` under the sidebar and the toolbar, the row menu, and the
-/// keyboard map from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked and history-off
+/// keyboard map from `DictationsKeyCommand`; Return and a click open the detail. Empty, locked and history-off
 /// states replace the rows; loading shows skeleton rows only after 300 ms. Gold appears only in a transcribing row's
 /// Writing motion. Search and the Lens are the library's: the window's toolbar field supplies the query, ⌘F calls
 /// `focusSearch`, and the rows are narrowed to the window's Lens range (`libraryLens`).
@@ -68,7 +68,11 @@ public struct DictationListView: View {
                         ledger: row.ledger, copied: false, label: row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
                         transcribing: row.transcribing,
-                        copy: copyAction(row)
+                        copy: copyAction(row),
+                        open: {
+                            actions.select(row.id)
+                            actions.open(row.id)
+                        }
                     )
                     .ledgerRow(selected: state.selection == row.id)
                     .tag(row.id)

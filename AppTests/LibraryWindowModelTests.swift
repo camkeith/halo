@@ -134,6 +134,61 @@ import Testing
         #expect(shown.value == 1)
     }
 
+    @Test(arguments: [LibraryViewMode.timeline, .list])
+    func clickingHomeDictationOpensItsDetailAndBackReturnsToHome(mode: LibraryViewMode) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let raw = "Open this dictation from Home."
+        let id = try await fixture.store.insertDictation(
+            rawText: raw, cleanedText: nil, bundleID: nil, createdAt: .now)
+        let dictations = await DictationsModelTests().makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let model = LibraryWindowModel(store: fixture.store, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        model.state.setMode(mode)
+        let controller = MainWindowController(model: model, dictations: dictations)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        window.orderFront(nil)
+
+        let rowIndex = mode == .timeline ? 2 : 0
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return collectionTable(in: window)?.numberOfRows == rowIndex + 1
+        }
+        let table = try #require(collectionTable(in: window))
+        let rect = table.rect(ofRow: rowIndex)
+        let x: CGFloat
+        if mode == .list {
+            let title = table.rect(ofColumn: 0)
+            let next = table.rect(ofColumn: 1)
+            x = (title.maxX + next.minX) / 2
+        } else {
+            x = rect.midX
+        }
+        let point = table.convert(NSPoint(x: x, y: rect.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            if mode == .list {
+                NSApp.postEvent(event, atStart: false)
+            } else {
+                window.sendEvent(event)
+            }
+        }
+
+        try await waitUntil { dictations.state.detail?.id == id }
+        #expect(model.state.path == [.item(.dictation, id)])
+        #expect(model.state.destination == .section(.home))
+        controller.perform(.back)
+        #expect(model.state.path.isEmpty)
+        #expect(model.state.destination == .section(.home))
+        #expect(model.state.selection == [LibraryWindowState.rowID(.dictation, id)])
+    }
+
     @Test func backIsDisabledAtRootAndKeepsPlace() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state(registry: LibraryFixtures.shipping)

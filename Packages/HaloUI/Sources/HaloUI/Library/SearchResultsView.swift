@@ -63,7 +63,8 @@ struct SearchResultsView: View {
                     ?? DictationLedger(),
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
                 gutter: width,
-                copy: copyAction(row.kind, row.itemID, actions: actions)
+                copy: copyAction(row.kind, row.itemID, actions: actions),
+                open: libraryRowOpen(row.id, state: $state, canOpen: canOpen)
             )
             .ledgerRow(selected: state.selection.contains(row.id))
             .tag(row.id)
