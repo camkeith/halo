@@ -305,9 +305,10 @@ public final class TextInserter {
     }
 
     private func copyInstead(_ text: String, reason: CopyReason, appName: String?, _ result: inout InsertionResult) {
-        let written = pasteboard.writePlain(text, markers: true)
-        if reason == .noTextField, written == nil {
-            result.outcome = .failed(.notInserted(.clipboardUnavailable, appName: appName))
+        guard pasteboard.writePlain(text, markers: true) != nil else {
+            // Keep the no-field outcome distinct so its notice can report a saved dictation.
+            let failure: HoldReason = reason == .noTextField ? .clipboardUnavailable : .pasteboardRejected
+            result.outcome = .failed(.notInserted(failure, appName: appName))
             return
         }
         result.restore = .kept

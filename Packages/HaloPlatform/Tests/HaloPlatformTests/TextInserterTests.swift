@@ -371,6 +371,52 @@ struct TextInserterTests {
 
     // MARK: Routes that copy or refuse
 
+    private enum DirectCopyFallback: CaseIterable {
+        case typingOff, appNotAllowed, noTextField, noPasteKey, typingDidNotLand
+    }
+
+    @Test(arguments: DirectCopyFallback.allCases)
+    private func rejectedPlainWriteDoesNotReportCopied(_ fallback: DirectCopyFallback) async {
+        let store = RecordingPasteboard()
+        defer { store.release() }
+        store.rejectNextWrite = {}
+        let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo")
+        let snapshotter = FakeSnapshotter(world: world)
+        var target = fakeTarget(.web)
+        let route: Route
+        switch fallback {
+        case .typingOff: route = .clipboardOnly(.typingOff)
+        case .appNotAllowed: route = .clipboardOnly(.appNotAllowed)
+        case .noTextField:
+            target = InsertionTarget(app: target.app, appClass: .web, focus: .noFocusedElement)
+            route = .clipboardOnly(.noTextField)
+        case .noPasteKey:
+            target = fakeTarget(.terminal)
+            route = .clipboardOnly(.couldNotType)
+        case .typingDidNotLand:
+            world.update { $0.keyLanding = .ignores }
+            route = .typing
+        }
+        var landed: [DictationOutcome] = []
+        let result = await inserter(
+            snapshotter: snapshotter, pasteboard: writer,
+            scope: fallback == .typingOff ? .notGranted : (fallback == .appNotAllowed ? .chosenAppsOnly : .full),
+            trusted: false, pasteKey: fallback == .noPasteKey || fallback == .typingDidNotLand ? nil : 9
+        ).insert(Self.text, into: target, onLanded: { landed.append($0) })
+
+        let failure: HoldReason = fallback == .noTextField ? .clipboardUnavailable : .pasteboardRejected
+        #expect(result.route == route)
+        #expect(result.outcome == .failed(.notInserted(failure, appName: "Notes")))
+        #expect(landed == [result.outcome])
+        #expect(result.restore == .none)
+        #expect(store.rejectNextWrite == nil)
+        #expect(store.options == [.currentHostOnly])
+        #expect(snapshotter.startCount == 0)
+        #expect(chordDowns == 0)
+        #expect(world.snapshot.events.isEmpty == (fallback != .typingDidNotLand))
+        #expect(world.snapshot.value.value == "Hi ")
+    }
+
     @Test func aSecureFieldIsRefusedWithoutAWrite() async {
         let result = await inserter().insert(Self.text, into: fakeTarget(.native, secure: true))
         #expect(result.route == .refused)

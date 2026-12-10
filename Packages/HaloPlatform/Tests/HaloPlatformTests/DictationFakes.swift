@@ -473,7 +473,10 @@ final class DictationRig {
     private var tick: UInt64 = 1_000_000
     private(set) var controller: DictationController!
 
-    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
+    init(
+        timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none,
+        pasteboard: (any PasteboardWriting)? = nil
+    ) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
@@ -481,7 +484,7 @@ final class DictationRig {
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         let inserter = TextInserter(
-            accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
+            accessibility: ax, pasteboard: pasteboard ?? FakePasteboard(world: world), snapshotter: snapshotter,
             poster: world.makePoster(), clock: world.clock, scope: { [unowned self] in scope },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))

@@ -146,6 +146,29 @@ struct DictationControllerTests {
         #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 
+    // MARK: Manual recovery
+
+    @Test func rejectedFallbackCopyLeavesWordsForPasteLast() async {
+        let store = RecordingPasteboard()
+        defer { store.release() }
+        store.rejectNextWrite = {}
+        let rig = DictationRig(pasteboard: PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo"))
+        let controller = rig.controller!
+        let log = SignalLog(controller.signals())
+        rig.scope = .notGranted
+        controller.startListening()
+        await dictate(rig)
+
+        #expect(await eventually { log.settled.count == 1 })
+        #expect(log.settled.first?.outcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+        #expect(controller.lastTranscript?.text == "hello there")
+        #expect(store.rejectNextWrite == nil)
+
+        rig.scope = .full
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
+    }
+
     // MARK: Focus-change rule
 
     @Test func handsFreeFocusChangeHoldsForPasteLast() async {
