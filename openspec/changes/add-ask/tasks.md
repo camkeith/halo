@@ -184,6 +184,8 @@ Idle-reset progress (11.1): Summoning Quick Ask after 15 minutes hidden starts a
 - [ ] 13.8 Real-app checks (composer spec §21): ⌃⌘K free in Xcode, Safari, Chrome, Mail, Notes, Finder, Terminal, Slack and VS Code; the non-activating panel over full-screen apps, Stage Manager and a second display with exact focus return; VoiceOver follows focus into the panel; Attach Files… from the panel; the drag monitor without an Accessibility grant; glass legibility over the four test backgrounds in both appearances with Reduce Transparency and Increase Contrast; Look in checklist keyboard navigation and VoiceOver in an open menu; dictation into the panel while another app is frontmost; the island working ring and answer-ready notice on a notched display. Record each result under design.md Risks.
   Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled. Commit group 13.
 
+Layout progress (13.3): `AskLayoutStabilityTests` opens a saved fixture chat in the main window and Quick Ask. For each host, the probe is armed before opening and checks the bubble's trailing edge on observed display-link samples against its settled position within 1 pt. Version-switch, composer-control and width-sweep checks remain open.
+
 ## 14. Docs
 
 - [ ] 14.1 README.md: Ask and Quick Ask in what exists (on this Mac, read only, citations, chats in the encrypted library with attachments as encrypted files), the ⌃⌘K shortcut, ⌘J Ask About This, the shifted ⌘ digits, Settings › Ask, the island's working ring and notice. Verify: `grep -c 'Quick Ask' $ROOT/README.md` is at least 1; `make -C $ROOT docs-check` exits 0.

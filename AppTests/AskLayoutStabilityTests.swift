@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloData
 import HaloUI
 import QuartzCore
 import Testing
@@ -50,12 +51,69 @@ import Testing
         defer { link.invalidate() }
         field.keyDown(with: Key.returnKey.event(in: window))
 
+        try await expectSettledBubble(probe)
+    }
+
+    @Test(arguments: [false, true]) func reopenedBubbleDoesNotSlide(quickAsk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let now = Date.now
+        let chat = AskThread.start(
+            text: "Revisit the plan", attachments: [], lookIn: AskScope(shipped: [.dictations, .chats]), at: now)
+        let saved = try #require(chat.selectedPath().first)
+        try await fixture.store.createConversation(id: chat.id, firstVersion: saved, attachments: [], at: now)
+        let reply = try await fixture.store.beginReply(versionID: saved.id, at: now)
+        try await fixture.store.finishReply(
+            id: reply, state: .searchOnly, text: "", modelID: nil, durationMs: nil, sources: [], at: now)
+        let session = AskSession(
+            store: fixture.store,
+            runner: AskRunner(store: fixture.store, service: SearchOnly(), tier: .essentials))
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let main = quickAsk ? nil : MainWindowController(model: library, ask: session)
+        let quick =
+            quickAsk
+            ? QuickAskController(
+                session: session, visibleFrame: { NSScreen.main?.visibleFrame }, dictationKey: { "Fn" },
+                present: { $0.orderFrontRegardless() }, openInHalo: { _, _ in false }) : nil
+        quick?.summon()
+        let window = try #require(quick?.panel as NSWindow? ?? main?.window)
+        window.setFrameAutosaveName("")
+        if !quickAsk { window.orderFrontRegardless() }
+        defer {
+            quick?.hide()
+            main?.window.close()
+        }
+        let root = try #require(window.contentView)
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !allViews(in: root).contains(where: { $0 is AskComposerTextView }) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(allViews(in: root).contains { $0 is AskComposerTextView })
+        try #require(!allViews(in: root).contains { $0.identifier?.rawValue == "AskBubbleGeometry" })
+
+        let probe = BubbleFrames(root: root)
+        let link = root.displayLink(target: probe, selector: #selector(BubbleFrames.sample(_:)))
+        link.add(to: .main, forMode: .common)
+        defer { link.invalidate() }
+        if let quick {
+            try #require(quick.openChat(chat.id))
+        } else {
+            library.state.open(.item(.chat, chat.id))
+        }
+        try await expectSettledBubble(probe)
+        #expect(session.transcript?.thread.selectedPath().first?.id == saved.id)
+    }
+
+    private func expectSettledBubble(_ probe: BubbleFrames) async throws {
         let sampleDeadline = ContinuousClock.now + .seconds(4)
         while !probe.finished && ContinuousClock.now < sampleDeadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(probe.finished, "Expected first bubble and steady state; \(probe.diagnostics)")
-        #expect(probe.sampledEveryVisibleCycle, "The first visible frame must not be skipped")
+        #expect(probe.sampledEveryVisibleCycle, "Each observed visible cycle must have bubble geometry")
         let final = try #require(probe.samples.last)
         #expect(abs(final.edge - final.expectedEdge) <= 1, "The settled bubble must be right-aligned")
         for sample in probe.samples {
