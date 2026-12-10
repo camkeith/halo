@@ -447,7 +447,7 @@ struct IslandFullScreenState {
                     // The hub's shared meter can already be silent when a dictation starts or resumes.
                     if !reported, clock.now >= earliestCue {
                         reported = true
-                        self.host.silence(microphone: name)
+                        self.host.silence()
                         self.sources.controller.announcer.noInput(microphone: name)
                     }
                 } else if reported {

@@ -239,7 +239,7 @@ import Testing
         let id = UUID()
         rig.host.hotkey(modelCold: true, microphoneReady: true, appName: "Notes")
         #expect(rig.host.capture == .warming)
-        rig.host.silence(microphone: "Fixture")
+        rig.host.silence()
         #expect(rig.canvas.commits.last?.content.trailing == nil)
 
         rig.update { $0.state = .listening(.toggle, sessionID: id) }
@@ -259,7 +259,7 @@ import Testing
             #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
         }
 
-        rig.host.silence(microphone: "Fixture")
+        rig.host.silence()
         #expect(rig.canvas.commits.last?.content.trailing == .symbol("mic.slash"))
         rig.host.silenceCleared()
         #expect(rig.canvas.commits.last?.content.trailing == (focusTimesOut ? nil : .symbol("character.cursor.ibeam")))
@@ -272,13 +272,15 @@ import Testing
         rig.update {
             $0.state = .listening(.toggle, sessionID: id)
             $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
+            $0.microphone = "Fixture input"
         }
-        rig.host.silence(microphone: "Fixture")
+        rig.host.silence()
         #expect(rig.canvas.commits.last?.content.trailing == .symbol("mic.slash"))
+        #expect(rig.canvas.commits.last?.content.accessibilityValue == "No microphone input from Fixture input")
 
         rig.update { $0.state = .paused(.toggle, sessionID: id) }
         #expect(rig.canvas.commits.last?.content.trailing == .text("00:00"))
-        rig.host.silence(microphone: "Fixture")
+        rig.host.silence()
         rig.update { $0.state = .listening(.toggle, sessionID: id) }
         #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
     }
@@ -304,6 +306,7 @@ import Testing
         }
         let hovered = try #require(rig.canvas.commits.last?.content)
         #expect(hovered.trailing == .text("00:02"))
+        #expect(hovered.accessibilityValue == (writes ? "Writing" : "Dictation paused"))
         #expect(hovered.trailingLifted == writes)
         #expect(rig.host.committed == .compactCapture(hovered: true))
 

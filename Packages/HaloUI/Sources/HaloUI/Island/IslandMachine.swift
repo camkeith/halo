@@ -45,8 +45,6 @@ public struct IslandStep: Sendable, Equatable {
     public var trailing: CGFloat
     public var token: IslandMotionToken
     public var destination: IslandDestination
-    public var announcement: String?
-    public var highPriority: Bool
     public var showsLatencyFigure: Bool
     public var animatesPosition: Bool
     public var animatesSize: Bool
@@ -56,7 +54,7 @@ public struct IslandStep: Sendable, Equatable {
 
     public init(
         capture: IslandCapture, leading: CGFloat, trailing: CGFloat, token: IslandMotionToken,
-        destination: IslandDestination, announcement: String? = nil, highPriority: Bool = false,
+        destination: IslandDestination,
         showsLatencyFigure: Bool = false, animatesPosition: Bool = false, animatesSize: Bool = false,
         animatesPath: Bool = false, notice: HaloNotice? = nil
     ) {
@@ -65,8 +63,6 @@ public struct IslandStep: Sendable, Equatable {
         self.trailing = trailing
         self.token = token
         self.destination = destination
-        self.announcement = announcement
-        self.highPriority = highPriority
         self.showsLatencyFigure = showsLatencyFigure
         self.animatesPosition = animatesPosition
         self.animatesSize = animatesSize
@@ -83,7 +79,7 @@ public enum IslandEvent: Sendable, Equatable {
     case pause
     case resume
     case release(over150ms: Bool)
-    case pasteDispatched(latencySeconds: Double?, appName: String?)
+    case pasteDispatched(appName: String?)
     /// The dictation ended without Ready (not inserted, nothing heard, the microphone lost, transcription or the
     /// model failed). The wings retract; what happened is a notice (`NoticeMapping`, `NoticeQueue`).
     case ended
@@ -92,7 +88,7 @@ public enum IslandEvent: Sendable, Equatable {
     case levels
     case focusResolved(hasField: Bool)
     case focusTimedOut
-    case silence(microphone: String)
+    case silence
     case silenceCleared
     case hide
     case show
@@ -112,9 +108,6 @@ public struct IslandMachine: Sendable, Equatable {
     public var widened: Bool
     /// Capture kept while the hull is hidden (C25).
     public var underlying: IslandCapture
-    /// Whether a dictation is kept in Dictations now (history on and the library open), which words the no-field
-    /// announcement (add-dictation-history D13).
-    public var savesToDictations = true
 
     public init(showLatency: Bool = true, reduceMotion: Bool = false) {
         capture = .rest
@@ -161,28 +154,26 @@ public struct IslandMachine: Sendable, Equatable {
             elapsed = 0
             widened = false
             if cold {
-                return apply(.warming, token: shape(.morph), destination: .pending, announce: nil)
+                return apply(.warming, token: shape(.morph), destination: .pending)
             }
-            return apply(.listening, token: shape(.morph), destination: .pending, announce: nil)
+            return apply(.listening, token: shape(.morph), destination: .pending)
         case .modelReady:
             guard capture == .warming else { return current(token: .none) }
-            return apply(.listening, token: .none, destination: destination, announce: nil)
+            return apply(.listening, token: .none, destination: destination)
         case .pause:
             guard capture == .listening else { return current(token: .none) }
-            return apply(
-                .paused, token: .none, destination: destination,
-                announce: IslandAnnouncer.paused.text, priority: false)
+            return apply(.paused, token: .none, destination: destination)
         case .resume:
             guard capture == .paused else { return current(token: .none) }
-            return apply(.listening, token: .none, destination: destination, announce: nil)
+            return apply(.listening, token: .none, destination: destination)
         case .release(let over):
             if capture == .paused {
                 return beginWriting()
             }
             guard capture == .listening || capture == .warming else { return current(token: .none) }
             if over { return beginWriting() }
-            return beginReady(latency: nil, app: appName)
-        case .pasteDispatched(let latency, let name):
+            return beginReady()
+        case .pasteDispatched(let name):
             if destination == .tray {
                 return end(token: shape(.retract))
             }
@@ -190,7 +181,7 @@ public struct IslandMachine: Sendable, Equatable {
                 return current(token: .none)
             }
             appName = name ?? appName
-            return beginReady(latency: latency, app: appName)
+            return beginReady()
         case .ended:
             guard capture != .rest, capture != .hidden else { return current(token: .none) }
             return end(token: shape(.retract))
@@ -198,10 +189,7 @@ public struct IslandMachine: Sendable, Equatable {
             guard capture == .listening || capture == .paused || capture == .warming else {
                 return current(token: .none)
             }
-            let said = IslandAnnouncer.cancelled
-            destination = .empty
-            return apply(
-                .rest, token: shape(.retract), destination: .empty, announce: said.text, wings: (0, 0))
+            return end(token: shape(.retract))
         case .tick(let time):
             elapsed = time
             return tick()
@@ -209,43 +197,34 @@ public struct IslandMachine: Sendable, Equatable {
             return current(token: .none)
         case .focusResolved(let hasField):
             guard capture == .listening || capture == .warming else { return current(token: .none) }
-            if hasField {
-                destination = .field
-                let said = IslandAnnouncer.listening(into: appName ?? "the app")
-                return current(token: .quick, announcement: said.text, destination: .field)
-            }
-            destination = .tray
-            let said = IslandAnnouncer.listeningNoField(saved: savesToDictations)
-            return current(token: .quick, announcement: said.text, destination: .tray)
+            destination = hasField ? .field : .tray
+            return current(token: .quick)
         case .focusTimedOut:
             guard capture == .listening || capture == .warming else { return current(token: .none) }
             destination = .unknown
-            let said = IslandAnnouncer.listeningUnknown
-            return current(token: .none, announcement: said.text, destination: .unknown)
-        case .silence(let microphone):
+            return current(token: .none)
+        case .silence:
             guard capture == .listening else { return current(token: .none) }
             if destination != .noInput { destinationBeforeSilence = destination }
             destination = .noInput
-            let said = IslandAnnouncer.noInput(microphone: microphone)
-            return current(token: .quick, announcement: said.text, destination: .noInput)
+            return current(token: .quick)
         case .silenceCleared:
             guard destination == .noInput, let previous = destinationBeforeSilence else {
                 return current(token: .none)
             }
             destinationBeforeSilence = nil
-            let next: IslandDestination = elapsed >= 5 ? .timer : previous
-            destination = next
-            return current(token: .quick, destination: next)
+            destination = elapsed >= 5 ? .timer : previous
+            return current(token: .quick)
         case .hide:
             underlying = capture == .hidden ? underlying : capture
-            return apply(.hidden, token: .quick, destination: .empty, announce: nil, wings: (0, 0))
+            return apply(.hidden, token: .quick, destination: .empty, wings: (0, 0))
         case .show:
             let back = underlying
-            return apply(back, token: .quick, destination: destination, announce: nil)
+            return apply(back, token: .quick, destination: destination)
         case .holdFinished:
             guard capture == .ready else { return current(token: .none) }
             destination = .empty
-            return apply(.rest, token: shape(.land), destination: .empty, announce: nil, wings: (0, 0))
+            return apply(.rest, token: shape(.land), destination: .empty, wings: (0, 0))
         }
     }
 
@@ -258,35 +237,28 @@ public struct IslandMachine: Sendable, Equatable {
     }
 
     private mutating func beginWriting() -> IslandStep {
-        apply(
-            .writing, token: .none, destination: destination == .pending ? .pending : destination,
-            announce: IslandAnnouncer.writing.text)
+        apply(.writing, token: .none, destination: destination)
     }
 
-    private mutating func beginReady(latency: Double?, app: String?) -> IslandStep {
-        destination = .figure
-        var said: String?
-        if showLatency, let latency, let app {
-            said = IslandAnnouncer.inserted(app: app, seconds: latency).text
-        }
-        return apply(.ready, token: .none, destination: .figure, announce: said, latencyFigure: showLatency)
+    private mutating func beginReady() -> IslandStep {
+        apply(.ready, token: .none, destination: .figure, latencyFigure: showLatency)
     }
 
     private mutating func enterListening(token: IslandMotionToken) -> IslandStep {
         destination = .pending
         elapsed = 0
         widened = false
-        return apply(.listening, token: token, destination: .pending, announce: nil)
+        return apply(.listening, token: token, destination: .pending)
     }
 
     private mutating func retargetListening() -> IslandStep {
         destination = .pending
-        return apply(.listening, token: shape(.morph), destination: .pending, announce: nil)
+        return apply(.listening, token: shape(.morph), destination: .pending)
     }
 
     private mutating func end(token: IslandMotionToken) -> IslandStep {
         destination = .empty
-        return apply(.rest, token: token, destination: .empty, announce: nil, wings: (0, 0))
+        return apply(.rest, token: token, destination: .empty, wings: (0, 0))
     }
 
     private mutating func tick() -> IslandStep {
@@ -302,7 +274,7 @@ public struct IslandMachine: Sendable, Equatable {
             widened = true
             token = shape(.morph)
         }
-        return current(token: token, destination: destination)
+        return current(token: token)
     }
 
     private func shape(_ token: IslandMotionToken) -> IslandMotionToken {
@@ -329,8 +301,8 @@ public struct IslandMachine: Sendable, Equatable {
     }
 
     private mutating func apply(
-        _ next: IslandCapture, token: IslandMotionToken, destination: IslandDestination, announce: String?,
-        priority: Bool = false, latencyFigure: Bool = false, wings: (CGFloat, CGFloat)? = nil
+        _ next: IslandCapture, token: IslandMotionToken, destination: IslandDestination,
+        latencyFigure: Bool = false, wings: (CGFloat, CGFloat)? = nil
     ) -> IslandStep {
         capture = next
         self.destination = destination
@@ -340,67 +312,29 @@ public struct IslandMachine: Sendable, Equatable {
         let move = travels(token)
         return IslandStep(
             capture: next, leading: pair.0, trailing: pair.1, token: token, destination: destination,
-            announcement: announce, highPriority: priority, showsLatencyFigure: latencyFigure,
+            showsLatencyFigure: latencyFigure,
             animatesPosition: move, animatesSize: move, animatesPath: move)
     }
 
-    private func current(
-        token: IslandMotionToken, announcement: String? = nil, destination: IslandDestination? = nil
-    ) -> IslandStep {
+    private func current(token: IslandMotionToken) -> IslandStep {
         let pair = wingPair(for: capture)
         let move = travels(token)
-        let shown = destination ?? self.destination
         return IslandStep(
-            capture: capture, leading: pair.0, trailing: pair.1, token: token, destination: shown,
-            announcement: announcement, animatesPosition: move, animatesSize: move, animatesPath: move)
+            capture: capture, leading: pair.0, trailing: pair.1, token: token, destination: destination,
+            animatesPosition: move, animatesSize: move, animatesPath: move)
     }
 }
 
-/// VoiceOver strings for capture changes (design.md 11.2). Reveal changes are silent.
-public struct IslandUtterance: Sendable, Equatable {
-    public var text: String
-    public var highPriority: Bool
+/// Notch labels and accessibility values, not posted announcements.
+public enum IslandCaptureCopy {
+    public static let paused = "Dictation paused"
+    public static let writing = "Writing"
 
-    public init(text: String, highPriority: Bool = false) {
-        self.text = text
-        self.highPriority = highPriority
-    }
-}
-
-public enum IslandAnnouncer {
-    public static func listening(into app: String) -> IslandUtterance {
-        IslandUtterance(text: "Listening, into \(app)")
+    public static func noInput(microphone: String) -> String {
+        "No microphone input from \(microphone)"
     }
 
-    /// `saved` when the dictation is kept in Dictations; otherwise its words are only copied (D13).
-    public static func listeningNoField(saved: Bool) -> IslandUtterance {
-        IslandUtterance(
-            text: saved
-                ? "Listening, no text field, saving to Dictations" : "Listening, no text field, copying instead")
-    }
-
-    /// "Recovered 1 dictation." or "Recovered 3 dictations." (add-dictation-history D4).
-    public static func recovered(count: Int) -> IslandUtterance {
-        IslandUtterance(text: NoticeCatalog.l1(count: count).title)
-    }
-
-    public static var listeningUnknown: IslandUtterance {
-        IslandUtterance(text: "Listening")
-    }
-
-    public static func noInput(microphone: String) -> IslandUtterance {
-        IslandUtterance(text: "No microphone input from \(microphone)")
-    }
-
-    public static var paused: IslandUtterance {
-        IslandUtterance(text: "Dictation paused")
-    }
-
-    public static var writing: IslandUtterance {
-        IslandUtterance(text: "Writing")
-    }
-
-    public static func inserted(app: String, seconds: Double) -> IslandUtterance {
+    public static func inserted(app: String, seconds: Double) -> String {
         let shown: String
         if seconds < 10 {
             shown = String(format: "%.2f", seconds)
@@ -409,17 +343,6 @@ public enum IslandAnnouncer {
         } else {
             shown = TimerFormat.latency(seconds)
         }
-        return IslandUtterance(text: "Inserted into \(app), \(shown) seconds")
+        return "Inserted into \(app), \(shown) seconds"
     }
-
-    public static func couldNotType(app: String) -> IslandUtterance {
-        IslandUtterance(text: "Couldn't type into \(app), copied instead", highPriority: true)
-    }
-
-    public static var cancelled: IslandUtterance {
-        IslandUtterance(text: "Dictation cancelled")
-    }
-
-    /// Pointer-only reveal changes are not announced.
-    public static func reveal() -> IslandUtterance? { nil }
 }

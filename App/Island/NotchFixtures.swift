@@ -225,7 +225,7 @@
                 return dial(
                     inputs(.writing, last: pasteable), metrics: metrics, shape: .capturingDial,
                     leading: wing(.writing(labeled: false), fill: 0.4, streak: true),
-                    trailing: .text(TimerFormat.dictation(41)), meta: IslandAnnouncer.writing.text)
+                    trailing: .text(TimerFormat.dictation(41)), meta: IslandCaptureCopy.writing)
             case "dial-figure-download":
                 return dial(
                     inputs(last: pasteable), metrics: metrics,

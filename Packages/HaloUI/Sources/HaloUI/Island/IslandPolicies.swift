@@ -74,82 +74,6 @@ public struct IslandSettingsApply: Sendable, Equatable {
     }
 }
 
-// MARK: - Energy
-
-public enum IslandEnergyRow: String, Sendable, Equatable, CaseIterable {
-    case rest
-    case hidden
-    case transition
-    case peekStill
-    case dialStill
-    case noticeStill
-    case listeningVoice
-    case listeningSilence
-    case processing
-    case paused
-}
-
-public struct IslandEnergy: Sendable, Equatable {
-    public var displayLink: Bool
-    public var repeatingTimer: Bool
-    public var perFrameWork: Bool
-    public var monitors: Bool
-    public var poll: Bool
-    public var oneShotNotice: Bool
-    public var meterHertz: Double
-
-    public init(
-        displayLink: Bool, repeatingTimer: Bool, perFrameWork: Bool, monitors: Bool, poll: Bool,
-        oneShotNotice: Bool, meterHertz: Double
-    ) {
-        self.displayLink = displayLink
-        self.repeatingTimer = repeatingTimer
-        self.perFrameWork = perFrameWork
-        self.monitors = monitors
-        self.poll = poll
-        self.oneShotNotice = oneShotNotice
-        self.meterHertz = meterHertz
-    }
-}
-
-public enum IslandEnergyPolicy {
-    public static let lowPowerCap: Double = 60
-
-    public static func resources(_ row: IslandEnergyRow, lowPower: Bool, refreshHz: Double) -> IslandEnergy {
-        let cap = lowPower ? min(refreshHz, lowPowerCap) : refreshHz
-        switch row {
-        case .rest, .hidden:
-            return IslandEnergy(
-                displayLink: false, repeatingTimer: false, perFrameWork: false, monitors: false, poll: false,
-                oneShotNotice: false, meterHertz: 0)
-        case .transition:
-            return IslandEnergy(
-                displayLink: false, repeatingTimer: false, perFrameWork: false, monitors: false, poll: false,
-                oneShotNotice: false, meterHertz: 0)
-        case .peekStill, .dialStill:
-            return IslandEnergy(
-                displayLink: false, repeatingTimer: false, perFrameWork: false, monitors: true, poll: false,
-                oneShotNotice: false, meterHertz: 0)
-        case .noticeStill:
-            return IslandEnergy(
-                displayLink: false, repeatingTimer: false, perFrameWork: false, monitors: true, poll: false,
-                oneShotNotice: true, meterHertz: 0)
-        case .listeningVoice:
-            return IslandEnergy(
-                displayLink: true, repeatingTimer: false, perFrameWork: true, monitors: false, poll: false,
-                oneShotNotice: false, meterHertz: cap)
-        case .listeningSilence, .paused:
-            return IslandEnergy(
-                displayLink: false, repeatingTimer: false, perFrameWork: false, monitors: false, poll: false,
-                oneShotNotice: false, meterHertz: 0)
-        case .processing:
-            return IslandEnergy(
-                displayLink: false, repeatingTimer: false, perFrameWork: false, monitors: false, poll: false,
-                oneShotNotice: false, meterHertz: 0)
-        }
-    }
-}
-
 // MARK: - Full screen
 
 public enum IslandFullScreenFact: Sendable, Equatable {
@@ -173,28 +97,6 @@ public enum IslandFullScreen {
         case .timeout: return true
         }
     }
-}
-
-// MARK: - Hover monitors
-
-public struct HoverMonitors: Sendable, Equatable {
-    public var global: Bool
-    public var local: Bool
-    public var key: Bool
-
-    public static func installed(phase: HoverGate.Phase) -> HoverMonitors {
-        switch phase {
-        case .rest:
-            return HoverMonitors(global: false, local: false, key: false)
-        case .aware, .open, .hub:
-            return HoverMonitors(global: true, local: true, key: false)
-        }
-    }
-}
-
-public enum MenuWindowGuard {
-    /// A layer-101 pop-up menu blocks peek and hover-open (design.md 9.1).
-    public static func blocksPeek(hasLayer101: Bool) -> Bool { hasLayer101 }
 }
 
 // MARK: - Panels and drag

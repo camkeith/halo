@@ -24,7 +24,6 @@ import Testing
         #expect(paused.capture == .paused)
         #expect(paused.leading == 56)
         #expect(paused.token == .none)
-        #expect(paused.announcement == "Dictation paused")
         let resumed = live.handle(.resume)
         #expect(resumed.capture == .listening)
 
@@ -33,7 +32,6 @@ import Testing
         let slow = processing.handle(.release(over150ms: true))
         #expect(slow.capture == .writing)
         #expect(slow.leading == 56)
-        #expect(slow.announcement == "Writing")
 
         var fast = listening()
         let ready = fast.handle(.release(over150ms: false))
@@ -43,9 +41,9 @@ import Testing
 
         var landed = listening()
         _ = landed.handle(.release(over150ms: true))
-        let fromProcessing = landed.handle(.pasteDispatched(latencySeconds: 0.38, appName: "Slack"))
+        let fromProcessing = landed.handle(.pasteDispatched(appName: "TextEdit"))
         #expect(fromProcessing.capture == .ready)
-        #expect(fromProcessing.announcement == "Inserted into Slack, 0.38 seconds")
+        #expect(landed.appName == "TextEdit")
         let stood = landed.handle(.holdFinished)
         #expect(stood.capture == .rest)
         #expect(stood.leading == 0)
@@ -69,25 +67,10 @@ import Testing
         var saved = listening()
         _ = saved.handle(.focusResolved(hasField: false))
         _ = saved.handle(.release(over150ms: true))
-        let noField = saved.handle(.pasteDispatched(latencySeconds: 0.4, appName: nil))
+        let noField = saved.handle(.pasteDispatched(appName: nil))
         #expect(noField.capture == .rest)
         #expect(noField.token == .retract)
         #expect(!noField.showsLatencyFigure)
-
-        // add-dictation-history D13: the no-field reading and notice follow whether the dictation is kept.
-        for keep in [true, false] {
-            var machine = listening()
-            machine.savesToDictations = keep
-            let step = machine.handle(.focusResolved(hasField: false))
-            #expect(
-                step.announcement
-                    == (keep
-                        ? "Listening, no text field, saving to Dictations"
-                        : "Listening, no text field, copying instead"))
-        }
-
-        // add-dictation-history D4: the recovered count is announced with the catalog's words (L1).
-        #expect(IslandAnnouncer.recovered(count: 2).text == "Recovered 2 dictations.")
 
         // A hotkey without a ready microphone starts nothing and hands NoticeQueue B1 (P0).
         var blocked = IslandMachine()
@@ -101,7 +84,6 @@ import Testing
         let retracted = cancel.handle(.cancel)
         #expect(retracted.capture == .rest)
         #expect(retracted.token == .retract)
-        #expect(retracted.announcement == "Dictation cancelled")
 
         var stopped = listening()
         _ = stopped.handle(.pause)
@@ -133,18 +115,28 @@ import Testing
         #expect(machine.handle(.tick(elapsed: 3_600)).leading == 72)
     }
 
+    @Test func resolvingFocusProducesTheSameRenderStepForDifferentApps() {
+        let steps = ["Notes", "TextEdit"].map { app in
+            var machine = IslandMachine()
+            machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: app))
+            let step = machine.handle(.focusResolved(hasField: true))
+            #expect(machine.appName == app)
+            #expect(step.destination == .field)
+            return step
+        }
+        #expect(steps[0] == steps[1])
+    }
+
     @Test func focusReadCrossfadesThenTimesOut() {
         var machine = listening()
         #expect(machine.destination == .pending)
         let resolved = machine.handle(.focusResolved(hasField: true))
         #expect(resolved.destination == .field)
         #expect(resolved.token == .quick)
-        #expect(resolved.announcement == "Listening, into Slack")
 
         var timed = listening()
         let unknown = timed.handle(.focusTimedOut)
         #expect(unknown.destination == .unknown)
-        #expect(unknown.announcement == "Listening")
         let timer = timed.handle(.tick(elapsed: 5))
         #expect(timer.destination == .timer)
     }
@@ -159,8 +151,8 @@ import Testing
         default: break
         }
         #expect(machine.handle(.tick(elapsed: 2.6)).destination == destination)
-        #expect(machine.handle(.silence(microphone: "Test input")).destination == .noInput)
-        #expect(machine.handle(.silence(microphone: "Test input")).destination == .noInput)
+        #expect(machine.handle(.silence).destination == .noInput)
+        #expect(machine.handle(.silence).destination == .noInput)
         #expect(machine.handle(.tick(elapsed: elapsed)).destination == .noInput)
         #expect(machine.handle(.silenceCleared).destination == (elapsed >= 5 ? .timer : destination))
     }
@@ -191,26 +183,6 @@ import Testing
     }
 }
 
-@Suite struct AnnouncementTests {
-    @Test func nineV1Strings() {
-        let said = [
-            IslandAnnouncer.listening(into: "Slack"), IslandAnnouncer.listeningNoField(saved: true),
-            IslandAnnouncer.listeningUnknown, IslandAnnouncer.noInput(microphone: "MacBook Pro Microphone"),
-            IslandAnnouncer.paused, IslandAnnouncer.writing, IslandAnnouncer.inserted(app: "Slack", seconds: 0.38),
-            IslandAnnouncer.couldNotType(app: "Figma"), IslandAnnouncer.cancelled,
-        ]
-        #expect(
-            said.map(\.text) == [
-                "Listening, into Slack", "Listening, no text field, saving to Dictations", "Listening",
-                "No microphone input from MacBook Pro Microphone", "Dictation paused", "Writing",
-                "Inserted into Slack, 0.38 seconds", "Couldn't type into Figma, copied instead",
-                "Dictation cancelled",
-            ])
-        #expect(said.filter(\.highPriority).map(\.text) == ["Couldn't type into Figma, copied instead"])
-        #expect(IslandAnnouncer.reveal() == nil)
-    }
-}
-
 @Suite struct ReduceMotionTests {
     @Test func captureRowsDoNotTravel() {
         var machine = IslandMachine(reduceMotion: true)
@@ -237,26 +209,6 @@ import Testing
         var machine = IslandMachine(reduceMotion: reduceMotion)
         _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: nil))
         return machine
-    }
-}
-
-@Suite struct EnergyPolicyTests {
-    @Test func v1RowsStayIdleExceptTheLiveMeter() {
-        for row in [IslandEnergyRow.rest, .hidden, .paused, .listeningSilence, .dialStill, .noticeStill, .peekStill] {
-            let energy = IslandEnergyPolicy.resources(row, lowPower: false, refreshHz: 120)
-            #expect(!energy.displayLink)
-            #expect(!energy.repeatingTimer)
-            #expect(!energy.perFrameWork)
-            #expect(!energy.poll)
-        }
-        #expect(!IslandEnergyPolicy.resources(.rest, lowPower: false, refreshHz: 120).monitors)
-        #expect(IslandEnergyPolicy.resources(.peekStill, lowPower: false, refreshHz: 120).monitors)
-        #expect(IslandEnergyPolicy.resources(.noticeStill, lowPower: false, refreshHz: 120).oneShotNotice)
-        let voice = IslandEnergyPolicy.resources(.listeningVoice, lowPower: false, refreshHz: 120)
-        #expect(voice.displayLink)
-        #expect(voice.meterHertz == 120)
-        let saved = IslandEnergyPolicy.resources(.listeningVoice, lowPower: true, refreshHz: 120)
-        #expect(saved.meterHertz == 60)
     }
 }
 
@@ -307,26 +259,6 @@ import Testing
         #expect(!IslandFullScreen.clickOnly(.normalWindow, menuBarAutoHides: false))
         #expect(IslandFullScreen.clickOnly(.timeout, menuBarAutoHides: false))
         #expect(IslandFullScreen.clickOnly(.normalWindow, menuBarAutoHides: true))
-    }
-}
-
-@Suite struct HoverGovernorTests {
-    @Test func monitorsExistOnlyFromPeekToClose() {
-        let rest = HoverMonitors.installed(phase: .rest)
-        #expect(!rest.global)
-        #expect(!rest.local)
-        #expect(!rest.key)
-        let peek = HoverMonitors.installed(phase: .aware)
-        #expect(peek.global)
-        #expect(peek.local)
-        #expect(!peek.key)
-        let open = HoverMonitors.installed(phase: .open)
-        #expect(open.global && open.local && !open.key)
-    }
-
-    @Test func layer101BlocksPeek() {
-        #expect(MenuWindowGuard.blocksPeek(hasLayer101: true))
-        #expect(!MenuWindowGuard.blocksPeek(hasLayer101: false))
     }
 }
 

@@ -263,7 +263,6 @@ struct NotchEnvironment: Equatable {
         }
         machine.showLatency = next.settings.showLatency
         machine.reduceMotion = next.reduceMotion
-        machine.savesToDictations = next.expectsToKeepDictations
         hover.setClickOnly(next.clickOnly || next.settings.openOnClick)
         if next.hide != old.hide { hideChanged(from: old.hide, to: next.hide) }
         if next.state != old.state { drive(from: old.state, to: next.state) }
@@ -458,7 +457,7 @@ struct NotchEnvironment: Equatable {
         case .inserted(_, let app):
             stopElapsed()
             guard machine.capture != .rest, machine.capture != .ready else { return }
-            machine.handle(.pasteDispatched(latencySeconds: latencySeconds(), appName: app))
+            machine.handle(.pasteDispatched(appName: app))
             stepWing(.inserted)
             beginReadyHold()
         case .failed:
@@ -567,8 +566,8 @@ struct NotchEnvironment: Equatable {
     }
 
     /// The microphone stayed digitally silent (S4): the reading turns to `mic.slash`.
-    func silence(microphone: String) {
-        machine.handle(.silence(microphone: microphone))
+    func silence() {
+        machine.handle(.silence)
         render()
     }
 
@@ -1665,7 +1664,7 @@ struct NotchEnvironment: Equatable {
         if machine.capture == .ready {
             guard let app = machine.appName else { return "Inserted" }
             guard let seconds = latencySeconds() else { return "Inserted into \(app)" }
-            return IslandAnnouncer.inserted(app: app, seconds: seconds).text
+            return IslandCaptureCopy.inserted(app: app, seconds: seconds)
         }
         return metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
             .replacingOccurrences(of: " \u{00B7} ", with: ", ")
@@ -1677,18 +1676,18 @@ struct NotchEnvironment: Equatable {
         case .rest, .notice:
             return DialCatalog.metaRow(for: inputs)
         case .capturing(_, let paused):
-            if paused { return IslandAnnouncer.paused.text }
+            if paused { return IslandCaptureCopy.paused }
             switch machine.destination {
             case .field: return "Listening \u{00B7} into \(machine.appName ?? NoticeMapping.unknownApp)"
             case .tray:
                 return snapshot.expectsToKeepDictations
                     ? "Listening \u{00B7} no text field, saving to Dictations"
                     : "Listening \u{00B7} no text field, copying instead"
-            case .noInput: return IslandAnnouncer.noInput(microphone: snapshot.microphone ?? "the microphone").text
+            case .noInput: return IslandCaptureCopy.noInput(microphone: snapshot.microphone ?? "the microphone")
             case .pending, .unknown, .timer, .figure, .empty: return "Listening"
             }
         case .writing:
-            return IslandAnnouncer.writing.text
+            return IslandCaptureCopy.writing
         }
     }
 
