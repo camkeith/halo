@@ -187,6 +187,34 @@ import Testing
         #expect(await eventually { service.cache.occurrences.values.map(\.title) == ["Plan review"] })
     }
 
+    @Test(arguments: [false, true])
+    func refreshResolvesNewUniqueHiddenCalendarWithoutNotification(manual: Bool) async throws {
+        let replacement = FakeCalendar.calendar("replacement", title: "Work")
+        let other = FakeCalendar.calendar("other", title: "Work")
+        database.state.withLock { $0.calendars = [replacement, other] }
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields("event", calendar: replacement.id, start: FakeCalendar.date(8, 14), hasNotes: true),
+                notes: "Fixture note"))
+        service.setHidden([HiddenCalendar(CalendarEventMapper.calendarInfo(FakeCalendar.work))])
+        await appear()
+        try #require(service.cache.occurrences.count == 1)
+        let notesBefore = backend.counters.withLock { $0.noteReads }
+        if !manual { service.updateVisibility(sectionShown: false, windowVisible: true) }
+        let renamed = FakeCalendar.calendar(other.id, title: "Personal")
+        database.state.withLock { $0.calendars = [replacement, renamed] }
+
+        if manual {
+            service.refreshCommand()
+        } else {
+            service.updateVisibility(sectionShown: true, windowVisible: true)
+        }
+        try #require(await eventually { service.hiddenCalendarIDs == [replacement.id] })
+        #expect(service.cache.occurrences.isEmpty)
+        #expect(backend.counters.withLock { $0.fetches.last?.calendarIDs } == [other.id])
+        #expect(backend.counters.withLock { $0.noteReads } == notesBefore)
+    }
+
     @Test func accessRevokedWhileRunningDropsEverything() async {
         database.add(FakeCalendar.event(FakeCalendar.fields("a", start: FakeCalendar.date(8, 14))))
         await appear()
@@ -501,6 +529,58 @@ import Testing
         fresh.release.signal()
         try #require(await eventually { model.occurrences[kept]?.title == "Fresh personal event" })
         #expect(Set(model.occurrences.keys) == [kept])
+    }
+
+    @Test func catalogChangeClosesAnOpenEventWhenItsCalendarBecomesHidden() async throws {
+        let replacement = FakeCalendar.calendar("replacement", title: "Work")
+        let other = FakeCalendar.calendar("other", title: "Work")
+        database.state.withLock { $0.calendars = [replacement, other] }
+        database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "event", calendar: replacement.id, start: FakeCalendar.date(8, 14), hasNotes: true,
+                    hasAttendees: true),
+                participants: .init(
+                    organizer: nil, attendees: [FakeCalendar.person("Fixture guest", email: "guest@example.com")]),
+                notes: "Fixture note"))
+        let model = CalendarModel(
+            service: service, period: CalendarPeriod(view: .week, interval: week),
+            accessibility: { CalendarAccessibility(reduceMotion: true, increaseContrast: false) })
+        model.setHiddenCalendars([HiddenCalendar(CalendarEventMapper.calendarInfo(FakeCalendar.work))])
+        await appear()
+        let key = OccurrenceKey(itemID: "event", instance: .single)
+        try #require(await eventually { model.occurrences[key] != nil })
+        let event = try #require(model.occurrences[key])
+        let presenter = CalendarPopoverCoordinator()
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 420, height: 340), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 100, y: 140, width: 100, height: 40))
+        try #require(window.contentView).addSubview(anchor)
+        window.orderFront(nil)
+        defer {
+            presenter.dismissGridPopovers()
+            window.close()
+        }
+        model.selection = .event(key)
+        presenter.openWeekEvent(event, in: model, calendar: .current, at: anchor)
+        let visibleChild = window.childWindows?.first(where: \.isVisible)
+        let child = try #require(visibleChild)
+        try #require(await eventually { model.presentedEventDetail?.invitees.count == 1 })
+        #expect(model.presentedEventDetail?.notes == "Fixture note")
+        let readsBefore = backend.counters.withLock { $0.attendeeReads }
+
+        let renamed = FakeCalendar.calendar(other.id, title: "Personal")
+        database.state.withLock { $0.calendars = [replacement, renamed] }
+        await postChange()
+        advance(120)
+        try #require(await eventually { service.hiddenCalendarIDs == [replacement.id] && model.occurrences.isEmpty })
+        #expect(await eventually { model.openPopover == nil && !child.isVisible })
+        let detailWasCleared = model.presentedEventDetail == nil
+        #expect(detailWasCleared)
+        #expect(model.selection == nil)
+        #expect(backend.counters.withLock { $0.attendeeReads } == readsBefore)
     }
 
     // MARK: Cache lifetime

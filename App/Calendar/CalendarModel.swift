@@ -197,11 +197,6 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
         guard hidden != service.hidden else { return }
         service.setHidden(hidden)
-        if case .event(let key)? = openPopover, let event = occurrences[key] ?? resolvedWeekMove ?? lastWeekEvent,
-            service.hiddenCalendarIDs.contains(event.calendarID)
-        {
-            openPopover = nil
-        }
         reload()
     }
 
@@ -228,6 +223,13 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     /// Applies what the service holds now as a diff over the drawn occurrences (D10). Nothing observable changes for
     /// an unchanged fetch.
     func reload() {
+        // A catalog change can resolve an existing hide preference without a sidebar click. Discard
+        // its presentation before a cache miss can be mistaken for a move or deletion.
+        if case .event(let key)? = openPopover, let event = resolvedWeekMove ?? occurrences[key] ?? lastWeekEvent,
+            service.hiddenCalendarIDs.contains(event.calendarID)
+        {
+            openPopover = nil
+        }
         defer { readPresentedEvent() }
         let interval = drawnInterval
         generation += 1
@@ -393,7 +395,12 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
                     deletedWeekEvent = next
                     await weekEventRouter?.perform(.forgetRecordIntent(next))
                 case .present(let current), .readOnly(let current):
-                    if current.key != next { followResolvedWeekEvent(current, replacing: next) }
+                    if service.hiddenCalendarIDs.contains(current.calendarID) {
+                        openPopover = nil
+                        if selection == .event(next) { selection = nil }
+                    } else if current.key != next {
+                        followResolvedWeekEvent(current, replacing: next)
+                    }
                 case .moved(let current):
                     // Resolve either found the unique external-ID and date match, or refreshed an existing
                     // object. Only a move of the same series can change the date part of the key.
@@ -499,6 +506,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             _ = service.cache
             _ = service.yearCache
             _ = service.access
+            _ = service.calendars
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.reload()

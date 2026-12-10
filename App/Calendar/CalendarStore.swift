@@ -131,13 +131,15 @@ actor CalendarStore {
         try requireReadAccess()
         generation += 1
         let started = ContinuousClock.now
-        refreshCalendarsIfStale()
+        // The catalog can change without a notification while Calendar is offscreen. Resolve visibility
+        // against a fresh catalog before asking EventKit for any event rows.
+        refreshCalendars()
         try requireReadAccess()
         let hiddenIDs = HiddenCalendar.resolvedIDs(hidden, in: calendarsByID.values)
         let shown = calendarsByID.keys.filter { !hiddenIDs.contains($0) }
         var occurrences: [CalendarOccurrence] = []
         if !shown.isEmpty {
-            let calendarIDs = shown.count == calendarsByID.count ? nil : shown.sorted()
+            let calendarIDs = hidden.isEmpty ? nil : shown.sorted()
             let fetchZone = TimeZone.current
             guard let records = try? backend.events(in: interval, calendarIDs: calendarIDs) else {
                 try requireReadAccess()
@@ -256,6 +258,10 @@ actor CalendarStore {
 
     private func refreshCalendarsIfStale() {
         guard calendarsStale else { return }
+        refreshCalendars()
+    }
+
+    private func refreshCalendars() {
         calendarsStale = false
         let infos = backend.calendars().map(CalendarEventMapper.calendarInfo)
         calendarsByID = Dictionary(infos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
