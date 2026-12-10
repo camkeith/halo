@@ -147,7 +147,7 @@ The brief allows this: "prompt-prefix reuse if the engine supports it on the tie
 
 ### D8. Evidence, prompt and citations
 
-- **Query** (`AskQueryTerms`, pure): 
+- **Query** (`AskQueryTerms`, pure):
   1. **Relative dates first.** A small fixed English table recognizes today, yesterday, this morning, this afternoon, this week, last week, this month, a weekday name ("on Monday", "Monday": the most recent one, today excluded) and turns each into SearchQuery's existing `after:` and `before:` day filters, computed from a passed `now`, calendar and time zone; the date words are removed from the terms. Full time-window parsing stays in `add-context-retrieval`.
   2. **Terms.** Lowercase, drop a fixed English stop list and words under 3 letters, keep quoted phrases. Every content term of 4 or more letters gets a prefix `*`; before prefixing, one of the suffixes `-ing`, `-ed`, `-es`, `-s` is stripped when the remaining stem keeps at least 4 letters ("promised" becomes `promis*`, "meeting" becomes `meet*`, "uses" stays `uses*`). The query is an OR of the exact quoted term and its stem, so BM25 ranks exact hits first. Built through `SearchQuery.parse`, so every term is escaped as the library already does.
   3. A question with a date range and no content terms ("Summarize yesterday's dictations") skips FTS: the retriever reads the items in that range newest first (`dictationSummaries(before:limit:)`, paging until the range start) up to the passage budget. A question with neither terms nor a date searches nothing and says "No words to search for in that question." in the evidence line.
