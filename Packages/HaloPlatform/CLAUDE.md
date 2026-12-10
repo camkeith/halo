@@ -91,6 +91,7 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `ShortcutAction`, `MenuKeyEquivalent`, `ShortcutLookup`, `DictationShortcuts`, `LiveShortcuts`, `ShortcutRecorder` | `Hotkeys/DictationShortcuts.swift` |
 | `TapDisabledReason`, `KeyEvent`, `KeyEventSource` | `Hotkeys/KeyEvent.swift` |
 | `KeyEventTapError`, `TapRecreateReason`, `KeyEventTap` | `Hotkeys/KeyEventTap.swift` |
+| `KeyboardInventory`, `DictationKey.starting(globeActs:hasFnKeyboard:)` | `Hotkeys/KeyboardInventory.swift` |
 | `DictationKey`, `KeyMapping`, `KeyMapper` | `Hotkeys/KeyMapper.swift` |
 | `SessionKey`, `SessionKeys`, `HotkeyRegistering`, `SessionKeyRegistrar` | `Hotkeys/SessionKeys.swift` |
 | `TapFilter` | `Hotkeys/TapFilter.swift` |
@@ -108,6 +109,10 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `UnicodeTyper` | `Insertion/UnicodeTyper.swift` |
 | `MicrophoneSelection` | `MicrophoneSelection.swift` |
 | `SecureInputHolder` | `SecureInputHolder.swift` |
+
+`DictationKey.controlOption` is a selectable key. `DictationKey.isDown(in:)` reads modifier flags for the four key cards. `KeyboardInventory` reads keyboard properties from IORegistry to select a starting key. `DictationKey.starting(globeActs:hasFnKeyboard:)` chooses Control and Option when the Globe key acts or the inventory finds no Fn keyboard. An unknown inventory defaults to Fn when Globe has no action. `DictationSettings.instructedKey` accounts for the enabled Control and Option fallback when Fn is stored and the Globe key acts.
+
+During practice, `LiveShortcuts.suspend(true)` suspends the global recorded shortcuts. `conflicts(sessionHeld:)` detects system reservations and probes remaining chords through Carbon, excluding chords held by Halo's own session. It reports a `ShortcutConflict` for a system or other-app reservation. Leaving practice restores the shortcuts. `KeyboardInventoryTests` covers first-run key selection.
 
 `DictationShortcuts.defaultChords` (`[ShortcutAction: SessionHotkey]`) is the public list of default global chords: Pause Control-Shift-Space, Paste Last Transcript Control-Command-V and Copy Last Transcript Control-Command-C; Toggle has none. It is built from the same `defaultShortcut` values as the `KeyboardShortcuts.Name` initials, so the two cannot drift, and `AppTests/ShortcutCollisionTests` checks `HaloUI`'s `LibraryShortcuts` global rows against it (add-library-views D14). `DictationShortcuts.refusal(for:action:others:inApp:)` refuses a chord another dictation action uses ("Halo already uses this shortcut for <action>.") and then a chord in `inApp` ("Halo uses this shortcut for <meaning>."); `inApp` defaults to empty. `ShortcutRecorder(_:inApp:onChange:)` passes it through; the app's Settings recorder fills it from `LibraryShortcuts.inAppChords(registry:)` (`App/Settings/InAppShortcuts.swift`), so a user cannot record a chord Halo's menus bind or reserve. `DictationShortcutsTests` covers the defaults and the in-app refusal.
 
