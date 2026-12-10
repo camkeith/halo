@@ -282,6 +282,28 @@ Code review of 2026-12-08; each confirmed finding was fixed with the smallest ch
 
 ## Records
 
+- 2026-12-09 (task 11.2): the Debug app built at `11cbd140` ran the full snapshot registry with `open -W -n` under the shared GUI lock. LaunchServices could not launch the offloaded bundle (`-10810`); a signature-verified copy of the same app on the internal volume completed with `snapshot done`. The log and PNG headers agreed on all 452 images, with no `key=false`. Reviewed both appearances of all 20 entries below, including the two cleanup review fixes. The model timers and ready figures use the Martian Mono token; gold stayed on the brand mark and hallmarks, not the controls. Actions stayed inside their insets, and there was no unintended chrome band. Settings is scrollable; lower neighboring rows can extend beyond the viewport.
+  - `onboarding-ledger-checking`: Ultra shows an elapsed timer and S1-mini has a still track without a timer.
+  - `onboarding-ledger-ready`: both measured figures and both SHA-256 hallmarks fit.
+  - `onboarding-ledger-check-failed-fallback-passed`: the smaller mark leaves room for all rows; Parakeet TDT v2 and its time stay together.
+  - `onboarding-ledger-check-failed-apple`: the load-failure sentence and both actions fit.
+  - `onboarding-ledger-check-failed-no-fallback`: the mismatch sentence wraps and only Check Again is offered.
+  - `onboarding-ledger-fallback-checking`: Apple Speech is named beside the fallback track and timer.
+  - `onboarding-ledger-fallback-failed`: the message names both engines and fits with Check Again.
+  - `onboarding-ledger-cleanup-check-failed`: the rules fallback copy and Check Again fit.
+  - `onboarding-try-checking`: the waiting copy names Ultra and Hold to Talk is disabled.
+  - `onboarding-try-waiting-v2`: the waiting copy names Parakeet TDT v2 and its timer fits below the two ready rows.
+  - `onboarding-try-check-failed-fallback`: the normal footer shows Check Again and Use Apple Speech without repeating the actions on the plate.
+  - `onboarding-complete`: the summary hallmarks and measured plate rows fit.
+  - `onboarding-complete-check-pending`: Checking and the pending timer appear without a ready hallmark for S1-mini.
+  - `settings-models`: Ultra's Ready figure and checksum are legible beside the normal store controls.
+  - `settings-models-checking`: the graphite track and elapsed timer remain legible above the next speech row.
+  - `settings-models-check-failed`: load failure leaves Apple Speech as the serving engine; Check Again and Use Apple Speech fit above the store actions.
+  - `settings-models-fallback-checking`: the Apple Speech check is indicated on Ultra's failed row; the engine line still names Ultra until a serving fallback passes the check, as in D9 for this transcript-mismatch fixture.
+  - `settings-models-fallback-passed`: the engine line and In use label name Parakeet TDT v2.
+  - `settings-models-cleanup-queued`: the scrolled Cleanup section shows Waiting to check on this Mac with no timer.
+  - `settings-models-cleanup-check-failed`: the rules fallback, Check Again and retention sentence are visible under the toolbar.
+
 - 2026-12-07 (proposal): `AVSpeechSynthesizer.write` spike on this Mac (macOS 26.1, M4 Max): voice `com.apple.voice.compact.en-US.Samantha`; first recorded as 51,366 frames, which a review re-run showed to be wrong.
 - 2026-12-07 (plan review): spike re-run with the exact `ModelSelfTestSample.sentence` (macOS 26.1 `25B78`, `swiftc`, `RunLoop.main`): 84,956 frames at 22,050 Hz mono Float32 (3.85 s) on two runs, 3.16 s wall cold and 0.38 s warm, all 333 callbacks on the main thread under the main run loop. With 300 ms of padding at each end the sample is about 4.45 s at 16 kHz. A reviewer's `dispatchMain()` run delivered every callback off the main thread.
 - 2026-12-07 (proposal): macOS license section F "Voices" read from `/Library/Documentation/License.lpdf/Contents/Resources/English.lproj/License.html` (quoted in D3).
