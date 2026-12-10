@@ -121,6 +121,7 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private var lastWeekEvent: CalendarOccurrence?
     @ObservationIgnored private var weekPresentation: UUID?
     @ObservationIgnored private var weekEventRouter: (any CalendarLinkRouter)?
+    @ObservationIgnored weak var stripCoordinator: CalendarStripRepresentable.Coordinator?
     @ObservationIgnored weak var weekStrip: CalendarStripState?
     private var dayLedgerCalendar: Calendar?
     private var dayLedgerShowsDeclined = false

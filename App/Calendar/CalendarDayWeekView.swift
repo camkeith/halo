@@ -140,6 +140,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         host.sizingOptions = []
         view.documentView = host
         let coordinator = context.coordinator
+        coordinator.attach(to: model)
         view.onOffset = { [weak strip] offset in
             guard let strip else { return }
             strip.offset = offset
@@ -174,14 +175,18 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         return view
     }
 
+    static func dismantleNSView(_ view: DayStripScrollView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
     func updateNSView(_ view: DayStripScrollView, context: Context) {
         // SwiftUI can update the outgoing strip before replacing it at the view's .id boundary.
         // Do not map the new destination through the old strip's days.
-        guard strip.window.weekdaysOnly == (model.period.view == .week && settings.weekdaysOnly),
+        guard context.coordinator.model === model,
+            strip.window.weekdaysOnly == (model.period.view == .week && settings.weekdaysOnly),
             strip.window.calendar == calendar
         else { return }
         let coordinator = context.coordinator
-        coordinator.model = model
         model.weekStrip = model.period.view == .week ? strip : nil
         coordinator.popovers = self.context.popovers
         view.goToToday = goToToday
@@ -222,7 +227,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
 
     @MainActor final class Coordinator {
         weak var view: DayStripScrollView?
-        weak var model: CalendarModel?
+        private(set) weak var model: CalendarModel?
         weak var popovers: CalendarPopoverCoordinator?
         var periodColumns = 7
         var calendar = Calendar.current
@@ -232,6 +237,31 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         var hourHeight = TimeGridLayout<String>.defaultHourHeight
         var boundsObserver: (any NSObjectProtocol)?
         var frameObserver: (any NSObjectProtocol)?
+
+        func attach(to model: CalendarModel) {
+            model.stripCoordinator?.detach()
+            self.model = model
+            model.stripCoordinator = self
+        }
+
+        func detach() {
+            if let model, model.stripCoordinator === self {
+                model.stripCoordinator = nil
+                model.weekStrip = nil
+            }
+            model = nil
+            if let view {
+                view.onOffset = nil
+                view.onMoving = nil
+                view.onFade = nil
+                view.loadedOffsets = nil
+                view.openSelection = nil
+                view.goToToday = nil
+                view.jump(to: view.offset)
+            }
+            view = nil
+            removeObservers()
+        }
 
         /// The complete viewports in the contiguous loaded interval containing the current day. The one-day
         /// fetch padding on each edge is for floating and all-day projection, not for additional viewports.
@@ -260,9 +290,13 @@ struct CalendarStripRepresentable: NSViewRepresentable {
             return (CGFloat(first) * width)...(CGFloat(last) * width)
         }
 
-        isolated deinit {
+        isolated deinit { removeObservers() }
+
+        private func removeObservers() {
             if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
             if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
+            boundsObserver = nil
+            frameObserver = nil
         }
 
         /// The user scrolled the hours: the anchor keeps the minute at the top, so a reload, a view change or a
