@@ -968,15 +968,13 @@ struct NotchEnvironment: Equatable {
             hover.recentClicked(at: now)
             render(cause: .pointer, openingRecent: opening)
             return
-        case .showPendingNotice:
-            deps.notices.showStatusFigure()
         case .showNoticeFigure(let notice):
+            guard environment.notchShowsCapture,
+                let content = committedContent, content.contentShown,
+                case .dial(let dial) = content.body, dial.statusFigure?.action == action
+            else { return }
             if notice.row == .b4 {
-                guard environment.notchShowsCapture, !queue.conditions.dictationActive,
-                    let content = committedContent, content.contentShown,
-                    case .dial(let dial) = content.body, case .download? = dial.statusFigure,
-                    dial.statusFigure?.action == action
-                else { return }
+                guard !queue.conditions.dictationActive, case .download? = dial.statusFigure else { return }
                 deps.notices.post(notice, surface: .notch)
             } else {
                 guard queue.statusFigure(at: now) == notice else { return }
@@ -1564,9 +1562,7 @@ struct NotchEnvironment: Equatable {
         let date = deps.date().timeIntervalSinceReferenceDate
         if downloadSampleAt == nil { sampleDownload() }
         let inputs = dialInputs(now: date)
-        let figure =
-            StatusFigure.pick(
-                pending: queue.statusFigure(at: deps.clock()).map { [$0] } ?? [], download: nil) ?? download.figure
+        let figure = queue.statusFigure(at: deps.clock()).map(StatusFigure.notice) ?? download.figure
         // The hub keeps the dial's words and hallmark above the shelf (report 17 S13).
         let showsText: Bool =
             switch shape {

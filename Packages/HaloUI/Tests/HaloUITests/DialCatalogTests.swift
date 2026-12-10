@@ -313,19 +313,14 @@ import Testing
         #expect(focus.position == .slot(6))
     }
 
-    @Test func statusFigureRanksP2OverUnseenP1OverADownload() {
+    @Test func statusFiguresSupplyTheirLabelsAndSymbols() {
         let p2 = NoticeCatalog.h2()
         let p1 = NoticeCatalog.d1(app: "Figma")
-        let download = (modelName: "Parakeet Ultra", percent: 62)
-        #expect(StatusFigure.pick(pending: [p1, p2], download: download) == .notice(p2))
-        #expect(StatusFigure.pick(pending: [p1], download: download) == .notice(p1))
-        let figure = StatusFigure.pick(pending: [], download: download)
-        #expect(figure == .download(modelName: "Parakeet Ultra", percent: 62))
-        #expect(figure?.figure == "62%")
-        #expect(figure?.label == "Parakeet Ultra 62% downloaded")
-        #expect(StatusFigure.pick(pending: [], download: nil) == nil)
+        let figure = StatusFigure.download(modelName: "Parakeet Ultra", percent: 62)
+        #expect(figure.figure == "62%")
+        #expect(figure.label == "Parakeet Ultra 62% downloaded")
         #expect(StatusFigure.notice(p2).symbol == "exclamationmark.triangle.fill")
-        for figure in [StatusFigure.notice(p2), .notice(p1), .download(modelName: "Parakeet Ultra", percent: 1)] {
+        for figure in [StatusFigure.notice(p2), .notice(p1), figure] {
             #expect(NSImage(systemSymbolName: figure.symbol, accessibilityDescription: nil) != nil)
         }
     }

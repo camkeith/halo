@@ -49,20 +49,40 @@ import Testing
 
     // MARK: The status figure (task 10.6)
 
-    @Test func theStatusFigureShowsAnUnseenNoticeAndAClickSwapsItIn() throws {
-        let rig = NotchToolsRig()
-        rig.rig.host.post(NoticeCatalog.d1(app: "Figma"))
-        // Retracted unseen (a dictation key that did not start one): the figure keeps it for 120 s.
-        rig.rig.notices.hotkeyDown()
-        rig.rig.update { _ in }
-        let dial = try #require(rig.openDial())
-        #expect(dial.statusFigure == .notice(NoticeCatalog.d1(app: "Figma")))
-        rig.rig.host.perform(.showPendingNotice)
-        guard case .notice(let notice)? = rig.rig.canvas.commits.last?.content.body else {
-            Issue.record("the figure's notice did not swap in")
-            return
-        }
-        #expect(notice.row == .d1)
+    @Test func theRenderedFigurePrefersAttentionThenUnseenDictationOverDownload() async throws {
+        let download = StatusFigure.download(modelName: "Parakeet Ultra", percent: 62)
+        let tools = NotchToolsRig(rig: NotchRig(download: { NotchDownload(figure: download) }, clock: { 10 }))
+        let rig = tools.rig
+        let dictation = NoticeCatalog.d1(app: "Figma")
+        let attention = NoticeCatalog.h3()
+
+        rig.update { $0.settings.attentionNotices = false }
+        rig.host.post(dictation)
+        rig.notices.hotkeyDown()
+        rig.update { _ in }
+        rig.host.post(attention)
+
+        let attentionFigure = try #require(tools.openDial()?.statusFigure)
+        #expect(attentionFigure == .notice(attention))
+        let actions = try #require(rig.canvas.actions)
+        rig.pointer.send(.leftDown, to: rig.global(x: 400, y: 400))
+        try #require(tools.dial == nil)
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { !rig.canvas.isShown }
+        actions.perform(attentionFigure.action)
+        try #require(rig.host.queue.visible == nil, "a retained button cannot open a notice after the dial closes")
+
+        let currentAttentionFigure = try #require(tools.openDial()?.statusFigure)
+        actions.perform(currentAttentionFigure.action)
+        #expect(rig.canvas.commits.last?.content.body == .notice(attention))
+        rig.notices.close()
+        rig.notices.resolve(key: attention.key)
+
+        let dictationFigure = try #require((tools.dial ?? tools.openDial())?.statusFigure)
+        #expect(dictationFigure == .notice(dictation))
+        actions.perform(attentionFigure.action)
+        #expect(rig.host.queue.visible == nil)
+        actions.perform(dictationFigure.action)
+        #expect(rig.canvas.commits.last?.content.body == .notice(dictation))
     }
 
     @Test(arguments: [CGPoint(x: 14, y: 0), CGPoint(x: 23, y: 0), CGPoint(x: 14, y: 9)])
@@ -72,7 +92,8 @@ import Testing
         let notice = NoticeCatalog.h3()
         rig.update { $0.settings.attentionNotices = false }
         rig.host.post(notice)
-        #expect(try #require(tools.openDial()).statusFigure == .notice(notice))
+        let figure = try #require(tools.openDial()?.statusFigure)
+        #expect(figure == .notice(notice))
 
         // The 16 pt glyph starts 6 pt from the housing and is centered vertically in the wing.
         let point = rig.global(x: rig.metrics.n / 2 + offset.x, y: rig.metrics.h / 2 + offset.y)
@@ -81,7 +102,8 @@ import Testing
         if offset == CGPoint(x: 14, y: 0) {
             try #require(tools.dial != nil, "mouse down on the glyph must leave the button available")
             // The SwiftUI button dispatches on mouse up, not from the monitor.
-            rig.host.perform(.showPendingNotice)
+            let actions = try #require(rig.canvas.actions)
+            actions.perform(figure.action)
             #expect(rig.canvas.commits.last?.content.body == .notice(notice))
         } else {
             #expect(tools.dial == nil, "clicks just outside the glyph must dismiss the dial")
@@ -100,8 +122,9 @@ import Testing
         let tools = NotchToolsRig(
             rig: NotchRig(effects: effects, download: { NotchDownload(figure: progress) }, clock: { 10 }))
         let rig = tools.rig
-        #expect(try #require(tools.openDial()).statusFigure == progress)
-        #expect(progress.figure == "62%")
+        let figure = try #require(tools.openDial()?.statusFigure)
+        #expect(figure == progress)
+        #expect(figure.figure == "62%")
 
         let content = try #require(rig.canvas.commits.last?.content)
         let frame = try #require(content.statusFigureButtonFrame, "the percentage must have a button in the band")
@@ -111,7 +134,8 @@ import Testing
         if onFigure {
             try #require(tools.dial != nil, "mouse down on the percentage must leave the button available")
             let notice = NoticeCatalog.b4(modelName: "Parakeet Ultra", percent: 62)
-            try #require(rig.canvas.actions).perform(progress.action)
+            let actions = try #require(rig.canvas.actions)
+            actions.perform(figure.action)
             #expect(rig.canvas.commits.last?.content.body == .notice(notice))
             #expect(rig.host.queue.visible?.notice == notice)
         } else {
@@ -119,22 +143,6 @@ import Testing
             #expect(rig.host.queue.visible == nil)
         }
         #expect(calls.modelEffects.isEmpty, "showing B4 must not open Settings or install a model")
-    }
-
-    @Test func aSwitchedOffAttentionNoticeReplacesTheDialOnRequest() throws {
-        let rig = NotchToolsRig(rig: NotchRig(clock: { 10 }))
-        let notice = NoticeCatalog.h3()
-        rig.rig.update { $0.settings.attentionNotices = false }
-        rig.rig.host.post(notice)
-        #expect(rig.rig.host.queue.visible == nil)
-        let dial = try #require(rig.openDial())
-        #expect(dial.statusFigure == .notice(notice))
-        rig.rig.host.perform(.showPendingNotice)
-        guard case .notice(let rendered)? = rig.rig.canvas.commits.last?.content.body else {
-            Issue.record("the switched-off notice did not replace the dial")
-            return
-        }
-        #expect(rendered == notice)
     }
 
     @Test func redrawsDoNotResampleAnEmptyDownloadFigure() throws {

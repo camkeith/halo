@@ -738,7 +738,6 @@ import Testing
         rig.notices.readiness(replacement.map { [Self.ultra: $0] } ?? [:])
         #expect(rig.host.queue.statusFigure(at: 10) == nil)
         rig.update { $0.state = .idle }
-        rig.host.perform(.showPendingNotice)
         #expect(rig.host.queue.visible == nil)
         #expect(rig.announcements.texts.isEmpty)
         #expect(log.calls.isEmpty)

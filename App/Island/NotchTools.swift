@@ -68,7 +68,7 @@ import HaloUI
         case .chooseMicrophone: showMicrophone()
         case .showMore: showMore()
         case .toggleAIEdit: undoAIEditFromShortcut()
-        case .toggleRecent, .closeNotice, .notice, .showPendingNotice, .showNoticeFigure: break
+        case .toggleRecent, .closeNotice, .notice, .showNoticeFigure: break
         }
     }
 

@@ -30,7 +30,6 @@ public enum DialAction: Sendable, Equatable {
     case closeNotice
     case notice(HaloNotice, presentationID: UUID? = nil)
     /// Swap the status figure's notice in place.
-    case showPendingNotice
     case showNoticeFigure(HaloNotice)
 }
 
@@ -404,14 +403,6 @@ public enum StatusFigure: Sendable, Equatable {
         case .notice(let notice): .showNoticeFigure(notice)
         case .download(let name, let percent): .showNoticeFigure(NoticeCatalog.b4(modelName: name, percent: percent))
         }
-    }
-
-    /// An unresolved P2 first, then an unseen P1 (the queue keeps only those within 120 s), then a download.
-    public static func pick(pending: [HaloNotice], download: (modelName: String, percent: Int)?) -> StatusFigure? {
-        if let p2 = pending.first(where: { $0.tier == .p2 }) { return .notice(p2) }
-        if let p1 = pending.first(where: { $0.tier == .p1 }) { return .notice(p1) }
-        if let download { return .download(modelName: download.modelName, percent: download.percent) }
-        return nil
     }
 }
 
