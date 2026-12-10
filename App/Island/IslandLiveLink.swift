@@ -150,6 +150,8 @@ struct IslandFullScreenState {
     private var savedDictationSession: UUID?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
+    private let meterActivity: NotchMeterActivity?
+    private let meterWake = MeterLinkWake()
     private var downloadingIDs: Set<ModelSpec.ID> = []
     private let axReader = AXReader()
     private var fullScreenTask: Task<Void, Never>?
@@ -164,17 +166,21 @@ struct IslandFullScreenState {
         self.gaps = gaps
         weak var hostRef: IslandHost?
         var level: @MainActor () -> Double = { controller.level }
+        var activity: NotchMeterActivity? = NotchMeterActivity { controller.meterReading.gateOpen }
         #if DEBUG
             if let name = NotchFixtures.requested {
                 let fixed = NotchFixtures.level(name)
                 level = { fixed }
+                activity = nil
             }
         #endif
         let liveLevel = level
+        let meterActivity = activity
+        self.meterActivity = meterActivity
         var deps = IslandHost.Dependencies(
             makeCanvas: { metrics, actions in
                 LiveNotchCanvas(
-                    metrics: metrics, level: liveLevel, actions: actions,
+                    metrics: metrics, level: liveLevel, actions: actions, meterActivity: meterActivity,
                     sensor: { sensor in
                         sensor.onEnter = { MainActor.assumeIsolated { hostRef?.reachedSensor() } }
                         sensor.onMove = { MainActor.assumeIsolated { hostRef?.pointer(.moved, .live()) } }
@@ -201,11 +207,24 @@ struct IslandFullScreenState {
         gaps.onChange = { [weak host] left, right in host?.setGaps(left: left ?? 0, right: right ?? 0) }
     }
 
+    isolated deinit {
+        if started, meterActivity != nil {
+            sources.controller.setGateOpenedHook(nil)
+            meterWake.stop()
+        }
+    }
+
     /// Starts observing. Runs once.
     func start() {
         guard !started else { return }
         started = true
         let controller = sources.controller
+        if let meterActivity {
+            meterWake.start { [weak meterActivity] in
+                DispatchQueue.main.async { meterActivity?.wake() }
+            }
+            controller.setGateOpenedHook { [meterWake] in meterWake.signal() }
+        }
         controller.beforeCapturePaint = { [weak self] in self?.hotkey() }
         sources.notices.selectSurface = { [weak self] in
             self?.currentSurface() == .island ? .notch : .floatingBar

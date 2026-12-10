@@ -1881,9 +1881,10 @@ struct NotchEnvironment: Equatable {
 
     init(
         metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions,
+        meterActivity: NotchMeterActivity? = nil,
         sensor: (NotchSensorView) -> Void
     ) {
-        panel = NotchPanel(metrics: metrics, level: level, actions: actions)
+        panel = NotchPanel(metrics: metrics, level: level, actions: actions, meterActivity: meterActivity)
         sensorWindow = NotchSensorWindow(metrics: metrics)
         sensor(sensorWindow.sensor)
     }

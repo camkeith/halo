@@ -235,16 +235,18 @@ public struct NotchContentView: View {
     private let state: NotchContentState
     private let level: @MainActor () -> Double
     private let actions: NotchContentActions
+    private let meterActivity: NotchMeterActivity?
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     public init(
         state: NotchContentState, level: @escaping @MainActor () -> Double = { -100 },
-        actions: NotchContentActions = NotchContentActions()
+        actions: NotchContentActions = NotchContentActions(), meterActivity: NotchMeterActivity? = nil
     ) {
         self.state = state
         self.level = level
         self.actions = actions
+        self.meterActivity = meterActivity
     }
 
     private var metrics: NotchMetrics { state.metrics }
@@ -272,7 +274,7 @@ public struct NotchContentView: View {
                 case .live(let model):
                     NotchWingMark(
                         model: model, level: level, ribbonHeight: 18, ghostOpacity: HaloTokens.Island.ghostOpacity,
-                        warmingSince: state.warmingSince
+                        warmingSince: state.warmingSince, meterActivity: meterActivity
                     )
                     .overlay(alignment: .bottomTrailing) {
                         // S5: the pause badge on the mark's corner, in ink-2 (never gold).

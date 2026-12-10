@@ -253,10 +253,12 @@ struct HourglassMark: NSViewRepresentable {
     var level: @MainActor () -> Double
     var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity
     var warmingSince: TimeInterval? = nil
+    var meterActivity: NotchMeterActivity? = nil
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
         view.level = level
+        view.meterActivity = meterActivity
         view.ghostOpacity = ghostOpacity
         view.apply(model, warmingSince: warmingSince)
         return view
@@ -264,6 +266,7 @@ struct HourglassMark: NSViewRepresentable {
 
     func updateNSView(_ view: HourglassMarkView, context: Context) {
         view.level = level
+        view.meterActivity = meterActivity
         view.ghostOpacity = ghostOpacity
         view.apply(model, warmingSince: warmingSince)
     }

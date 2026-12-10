@@ -6,6 +6,8 @@ import QuartzCore
 /// upright. Paused freezes the mask and fades to ink-3. No shadow and no filter: gold is the ribbon, not a glow.
 final class HourglassMarkView: NSView {
     var level: (@MainActor () -> Double)?
+    var meterActivity: NotchMeterActivity?
+    private var silence = SilencePause()
     /// The undrawn ribbon's opacity while gold: the bar's token, or `island.ghostOpacity` on black
     /// (improve-notch-island D11).
     var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity {
@@ -496,11 +498,17 @@ final class HourglassMarkView: NSView {
         let link = displayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+        meterActivity?.onWake = { [weak self] in
+            guard let self, let link = self.link else { return }
+            self.silence = SilencePause()
+            link.isPaused = false
+        }
     }
 
     private func stopLink() {
         link?.invalidate()
         link = nil
+        silence = SilencePause()
     }
 
     /// The link keeps the view alive until `invalidate`. A link created before the view has a window
@@ -518,7 +526,17 @@ final class HourglassMarkView: NSView {
             stopLink()
             return
         }
+        sampleMeterFrame(at: link.timestamp)
+    }
+
+    func sampleMeterFrame(at time: TimeInterval) {
+        guard let link, !link.isPaused else { return }
         setFillFromLevel()
+        if let meterActivity {
+            // The capture gate's wake is independent of both display frames and the no-input cue.
+            silence.update(gateOpen: meterActivity.gateOpen(), gateOpened: false, now: time)
+            if silence.isPaused { link.isPaused = true }
+        }
     }
 
     private static func holdsListeningFill(_ model: FloatingBarModel) -> Bool {

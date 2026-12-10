@@ -13,8 +13,11 @@ final class NotchPanel: NSPanel {
     override var canBecomeKey: Bool { IslandPanelSpec.canBecomeKey }
     override var canBecomeMain: Bool { IslandPanelSpec.canBecomeMain }
 
-    init(metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions) {
-        content = NotchPanelContent(metrics: metrics, level: level, actions: actions)
+    init(
+        metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions,
+        meterActivity: NotchMeterActivity? = nil
+    ) {
+        content = NotchPanelContent(metrics: metrics, level: level, actions: actions, meterActivity: meterActivity)
         super.init(
             contentRect: IslandPanelSpec.panelFrame(metrics: metrics), styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true)
@@ -66,14 +69,19 @@ final class NotchPanelContent: NSView {
     private(set) var metrics: NotchMetrics
     private let level: @MainActor () -> Double
     private let actions: NotchContentActions
+    private let meterActivity: NotchMeterActivity?
     #if DEBUG
         private var overlay: NotchOverlay?
     #endif
 
-    init(metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions) {
+    init(
+        metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions,
+        meterActivity: NotchMeterActivity? = nil
+    ) {
         self.metrics = metrics
         self.level = level
         self.actions = actions
+        self.meterActivity = meterActivity
         hull = NotchHullLayer(metrics: metrics)
         host = NotchHostingView(
             rootView: NotchContentView(
@@ -112,7 +120,7 @@ final class NotchPanelContent: NSView {
     /// then the hull keyframes, so a committed frame never shows one without the other (D11).
     func show(_ state: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval) {
         CATransaction.begin()
-        host.rootView = NotchContentView(state: state, level: level, actions: actions)
+        host.rootView = NotchContentView(state: state, level: level, actions: actions, meterActivity: meterActivity)
         host.stateValue = state.accessibilityValue
         host.appearance = NSAppearance(named: state.increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
         hull.setIncreaseContrast(state.increaseContrast)
