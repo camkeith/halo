@@ -197,13 +197,16 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 
     @objc private func didClick(_ sender: NSTableView) {
+        let clickedRow = sender.clickedRow
+        let open = openRow
+        let event = NSApp.currentEvent
         if let tableAction { NSApp.sendAction(tableAction, to: tableTarget, from: sender) }
-        guard let event = NSApp.currentEvent,
+        guard let event,
             event.type == .leftMouseDown || event.type == .leftMouseUp,
             event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
-            sender.clickedRow >= 0
+            clickedRow >= 0
         else { return }
-        openRow?(sender.clickedRow)
+        open?(clickedRow)
     }
 
     @objc private func didDoubleClick(_ sender: NSTableView) {

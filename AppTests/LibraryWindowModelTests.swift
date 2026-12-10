@@ -149,7 +149,7 @@ import Testing
         let window = controller.window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        window.orderFront(nil)
+        window.makeKeyAndOrderFront(nil)
 
         let rowIndex = mode == .timeline ? 2 : 0
         try await waitUntil {
@@ -164,7 +164,8 @@ import Testing
             let next = table.rect(ofColumn: 1)
             x = (title.maxX + next.minX) / 2
         } else {
-            x = rect.midX
+            // The trailing inset is part of the row and sits just beyond the Copy button.
+            x = rect.maxX - HaloTokens.Layout.contentInset - 6
         }
         let point = table.convert(NSPoint(x: x, y: rect.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -173,11 +174,7 @@ import Testing
                     with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                     pressure: type == .leftMouseDown ? 1 : 0))
-            if mode == .list {
-                NSApp.postEvent(event, atStart: false)
-            } else {
-                window.sendEvent(event)
-            }
+            NSApp.postEvent(event, atStart: false)
         }
 
         try await waitUntil { dictations.state.detail?.id == id }

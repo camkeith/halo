@@ -228,20 +228,27 @@ struct TimelineRowView: View {
             Color.clear.frame(width: Self.trailingSlot, height: 0)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
         .background {
             if hovering, !selected, open != nil {
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
                     .fill(HaloTokens.Color.selection.color.opacity(0.6))
-                    .padding(.horizontal, -HaloTokens.Spacing.sm)
+                    .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
                     .allowsHitTesting(false)
             }
         }
         .ledgerPrimaryClick(open)
-        .overlay(alignment: .trailing) { trailingSlot }
+        .overlay(alignment: .trailing) {
+            trailingSlot
+                .frame(maxHeight: .infinity)
+                .background { Color.clear.ledgerPrimaryClick(open) }
+                .padding(.trailing, HaloTokens.Layout.contentInset)
+        }
         .onHover { hovering = $0 }
-        .listRowInsets(LedgerInsets.row)
+        .listRowInsets(EdgeInsets())
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
-        .ledgerRuleInset()
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + HaloTokens.Layout.contentInset }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - HaloTokens.Layout.contentInset }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityActions {
@@ -443,6 +450,7 @@ struct OrganizeMenu: View {
 /// (`RowInk`); the selection is drawn with tokens (`ledgerSelection`), as Timeline's is. The table owns its scroll view; the Lens bar is pinned above its header with a hard scroll edge.
 struct LibraryTableView: View {
     @Binding var state: LibraryWindowState
+    let rows: [ListRow]
     let actions: LibraryActions
     let canOpen: (LibraryRoute) -> Bool
     @State private var hoveredID: String?
@@ -501,7 +509,7 @@ struct LibraryTableView: View {
                 .width(min: 64, ideal: 88)
             }
         } rows: {
-            ForEach(state.listRows) { row in
+            ForEach(rows) { row in
                 TableRow(row)
                     .draggable(row.id)
                     .onHover { inside in
@@ -515,11 +523,10 @@ struct LibraryTableView: View {
         .scrollContentBackground(.hidden)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .ledgerSelection(
-            hoveredRow: state.listRows.firstIndex { row in
+            hoveredRow: rows.firstIndex { row in
                 row.id == hoveredID && canOpen(.item(row.kind, row.itemID))
             },
             openRow: { index in
-                let rows = state.listRows
                 guard rows.indices.contains(index) else { return }
                 libraryRowOpen(rows[index].id, state: $state, canOpen: canOpen)?()
             }
