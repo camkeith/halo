@@ -196,6 +196,62 @@ import Testing
         )
     }
 
+    @Test func timeZoneSupportChangesTheMountedWeekAndMiniMonth() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let london = try #require(TimeZone(identifier: "Europe/London"))
+        let fixture = try AccessFixture(authorization: .fullAccess, calendar: calendar)
+        defer { fixture.close() }
+        let section = fixture.section
+        section.setDisplayZone(london)
+        let monday = DateComponents(year: 2026, month: 12, day: 7)
+        let localStart = try #require(calendar.date(from: monday))
+        var londonCalendar = calendar
+        londonCalendar.timeZone = london
+        let londonStart = try #require(londonCalendar.date(from: monday))
+        section.show(.week, containing: localStart)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = NSHostingView(
+            rootView: HStack {
+                CalendarMiniMonthView(section: section)
+                CalendarSectionView(section: section)
+            })
+        window.contentView = content
+        window.orderFront(nil)
+
+        func showsWeek(start: Date, zone: TimeZone) -> Bool {
+            content.layoutSubtreeIfNeeded()
+            let picker = descendant(NSDatePicker.self, in: content)
+            let strip = section.model.weekStrip
+            return picker?.timeZone == zone && picker?.dateValue == start
+                && strip?.window.calendar.timeZone == zone && strip?.visibleDays.first == start
+                && section.model.period.interval.start == start
+        }
+
+        let key = CalendarModelHarness.key("review")
+        try #require(await eventually { showsWeek(start: localStart, zone: calendar.timeZone) })
+        try #require(await eventually { section.model.occurrences[key] != nil })
+        section.model.openPopover = .event(key)
+        let checkbox = try #require(fixture.button(titled: "Time zone support"))
+        let store = CalendarSettingsStore(defaults: fixture.defaults)
+        #expect(checkbox.state == .off)
+        checkbox.performClick(nil)
+        #expect(store.load().timeZoneSupport)
+        #expect(section.model.openPopover == nil)
+        #expect(await eventually { showsWeek(start: londonStart, zone: london) })
+
+        checkbox.performClick(nil)
+        #expect(!store.load().timeZoneSupport)
+        #expect(store.load().displayZoneID == london.identifier)
+        #expect(await eventually { showsWeek(start: localStart, zone: calendar.timeZone) })
+    }
+
     private func descendant<T: NSView>(_ type: T.Type, in view: NSView, label: String? = nil) -> T? {
         if let match = view as? T, label == nil || match.accessibilityLabel() == label { return match }
         return view.subviews.lazy.compactMap { descendant(type, in: $0, label: label) }.first

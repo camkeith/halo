@@ -133,17 +133,30 @@ import SwiftUI
         var next = settings
         change(&next)
         guard next != settings else { return }
-        let weekdayChanged = calendar.firstWeekday != next.calendar(base: baseCalendar).firstWeekday
-        let days = weekdayChanged ? visibleDays : []
+        let previousCalendar = calendar
+        let nextCalendar = next.calendar(base: baseCalendar)
+        let weekdayChanged = previousCalendar.firstWeekday != nextCalendar.firstWeekday
+        let zoneChanged = previousCalendar.timeZone != nextCalendar.timeZone
+        let view = model.period.view
+        let days = weekdayChanged || zoneChanged ? visibleDays : []
         // Keep the middle of the visible week in view when its boundaries change.
-        let weekAnchor = model.period.view == .week && !days.isEmpty ? days[days.count / 2] : nil
+        let anchor = days.isEmpty ? yearDateFocus ?? model.period.interval.start : days[days.count / 2]
         settings = next
         settingsStore.save(next)
-        if weekdayChanged {
+        if weekdayChanged || zoneChanged {
             popovers.dismissGridPopovers()
             dismissHiddenList()
             model.openPopover = nil
-            if let weekAnchor { show(.week, containing: weekAnchor) }
+            if zoneChanged {
+                let day =
+                    CalendarTimeRules.wallClockDate(anchor, from: previousCalendar.timeZone, to: nextCalendar.timeZone)
+                    ?? anchor
+                let restoreYearFocus = yearDateFocus != nil
+                show(view, containing: day)
+                if restoreYearFocus { yearDateFocus = nextCalendar.startOfDay(for: day) }
+            } else if view == .week {
+                show(.week, containing: anchor)
+            }
         }
         updateTodayInterval()
         updateDayLedgerDisplay()
@@ -677,9 +690,9 @@ struct CalendarSectionView: View {
                 ) {
                     section.dismissHiddenList()
                 }
-                // Rebuild the strip's mapping when the first weekday or the five-day Week changes.
+                // Rebuild the strip's mapping when its display calendar or number of weekdays changes.
                 .id(model.period.view == .week && section.settings.weekdaysOnly)
-                .id(section.calendar.firstWeekday)
+                .id(section.calendar)
                 if model.period.view == .day {
                     Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
                     CalendarDayLedgerView(

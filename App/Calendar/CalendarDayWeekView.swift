@@ -178,7 +178,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         // SwiftUI can update the outgoing strip before replacing it at the view's .id boundary.
         // Do not map the new destination through the old strip's days.
         guard strip.window.weekdaysOnly == (model.period.view == .week && settings.weekdaysOnly),
-            strip.window.calendar.firstWeekday == calendar.firstWeekday
+            strip.window.calendar == calendar
         else { return }
         let coordinator = context.coordinator
         coordinator.model = model

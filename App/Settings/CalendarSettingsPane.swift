@@ -21,7 +21,8 @@ struct CalendarSettingsPane: View {
                 choiceRow("Days per week", options: [("7", 7), ("5", 5)], key: \.daysPerWeek)
                 choiceRow("Swipe moves by", options: [("Day", false), ("Week", true)], key: \.swipeByWeek)
                 choiceRow("First day of week", options: firstWeekdayOptions, key: \.firstWeekday)
-                CalendarWeekNumbersCheckbox(isOn: binding(\.showWeekNumbers)).fixedSize()
+                CalendarSettingsCheckbox(title: "Show week numbers", isOn: binding(\.showWeekNumbers)).fixedSize()
+                CalendarSettingsCheckbox(title: "Time zone support", isOn: binding(\.timeZoneSupport)).fixedSize()
             }
         }
     }
@@ -77,15 +78,14 @@ struct CalendarSettingsPane: View {
     }
 }
 
-private struct CalendarWeekNumbersCheckbox: NSViewRepresentable {
+private struct CalendarSettingsCheckbox: NSViewRepresentable {
+    let title: String
     @Binding var isOn: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSButton {
-        NSButton(
-            checkboxWithTitle: "Show week numbers", target: context.coordinator,
-            action: #selector(Coordinator.commit(_:)))
+        NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.commit(_:)))
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
