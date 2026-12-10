@@ -4,17 +4,32 @@ import Observation
 import SwiftUI
 
 @Observable final class QuickAskController {
+    struct Display {
+        let id: CGDirectDisplayID?
+        let visibleFrame: CGRect
+
+        init(id: CGDirectDisplayID?, visibleFrame: CGRect) {
+            self.id = id
+            self.visibleFrame = visibleFrame
+        }
+
+        init(screen: NSScreen) {
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            self.init(id: number?.uint32Value, visibleFrame: screen.visibleFrame)
+        }
+    }
+
     private static let idleTimeout: Duration = .seconds(15 * 60)
     private(set) var chatID: String?
     private(set) var isPresented = false
     private(set) var summons = 0
-    private var placement: QuickAskPlacement?
+    private var display: Display?
     private(set) var composerHeight: CGFloat = 0
     let panel = QuickAskPanel()
     let field = AskComposerFieldHandle()
     let session: AskSession
     let dictationKey: () -> String
-    private let visibleFrame: () -> CGRect?
+    private let currentDisplay: () -> Display?
     private let present: (QuickAskPanel) -> Void
     private let now: () -> ContinuousClock.Instant
     private let handoff: (String?, AskSession.Draft) -> Bool
@@ -23,15 +38,28 @@ import SwiftUI
     @ObservationIgnored private var localMouseMonitor: Any?
     @ObservationIgnored private var globalMouseMonitor: Any?
     @ObservationIgnored private var outsideRelease: NSEvent.EventType?
+    @ObservationIgnored private var offsets: [CGDirectDisplayID: CGPoint] = [:]
+    @ObservationIgnored private var appliedOrigin: CGPoint?
 
-    init(
+    convenience init(
         session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
         present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
         now: @escaping () -> ContinuousClock.Instant = { .now },
         openInHalo: @escaping (String?, AskSession.Draft) -> Bool
     ) {
+        self.init(
+            session: session, display: { visibleFrame().map { Display(id: nil, visibleFrame: $0) } },
+            dictationKey: dictationKey, present: present, now: now, openInHalo: openInHalo)
+    }
+
+    init(
+        session: AskSession, display: @escaping () -> Display?, dictationKey: @escaping () -> String,
+        present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
+        now: @escaping () -> ContinuousClock.Instant = { .now },
+        openInHalo: @escaping (String?, AskSession.Draft) -> Bool
+    ) {
         self.session = session
-        self.visibleFrame = visibleFrame
+        currentDisplay = display
         self.dictationKey = dictationKey
         self.present = present
         self.now = now
@@ -51,9 +79,9 @@ import SwiftUI
             hide()
             return
         }
-        guard let frame = visibleFrame(), !frame.isEmpty else { return }
+        guard let display = currentDisplay(), !display.visibleFrame.isEmpty else { return }
         guard !isPresented, let chatID, let hiddenAt, now() - hiddenAt >= Self.idleTimeout else {
-            show(in: frame)
+            show(on: display)
             return
         }
         idleSummon?.cancel()
@@ -65,28 +93,30 @@ import SwiftUI
                 // Keep the composer intact and detach only from the old conversation.
                 self.chatID = nil
             }
-            show(in: frame)
+            show(on: display)
         }
     }
 
     /// Notice Open always presents the requested chat; it never toggles the panel out of sight.
     func openChat(_ id: String) -> Bool {
         guard chatID == id || (panel.attachedSheet == nil && session.canMoveDraft),
-            let frame = visibleFrame(), !frame.isEmpty
+            let display = currentDisplay(), !display.visibleFrame.isEmpty
         else { return false }
         if chatID != id {
             session.attachmentPreview.close()
             chatID = id
         }
-        show(in: frame)
+        show(on: display)
         return true
     }
 
-    private func show(in frame: CGRect) {
+    private func show(on display: Display) {
         idleSummon?.cancel()
         idleSummon = nil
         hiddenAt = nil
-        placement = QuickAskPlacement(visibleFrame: frame)
+        rememberMovedOrigin()
+        self.display = display
+        appliedOrigin = nil
         summons += 1
         isPresented = true
         applyFrame()
@@ -99,6 +129,7 @@ import SwiftUI
 
     func hide() {
         guard isPresented else { return }
+        rememberMovedOrigin()
         removeMouseMonitors()
         session.attachmentPreview.close()
         isPresented = false
@@ -221,11 +252,26 @@ import SwiftUI
     }
 
     private func applyFrame() {
-        guard let placement else { return }
+        rememberMovedOrigin()
+        guard let display else { return }
+        let placement = QuickAskPlacement(visibleFrame: display.visibleFrame)
         let height = max(1, composerHeight) + (chatID == nil ? 0 : 340)
-        let frame = placement.frame(height: height.rounded(.up))
-        guard frame != panel.frame else { return }
-        panel.setFrame(frame, display: true)
+        let frame = placement.frame(
+            height: height.rounded(.up), offset: display.id.flatMap { offsets[$0] },
+            composerHeight: composerHeight.rounded(.up))
+        appliedOrigin = frame.origin
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        appliedOrigin = panel.frame.origin
+    }
+
+    private func rememberMovedOrigin() {
+        guard isPresented, let display, display.id != nil, let appliedOrigin, panel.frame.origin != appliedOrigin
+        else { return }
+        let destination = (panel.isVisible ? panel.screen.map { Display(screen: $0) } : nil) ?? display
+        guard let id = destination.id else { return }
+        let origin = panel.frame.origin
+        offsets[id] = CGPoint(x: origin.x - destination.visibleFrame.minX, y: origin.y - destination.visibleFrame.minY)
+        self.display = destination
     }
 }
 

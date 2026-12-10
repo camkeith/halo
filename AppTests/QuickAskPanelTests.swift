@@ -687,6 +687,42 @@ import Testing
         #expect(controller.chatID == chatID)
     }
 
+    @Test func quickAskRestoresDraggedOriginWhenReturningToADisplay() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = AskSession(
+            store: fixture.store,
+            runner: AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials))
+        let laptop = CGRect(x: 0, y: 30, width: 1512, height: 940)
+        let external = CGRect(x: 1512, y: -220, width: 2560, height: 1400)
+        var display = QuickAskController.Display(id: 1, visibleFrame: laptop)
+        let controller = QuickAskController(
+            session: session, display: { display }, dictationKey: { "Fn" },
+            present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        controller.summon()
+        _ = try await field(in: controller.panel)
+        let draggedOrigin = CGPoint(x: 95, y: 434)
+        controller.panel.setFrameOrigin(draggedOrigin)
+        controller.hide()
+
+        display = .init(id: 2, visibleFrame: external)
+        controller.summon()
+        #expect(controller.panel.frame.midX == external.midX)
+        #expect(controller.panel.frame.minY == 172)
+        controller.hide()
+
+        display = .init(id: 1, visibleFrame: laptop)
+        controller.summon()
+        #expect(controller.panel.frame.origin == draggedOrigin)
+        controller.hide()
+
+        display = .init(id: 1, visibleFrame: CGRect(x: -1280, y: -100, width: 1280, height: 500))
+        controller.summon()
+        #expect(controller.panel.frame.origin == CGPoint(x: -1185, y: 188))
+        #expect(controller.panel.frame.maxY <= display.visibleFrame.maxY - 12)
+    }
+
     @Test func returnInIdlePanelSavesFollowUpInSameChat() async throws {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()

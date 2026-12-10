@@ -387,9 +387,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             session.notices = askSession?.notices
             quickAsk = QuickAskController(
                 session: session,
-                visibleFrame: {
+                display: {
                     let point = NSEvent.mouseLocation
-                    return (NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main)?.visibleFrame
+                    let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
+                    return screen.map { QuickAskController.Display(screen: $0) }
                 },
                 dictationKey: { [weak self] in self?.libraryModel.state.dictationKeyName ?? "Fn" },
                 openInHalo: { [weak self] chatID, draft in
