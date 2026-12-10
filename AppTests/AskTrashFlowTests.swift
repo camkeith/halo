@@ -80,10 +80,13 @@ import Vision
         let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
         let library = await self.model(store)
         library.askRunner = runner
-        let controller = MainWindowController(model: library, ask: AskSession(store: store, runner: runner))
+        let session = AskSession(store: store, runner: runner, resolveModel: { model })
+        let controller = MainWindowController(model: library, ask: session)
         controller.window.setFrameAutosaveName("")
         defer { controller.window.close() }
+        library.state.select(.section(.ask))
         library.state.open(.item(.chat, id))
+        controller.show()
         let undo = try #require(controller.window.undoManager)
         try await runner.enqueue(chatID: id, versionID: first.id, model: model)
         let deadline = ContinuousClock.now + .seconds(2)
@@ -112,9 +115,37 @@ import Vision
         #expect(restored.version(id: first.id)?.attachments == [card])
         #expect(try await store.blobData(hash: blob.hash) == bytes)
         #expect(try await store.blob(hash: draft.hash) == nil)
-        #expect(await runner.queuedMessage(in: id)?.version == next)
-        #expect(await runner.queuedMessage(in: id)?.attachments.map(\.hash) == [draft.hash])
+        library.state.open(.item(.chat, id))
+        try await waitUntil { session.transcript?.thread.id == id && session.refusedFollowUp != nil }
+        let recovery = try #require(session.refusedFollowUp)
+        #expect(recovery.message.version == next)
+        #expect(recovery.message.attachments.map(\.hash) == [draft.hash])
+        #expect(!recovery.canRetry(after: first.id))
+        #expect(session.canRestoreRefusedFollowUp)
+        #expect(session.queuedMessage == nil)
         #expect(await service.requestCount == 1)
+
+        session.draft = "New question"
+        await session.sendFollowUp(in: id)
+        #expect(session.draft == "New question")
+        await session.handleQueueRecovery(.remove, in: id, versionID: next.id)
+        try await waitUntil { session.refusedFollowUp == nil }
+        await session.sendFollowUp(in: id)
+        try await waitUntil {
+            session.preview?.text == "Original partial"
+                && session.transcript?.thread.selectedPath().last?.text == "New question"
+        }
+        session.draft = "New queued message"
+        await session.sendFollowUp(in: id)
+        try await waitUntil { session.queuedMessage != nil }
+        let queued = try #require(session.queuedMessage)
+        #expect(queued.version.text == "New queued message")
+        #expect(queued.attachments.isEmpty)
+        await session.sendQueuedMessageNow(in: id, versionID: queued.version.id)
+        let sent = try #require(try await store.conversation(id: id)?.selectedPath().last)
+        #expect(sent.text == "New queued message")
+        #expect(sent.attachments.isEmpty)
+        #expect(try await store.blob(hash: draft.hash) == nil)
         await runner.stopAll()
     }
 

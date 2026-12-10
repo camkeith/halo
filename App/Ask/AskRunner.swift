@@ -57,7 +57,7 @@ actor AskRunner: AskQuitWork {
     }
 
     struct QueuedMessage: Sendable {
-        fileprivate var parentRequestID: UUID
+        fileprivate let parentRequestID: UUID
         fileprivate(set) var version: AskVersion
         fileprivate(set) var attachments: [AskDraftAttachment]
         let model: Model?
@@ -278,8 +278,7 @@ actor AskRunner: AskQuitWork {
         let first = QueuedMessage(
             parentRequestID: run.requestID, version: version, attachments: attachments, model: model)
         var message = queuedMessages[chatID] ?? first
-        // Stop All recovery is separate; only a still-queued message can be appended to here.
-        message.parentRequestID = run.requestID
+        guard message.parentRequestID == run.requestID else { throw StoreError.invalidChat }
         if queuedMessages[chatID] != nil {
             message.version.text = [message.version.text, version.text].filter { !$0.isEmpty }.joined(separator: "\n\n")
             message.version.attachments += version.attachments
@@ -423,8 +422,9 @@ actor AskRunner: AskQuitWork {
         let retry = followUpRetries[id]
         retry?.cancel()
         await retry?.value
-        suppressFollowUp(in: id)
-        await requestStop(chatID: id)?.value
+        if let run = runs[id] {
+            await stopKeepingFollowUp(in: id, run: run, reason: .replyCancelled)
+        }
         _ = await unwrittenReplies[id]?.retry?.value
         return try await remove()
     }
