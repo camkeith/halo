@@ -177,8 +177,8 @@ import Testing
             NSApp.postEvent(event, atStart: false)
         }
 
-        try await waitUntil { dictations.state.detail?.id == id }
-        #expect(model.state.path == [.item(.dictation, id)])
+        let openedRoute = LibraryRoute.item(.dictation, id)
+        try await waitUntil { model.state.path == [openedRoute] && dictations.state.detail?.id == id }
         #expect(model.state.destination == .section(.home))
         controller.perform(.back)
         #expect(model.state.path.isEmpty)
