@@ -20,9 +20,14 @@ struct CalendarSettingsPane: View {
             Section("Week") {
                 choiceRow("Days per week", options: [("7", 7), ("5", 5)], key: \.daysPerWeek)
                 choiceRow("Swipe moves by", options: [("Day", false), ("Week", true)], key: \.swipeByWeek)
+                choiceRow("First day of week", options: firstWeekdayOptions, key: \.firstWeekday)
                 CalendarWeekNumbersCheckbox(isOn: binding(\.showWeekNumbers)).fixedSize()
             }
         }
+    }
+
+    private var firstWeekdayOptions: [(title: String, value: Int?)] {
+        [("System", nil)] + section.calendar.weekdaySymbols.enumerated().map { ($0.element, $0.offset + 1) }
     }
 
     private var accessDescription: String {

@@ -514,7 +514,7 @@ import SwiftUI
         if eventPositioning != nil || overflowShown || dictationAnchor != nil { presenter.close(immediately: true) }
     }
 
-    func dismissForEmptySlot() {
+    func dismissGridPopovers() {
         datePicker?.closeGoToDate()
         dismissEventImmediately()
     }

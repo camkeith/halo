@@ -222,7 +222,7 @@ struct CalendarDayColumnView: View {
         guard let slot = CalendarTimeRules.resolve(hour: minute / 60, minute: minute % 60, onDay: day, in: calendar)
         else { return }
         context.beforeOpenEvent()
-        context.popovers.dismissForEmptySlot()
+        context.popovers.dismissGridPopovers()
         context.select(nil)
         context.model.slotCursor = slot
     }

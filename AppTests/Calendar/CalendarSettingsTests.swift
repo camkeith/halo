@@ -112,6 +112,95 @@ import Testing
         #expect(await showsWeekRows(0))
     }
 
+    @Test func firstWeekdayPickerUpdatesTheMountedWeekAndMiniMonth() async throws {
+        var calendar = Calendar.current
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.firstWeekday = 2
+        let fixture = try AccessFixture(authorization: .fullAccess, calendar: calendar)
+        defer { fixture.close() }
+        let section = fixture.section
+        section.show(.week, containing: FakeCalendar.date(9))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let identifier = "calendar-first-weekday-\(UUID())"
+        window.setAccessibilityIdentifier(identifier)
+        let content = NSHostingView(
+            rootView: HStack {
+                CalendarMiniMonthView(section: section)
+                CalendarSectionView(section: section)
+            })
+        window.contentView = content
+        window.orderFront(nil)
+
+        func miniMonth(start: Date, lastDay: Date, firstWeekday: Int) -> Bool {
+            content.layoutSubtreeIfNeeded()
+            guard let picker = descendant(NSDatePicker.self, in: content) else { return false }
+            let last = picker.dateValue.addingTimeInterval(picker.timeInterval)
+            return picker.calendar?.firstWeekday == firstWeekday && picker.dateValue == start
+                && section.calendar.isDate(last, inSameDayAs: lastDay)
+        }
+        func heading(_ left: String, isBefore right: String) -> Bool {
+            let headings = AXFrames.read(windowIdentifier: identifier).filter { $0.role == "AXStaticText" }
+            guard let a = headings.first(where: { $0.label == left }),
+                let b = headings.first(where: { $0.label == right })
+            else { return false }
+            return a.frame.minX < b.frame.minX
+        }
+
+        try #require(
+            await eventually { miniMonth(start: FakeCalendar.date(7), lastDay: FakeCalendar.date(13), firstWeekday: 2) }
+        )
+        let key = CalendarModelHarness.key("review")
+        try #require(await eventually { section.model.occurrences[key] != nil })
+        section.model.openPopover = .event(key)
+        fixture.pane.layoutSubtreeIfNeeded()
+        let choice = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "First day of week"))
+        #expect(choice.titleOfSelectedItem == "System")
+        choice.selectItem(withTitle: "Sunday")
+        #expect(choice.sendAction(choice.action, to: choice.target))
+
+        let saved = CalendarSettingsStore(defaults: fixture.defaults)
+        #expect(saved.load().firstWeekday == 1)
+        #expect(section.model.openPopover == nil)
+        #expect(section.model.period.interval.start == FakeCalendar.date(6))
+        #expect(
+            await eventually { miniMonth(start: FakeCalendar.date(6), lastDay: FakeCalendar.date(12), firstWeekday: 1) }
+        )
+        let weekday = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day()
+        let verifyHeadings = AXIsProcessTrusted()
+        if verifyHeadings {
+            let sunday = FakeCalendar.date(6).formatted(weekday)
+            let monday = FakeCalendar.date(7).formatted(weekday)
+            #expect(await eventually { heading(sunday, isBefore: monday) })
+        }
+        section.show(.month, containing: FakeCalendar.date(9))
+        let shortWeekday = Date.FormatStyle.dateTime.weekday(.abbreviated)
+        let sun = FakeCalendar.date(6).formatted(shortWeekday)
+        let mon = FakeCalendar.date(7).formatted(shortWeekday)
+        if verifyHeadings {
+            #expect(await eventually { heading(sun, isBefore: mon) })
+        }
+
+        choice.selectItem(withTitle: "System")
+        #expect(choice.sendAction(choice.action, to: choice.target))
+        #expect(saved.load().firstWeekday == nil)
+        if verifyHeadings {
+            #expect(await eventually { heading(mon, isBefore: sun) })
+        }
+        section.show(.week, containing: FakeCalendar.date(9))
+        #expect(
+            await eventually { miniMonth(start: FakeCalendar.date(7), lastDay: FakeCalendar.date(13), firstWeekday: 2) }
+        )
+    }
+
+    private func descendant<T: NSView>(_ type: T.Type, in view: NSView, label: String? = nil) -> T? {
+        if let match = view as? T, label == nil || match.accessibilityLabel() == label { return match }
+        return view.subviews.lazy.compactMap { descendant(type, in: $0, label: label) }.first
+    }
+
     @MainActor private final class AccessFixture {
         let backend: FakeCalendarBackend
         let service: CalendarService
@@ -122,7 +211,7 @@ import Testing
         let window: NSWindow
         let pane: NSView
 
-        init(authorization: CalendarAccessState) throws {
+        init(authorization: CalendarAccessState, calendar: Calendar = .current) throws {
             let database = FakeCalendarDatabase(authorization: authorization)
             database.add(CalendarModelHarness.event("review", day: 9, hour: 11))
             backend = FakeCalendarBackend(database: database)
@@ -137,7 +226,7 @@ import Testing
                 model: model, settingsStore: CalendarSettingsStore(defaults: defaults),
                 clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)),
                 router: CalendarDefaultRouter(workspace: workspace, library: library),
-                datePicker: SystemCalendarDatePickerProvider())
+                datePicker: SystemCalendarDatePickerProvider(), calendar: calendar)
             var sources = SettingsWindowTests.sources(.init())
             sources.calendar = section
             controller = SettingsWindowController(sources: sources)
