@@ -183,6 +183,49 @@ import Testing
         #expect(published == (detach ? [["new"], []] : [["new"]]))
     }
 
+    @Test(arguments: [false, true])
+    func aStoreChangeImmediatelyClearsTheMountedShelf(detach: Bool) async throws {
+        let started = RetryGate()
+        let release = RetryGate()
+        let old = CountingStore([Self.summary("old", .inserted)])
+        let replacement = CountingStore(
+            [Self.summary("new", .copied)],
+            afterListRead: { _ in
+                await started.open()
+                await release.wait()
+            })
+        let tools = NotchToolsRig()
+        let cache = RecentDictationsCache(lastSession: { nil })
+        cache.onRows = { tools.rig.host.setShelf($0) }
+        await cache.attach(old)
+        tools.rig.update { $0.settings.showRecentDictations = true }
+        _ = try #require(tools.openDial())
+        tools.rig.host.perform(.toggleRecent)
+        let oldRow = try #require(tools.dial?.shelf.first)
+        #expect(oldRow.text == "words of old")
+        #expect(oldRow.accessibilityLabel.contains("words of old"))
+        #expect(oldRow.accessibilityActions == ["Copy"])
+
+        let revision = cache.beginAttachment(detach ? nil : replacement)
+        #expect(cache.rows.isEmpty)
+        #expect(tools.rig.host.shelfRows.isEmpty)
+        let refresh = Task { await cache.refresh(revision: revision) }
+        if !detach { await started.wait() }
+        #expect(tools.dial?.shelf.isEmpty == true)
+        await release.open()
+        await refresh.value
+
+        if detach {
+            #expect(tools.dial?.shelf.isEmpty == true)
+        } else {
+            if tools.dial?.shelf.isEmpty == true { tools.rig.host.perform(.toggleRecent) }
+            let rows = try #require(tools.dial?.shelf)
+            #expect(rows.map(\.id) == ["new"])
+            #expect(rows.first?.text == "words of new")
+            #expect(rows.first?.accessibilityLabel.contains("words of new") == true)
+        }
+    }
+
     @Test func anOldLibrarysMissingLookupCannotDeleteTheReplacementLibrarysLastDictation() async {
         let session = UUID()
         let started = RetryGate()

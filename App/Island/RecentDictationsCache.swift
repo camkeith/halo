@@ -34,12 +34,14 @@ extension LocalStore: RecentDictationsStore {}
         self.lastSession = lastSession
     }
 
-    /// The library opened (or closed, with nil): retire previous reads before scheduling a new one.
+    /// Retire previous reads and previews before a new attachment can yield to the store.
     func beginAttachment(_ store: (any RecentDictationsStore)?) -> UInt64 {
         self.store = store
         revision &+= 1
+        let current = revision
         needsLastLookup = false
-        return revision
+        publish([])
+        return current
     }
 
     /// Evict an explicit removal before yielding to either the shelf read or the library reload (D14).
