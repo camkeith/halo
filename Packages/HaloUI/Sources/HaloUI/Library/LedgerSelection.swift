@@ -12,6 +12,7 @@ extension EnvironmentValues {
     @Entry var ledgerFocus: LedgerFocus? = nil
     /// True on a selected row of a focused ledger: the row sits on graphite, so every line is `onGraphite`.
     @Entry var ledgerOnGraphite = false
+    @Entry var ledgerSelected = false
 }
 
 extension View {
@@ -45,6 +46,7 @@ private struct LedgerRowModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.ledgerOnGraphite, selected && (focus?.isFocused ?? false))
+            .environment(\.ledgerSelected, selected)
             .background(LedgerSelectionAnchor(focus: focus, selected: selected))
     }
 }

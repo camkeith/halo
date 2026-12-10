@@ -22,7 +22,7 @@ struct LibraryTimelineView: View {
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
                         copy: copyAction(row.kind, row.itemID, actions: actions),
-                        open: openOnClick(row)
+                        open: libraryRowOpen(row.id, state: $state, canOpen: canOpen)
                     )
                     .ledgerRow(selected: state.selection.contains(row.id))
                     .tag(row.id)
@@ -40,13 +40,6 @@ struct LibraryTimelineView: View {
         .onCopyCommand { copySelection(state: state, actions: actions) }
     }
 
-    private func openOnClick(_ row: TimelineRow) -> (() -> Void)? {
-        guard state.destination == .section(.home), row.kind == .dictation else { return nil }
-        return {
-            state.selection = [row.id]
-            state.openRow(.item(row.kind, row.itemID))
-        }
-    }
 }
 
 /// A day header in the ledger: "Today", "Yesterday" or the weekday, and the short date on the trailing edge.
@@ -182,8 +175,9 @@ struct TimelineRowView: View {
     /// The time gutter's width; grouped search results widen it for a date.
     var gutter: CGFloat = HaloTokens.Layout.transcriptTimestampGutter
     var copy: (@MainActor () -> Void)?
-    var open: (() -> Void)?
+    var open: (@MainActor () -> Void)?
 
+    @Environment(\.ledgerSelected) private var selected
     @Environment(\.ledgerOnGraphite) private var onGraphite
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
@@ -234,11 +228,15 @@ struct TimelineRowView: View {
             trailingSlot
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
-        .contentShape(Rectangle())
-        .gesture(
-            TapGesture().modifiers([]).onEnded { open?() },
-            including: open == nil ? .subviews : .all
-        )
+        .background {
+            if hovering, !selected, open != nil {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                    .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                    .padding(.horizontal, -HaloTokens.Spacing.sm)
+                    .allowsHitTesting(false)
+            }
+        }
+        .ledgerPrimaryClick(open)
         .onHover { hovering = $0 }
         .listRowInsets(LedgerInsets.row)
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
@@ -327,6 +325,14 @@ enum LedgerInsets {
 }
 
 extension View {
+    func ledgerPrimaryClick(_ action: (@MainActor () -> Void)?) -> some View {
+        contentShape(Rectangle())
+            .gesture(
+                TapGesture().modifiers([]).onEnded { action?() },
+                including: action == nil ? .subviews : .all
+            )
+    }
+
     /// Ends the row's rule at the trailing content inset, as it starts at the leading one, so no rule runs into
     /// the window's edge.
     func ledgerRuleInset() -> some View {
@@ -340,6 +346,18 @@ extension View {
             .scrollContentBackground(.hidden)
             .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
             .ledgerSelection()
+    }
+}
+
+/// Keep the click separate from selection so arrows and modifier-clicks can select without opening.
+@MainActor func libraryRowOpen(
+    _ id: String, state: Binding<LibraryWindowState>, canOpen: (LibraryRoute) -> Bool
+) -> (@MainActor () -> Void)? {
+    guard let route = LibraryWindowState.route(rowID: id), canOpen(route) else { return nil }
+    return {
+        guard state.wrappedValue.path.isEmpty else { return }
+        state.wrappedValue.selection = [id]
+        state.wrappedValue.openRow(route)
     }
 }
 
@@ -426,71 +444,58 @@ struct LibraryTableView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
     let canOpen: (LibraryRoute) -> Bool
+    @State private var hoveredID: String?
 
     var body: some View {
         let showsNotes = state.registry.showsNoteActions
         let kinds = state.currentKinds.intersection(state.registry.kinds(in: state.section))
-        let selection = state.selection
         Table(of: ListRow.self, selection: $state.selection, sortOrder: sortOrder) {
             TableColumn("Title", value: \.title) { row in
-                Text(row.title)
-                    .haloTextStyle(HaloTokens.Typography.headline)
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
-                    .lineLimit(1)
-                    .accessibilityLabel(row.accessibilityLabel)
-                    .ledgerRow(selected: selection.contains(row.id))
+                cell(row) {
+                    Text(row.title)
+                        .haloTextStyle(HaloTokens.Typography.headline)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
+                        .lineLimit(1)
+                        .accessibilityLabel(row.accessibilityLabel)
+                }
             }
             .width(min: 120, ideal: 196)
             if kinds.count > 1 {
                 TableColumn("Kind") { row in
-                    Text(row.kindTitle)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.kindTitle) }
                 }
                 .width(min: 56, ideal: 64)
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
-                    Text(row.details)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.details).lineLimit(1) }
                 }
                 .width(min: 90, ideal: 120)
             }
             TableColumn("Created", value: \.createdAt) { row in
-                ZStack(alignment: .leading) {
-                    Text(row.created)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .monospacedDigit()
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .opacity(state.copied.contains(row.id) ? 0 : 1)
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .opacity(state.copied.contains(row.id) ? 1 : 0)
+                cell(row) {
+                    ZStack(alignment: .leading) {
+                        Text(row.created)
+                            .haloTextStyle(HaloTokens.Typography.monoMeta)
+                            .monospacedDigit()
+                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                            .opacity(state.copied.contains(row.id) ? 0 : 1)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                            .opacity(state.copied.contains(row.id) ? 1 : 0)
+                    }
+                    .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: state.copied.contains(row.id))
                 }
-                .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: state.copied.contains(row.id))
-                .ledgerRow(selected: selection.contains(row.id))
             }
             .width(min: 140, ideal: 140)
             if showsNotes {
                 TableColumn("Folder") { row in
-                    Text(row.folder)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.folder).lineLimit(1) }
                 }
                 .width(min: 64, ideal: 72)
                 TableColumn("Tags") { row in
-                    Text(row.tags)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.tags).lineLimit(1) }
                 }
                 .width(min: 64, ideal: 88)
             }
@@ -498,6 +503,9 @@ struct LibraryTableView: View {
             ForEach(state.listRows) { row in
                 TableRow(row)
                     .draggable(row.id)
+                    .onHover { inside in
+                        if inside { hoveredID = row.id } else if hoveredID == row.id { hoveredID = nil }
+                    }
             }
         }
         // Rows sit on `ground` as Timeline's do: no alternating stripes of the table's own, which started flat at the
@@ -514,6 +522,27 @@ struct LibraryTableView: View {
             openFirst(ids, state: &state, canOpen: canOpen)
         }
         .onCopyCommand { copySelection(state: state, actions: actions) }
+    }
+
+    private func cell<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {
+        let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
+        let selected = state.selection.contains(row.id)
+        return content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background {
+                if hoveredID == row.id, !selected, open != nil {
+                    HaloTokens.Color.selection.color.opacity(0.6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .ledgerPrimaryClick(open)
+            .ledgerRow(selected: selected)
+    }
+
+    private func descriptionCell(_ text: String) -> some View {
+        Text(text)
+            .haloTextStyle(HaloTokens.Typography.body)
+            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
     }
 
     /// The table's sort as `ListSort`: Title or Created, either way.

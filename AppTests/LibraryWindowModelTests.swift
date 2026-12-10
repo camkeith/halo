@@ -155,7 +155,8 @@ import Testing
         #expect(shown.value == 1)
     }
 
-    @Test func clickingHomeDictationOpensItsDetailAndBackReturnsToHome() async throws {
+    @Test(arguments: [LibraryViewMode.timeline, .list])
+    func clickingHomeDictationOpensItsDetailAndBackReturnsToHome(mode: LibraryViewMode) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let raw = "Open this dictation from Home."
@@ -164,18 +165,20 @@ import Testing
         let dictations = await DictationsModelTests().makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
         let model = LibraryWindowModel(store: fixture.store, defaults: LibraryTestStore.defaults())
         await model.storeOpened()
+        model.state.setMode(mode)
         let controller = MainWindowController(model: model, dictations: dictations)
         let window = controller.window
         window.setFrameAutosaveName("")
         defer { window.close() }
         window.orderFront(nil)
 
+        let rowIndex = mode == .timeline ? 2 : 0
         try await waitUntil {
             window.contentView?.layoutSubtreeIfNeeded()
-            return collectionTable(in: window)?.numberOfRows == 3
+            return collectionTable(in: window)?.numberOfRows == rowIndex + 1
         }
         let table = try #require(collectionTable(in: window))
-        let rect = table.rect(ofRow: 2)
+        let rect = table.rect(ofRow: rowIndex)
         let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(

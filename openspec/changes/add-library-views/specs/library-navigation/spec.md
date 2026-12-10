@@ -112,7 +112,15 @@ Home's Timeline SHALL begin, when it lists dictations and the Lens sets no range
 
 ### Requirement: Detail navigation stack
 
-The detail column SHALL be a navigation stack whose root is the selected section's collection at full width. Opening an item with Return or a double click SHALL push the item. A plain click on a dictation row in the Home Timeline SHALL also push its detail. The toolbar back button and the View menu item Back (Command-[) SHALL return to the collection with the same selection and scroll position. Back SHALL be disabled at the root.
+The detail column SHALL be a navigation stack whose root is the selected section's full-width collection. A plain primary click or Return on an openable item SHALL push its detail. An unselected openable row SHALL show a neutral hover fill. Back SHALL restore selection and scroll position, and SHALL be disabled at the root.
+
+#### Scenario: Open a dictation with one click
+- **WHEN** the owner hovers over a dictation in Timeline, List or search results and clicks its row once
+- **THEN** the row shows a hover fill and the click opens the dictation detail
+
+#### Scenario: Secondary row interactions
+- **WHEN** the owner clicks Copy, drags a row, opens its context menu or selects with a modifier held
+- **THEN** the requested action runs without opening a detail
 
 #### Scenario: Push and back
 - **WHEN** an item is opened and View › Back is chosen with Command-[
@@ -136,10 +144,10 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 ### Requirement: Owned sections
 
-On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. Items SHALL open over their owner's root, with Home Timeline dictations opening over Home.
+On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. Items SHALL open over their owner's root. Dictations opened from Home Timeline or List SHALL stay over Home.
 
-#### Scenario: Dictation opened from the Home Timeline
-- **WHEN** a dictation row in the Home Timeline is opened
+#### Scenario: Dictation opened from Home
+- **WHEN** a dictation row in the Home Timeline or List is opened
 - **THEN** its detail is pushed over Home, and Back returns to the same Home row and scroll position
 
 #### Scenario: Range set on Home
