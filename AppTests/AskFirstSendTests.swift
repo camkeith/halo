@@ -348,6 +348,95 @@ import Testing
     }
 }
 
+@Suite @MainActor struct AskComposerHistoryTests {
+    @Test func mainComposerRecallsSentMessagesAndRestoresItsDraft() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let older = "Older question"
+        let yesterday = Date.now.addingTimeInterval(-86_400)
+        let oldVersion = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: older, sentAt: yesterday,
+            lookIn: .init(shipped: [.dictations]))
+        _ = try await store.createConversation(firstVersion: oldVersion, attachments: [], at: yesterday)
+        let trashedVersion = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Removed question", sentAt: .now,
+            lookIn: .init(shipped: [.dictations]))
+        let trashedID = try await store.createConversation(firstVersion: trashedVersion, attachments: [], at: .now)
+        _ = try await store.trashConversation(id: trashedID, at: .now)
+        let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let service = AskFirstSendTests.RecordingService()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        func field() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        try await waitForAsk { field() != nil }
+        let composer = try #require(field())
+        try #require(window.makeFirstResponder(composer))
+        let recent = "Recent question"
+        let draft = "Unsent draft"
+        let insertion = NSRange(location: NSNotFound, length: 0)
+        composer.insertText(recent, replacementRange: insertion)
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        try await waitForAsk { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        let chatID = try #require(session.transcript?.thread.id)
+        await runner.waitForReply(in: chatID)
+        composer.insertText(draft, replacementRange: insertion)
+        // The store can deliver the history snapshot after the thread observer finishes.
+        var recalled = false
+        try await waitForAsk {
+            if !recalled {
+                composer.keyDown(with: Key.up.event(in: window))
+                recalled = composer.string == recent
+            }
+            return recalled
+        }
+        #expect(composer.selectedRange().location == 0)
+        composer.keyDown(with: Key.up.event(in: window))
+        #expect(composer.string == older)
+        #expect(session.historyHint == "2 of 2 · other chat · Esc for draft")
+        composer.keyDown(with: Key.down.event(in: window))
+        #expect(composer.string == recent)
+        #expect(composer.selectedRange().location == recent.utf16.count)
+        composer.keyDown(with: Key.down.event(in: window))
+        #expect(composer.string == draft)
+        composer.keyDown(with: Key.up.event(in: window))
+        #expect(composer.string == recent)
+        composer.keyDown(with: Key.escape.event(in: window))
+        #expect(composer.string == draft)
+        #expect(session.draft == draft)
+
+        composer.keyDown(with: Key.up.event(in: window))
+        try #require(composer.string == recent)
+        composer.insertText("Revised ", replacementRange: insertion)
+        composer.keyDown(with: Key.escape.event(in: window))
+        #expect(composer.string == "Revised \(recent)")
+        #expect(session.historyHint == nil)
+
+        composer.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: insertion)
+        try #require(composer.hasMarkedText())
+        let markedDraft = composer.string
+        composer.keyDown(with: Key.up.event(in: window))
+        composer.keyDown(with: Key.returnKey.event(in: window))
+        #expect(composer.string == markedDraft)
+        composer.unmarkText()
+        #expect(try await store.conversation(id: chatID)?.turns.count == 1)
+    }
+
+    private func waitForAsk(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await AskFirstSendTests.waitForAsk(condition, sourceLocation: sourceLocation)
+    }
+}
+
 @Suite(.serialized) @MainActor struct AskFirstSendTests {
     @Test func firstSendKeepsTheComposerAndShowsLocalEvidence() async throws {
         let fixture = try await TemporaryStore()

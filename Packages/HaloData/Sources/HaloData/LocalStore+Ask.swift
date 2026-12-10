@@ -374,6 +374,36 @@ extension LocalStore {
         }
     }
 
+    /// Recall only sent user text from kept conversations. Prefer this chat before deduplicating messages.
+    public func observeAskHistory(chatID: String?) throws -> AsyncThrowingStream<[AskHistory.Entry], Error> {
+        try observeAsk { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    WITH messages AS (
+                        SELECT version.text, version.sent_at, chat.id AS chat_id, version.rowid AS position,
+                            CASE WHEN chat.id = ? THEN 0 ELSE 1 END AS priority
+                        FROM ask_version version
+                        JOIN ask_turn turn ON turn.id = version.turn_id
+                        JOIN ask_conversation chat ON chat.id = turn.conversation_id
+                        WHERE chat.trashed_at IS NULL AND version.text != ''
+                    ), ranked AS (
+                        SELECT *, ROW_NUMBER() OVER (
+                            PARTITION BY text ORDER BY priority, sent_at DESC, position DESC
+                        ) AS occurrence FROM messages
+                    )
+                    SELECT text, sent_at, chat_id FROM ranked WHERE occurrence = 1
+                    ORDER BY priority, sent_at DESC, position DESC LIMIT ?
+                    """,
+                arguments: [chatID, AskHistory.limit])
+            return try rows.map { row in
+                let stamp: String = row["sent_at"]
+                guard let sentAt = StoreTime.date(from: stamp) else { throw StoreError.invalidChat }
+                return AskHistory.Entry(text: row["text"], chatID: row["chat_id"], sentAt: sentAt)
+            }
+        }
+    }
+
     /// Chats outside Trash, most recent activity first.
     public func recentConversations(limit: Int) async throws -> [AskConversationRow] {
         try await allConversations(before: nil, limit: limit)

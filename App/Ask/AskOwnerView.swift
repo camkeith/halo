@@ -113,6 +113,7 @@ struct AskOwnerView: View {
                 await session.watchChat(target.id, revealing: target.versionID)
             }
         }
+        .task(id: id) { await session.watchHistory(in: id) }
         .task(id: id == nil ? library.state.trash.filter { $0.kind == .chat }.map(\.id) : nil) {
             if id == nil { await session.refreshRecent() }
         }
@@ -134,7 +135,7 @@ struct AskOwnerView: View {
         return AskLandingView(
             state: state, appearance: appearance, leaving: chatID != nil,
             fillStarter: { question in
-                session.draft = question
+                session.updateDraft(question)
                 field.focus()
             }, openChat: open, showAll: { library.state.open(.askChatList) },
             composer: {
@@ -282,7 +283,7 @@ private struct AskAllChatsView: View {
 }
 
 struct AskSessionComposer: View {
-    @Bindable var session: AskSession
+    let session: AskSession
     let field: AskComposerFieldHandle
     let chatID: String?
     let appearance: AskAppearance
@@ -305,7 +306,7 @@ struct AskSessionComposer: View {
         let showsFiles = chatID == nil || showsThreadDraft
         let notice = composerNotice()
         return AskComposerView(
-            text: $session.draft,
+            text: Binding(get: { session.draft }, set: { session.updateDraft($0) }),
             state: AskComposerState(
                 host: host, placeholder: placeholder ?? scope.placeholder(short: false),
                 shortPlaceholder: placeholder ?? scope.placeholder(short: true),
@@ -318,6 +319,7 @@ struct AskSessionComposer: View {
                 sendSlot: activeChat == nil ? .send : .stop,
                 canSend: chatID == nil ? session.canSend : canSendInThread,
                 micTooltip: host == .quickAsk ? "Hold \(dictationKey) to dictate" : "Dictate (hold \(dictationKey))",
+                historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance),
             actions: AskComposerActions(
@@ -326,7 +328,20 @@ struct AskSessionComposer: View {
                     guard let activeChat else { return }
                     Task { await session.stopReply(in: activeChat) }
                 },
-                escape: escape,
+                escape: {
+                    if host == .main, let text = session.restoreHistoryDraft() {
+                        field.replace(with: text, caretAtStart: false)
+                    } else {
+                        escape()
+                    }
+                },
+                history: { direction in
+                    guard host == .main,
+                        let text = session.recallHistory(older: direction == .up, in: chatID)
+                    else { return false }
+                    field.replace(with: text, caretAtStart: direction == .up)
+                    return true
+                },
                 attach: {
                     guard showsFiles, let window = field.window else { return }
                     Task { await session.attachFiles(in: window) }

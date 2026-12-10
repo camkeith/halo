@@ -23,6 +23,7 @@ import Observation
     @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
+    private var history = AskHistory(chatID: nil)
     var draft = ""
     struct DraftFile: Identifiable {
         let id = UUID().uuidString
@@ -132,6 +133,47 @@ import Observation
     }
 
     var canMoveDraft: Bool { !isSending && !isAttaching && !isChangingVersion && edit == nil }
+
+    func watchHistory(in chatID: String?) async {
+        guard !Task.isCancelled else { return }
+        replaceHistory([], in: chatID)
+        do {
+            for try await entries in try await store.observeAskHistory(chatID: chatID) {
+                guard !Task.isCancelled else { return }
+                replaceHistory(entries, in: chatID)
+            }
+        } catch {
+            if !Task.isCancelled { replaceHistory([], in: chatID) }
+        }
+    }
+
+    private func replaceHistory(_ entries: [AskHistory.Entry], in chatID: String?) {
+        if let saved = history.escape() { draft = saved }
+        history = AskHistory(
+            chatID: chatID, session: entries.filter { $0.chatID == chatID },
+            library: entries.filter { $0.chatID != chatID })
+    }
+
+    var historyHint: String? { history.hint }
+
+    func updateDraft(_ text: String) {
+        guard draft != text else { return }
+        _ = history.escape()
+        draft = text
+    }
+
+    func recallHistory(older: Bool, in chatID: String?) -> String? {
+        guard history.chatID == chatID, !isSending, !isAttaching, edit == nil else { return nil }
+        let text = older ? history.up(from: draft) : history.down(from: draft)
+        if let text { draft = text }
+        return text
+    }
+
+    func restoreHistoryDraft() -> String? {
+        guard !isSending, let text = history.escape() else { return nil }
+        draft = text
+        return text
+    }
 
     var draftForHandoff: Draft { Draft(text: draft, files: draftFiles, scope: scope) }
 
@@ -459,6 +501,7 @@ import Observation
         guard let parent = followUpParent(in: chatID) else { return }
         let read = chatRead
         let text = draft
+        _ = history.escape()
         let files = draftFiles.map(\.file)
         let version = AskVersion(
             turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
@@ -494,6 +537,7 @@ import Observation
             parent.reply?.state.isFinal != true
         else { return }
         let text = draft
+        _ = history.escape()
         let files = draftFiles.map(\.file)
         let version = AskVersion(
             turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
@@ -519,6 +563,7 @@ import Observation
     func sendFirst(open: (String) -> Void) async {
         guard canSend else { return }
         let text = draft
+        _ = history.escape()
         let model = modelForNextReply()
         let now = Date.now
         let files = draftFiles.map(\.file)
