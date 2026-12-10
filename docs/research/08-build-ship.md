@@ -560,7 +560,7 @@ Sparkle compares `CFBundleVersion`, so make it a monotonically increasing intege
 | PLCrashReporter | Similar, Microsoft-maintained | 1.12.2 (2025-11-12), MIT-style; slower cadence **[H]** |
 | Self-hosted Sentry/GlitchTip | Full pipeline | Still a server and network egress; contradicts the local-only promise. Not recommended **[M]** |
 
-Symbolication: archive each release's `.xcarchive` dSYMs (attach them to the GitHub Release; the project is open source) and symbolicate with `atos -o Halo.app.dSYM/Contents/Resources/DWARF/Halo -arch arm64 -l <load address> <addresses>`. **[M]**
+Symbolication: archive each release's `.xcarchive` dSYMs (attach them to the GitHub Release; the project is open source) and symbolicate with `atos -o Halo.app.dSYM/Contents/Resources/DWARF/Halo -arch arm64 -l <load address> <addresses>`. **[M]** Resolved 2026-12-07 by `add-license`: Halo is source-available under PolyForm Small Business 1.0.0, not open source.
 
 Recommended **[M]**: MetricKit + `.ips` detection + rolling Notice+ file log + one "Export diagnostics" button that zips logs, `.ips`, MetricKit payloads, app/OS/model versions, with a preview of what is included. Nothing leaves the machine unless the user sends it.
 
