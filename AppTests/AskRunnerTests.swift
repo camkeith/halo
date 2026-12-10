@@ -146,7 +146,8 @@ import Testing
         var observerStarted = false
         let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) { @MainActor in
             observerStarted = true
-            return await updates.first { _ in true } ?? false
+            for await ready in updates { return ready }
+            return false
         }
         let service = Service()
         let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
