@@ -16,6 +16,13 @@ import Testing
             DateDefaults.roundedDown(now, toMinutes: 15, calendar: calendar) == DateFixture.date(2026, 12, 7, 18, 30))
     }
 
+    @Test(arguments: [-7, 0, 7, 61])
+    func unsupportedMinuteIntervalsUseTheFiveMinuteDefault(_ minutes: Int) {
+        #expect(
+            DateDefaults.roundedDown(now, toMinutes: minutes, calendar: calendar)
+                == DateFixture.date(2026, 12, 7, 18, 40))
+    }
+
     @Test func roundedDownOnAQuarterHourOffset() {
         let kathmandu = DateFixture.calendar("Asia/Kathmandu")
         let local = DateFixture.date(2026, 12, 7, 10, 3, in: "Asia/Kathmandu")

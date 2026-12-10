@@ -8,12 +8,14 @@ public enum RecordedDateSource: Hashable, Sendable {
 /// The values a new date field starts with (add-date-picker D5). Pure functions of their inputs; every one works
 /// in the Gregorian calendar derived from the calendar it is given (D18).
 public enum DateDefaults {
-    /// The latest `minutes` boundary at or before `date`, by the date's local minute (so +5:45 zones round on
-    /// their own clock and a repeated fall-back hour stays in its own occurrence).
+    /// The latest boundary at or before `date`, by the date's local minute (so +5:45 zones round on their own
+    /// clock and a repeated fall-back hour stays in its own occurrence). Only positive divisors of 60 are
+    /// supported; other minute intervals use the five-minute default.
     public static func roundedDown(_ date: Date, toMinutes minutes: Int = 5, calendar: Calendar) -> Date {
+        let interval = minutes > 0 && 60.isMultiple(of: minutes) ? minutes : 5
         let gregorian = Calendar.gregorian(matching: calendar)
         let parts = gregorian.dateComponents([.minute, .second, .nanosecond], from: date)
-        let extra = Double((parts.minute ?? 0) % minutes * 60 + (parts.second ?? 0))
+        let extra = Double((parts.minute ?? 0) % interval * 60 + (parts.second ?? 0))
         return date.addingTimeInterval(-extra - Double(parts.nanosecond ?? 0) / 1_000_000_000)
     }
 

@@ -73,7 +73,7 @@ public struct TimeOfDay: Equatable, Sendable { public let hour: Int; public let 
 
 | Function | Rule |
 |---|---|
-| `roundedDown(_ date:, toMinutes: 5, calendar:)` | the latest 5-minute boundary at or before the date, by calendar components |
+| `roundedDown(_ date:, toMinutes: 5, calendar:)` | the latest boundary at or before the date, by calendar components; supported minute intervals are positive divisors of 60, and unsupported intervals use the five-minute default |
 | `meetingStart(now:linkedEventStart:calendar:)` | the linked calendar event's start when there is one, else `now` rounded down to 5 minutes |
 | `recordedDate(recordingCreated:fileCreated:) -> (Date, RecordedDateSource)?` | the recording's own creation date (`.recording`), else the file's creation date (`.file`), else nil; the caller says which in its UI |
 | `dueDate(phrase:now:resolver:)` | nil (empty) when there is no phrase or it does not resolve; else the phrase resolved with `.upcoming` |
