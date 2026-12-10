@@ -700,7 +700,7 @@ private struct AdvancedHost: View {
     }
 }
 
-private struct AboutHost: View {
+struct AboutHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
@@ -709,13 +709,21 @@ private struct AboutHost: View {
                 languageModels: sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
                 } ?? []),
-            actions: AboutSettingsActions(
-                openPolicy: { sources.openLegal("privacy") },
-                openTerms: { sources.openLegal("terms") },
-                openSource: { sources.openBrowser(Self.source) },
-                openIssues: { sources.openBrowser(Self.issues) }))
+            actions: actions)
+    }
+
+    var actions: AboutSettingsActions {
+        AboutSettingsActions(
+            openPolicy: { sources.openLegal("privacy") },
+            openTerms: { sources.openLegal("terms") },
+            openSource: { sources.openBrowser(Self.source) },
+            openIssues: { sources.openBrowser(Self.issues) },
+            openLicense: { sources.openBrowser(Self.license) },
+            openLicensing: { sources.openBrowser(Self.licensing) })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!
     private static let issues = URL(string: "https://github.com/camkeith/halo/issues")!
+    private static let license = URL(string: "https://github.com/camkeith/halo/blob/develop/LICENSE")!
+    private static let licensing = URL(string: "https://github.com/camkeith/halo/blob/develop/LICENSING.md")!
 }

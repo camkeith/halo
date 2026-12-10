@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// About: version, the thick mark, model attribution and the licenses of software Halo ships with. Privacy Policy
-/// and Terms open inside Halo. GitHub opens in the browser.
+/// About: version, the thick mark, Halo's own license, model attribution and the licenses of software Halo ships
+/// with. Privacy Policy and Terms open inside Halo. GitHub, the license text and the licensing page open in the
+/// browser.
 public struct AboutSettingsViewState: Sendable, Equatable {
     public struct Credit: Sendable, Equatable, Identifiable {
         public var id: String
@@ -27,7 +28,7 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "martian", name: "Martian Mono", detail: "SIL Open Font License 1.1. Included with Halo."),
         Credit(id: "shortcuts", name: "KeyboardShortcuts", detail: "MIT license."),
         Credit(id: "fluidaudio", name: "FluidAudio", detail: "Apache License 2.0."),
-        Credit(id: "mlx", name: "mlx-swift", detail: "Apache License 2.0."),
+        Credit(id: "mlx", name: "mlx-swift", detail: "MIT license."),
         Credit(id: "huggingface", name: "swift-huggingface", detail: "Apache License 2.0."),
         Credit(id: "mlx-lm", name: "mlx-swift-lm", detail: "MIT license."),
         Credit(id: "transformers", name: "swift-transformers", detail: "Apache License 2.0."),
@@ -35,6 +36,11 @@ public struct AboutSettingsViewState: Sendable, Equatable {
         Credit(id: "collections", name: "swift-collections", detail: "Apache License 2.0."),
         Credit(id: "yyjson", name: "yyjson", detail: "MIT license."),
         Credit(id: "llama", name: "llama.cpp and ggml", detail: "MIT license. Included with Halo."),
+        Credit(id: "grdb", name: "GRDB", detail: "MIT license."),
+        Credit(id: "sqlcipher", name: "SQLCipher", detail: "BSD 3-Clause license."),
+        Credit(id: "crypto", name: "swift-crypto", detail: "Apache License 2.0."),
+        Credit(id: "eventsource", name: "EventSource", detail: "MIT license."),
+        Credit(id: "numerics", name: "Swift Numerics", detail: "Apache License 2.0."),
     ]
 
     public init(version: String, build: String, models: [Credit]) {
@@ -49,17 +55,23 @@ public struct AboutSettingsActions: Sendable {
     public var openTerms: @MainActor @Sendable () -> Void
     public var openSource: @MainActor @Sendable () -> Void
     public var openIssues: @MainActor @Sendable () -> Void
+    public var openLicense: @MainActor @Sendable () -> Void
+    public var openLicensing: @MainActor @Sendable () -> Void
 
     public init(
         openPolicy: @escaping @MainActor @Sendable () -> Void = {},
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openSource: @escaping @MainActor @Sendable () -> Void = {},
-        openIssues: @escaping @MainActor @Sendable () -> Void = {}
+        openIssues: @escaping @MainActor @Sendable () -> Void = {},
+        openLicense: @escaping @MainActor @Sendable () -> Void = {},
+        openLicensing: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.openPolicy = openPolicy
         self.openTerms = openTerms
         self.openSource = openSource
         self.openIssues = openIssues
+        self.openLicense = openLicense
+        self.openLicensing = openLicensing
     }
 }
 
@@ -72,6 +84,13 @@ public struct AboutSettingsView: View {
     public static let issuesTitle = "Open Halo issues"
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
+    public static let copyrightLine = "Copyright 2026 CSK Venture Holdings, Inc."
+    public static let licenseLine =
+        "Halo is licensed by CSK Venture Holdings, Inc. under the PolyForm Small Business License 1.0.0. It is free for organizations with "
+        + "fewer than 100 people and less than 1,000,000 USD (2019) revenue in the prior tax year, and the Terms "
+        + "of Service also allow personal use. Organizations at or over either limit need a commercial license."
+    public static let licenseTitle = "License text on GitHub"
+    public static let licensingTitle = "Free use and commercial licenses on GitHub"
 
     public init(state: AboutSettingsViewState, actions: AboutSettingsActions) {
         self.state = state
@@ -90,6 +109,14 @@ public struct AboutSettingsView: View {
                 Button(Self.termsTitle) { actions.openTerms() }
                 BrowserButton(Self.sourceTitle) { actions.openSource() }
                 BrowserButton(Self.issuesTitle) { actions.openIssues() }
+            }
+            Section {
+                SettingsLine(text: Self.copyrightLine)
+                SettingsLine(text: Self.licenseLine)
+                BrowserButton(Self.licenseTitle) { actions.openLicense() }
+                BrowserButton(Self.licensingTitle) { actions.openLicensing() }
+            } header: {
+                Text("License")
             }
             Section {
                 ForEach(state.models) { credit in

@@ -97,6 +97,7 @@ import Testing
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
         var downloads: [String] = []
+        var browserURLs: [URL] = []
     }
 
     static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
@@ -139,13 +140,26 @@ import Testing
             resetSettings: {},
             copyReport: {},
             openLegal: { _ in },
-            openBrowser: { _ in },
+            openBrowser: { world.browserURLs.append($0) },
             apps: SettingsFixtures.apps,
             lowPower: LowPowerState(center: NotificationCenter(), read: { false }))
     }
 
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
     private static let resign = Notification(name: NSWindow.didResignKeyNotification)
+
+    @Test func aboutLicenseActionsOpenTheirOwnGitHubPages() {
+        let world = FakeWorld()
+        let actions = AboutHost(sources: Self.sources(world)).actions
+
+        actions.openLicense()
+        #expect(world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSE"])
+
+        world.browserURLs.removeAll()
+        actions.openLicensing()
+        #expect(
+            world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSING.md"])
+    }
 
     @Test func closingTheLegalWindowDoesNotReleaseIt() {
         let window = LegalWindowController.makeWindow(
