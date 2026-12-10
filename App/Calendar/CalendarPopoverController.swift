@@ -127,6 +127,7 @@ import SwiftUI
     weak var dayGrid: DayStripScrollView?
     weak var dayLedgerRoot: NSView?
     private weak var dictationAnchor: NSView?
+    private var dictationAnchors: [String: CalendarAnchor] = [:]
     private var eventSpan: DateInterval?
     private var eventKey: OccurrenceKey?
     private var dismissedEvent: CalendarObjectKey?
@@ -151,6 +152,45 @@ import SwiftUI
         guard let router, let item = blockActions(for: key, in: model).first(where: { $0.command == command })
         else { return }
         Task { await router.perform(item.action) }
+    }
+
+    var routesDictationActions: Bool { router != nil }
+
+    func dictationActions(for id: String, in model: CalendarModel) -> [CalendarEventActions.Item] {
+        guard let router else { return [] }
+        return CalendarEventActions.items(forDictation: dictation(id, in: model), router: router)
+    }
+
+    func performDictationAction(_ command: CalendarEventActions.Command, id: String, in model: CalendarModel) {
+        guard let router, let item = dictationActions(for: id, in: model).first(where: { $0.command == command })
+        else { return }
+        Task { await router.perform(item.action) }
+    }
+
+    private func dictation(_ id: String, in model: CalendarModel) -> CalendarHaloItem? {
+        model.haloItems.first { $0.kind == .dictation && $0.id == id }
+    }
+
+    func registerDictationAnchor(_ anchor: CalendarAnchor, for id: String) {
+        dictationAnchors[id] = anchor
+    }
+
+    func unregisterDictationAnchor(_ anchor: CalendarAnchor, for id: String) {
+        if dictationAnchors[id] === anchor { dictationAnchors[id] = nil }
+        dismissDictation(at: anchor.view)
+    }
+
+    func canShowDictation(_ id: String, in model: CalendarModel) -> Bool {
+        guard let view = dictationAnchors[id]?.view, view.window != nil, !view.visibleRect.isEmpty else { return false }
+        return dictation(id, in: model) != nil
+    }
+
+    func toggleDictation(_ id: String, in model: CalendarModel, calendar: Calendar) {
+        if model.openPopover == .halo(.dictation, id) {
+            presenter.close(immediately: true)
+        } else if let item = dictation(id, in: model), let view = dictationAnchors[id]?.view {
+            openDictation(item, in: model, calendar: calendar, at: view)
+        }
     }
 
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
@@ -451,7 +491,7 @@ import SwiftUI
     }
 
     func dismissEventImmediately() {
-        if eventPositioning != nil || overflowShown { presenter.close(immediately: true) }
+        if eventPositioning != nil || overflowShown || dictationAnchor != nil { presenter.close(immediately: true) }
     }
 }
 
@@ -635,8 +675,8 @@ struct CalendarTimedEventInteraction: ViewModifier {
         let target = CalendarObjectKey.event(event.key)
         content
             .overlay {
-                CalendarTimedEventAnchor(
-                    anchor: anchor, key: event.key,
+                CalendarContextMenuAnchor(
+                    anchor: anchor, identifier: "calendar-event-context-\(event.key.itemID)",
                     prepareMenu: {
                         popovers.dismissEventImmediately()
                         popovers.dismissOverflow()
@@ -706,10 +746,11 @@ struct CalendarTimedEventInteraction: ViewModifier {
     }
 }
 
-/// Shares the event's anchor without taking ordinary clicks from the SwiftUI block.
-private struct CalendarTimedEventAnchor: NSViewRepresentable {
+/// Shares the item's anchor without taking ordinary clicks from the SwiftUI control.
+struct CalendarContextMenuAnchor: NSViewRepresentable {
     let anchor: CalendarAnchor
-    let key: OccurrenceKey
+    let identifier: String
+    var getInfo: (() -> Void)? = nil
     let prepareMenu: () -> [CalendarEventActions.Item]
     let perform: (CalendarEventActions.Command) -> Void
 
@@ -717,12 +758,14 @@ private struct CalendarTimedEventAnchor: NSViewRepresentable {
 
     func updateNSView(_ view: ContextView, context: Context) {
         anchor.view = view
-        view.identifier = NSUserInterfaceItemIdentifier("calendar-event-context-\(key.itemID)")
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
+        view.getInfo = getInfo
         view.prepareMenu = prepareMenu
         view.perform = perform
     }
 
     final class ContextView: NSView {
+        var getInfo: (() -> Void)?
         var prepareMenu: (() -> [CalendarEventActions.Item])?
         var perform: ((CalendarEventActions.Command) -> Void)?
 
@@ -734,8 +777,13 @@ private struct CalendarTimedEventAnchor: NSViewRepresentable {
         }
 
         override func menu(for event: NSEvent) -> NSMenu? {
-            guard let actions = prepareMenu?(), !actions.isEmpty else { return nil }
+            guard let actions = prepareMenu?(), !actions.isEmpty || getInfo != nil else { return nil }
             let menu = NSMenu()
+            if getInfo != nil {
+                let item = NSMenuItem(title: "Get Info", action: #selector(showInfo(_:)), keyEquivalent: "")
+                item.target = self
+                menu.addItem(item)
+            }
             for action in actions {
                 let item = NSMenuItem(
                     title: action.command.title, action: #selector(performEventAction(_:)), keyEquivalent: "")
@@ -746,6 +794,8 @@ private struct CalendarTimedEventAnchor: NSViewRepresentable {
             }
             return menu
         }
+
+        @objc private func showInfo(_ sender: NSMenuItem) { getInfo?() }
 
         @objc private func performEventAction(_ sender: NSMenuItem) {
             guard let command = CalendarEventActions.Command(rawValue: sender.tag) else { return }

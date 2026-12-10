@@ -251,10 +251,15 @@ import SwiftUI
     func dismissHiddenList() { hiddenListRows = nil }
 
     var eventMenuActions: [CalendarEventActions.Item] {
-        guard !searching, model.service.access == .fullAccess,
-            case .event(let key) = model.openPopover ?? model.selection
-        else { return [] }
-        return CalendarEventActions.items(for: model.occurrences[key], now: now, router: router)
+        guard !searching else { return [] }
+        switch model.openPopover ?? model.selection {
+        case .event(let key) where model.service.access == .fullAccess:
+            return CalendarEventActions.items(for: model.occurrences[key], now: now, router: router)
+        case .halo(.dictation, let id) where settings.haloKinds.contains(.dictation):
+            return popovers.dictationActions(for: id, in: model)
+        default:
+            return []
+        }
     }
 
     func performEventMenuAction(_ command: CalendarEventActions.Command) {
@@ -264,12 +269,18 @@ import SwiftUI
 
     var canGetEventInfo: Bool {
         guard !searching else { return false }
+        if case .halo(.dictation, let id) = model.openPopover ?? model.selection {
+            return settings.haloKinds.contains(.dictation) && popovers.canShowDictation(id, in: model)
+        }
         return model.period.view == .day ? popovers.canFocusDayLedger(in: model) : canGetWeekEventInfo
     }
 
     func getEventInfo() {
         guard canGetEventInfo else { return }
-        if model.period.view == .day {
+        if case .halo(.dictation, let id) = model.openPopover ?? model.selection {
+            dismissHiddenList()
+            popovers.toggleDictation(id, in: model, calendar: calendar)
+        } else if model.period.view == .day {
             popovers.focusDayLedger(in: model)
         } else {
             getWeekEventInfo()

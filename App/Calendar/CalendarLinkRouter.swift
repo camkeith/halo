@@ -15,6 +15,7 @@ nonisolated enum CalendarAction: Hashable, Sendable {
     /// Writes the link alone to the general pasteboard.
     case copyLink(URL)
     case openDictation(String)
+    case copyDictation(String)
     case openMeeting(String)
     case openRecording(String)
     case openNote(String)
@@ -44,16 +45,18 @@ protocol CalendarLinkRouter: AnyObject {
     @discardableResult func perform(_ action: CalendarAction) async -> Bool
 }
 
-/// Shared by the Event menu and the timed block's context menu.
+/// Shared by the Event menu and Calendar context menus.
 enum CalendarEventActions {
     enum Command: Int {
-        case join, copyLink, openInCalendar
+        case join, copyLink, openInCalendar, openDictation, copyDictation
 
         var title: String {
             switch self {
             case .join: "Join Call"
             case .copyLink: "Copy Link"
             case .openInCalendar: "Open in Calendar"
+            case .openDictation: "Open in Dictations"
+            case .copyDictation: "Copy"
             }
         }
     }
@@ -73,12 +76,27 @@ enum CalendarEventActions {
         guard let event else { return [] }
         let callLink = activeCallLink(for: event, now: now)
         let eventURL = event.url == event.callLinkURL ? nil : event.url
-        let candidates: [(Command, CalendarAction?)] = [
-            (.join, callLink.map(CalendarAction.join)),
-            (.copyLink, (callLink ?? eventURL).map(CalendarAction.copyLink)),
-            (.openInCalendar, .openInCalendar),
-        ]
-        return candidates.compactMap { command, action in
+        return visibleItems(
+            [
+                (.join, callLink.map(CalendarAction.join)),
+                (.copyLink, (callLink ?? eventURL).map(CalendarAction.copyLink)),
+                (.openInCalendar, .openInCalendar),
+            ], router: router)
+    }
+
+    static func items(forDictation item: CalendarHaloItem?, router: any CalendarLinkRouter) -> [Item] {
+        guard let item, item.kind == .dictation else { return [] }
+        return visibleItems(
+            [
+                (.openDictation, .openDictation(item.id)),
+                (.copyDictation, item.state == .ready ? .copyDictation(item.id) : nil),
+            ], router: router)
+    }
+
+    private static func visibleItems(
+        _ candidates: [(Command, CalendarAction?)], router: any CalendarLinkRouter
+    ) -> [Item] {
+        candidates.compactMap { command, action in
             guard let action, case .shown(let help) = router.availability(action) else { return nil }
             return Item(command: command, action: action, help: help)
         }
@@ -151,6 +169,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             Self.isWebLink(url) ? .shown(help: "Copies the link") : .hidden
         case .openDictation:
             .shown(help: "Opens in Dictations")
+        case .copyDictation:
+            .shown(help: "Copies the dictation")
         case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             .hidden
         }
@@ -180,6 +200,8 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
             return pasteboard.writeObjects([item])
         case .openDictation(let id):
             library.showDictations(selecting: id)
+        case .copyDictation(let id):
+            await library.copyDictations([id])
         case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             return false
         }

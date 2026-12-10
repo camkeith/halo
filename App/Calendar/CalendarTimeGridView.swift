@@ -420,11 +420,25 @@ private struct CalendarDictationTick<Label: View>: View {
             label().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background { CalendarAnchorView(anchor: anchor).opacity(0).allowsHitTesting(false) }
+        .overlay {
+            if context.popovers.routesDictationActions {
+                CalendarContextMenuAnchor(
+                    anchor: anchor, identifier: "calendar-dictation-context-\(item.id)", getInfo: { activate(target) },
+                    prepareMenu: {
+                        context.beforeOpenEvent()
+                        context.popovers.dismissEventImmediately()
+                        context.select(target)
+                        return context.popovers.dictationActions(for: item.id, in: context.model)
+                    }, perform: { context.popovers.performDictationAction($0, id: item.id, in: context.model) })
+            } else {
+                CalendarAnchorView(anchor: anchor).opacity(0).allowsHitTesting(false)
+            }
+        }
+        .onAppear { context.popovers.registerDictationAnchor(anchor, for: item.id) }
         .onChange(of: context.model.openPopover == target) { _, shown in
             if !shown { context.popovers.dismissDictation(at: anchor.view) }
         }
-        .onDisappear { context.popovers.dismissDictation(at: anchor.view) }
+        .onDisappear { context.popovers.unregisterDictationAnchor(anchor, for: item.id) }
     }
 
     private func activate(_ target: CalendarObjectKey) {

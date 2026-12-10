@@ -115,6 +115,7 @@
             case .openURL: .shown(help: "Opens in your browser")
             case .copyLink: .shown(help: "Copies the link")
             case .openDictation: .shown(help: "Opens in Dictations")
+            case .copyDictation: .shown(help: "Copies the dictation")
             case .openMeeting: .shown(help: "Opens the meeting")
             case .openRecording: .shown(help: "Opens the recording")
             case .openNote: .shown(help: "Opens the note")

@@ -124,9 +124,68 @@ import Testing
         #expect(try fixture.contextMenu(for: view) == nil)
     }
 
-    private func invoke(_ title: String, help: String, in menu: NSMenu) throws {
+    @Test func eventMenuCopiesAndOpensThePresentedDictationWithoutCalendarAccess() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let id = try await temporary.store.insertDictation(
+            rawText: "Raw words", cleanedText: "Clean words", bundleID: nil, createdAt: FakeCalendar.date(9, 10, 30))
+        let other = try await temporary.store.insertDictation(
+            rawText: "Other words", cleanedText: nil, bundleID: nil, createdAt: FakeCalendar.date(9, 11, 30))
+        let fixture = Fixture(temporary: temporary)
+        defer { fixture.close() }
+        fixture.harness.database.setAuthorization(.denied)
+        let menu = try await fixture.show(eventIDs: [])
+        let model = fixture.harness.model
+        try #require(await eventually { model.service.access == .denied && model.haloItems.count == 2 })
+        let anchor = try #require(await fixture.mountedBlock(id: "calendar-dictation-context-\(id)"))
+        let context = try #require(try fixture.contextMenu(for: anchor))
+        try invoke("Get Info", in: context)
+        try #require(model.openPopover == .halo(.dictation, id))
+        try invoke("Get Info", in: menu)
+        #expect(model.openPopover == nil)
+        try invoke("Get Info", in: menu)
+        try #require(model.openPopover == .halo(.dictation, id))
+        model.selection = .halo(.dictation, other)
+
+        menu.delegate?.menuNeedsUpdate?(menu)
+        #expect(menu.items.map(\.title) == ["Get Info", "Open in Dictations", "Copy"])
+        try invoke("Copy", in: menu)
+        try #require(await eventually { fixture.pasteboard.string(forType: .string) == "Clean words" })
+        try invoke("Open in Dictations", help: "Opens in Dictations", in: menu)
+        try #require(await eventually { fixture.controller.model.state.destination == .section(.dictations) })
+        #expect(fixture.controller.model.state.path == [.item(.dictation, id)])
+    }
+
+    @Test func dictationContextMenuUsesTheClickedTickInsteadOfTheOpenEvent() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let id = try await temporary.store.insertDictation(
+            rawText: "Clicked words", cleanedText: nil, bundleID: nil, createdAt: FakeCalendar.date(9, 10, 30))
+        let fixture = Fixture(temporary: temporary)
+        defer { fixture.close() }
+        _ = try await fixture.show()
+        let model = fixture.harness.model
+        let event = CalendarModelHarness.key("open")
+        model.selection = .event(event)
+        try #require(await eventually { fixture.section.canGetWeekEventInfo })
+        fixture.section.getWeekEventInfo()
+        try #require(model.openPopover == .event(event))
+
+        let anchor = try #require(await fixture.mountedBlock(id: "calendar-dictation-context-\(id)"))
+        let context = try #require(try fixture.contextMenu(for: anchor))
+        #expect(context.items.map(\.title) == ["Get Info", "Open in Dictations", "Copy"])
+        #expect(model.selection == .halo(.dictation, id))
+        #expect(model.openPopover == nil)
+        try invoke("Copy", in: context)
+        try #require(await eventually { fixture.pasteboard.string(forType: .string) == "Clicked words" })
+        try invoke("Open in Dictations", help: "Opens in Dictations", in: context)
+        try #require(await eventually { fixture.controller.model.state.destination == .section(.dictations) })
+        #expect(fixture.controller.model.state.path == [.item(.dictation, id)])
+    }
+
+    private func invoke(_ title: String, help: String? = nil, in menu: NSMenu) throws {
         let item = try #require(menu.item(withTitle: title))
-        #expect(item.toolTip == help)
+        if let help { #expect(item.toolTip == help) }
         let action = try #require(item.action)
         #expect(NSApp.sendAction(action, to: item.target, from: item))
     }
@@ -149,13 +208,15 @@ import Testing
         let section: CalendarSection
         let controller: MainWindowController
 
-        init(canceled: Bool = false) {
+        init(canceled: Bool = false, temporary: TemporaryStore? = nil) {
             let defaults = LibraryTestStore.defaults()
-            let library = LibraryWindowModel(store: nil, defaults: defaults)
+            let library = LibraryWindowModel(store: temporary?.store, defaults: defaults, pasteboard: pasteboard)
             let first = FakeCalendar.fields("open", start: FakeCalendar.date(9, 10), url: Self.openLink)
             var second = FakeCalendar.fields("selected", start: FakeCalendar.date(9, 11), url: Self.selectedLink)
             if canceled { second.status = .canceled }
-            harness = CalendarModelHarness(events: [FakeCalendar.event(first), FakeCalendar.event(second)])
+            let sources = temporary.map { [DictationCalendarSource(store: $0.store, history: nil)] } ?? []
+            harness = CalendarModelHarness(
+                events: [FakeCalendar.event(first), FakeCalendar.event(second)], haloSources: sources)
             harness.setAccessibility(reduceMotion: true)
             section = CalendarSection(
                 model: harness.model, settingsStore: CalendarSettingsStore(defaults: defaults), clock: clock,
@@ -165,19 +226,23 @@ import Testing
             controller.window.setFrameAutosaveName("")
         }
 
-        func show() async throws -> NSMenu {
+        func show(eventIDs: Set<String> = ["open", "selected"]) async throws -> NSMenu {
             controller.model.state.select(.section(.calendar))
             controller.window.orderFront(nil)
             section.setVisible(true)
             section.setWindowVisible(true)
-            try #require(await harness.drawn(["open", "selected"]))
+            try #require(await harness.drawn(eventIDs))
             // Use the real submenu with an explicit owner when the desktop cannot give the window focus.
             return MainMenu.calendarEventMenu { [weak controller] in controller }
         }
 
         func mountedSelectionBlock() async -> NSView? {
+            await mountedBlock(id: "calendar-event-context-selected")
+        }
+
+        func mountedBlock(id: String) async -> NSView? {
             func find(in view: NSView?) -> NSView? {
-                if view?.identifier?.rawValue == "calendar-event-context-selected" { return view }
+                if view?.identifier?.rawValue == id { return view }
                 return view?.subviews.lazy.compactMap { find(in: $0) }.first
             }
             let window = controller.window
