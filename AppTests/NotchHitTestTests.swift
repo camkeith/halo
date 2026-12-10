@@ -258,13 +258,17 @@ import Testing
             $0.focus = HotkeyFocusSnapshot(hasTextField: true, appName: "Notes", isSecure: false)
         }
         #expect(rig.canvas.commits.last?.content.trailing == .symbol("character.cursor.ibeam"))
+        #expect(rig.canvas.commits.last?.content.trailingLifted == false)
         rig.pointer.send(.moved, to: rig.global(x: 0, y: rig.metrics.h / 2))
+        #expect(rig.canvas.commits.last?.content.trailingLifted == true)
 
         clock.now = 12.75
         rig.update {
             $0.state = writes ? .finalizing(sessionID: id) : .paused(.toggle, sessionID: id)
         }
-        #expect(try #require(rig.canvas.commits.last?.content).trailing == .text("00:02"))
+        let hovered = try #require(rig.canvas.commits.last?.content)
+        #expect(hovered.trailing == .text("00:02"))
+        #expect(hovered.trailingLifted == writes)
         #expect(rig.host.committed == .compactCapture(hovered: true))
 
         clock.now = 20
@@ -273,6 +277,7 @@ import Testing
         rig.pointer.send(.moved, to: rig.global(x: 400, y: 400))
         #expect(rig.host.committed == .compactCapture(hovered: false))
         #expect(rig.canvas.commits.last?.content.trailing == .text("00:02"))
+        #expect(rig.canvas.commits.last?.content.trailingLifted == false)
         if !writes {
             rig.update { $0.state = .finalizing(sessionID: id) }
             #expect(rig.canvas.commits.last?.content.trailing == .text("00:02"))

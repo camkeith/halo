@@ -1514,7 +1514,7 @@ struct NotchEnvironment: Equatable {
             state.leading = .live(wing)
             state.warmingSince = machine.capture == .warming ? elapsedStartedAt : nil
             state.trailing = captureReading()
-            state.trailingLifted = hovered
+            state.trailingLifted = hovered && machine.capture != .paused
         case .dial, .capturingDial, .hub:
             state.leading = wingsOut ? .live(wing) : .still(badge: nil)
             state.warmingSince = wingsOut && machine.capture == .warming ? elapsedStartedAt : nil
