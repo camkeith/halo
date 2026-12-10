@@ -103,6 +103,10 @@
             let context = DatePickerContext.fixed(now: dates.now, calendar: dates.calendar, increaseContrast: true)
             var picker = DatePickerState(
                 mode: .date, value: dates.date(9), now: dates.now, calendar: dates.calendar)
+            // Add a pending preview without replacing the selected day or the contrast boundaries.
+            picker.type("Dec 9")
+            picker.type("Dec 9 at")
+            picker.holdFixturePreview()
             picker.locksFixtureHover = true
             picker.hoveredDay = dates.date(12)
             picker.hoveredChip = .day(.tomorrow)

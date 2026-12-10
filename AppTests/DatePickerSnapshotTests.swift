@@ -103,6 +103,21 @@
             #expect(button.action != nil)
         }
 
+        @Test func increaseContrastSnapshotKeepsThePendingPreviewUntilCapture() throws {
+            let window = try makeRegisteredWindow("date-picker-contrast")
+            defer { window.close() }
+            typealias Root = DatePickerFixtures.FixtureContent<DatePickerFixtures.SinglePicker>
+            let host = try #require(window.contentView as? NSHostingView<Root>)
+            let fixture = host.rootView.content
+            var picker = fixture.picker
+
+            #expect(fixture.context.increaseContrast())
+            #expect(picker.typedText == "Dec 9 at")
+            picker.settle(at: .now.advanced(by: .seconds(120)))
+            #expect(picker.preview == .pending(lastResolved: "Wed, Dec 9"))
+            #expect(picker.applyValue == nil)
+        }
+
         @Test(arguments: ["date-picker-contrast", "date-picker-range-contrast"])
         func contrastPickerFixturesAreDistinct(_ name: String) throws {
             let window = try makeRegisteredWindow(name)
