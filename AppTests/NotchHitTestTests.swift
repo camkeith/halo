@@ -528,6 +528,83 @@ import Testing
         var reads = 0
     }
 
+    @Test(arguments: ["hover", "click", "shortcut"])
+    func previewExpiresOnlyForAStationaryHover(openedBy: String) async throws {
+        let probe = MenuProbe()
+        let pointer = NotchTestPointer()
+        let metrics = NotchMetrics.thisMac
+        let ended = Date(timeIntervalSinceReferenceDate: 1_000)
+        var date = ended.addingTimeInterval(119)
+        var noticeDeps = NoticeCenter.Dependencies()
+        noticeDeps.defaults = NotchRig.scratchDefaults()
+        var deps = IslandHost.Dependencies(
+            makeCanvas: { metrics, actions in
+                LiveNotchCanvas(metrics: metrics, level: { -100 }, actions: actions, sensor: { _ in })
+            }, notices: NoticeCenter(noticeDeps))
+        deps.clock = { probe.now }
+        deps.date = { date }
+        deps.pointer = pointer.provider
+        deps.monitors = pointer.monitors
+        deps.popUpMenuOnScreen = { false }
+        let host = IslandHost(deps)
+        defer { host.setScreenSuppressed(true) }
+        let words = "Synthetic words for the notch preview."
+        var snapshot = IslandHost.Snapshot()
+        snapshot.surface = .island
+        snapshot.metrics = metrics
+        snapshot.reduceMotion = true
+        snapshot.settings.showLastDictation = true
+        snapshot.lastTranscript = LastTranscript(
+            text: words, language: .en, time: ended, cancelled: false, sessionID: UUID())
+        snapshot.lastOutcome = .failed(.copiedInstead(.couldNotType, appName: "Notes"))
+        snapshot.lastOutcomeDate = ended
+        snapshot.hallmark = .init(text: "on this Mac", help: "Synthetic hallmark help")
+        host.update(snapshot)
+        pointer.location = CGPoint(x: metrics.cx, y: metrics.top - metrics.h / 2)
+        if openedBy == "hover" {
+            host.reachedSensor()
+            probe.now = 10.06
+            host.hoverTick(at: probe.now)
+            probe.now = 10.31
+            host.hoverTick(at: probe.now)
+        } else if openedBy == "click" {
+            host.pointer(.leftDown, NotchPointer(location: pointer.location, buttons: 1))
+        } else {
+            host.showControls()
+        }
+
+        let canvas = try #require(host.canvas as? LiveNotchCanvas)
+        try #require(canvas.panel.isVisible)
+        try #require(host.committed == .dial(withText: true))
+        guard case .dial(let full)? = host.committedContent?.body else {
+            Issue.record("The mounted dial did not receive a body")
+            return
+        }
+        #expect(full.text == words)
+        #expect(full.hallmark?.help == "Synthetic hallmark help")
+        #expect(canvas.panel.content.host.stateValue.contains("Copied, not typed"))
+
+        date = ended.addingTimeInterval(120)
+        if openedBy == "hover" {
+            // Let the scheduled wake redraw the real panel. Do not send any pointer, state or hover tick.
+            try await waitUntil(timeout: timingBudget(.seconds(3))) { host.committed == .dial(withText: false) }
+        } else {
+            host.update(snapshot)
+        }
+        let shape = NotchShapeState.dial(withText: openedBy != "hover")
+        #expect(host.committed == shape)
+        #expect(canvas.panel.content.hull.target == NotchLayout.target(shape, metrics: metrics))
+        guard case .dial(let remaining)? = host.committedContent?.body else {
+            Issue.record("The dial closed instead of updating its preview")
+            return
+        }
+        // The view only mounts the text, its help tag and its AX label when this value exists.
+        #expect(remaining.text == (openedBy == "hover" ? nil : words))
+        #expect(remaining.hallmark == (openedBy == "hover" ? nil : snapshot.hallmark))
+        #expect(remaining.slots == full.slots)
+        #expect(canvas.panel.content.host.stateValue.hasPrefix("Notes"))
+    }
+
     @Test func hoverChecksMenusAtIntentBoundariesRatherThanOnEveryMoveOrTick() {
         let menu = MenuProbe()
         let rig = NotchRig(

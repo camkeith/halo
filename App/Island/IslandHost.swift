@@ -196,6 +196,8 @@ struct NotchEnvironment: Equatable {
     private var bodyFade: BodyFade?
     private var hoverTask: Task<Void, Never>?
     private var hoverWake: TimeInterval?
+    private var previewExpiryTask: Task<Void, Never>?
+    private var previewExpiry: Date?
     private var elapsedTask: Task<Void, Never>?
     private var elapsedStartedAt: TimeInterval?
     private var elapsedBeforeSegment: TimeInterval = 0
@@ -766,10 +768,14 @@ struct NotchEnvironment: Equatable {
 
     private func hoverChanged(from before: HoverGate.Phase, at now: TimeInterval) {
         let after = hover.phase
-        if after == .open, before != .open, let visible = queue.visible, visible.form == .compact {
-            // A dwell over a compact notice opens the notice, not the dial.
-            deps.notices.expand()
-            hover.dismiss(at: now)
+        if after == .open, before == .aware || before == .rest {
+            // A fresh dwell never inherits a previous dial's click or shortcut exemption.
+            openedByClick = false
+            if let visible = queue.visible, visible.form == .compact {
+                // A dwell over a compact notice opens the notice, not the dial.
+                deps.notices.expand()
+                hover.dismiss(at: now)
+            }
         }
         if after != before || committedContent?.hoveredControl != hovered || committedContent?.hoveredRow != hoveredRow
         {
@@ -840,7 +846,7 @@ struct NotchEnvironment: Equatable {
         var restCost: (eventMonitors: Int, displayLinkRunning: Bool, scheduledTimers: Int) {
             let timers = [
                 readyTask, writingTask, gateTask, settleTask, hoverTask, elapsedTask, focusTask,
-                copyTask, aiEditTask, downloadTask,
+                copyTask, aiEditTask, downloadTask, previewExpiryTask,
             ].compactMap { $0 }.filter { !$0.isCancelled }
             let liveCanvas = canvas as? LiveNotchCanvas
             let meterLinkRunning = liveCanvas.map { NotchWingMark.hasRunningDisplayLink(in: $0.panel.content.host) }
@@ -1119,6 +1125,12 @@ struct NotchEnvironment: Equatable {
             // A new capture or privacy boundary must not inherit a closing body.
             hideAll()
         }
+        switch shape {
+        case .dial(withText: true), .hub(_, withText: true):
+            schedulePreviewExpiry(at: openedByClick ? nil : snapshot.lastTranscript.map(transcriptPreviewDeadline))
+        default:
+            schedulePreviewExpiry(at: nil)
+        }
         if bodyFade == .compact, !shape.isExpanded { return }
         switch shape {
         case .compactCapture: break
@@ -1365,6 +1377,7 @@ struct NotchEnvironment: Equatable {
 
     private func hideAll() {
         stopDownloadSampling()
+        schedulePreviewExpiry(at: nil)
         captureHovered = false
         bodyFade = nil
         settleTask?.cancel()
@@ -1700,8 +1713,30 @@ struct NotchEnvironment: Equatable {
         guard snapshot.settings.showLastDictation, let transcript = snapshot.lastTranscript,
             let last = lastDictation(now: now), last.mayBePasted
         else { return nil }
-        guard openedByClick || now - last.endedAt < DialCatalog.freshWindow else { return nil }
+        let deadline = transcriptPreviewDeadline(for: transcript)
+        guard openedByClick || now < deadline.timeIntervalSinceReferenceDate else { return nil }
         return transcript.text
+    }
+
+    private func transcriptPreviewDeadline(for transcript: LastTranscript) -> Date {
+        transcript.time.addingTimeInterval(DialCatalog.freshWindow)
+    }
+
+    /// Redraw a displayed hover preview even if the pointer and the dictation state have not moved.
+    private func schedulePreviewExpiry(at deadline: Date?) {
+        guard previewExpiry != deadline else { return }
+        previewExpiryTask?.cancel()
+        previewExpiryTask = nil
+        previewExpiry = deadline
+        guard let deadline else { return }
+        let wake = ContinuousClock.now + .seconds(max(0, deadline.timeIntervalSince(deps.date())))
+        previewExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: wake, clock: .continuous)
+            guard let self, !Task.isCancelled else { return }
+            self.previewExpiryTask = nil
+            self.previewExpiry = nil
+            self.render()
+        }
     }
 
     private var fittedShelfRowCount: Int {
