@@ -250,16 +250,16 @@ import SwiftUI
 
     func dismissHiddenList() { hiddenListRows = nil }
 
-    var menuJoin: CalendarEventActions.Join? {
+    var eventMenuActions: [CalendarEventActions.Item] {
         guard !searching, model.service.access == .fullAccess,
             case .event(let key) = model.openPopover ?? model.selection
-        else { return nil }
-        return CalendarEventActions.join(for: model.occurrences[key], now: now, router: router)
+        else { return [] }
+        return CalendarEventActions.items(for: model.occurrences[key], now: now, router: router)
     }
 
-    func joinFromEventMenu() {
-        guard let join = menuJoin else { return }
-        Task { await router.perform(join.action) }
+    func performEventMenuAction(_ command: CalendarEventActions.Command) {
+        guard let item = eventMenuActions.first(where: { $0.command == command }) else { return }
+        Task { await router.perform(item.action) }
     }
 
     var canGetEventInfo: Bool {

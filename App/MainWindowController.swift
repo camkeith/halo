@@ -131,9 +131,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return calendar
     }
 
-    var calendarMenuJoin: CalendarEventActions.Join? { calendarForMenuActions?.menuJoin }
+    var calendarEventMenuActions: [CalendarEventActions.Item] { calendarForMenuActions?.eventMenuActions ?? [] }
 
-    func joinCalendarCall() { calendarForMenuActions?.joinFromEventMenu() }
+    func performCalendarEventMenuAction(_ command: CalendarEventActions.Command) {
+        calendarForMenuActions?.performEventMenuAction(command)
+    }
 
     func refreshCalendars() {
         calendar?.model.service.refreshCommand()

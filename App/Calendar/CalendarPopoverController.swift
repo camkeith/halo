@@ -142,14 +142,15 @@ import SwiftUI
         self.router = router
     }
 
-    func blockJoin(for key: OccurrenceKey, in model: CalendarModel) -> CalendarEventActions.Join? {
-        guard let router, model.service.access == .fullAccess else { return nil }
-        return CalendarEventActions.join(for: model.occurrences[key], now: currentTime(), router: router)
+    func blockActions(for key: OccurrenceKey, in model: CalendarModel) -> [CalendarEventActions.Item] {
+        guard let router, model.service.access == .fullAccess else { return [] }
+        return CalendarEventActions.items(for: model.occurrences[key], now: currentTime(), router: router)
     }
 
-    func joinFromBlock(_ key: OccurrenceKey, in model: CalendarModel) {
-        guard let router, let join = blockJoin(for: key, in: model) else { return }
-        Task { await router.perform(join.action) }
+    func performBlockAction(_ command: CalendarEventActions.Command, for key: OccurrenceKey, in model: CalendarModel) {
+        guard let router, let item = blockActions(for: key, in: model).first(where: { $0.command == command })
+        else { return }
+        Task { await router.perform(item.action) }
     }
 
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
@@ -640,8 +641,8 @@ struct CalendarTimedEventInteraction: ViewModifier {
                         popovers.dismissEventImmediately()
                         popovers.dismissOverflow()
                         select(target)
-                        return popovers.blockJoin(for: event.key, in: model)
-                    }, join: { popovers.joinFromBlock(event.key, in: model) })
+                        return popovers.blockActions(for: event.key, in: model)
+                    }, perform: { popovers.performBlockAction($0, for: event.key, in: model) })
             }
             .gesture(
                 TapGesture(count: 2).onEnded { activate(target, fromPointer: true, openDayDetail: true) }
@@ -709,8 +710,8 @@ struct CalendarTimedEventInteraction: ViewModifier {
 private struct CalendarTimedEventAnchor: NSViewRepresentable {
     let anchor: CalendarAnchor
     let key: OccurrenceKey
-    let prepareMenu: () -> CalendarEventActions.Join?
-    let join: () -> Void
+    let prepareMenu: () -> [CalendarEventActions.Item]
+    let perform: (CalendarEventActions.Command) -> Void
 
     func makeNSView(context: Context) -> ContextView { ContextView() }
 
@@ -718,12 +719,12 @@ private struct CalendarTimedEventAnchor: NSViewRepresentable {
         anchor.view = view
         view.identifier = NSUserInterfaceItemIdentifier("calendar-event-context-\(key.itemID)")
         view.prepareMenu = prepareMenu
-        view.join = join
+        view.perform = perform
     }
 
     final class ContextView: NSView {
-        var prepareMenu: (() -> CalendarEventActions.Join?)?
-        var join: (() -> Void)?
+        var prepareMenu: (() -> [CalendarEventActions.Item])?
+        var perform: ((CalendarEventActions.Command) -> Void)?
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard let event = NSApp.currentEvent, event.window === window else { return nil }
@@ -733,17 +734,23 @@ private struct CalendarTimedEventAnchor: NSViewRepresentable {
         }
 
         override func menu(for event: NSEvent) -> NSMenu? {
-            guard let join = prepareMenu?() else { return nil }
+            guard let actions = prepareMenu?(), !actions.isEmpty else { return nil }
             let menu = NSMenu()
-            let item = NSMenuItem(
-                title: CalendarEventActions.joinTitle, action: #selector(joinCall(_:)), keyEquivalent: "")
-            item.target = self
-            item.toolTip = join.help
-            menu.addItem(item)
+            for action in actions {
+                let item = NSMenuItem(
+                    title: action.command.title, action: #selector(performEventAction(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = action.command.rawValue
+                item.toolTip = action.help
+                menu.addItem(item)
+            }
             return menu
         }
 
-        @objc private func joinCall(_ sender: Any?) { join?() }
+        @objc private func performEventAction(_ sender: NSMenuItem) {
+            guard let command = CalendarEventActions.Command(rawValue: sender.tag) else { return }
+            perform?(command)
+        }
     }
 }
 

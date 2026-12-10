@@ -46,9 +46,20 @@ protocol CalendarLinkRouter: AnyObject {
 
 /// Shared by the Event menu and the timed block's context menu.
 enum CalendarEventActions {
-    static let joinTitle = "Join Call"
+    enum Command: Int {
+        case join, copyLink, openInCalendar
 
-    struct Join {
+        var title: String {
+            switch self {
+            case .join: "Join Call"
+            case .copyLink: "Copy Link"
+            case .openInCalendar: "Open in Calendar"
+            }
+        }
+    }
+
+    struct Item {
+        let command: Command
         let action: CalendarAction
         let help: String
     }
@@ -58,11 +69,19 @@ enum CalendarEventActions {
         return event.callLinkURL
     }
 
-    static func join(for event: CalendarOccurrence?, now: Date, router: any CalendarLinkRouter) -> Join? {
-        guard let event, let link = activeCallLink(for: event, now: now) else { return nil }
-        let action = CalendarAction.join(link)
-        guard case .shown(let help) = router.availability(action) else { return nil }
-        return Join(action: action, help: help)
+    static func items(for event: CalendarOccurrence?, now: Date, router: any CalendarLinkRouter) -> [Item] {
+        guard let event else { return [] }
+        let callLink = activeCallLink(for: event, now: now)
+        let eventURL = event.url == event.callLinkURL ? nil : event.url
+        let candidates: [(Command, CalendarAction?)] = [
+            (.join, callLink.map(CalendarAction.join)),
+            (.copyLink, (callLink ?? eventURL).map(CalendarAction.copyLink)),
+            (.openInCalendar, .openInCalendar),
+        ]
+        return candidates.compactMap { command, action in
+            guard let action, case .shown(let help) = router.availability(action) else { return nil }
+            return Item(command: command, action: action, help: help)
+        }
     }
 }
 

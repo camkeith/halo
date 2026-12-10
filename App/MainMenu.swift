@@ -234,29 +234,31 @@ private nonisolated final class LibraryMainMenu: NSMenu {
 
 private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMenuItemValidation {
     @MainActor private let controller: () -> MainWindowController?
-    @MainActor private let joinItem = NSMenuItem(
-        title: CalendarEventActions.joinTitle, action: #selector(joinCall(_:)), keyEquivalent: "")
 
     @MainActor init(controller: @escaping () -> MainWindowController?) {
         self.controller = controller
         super.init(title: "Event")
         delegate = self
-        joinItem.target = self
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @MainActor func menuNeedsUpdate(_ menu: NSMenu) {
-        guard let join = controller()?.calendarMenuJoin else {
-            if joinItem.menu === self { removeItem(joinItem) }
-            return
+        for item in items where item.action == #selector(performEventAction(_:)) { removeItem(item) }
+        for action in controller()?.calendarEventMenuActions ?? [] {
+            let item = NSMenuItem(
+                title: action.command.title, action: #selector(performEventAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = action.command.rawValue
+            item.toolTip = action.help
+            addItem(item)
         }
-        joinItem.toolTip = join.help
-        if joinItem.menu == nil { addItem(joinItem) }
     }
 
     @MainActor func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if menuItem === joinItem { return controller()?.calendarMenuJoin != nil }
+        if menuItem.action == #selector(performEventAction(_:)) {
+            return controller()?.calendarEventMenuActions.contains { $0.command.rawValue == menuItem.tag } == true
+        }
         return controller()?.canGetCalendarInfo == true
     }
 
@@ -264,8 +266,9 @@ private nonisolated final class CalendarEventMenu: NSMenu, NSMenuDelegate, NSMen
         controller()?.getCalendarInfo()
     }
 
-    @MainActor @objc private func joinCall(_ sender: Any?) {
-        controller()?.joinCalendarCall()
+    @MainActor @objc private func performEventAction(_ sender: NSMenuItem) {
+        guard let command = CalendarEventActions.Command(rawValue: sender.tag) else { return }
+        controller()?.performCalendarEventMenuAction(command)
     }
 }
 
