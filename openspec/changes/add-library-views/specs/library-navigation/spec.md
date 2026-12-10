@@ -112,7 +112,7 @@ Home's Timeline SHALL begin, when it lists dictations and the Lens sets no range
 
 ### Requirement: Detail navigation stack
 
-The detail column SHALL be a navigation stack whose root is the selected section's collection at full width. Opening an item with Return or a double click SHALL push the item. The toolbar back button and the View menu item Back (Command-[) SHALL return to the collection with the same selection and scroll position. Back SHALL be disabled at the root.
+The detail column SHALL be a navigation stack whose root is the selected section's collection at full width. Opening an item with Return or a double click SHALL push the item. A plain click on a dictation row in the Home Timeline SHALL also push its detail. The toolbar back button and the View menu item Back (Command-[) SHALL return to the collection with the same selection and scroll position. Back SHALL be disabled at the root.
 
 #### Scenario: Push and back
 - **WHEN** an item is opened and View › Back is chosen with Command-[
@@ -136,11 +136,11 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 ### Requirement: Owned sections
 
-On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. An item of that section opened from anywhere else (Home, search results, the palette or the switcher) SHALL open in its section, over the owner's root, so Back returns there.
+On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. Items SHALL open over their owner's root, with Home Timeline dictations opening over Home.
 
-#### Scenario: Owned item opened from Home
-- **WHEN** the App owns the Dictations section root and a dictation row on Home is opened
-- **THEN** the window shows Dictations with that dictation's item view pushed, and Back returns to the Dictations list
+#### Scenario: Dictation opened from the Home Timeline
+- **WHEN** a dictation row in the Home Timeline is opened
+- **THEN** its detail is pushed over Home, and Back returns to the same Home row and scroll position
 
 #### Scenario: Range set on Home
 - **WHEN** the Lens range is today on Home and the user selects the owned Dictations section

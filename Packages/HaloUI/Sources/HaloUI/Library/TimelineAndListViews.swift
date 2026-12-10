@@ -21,7 +21,8 @@ struct LibraryTimelineView: View {
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                        copy: copyAction(row.kind, row.itemID, actions: actions)
+                        copy: copyAction(row.kind, row.itemID, actions: actions),
+                        open: openOnClick(row)
                     )
                     .ledgerRow(selected: state.selection.contains(row.id))
                     .tag(row.id)
@@ -37,6 +38,14 @@ struct LibraryTimelineView: View {
             openFirst(ids, state: &state, canOpen: canOpen)
         }
         .onCopyCommand { copySelection(state: state, actions: actions) }
+    }
+
+    private func openOnClick(_ row: TimelineRow) -> (() -> Void)? {
+        guard state.destination == .section(.home), row.kind == .dictation else { return nil }
+        return {
+            state.selection = [row.id]
+            state.openRow(.item(row.kind, row.itemID))
+        }
     }
 }
 
@@ -173,6 +182,7 @@ struct TimelineRowView: View {
     /// The time gutter's width; grouped search results widen it for a date.
     var gutter: CGFloat = HaloTokens.Layout.transcriptTimestampGutter
     var copy: (@MainActor () -> Void)?
+    var open: (() -> Void)?
 
     @Environment(\.ledgerOnGraphite) private var onGraphite
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -225,6 +235,10 @@ struct TimelineRowView: View {
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
         .contentShape(Rectangle())
+        .gesture(
+            TapGesture().modifiers([]).onEnded { open?() },
+            including: open == nil ? .subviews : .all
+        )
         .onHover { hovering = $0 }
         .listRowInsets(LedgerInsets.row)
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
@@ -232,6 +246,7 @@ struct TimelineRowView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityActions {
+            if let open { Button("Open", action: open) }
             if let copy { Button("Copy", action: copy) }
         }
     }

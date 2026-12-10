@@ -312,6 +312,14 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     mutating func openRow(_ route: LibraryRoute) {
+        if destination == .section(.home), mode == .timeline, !isSearching,
+            case .item(.dictation, _) = route
+        {
+            // Keep the Home collection mounted underneath so Back returns to its reading position.
+            guard path.isEmpty else { return }
+            path.append(route)
+            return
+        }
         let versionID: String? =
             if showsSearchResults, case .item(.chat, let id) = route {
                 search?.groups.first { $0.kind == .chat }?.rows.first { $0.itemID == id }?.versionID
