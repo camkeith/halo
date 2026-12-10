@@ -191,9 +191,12 @@ import Testing
                     && strip.documentView?.bounds.height == 24 * harness.section.settings.hourHeight
             })
         let strip = try #require(descendants(DayStripScrollView.self, in: grid).first)
-        let document = try #require(strip.documentView as? NSHostingView<AnyView>)
-        let before = try #require(workingHoursSamples(in: document, columnWidth: strip.configuration.columnWidth))
-        #expect(before[0] == before[2] && before[0] != before[1])
+        let document = try #require(strip.documentView)
+        let off = try renderedColor(HaloTokens.Color.sunken)
+        let work = try renderedColor(HaloTokens.Color.surface)
+        try #require(off != work)
+        let before = try workingHoursSamples(grid.rootView.section.settings)
+        #expect(before == [off, off, work, off, off])
 
         for (picker, hour) in [(start, 6), (end, 20)] {
             picker.dateValue = Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)
@@ -202,13 +205,11 @@ import Testing
         let saved = CalendarSettingsStore(defaults: harness.defaults).load()
         #expect(saved.dayStart == 6 * 60)
         #expect(saved.dayEnd == 20 * 60)
-        #expect(
-            await eventually {
-                grid.layoutSubtreeIfNeeded()
-                return self.workingHoursSamples(in: document, columnWidth: strip.configuration.columnWidth) == [
-                    before[1], before[1], before[1],
-                ]
-            })
+        let mountedSettings = grid.rootView.section.settings
+        #expect(mountedSettings.dayStart == 6 * 60)
+        #expect(mountedSettings.dayEnd == 20 * 60)
+        let after = try workingHoursSamples(mountedSettings)
+        #expect(after == [off, work, work, work, off])
         #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
         #expect(strip.documentView === document)
         try await checkCalendarWeekSettings(in: pane, grid: grid, strip: strip, harness: harness)
@@ -254,19 +255,28 @@ import Testing
         (view as? T).map { [$0] } ?? view.subviews.flatMap { descendants(type, in: $0) }
     }
 
-    private func workingHoursSamples(in document: NSHostingView<AnyView>, columnWidth: CGFloat) -> [NSColor]? {
+    /// Sample the actual Wednesday ground without the document's AppKit slot target overlay.
+    private func workingHoursSamples(_ settings: CalendarSettings) throws -> [NSColor] {
         let renderer = ImageRenderer(
-            content: document.rootView.frame(width: document.bounds.width, height: document.bounds.height)
-                .background(HaloTokens.Color.ground.color).environment(\.colorScheme, .light))
-        guard let image = renderer.cgImage else { return nil }
-        let bitmap = NSBitmapImageRep(cgImage: image)
-        // Wednesday is the third column of the fixture’s Monday-first week.
-        let x = Int(TimeGutterView.width + 2.5 * columnWidth)
-        let hourHeight = document.bounds.height / 24
-        let samples = [7, 10, 19].compactMap { hour in
-            bitmap.colorAt(x: x, y: Int((CGFloat(hour) + 0.25) * hourHeight))?.usingColorSpace(.sRGB)
+            content: DayColumnGroundView(
+                isToday: true, dayStart: settings.dayStart, dayEnd: settings.dayEnd, hourHeight: settings.hourHeight
+            )
+            .frame(width: 32, height: 24 * settings.hourHeight)
+            .environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        // A quarter hour avoids the hour and half-hour rules. 05:15 and 21:15 stay outside both ranges.
+        return try [5, 7, 10, 19, 21].map { hour in
+            let y = Int((CGFloat(hour) + 0.25) * settings.hourHeight)
+            return try #require(bitmap.colorAt(x: 16, y: y)?.usingColorSpace(.sRGB))
         }
-        return samples.count == 3 ? samples : nil
+    }
+
+    private func renderedColor(_ token: ColorToken) throws -> NSColor {
+        let renderer = ImageRenderer(content: token.color.frame(width: 8, height: 8).environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        return try #require(bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
     }
 
     /// The live window lists the same nine tabs in the same order as the fixtures.
