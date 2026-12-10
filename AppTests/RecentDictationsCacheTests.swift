@@ -284,6 +284,79 @@ import Testing
         }
     }
 
+    @Test func retainedShelfCopyRequiresAnActionableRowAndDeliveredStoredWords() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = try await dictate(fixture.store, "sample held words", outcome: .inserted)
+        let id = DictationHistory.key(session)
+        let neighborSession = try await dictate(fixture.store, "sample delivered words", outcome: .copied)
+        let neighbor = DictationHistory.key(neighborSession)
+        let holdRead = Mutex(false)
+        let readStarted = Mutex(false)
+        let releaseRead = RetryGate()
+        let store = GatedReads(fixture.store) { id in
+            guard id == neighbor, holdRead.withLock({ $0 }) else { return }
+            readStarted.withLock { $0 = true }
+            await releaseRead.wait()
+        }
+        let models = DictationsModelTests()
+        defer { models.pasteboard.releaseGlobally() }
+        let model = await models.makeModel(store, speech: ScriptedSpeech([]).transcriber)
+        var copies: [Task<Void, Never>] = []
+        let rig = NotchRig(
+            clock: { 10 },
+            copyRow: { id, isEligible in
+                copies.append(Task { await model.copyFromShelf(id: id, isEligible: isEligible) })
+            })
+        let tools = NotchToolsRig(rig: rig)
+        let cache = RecentDictationsCache(lastSession: { nil })
+        cache.onRows = { rig.host.setShelf($0) }
+        await cache.attach(fixture.store)
+        rig.update { $0.settings.showRecentDictations = true }
+        _ = try #require(tools.openDial())
+        rig.host.perform(.toggleRecent)
+        let copy = try #require(rig.canvas.actions).copyRow
+        let hub = try #require(tools.dial)
+        #expect(hub.shelf.first { $0.id == id }?.accessibilityActions == ["Copy"])
+        let untouched = models.pasteboard.changeCount
+
+        // Before the history refresh arrives, the newly held record still looks actionable in the hub.
+        try await fixture.store.setDictationOutcome(id: session, .held)
+        copy(id)
+        await copies.last?.value
+        #expect(copies.count == 1)
+        #expect(models.pasteboard.changeCount == untouched)
+        #expect(models.spoken.lines.isEmpty)
+
+        await cache.apply(.changed(id: id))
+        #expect(tools.dial?.shelf.first { $0.id == id }?.accessibilityActions.isEmpty == true)
+        copy(id)
+        await copies.last?.value
+        #expect(copies.count == 1)
+        #expect(models.pasteboard.changeCount == untouched)
+
+        copy(neighbor)
+        await copies.last?.value
+        #expect(copies.count == 2)
+        #expect(models.pasteboard.string(forType: .string) == "sample delivered words")
+        #expect(models.spoken.lines == ["Copied"])
+        let afterCopy = models.pasteboard.changeCount
+
+        // Closing the hub while a valid Copy reads the store also revokes that in-flight action.
+        holdRead.withLock { $0 = true }
+        copy(neighbor)
+        let inFlight = try #require(copies.last)
+        #expect(await eventually { readStarted.withLock { $0 } })
+        rig.host.perform(.toggleRecent)
+        #expect(tools.dial?.shelf.isEmpty == true)
+        copy(neighbor)
+        await releaseRead.open()
+        await inFlight.value
+        #expect(copies.count == 3)
+        #expect(models.pasteboard.changeCount == afterCopy)
+        #expect(models.spoken.lines == ["Copied"])
+    }
+
     enum DeletionCleanup: CaseIterable { case succeeds, failsWithPaste, failsWithRetry }
 
     @Test(arguments: [false, true], DeletionCleanup.allCases)

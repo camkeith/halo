@@ -147,7 +147,7 @@ struct NotchEnvironment: Equatable {
         /// A shelf row's body was clicked: that dictation opens in Dictations (D15).
         var openRow: @MainActor (String) -> Void = { _ in }
         /// A shelf row's Copy (D15).
-        var copyRow: @MainActor (String) -> Void = { _ in }
+        var copyRow: @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in }
         /// The model download running now, for the status figure (D12); read at most once a second while open.
         var download: @MainActor () -> NotchDownload = { NotchDownload() }
         /// The dial was pinned or unpinned (D17): `DictationController.setDialPinned` registers its keys.
@@ -1223,10 +1223,8 @@ struct NotchEnvironment: Equatable {
             },
             copyRow: { [weak self] id in
                 MainActor.assumeIsolated {
-                    guard let self, self.bodyFade == nil, self.shelfRows.contains(where: { $0.id == id }) else {
-                        return
-                    }
-                    self.deps.copyRow(id)
+                    guard let self, self.canCopyShelfRow(id) else { return }
+                    self.deps.copyRow(id) { [weak self] in self?.canCopyShelfRow(id) == true }
                 }
             },
             performTranscript: { [weak self] action, session in
@@ -1243,6 +1241,14 @@ struct NotchEnvironment: Equatable {
         hitTester = tester
         Self.logMetrics(metrics)
         return canvas
+    }
+
+    private func canCopyShelfRow(_ id: String) -> Bool {
+        guard bodyFade == nil, let content = committedContent, content.contentShown,
+            case .hub = content.shape, case .dial(let dial) = content.body
+        else { return false }
+        // Copy is available through accessibility even when the hover button is not shown.
+        return dial.shelf.contains { $0.id == id && $0.accessibilityActions.contains("Copy") }
     }
 
     /// Retracts to the housing and orders the panel out when it settles; at rest only the sensor stays.

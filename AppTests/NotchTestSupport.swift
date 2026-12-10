@@ -116,6 +116,7 @@ import Testing
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
         dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },
+        copyRow: @escaping @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in },
         perform: @escaping @MainActor (DialAction) -> Void = { _ in }
     ) {
         let canvas = canvas
@@ -144,6 +145,7 @@ import Testing
         deps.clock = clock
         deps.popUpMenuOnScreen = popUpMenuOnScreen
         deps.dialPinned = dialPinned
+        deps.copyRow = copyRow
         deps.perform = perform
         deps.download = download
         if let gaps { deps.gapsPeriodic = { gaps.setPeriodic($0) } }

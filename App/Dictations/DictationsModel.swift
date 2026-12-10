@@ -408,6 +408,19 @@ extension LocalStore: DictationsStore {}
             text = try? await store?.dictation(id: id)?.shownText
         }
         guard let text, !text.isEmpty else { return }
+        writeCopy(text, id: id)
+    }
+
+    /// Shelf eligibility depends on the stored outcome, not on the cached detail or the drawn preview.
+    func copyFromShelf(id: String, isEligible: @MainActor () -> Bool) async {
+        guard isEligible(), let record = try? await store?.dictation(id: id),
+            record.state == .done, NotchShelf.showsPreview(RecentDictationsCache.outcome(record.outcome)),
+            !record.shownText.isEmpty, isEligible()
+        else { return }
+        writeCopy(record.shownText, id: id)
+    }
+
+    private func writeCopy(_ text: String, id: String) {
         _ = pasteboard.writePlain(text, markers: false)
         copiedID = id
         environment.announce(DictationsCopy.copied)

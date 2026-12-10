@@ -443,14 +443,16 @@ import Testing
     }
 }
 
-/// The library with `readSamples` held while closed, so a test can act while a play reads its audio.
+/// The library with gated reads, so a test can act while a play reads audio or a Copy reads the record.
 final class GatedReads: DictationsStore {
     let store: LocalStore
     private let gate = RetryGate()
     private let state = Mutex((closed: false, waiting: false))
+    private let afterDictation: @Sendable (String) async -> Void
 
-    init(_ store: LocalStore) {
+    init(_ store: LocalStore, afterDictation: @escaping @Sendable (String) async -> Void = { _ in }) {
         self.store = store
+        self.afterDictation = afterDictation
     }
 
     var waiting: Bool { state.withLock { $0.waiting } }
@@ -474,7 +476,11 @@ final class GatedReads: DictationsStore {
         try await store.dictationSummaries(before: before, limit: limit)
     }
     func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
-    func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
+    func dictation(id: String) async throws -> DictationRecord? {
+        let record = try await store.dictation(id: id)
+        await afterDictation(id)
+        return record
+    }
     func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
         try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
     }

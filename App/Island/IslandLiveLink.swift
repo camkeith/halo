@@ -116,7 +116,7 @@ struct IslandFullScreenState {
         var notices: NoticeCenter
         /// A shelf row's body and its Copy (D15).
         var openRow: @MainActor (String) -> Void = { _ in }
-        var copyRow: @MainActor (String) -> Void = { _ in }
+        var copyRow: @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in }
         /// Cached model-store facts, not a model load or transfer request.
         var readiness: @MainActor () -> [ModelSpec.ID: ModelReadiness] = { [:] }
         /// Consulted only after a transcription failure, never on key-down or during capture.

@@ -716,7 +716,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 shortcuts: DictationShortcuts.live.lookup,
                 perform: { action in tools.perform(action) }, notices: notices,
                 openRow: { [weak self] id in self?.openDictations(selecting: id) },
-                copyRow: { [weak self] id in Task { await self?.dictations?.copy(id: id) } },
+                copyRow: { [weak self] id, isEligible in
+                    Task { await self?.dictations?.copyFromShelf(id: id, isEligible: isEligible) }
+                },
                 readiness: { [weak self] in self?.resourceCoordinator?.readiness ?? [:] },
                 hasRetryAudio: { [weak self] session in await self?.history?.hasRetryAudio(session: session) ?? false },
                 hasCommittedTranscript: { [weak self] session in
