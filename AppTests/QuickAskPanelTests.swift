@@ -192,11 +192,18 @@ import Testing
             chatID: chat, versionID: version.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096))
         try await wait(in: window) { recentValue()?.contains("Writing") == true }
         release.continuation.finish()
-        await runner.waitForReply(in: chat)
-        let saved = try await fixture.store.conversation(id: chat)
-        try #require(saved?.selectedPath().last?.reply?.state == .done)
-        try await wait(in: window) { recentValue()?.contains("Unread") == true }
+        try #require(
+            await eventuallyAsync {
+                (try? await fixture.store.conversation(id: chat)?.version(id: version.id)?.reply?.state) == .done
+            }, "The released reply never reached the stored done state.")
         let notices = try #require(main.askNotices)
+        try #require(
+            await eventually { notices.notice?.chatID == chat },
+            "The saved reply did not publish its completion notice.")
+        try #require(
+            await eventuallyAsync { await !runner.hasPendingReply(in: chat) },
+            "The runner still has a pending reply after publishing the completion notice.")
+        try await wait(in: window) { recentValue()?.contains("Unread") == true }
         #expect(notices.unread == [chat])
         #expect(notices.notice?.message == "Answer ready in Fixture decision")
         #expect(notices.notice?.destination == .mainWindow)
