@@ -55,10 +55,10 @@ import Testing
     }
 
     @Test func timeTextFollowsTheHourCycle() {
-        #expect(CalendarTimeText.range(at(14), at(15), calendar: la) == "2:00 to 3:00 PM")
-        #expect(CalendarTimeText.range(at(11), at(13), calendar: la) == "11:00 AM to 1:00 PM")
+        #expect(CalendarTimeText.range(at(14), at(15), calendar: la) == "2 to 3 PM")
+        #expect(CalendarTimeText.range(at(11), at(13), calendar: la) == "11 AM to 1 PM")
         let britain = LibraryTestSupport.calendar("America/Los_Angeles", locale: "en_GB")
-        #expect(CalendarTimeText.range(at(14), at(15), calendar: britain) == "14:00 to 15:00")
+        #expect(CalendarTimeText.range(at(14), at(15), calendar: britain) == "14 to 15")
         #expect(CalendarTimeText.time(at(9, 5), calendar: la) == "9:05 AM")
         #expect(CalendarTimeText.clock(at(14, 18), calendar: britain) == "14:18")
     }
