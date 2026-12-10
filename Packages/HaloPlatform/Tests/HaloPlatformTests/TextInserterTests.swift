@@ -375,6 +375,62 @@ struct TextInserterTests {
         case typingOff, appNotAllowed, noTextField, noPasteKey, typingDidNotLand
     }
 
+    private enum FallbackClipboard: CaseIterable {
+        case matchingSnapshot, staleSnapshot, newerCopy, ask
+    }
+
+    @Test(arguments: FallbackClipboard.allCases)
+    private func rejectedPlainFallbackRestoresOnlyItsOwnChange(_ clipboard: FallbackClipboard) async throws {
+        let store = RecordingPasteboard()
+        defer { store.release() }
+        try #require(store.pasteboard.setString("before", forType: .string))
+        let pending = PendingSnapshot()
+        if clipboard != .ask {
+            pending.finish(
+                ClipboardSnapshot(
+                    changeCount: store.changeCount,
+                    items: [[.init(type: NSPasteboard.PasteboardType.string.rawValue, data: Data("before".utf8))]]))
+        }
+        if clipboard == .staleSnapshot {
+            _ = store.pasteboard.clearContents()
+            try #require(store.pasteboard.setString("before write", forType: .string))
+        }
+        store.accessBehavior = clipboard == .ask ? .ask : .alwaysAllow
+        store.rejectNextWrite = {
+            if clipboard == .newerCopy {
+                _ = store.pasteboard.clearContents()
+                _ = store.pasteboard.setString("newer", forType: .string)
+            }
+        }
+        let snapshotter = FakeSnapshotter(world: world)
+        let result = await inserter(
+            snapshotter: snapshotter, pasteboard: PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo"),
+            scope: .notGranted, os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), snapshot: pending)
+
+        #expect(result.outcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+        #expect(store.options == [.currentHostOnly])
+        #expect(store.rejectNextWrite == nil)
+        #expect(world.snapshot.events.isEmpty)
+        #expect(result.dispatchedAt == nil)
+        #expect(snapshotter.startCount == 0)
+        #expect(store.clears == (clipboard == .matchingSnapshot ? 1 : 0))
+        switch clipboard {
+        case .matchingSnapshot:
+            #expect(result.restore == .restored)
+            #expect(store.pasteboard.string(forType: .string) == "before")
+        case .staleSnapshot:
+            #expect(result.restore == .skippedChanged)
+            #expect(store.pasteboard.string(forType: .string) == nil)
+        case .newerCopy:
+            #expect(result.restore == .skippedChanged)
+            #expect(store.pasteboard.string(forType: .string) == "newer")
+        case .ask:
+            #expect(pending.isCancelled)
+            #expect(result.restore == .skippedPolicy)
+        }
+    }
+
     @Test(arguments: DirectCopyFallback.allCases)
     private func rejectedPlainWriteDoesNotReportCopied(_ fallback: DirectCopyFallback) async {
         let store = RecordingPasteboard()
@@ -408,7 +464,7 @@ struct TextInserterTests {
         #expect(result.route == route)
         #expect(result.outcome == .failed(.notInserted(failure, appName: "Notes")))
         #expect(landed == [result.outcome])
-        #expect(result.restore == .none)
+        #expect(result.restore == .skippedLarge)
         #expect(store.rejectNextWrite == nil)
         #expect(store.options == [.currentHostOnly])
         #expect(snapshotter.startCount == 0)

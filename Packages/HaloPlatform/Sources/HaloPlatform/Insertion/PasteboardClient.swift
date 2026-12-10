@@ -37,8 +37,8 @@ public struct ClipboardSnapshot: Sendable, Equatable {
     }
 }
 
-/// The pasteboard's response to a promised string. A rejected write can still clear the old contents.
-public enum PromiseWriteResult: Sendable {
+/// The pasteboard's response to a write. Rejection after preparation can still clear the old contents.
+public enum PasteboardWriteResult: Sendable {
     case written(changeCount: Int)
     case rejected(previous: Int, prepared: Int?)
 }
@@ -53,10 +53,10 @@ public protocol PasteboardWriting: AnyObject {
     /// only, never a delivery signal).
     var promiseServed: Bool { get }
     /// Writes one marked, current-host-only item whose string is provided lazily.
-    func writePromise(_ text: String) -> PromiseWriteResult
+    func writePromise(_ text: String) -> PasteboardWriteResult
     /// Writes the text as a plain string; with `markers`, current host only and marked like
-    /// the promise (clipboard-only), without them as a normal copy. Returns the `changeCount` on success.
-    func writePlain(_ text: String, markers: Bool) -> Int?
+    /// the promise (clipboard-only), without them as a normal copy.
+    func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult
     /// Puts a snapshot's items back and reports whether the pasteboard accepted them.
     func restore(_ snapshot: ClipboardSnapshot) -> Bool
 }
@@ -85,7 +85,7 @@ public final class PasteboardWriter: PasteboardWriting {
     public var accessBehavior: PasteboardAccess { PasteboardAccess(pasteboard.accessBehavior) }
     public var promiseServed: Bool { provider?.served ?? false }
 
-    public func writePromise(_ text: String) -> PromiseWriteResult {
+    public func writePromise(_ text: String) -> PasteboardWriteResult {
         let provider = PromiseProvider(text: text)
         let item = markedItem()
         let previous = pasteboard.changeCount
@@ -99,11 +99,14 @@ public final class PasteboardWriter: PasteboardWriting {
         return .written(changeCount: pasteboard.changeCount)
     }
 
-    public func writePlain(_ text: String, markers: Bool) -> Int? {
+    public func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
         provider = nil
         let item = markers ? markedItem() : NSPasteboardItem()
-        guard item.setString(text, forType: .string) else { return nil }
-        return write(item, currentHostOnly: markers)
+        let previous = pasteboard.changeCount
+        guard item.setString(text, forType: .string) else { return .rejected(previous: previous, prepared: nil) }
+        let prepared = markers ? pasteboard.prepareForNewContents(with: .currentHostOnly) : pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else { return .rejected(previous: previous, prepared: prepared) }
+        return .written(changeCount: pasteboard.changeCount)
     }
 
     public func restore(_ snapshot: ClipboardSnapshot) -> Bool {
@@ -125,16 +128,6 @@ public final class PasteboardWriter: PasteboardWriting {
         }
         item.setString(sourceBundleID, forType: Self.sourceType)
         return item
-    }
-
-    private func write(_ item: NSPasteboardItem, currentHostOnly: Bool) -> Int? {
-        if currentHostOnly {
-            _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
-        } else {
-            _ = pasteboard.clearContents()
-        }
-        guard pasteboard.writeObjects([item]) else { return nil }
-        return pasteboard.changeCount
     }
 }
 
@@ -170,6 +163,9 @@ public final class PendingSnapshot: Sendable {
 
     /// The reader stops at the next type once this is true.
     public var isCancelled: Bool { state.withLock { $0.finished && $0.snapshot == nil } }
+
+    /// A completed read, without waiting for the clipboard owner.
+    var readySnapshot: ClipboardSnapshot? { state.withLock { $0.snapshot } }
 
     /// Records the read's result (nil when over the size limit); ignored after `cancel()`.
     public func finish(_ snapshot: ClipboardSnapshot?) {

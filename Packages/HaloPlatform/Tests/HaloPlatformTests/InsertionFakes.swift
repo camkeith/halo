@@ -233,9 +233,11 @@ final class FakePasteboard: PasteboardWriting {
     var changeCount: Int { world.snapshot.changeCount }
     var promiseServed: Bool { world.snapshot.served }
 
-    func writePromise(_ text: String) -> PromiseWriteResult { .written(changeCount: write(.promise(text))) }
+    func writePromise(_ text: String) -> PasteboardWriteResult { .written(changeCount: write(.promise(text))) }
 
-    func writePlain(_ text: String, markers: Bool) -> Int? { write(.plain(text)) }
+    func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
+        .written(changeCount: write(.plain(text)))
+    }
 
     func restore(_ snapshot: ClipboardSnapshot) -> Bool {
         let now = world.clock.now
