@@ -681,16 +681,23 @@ extension LocalStore {
         }
     }
 
-    /// Deletes a chat for good now, with everything it owns and the attachment content no other chat references.
-    /// Not undoable: every change set naming it becomes a tombstone.
+    /// Commits a non-undoable chat purge. Once committed, a cleanup failure does not turn it into a refusal.
+    /// Unreferenced files are removed only after a full WAL truncate, or retried by retention and on open.
     public func deleteConversationNow(id: String) async throws {
         try await exclusive {
             let paths = try await self.write { db in
                 guard try AskStore.conversationExists(db, id: id) else { throw StoreError.invalidChat }
                 return try AskStore.purge(db, conversationIDs: [id])
             }
-            try await self.requireFullTruncate()
-            try self.removePurgedAskAttachments(paths)
+            do {
+                try self.beforeAskDeleteCheckpoint()
+                try await self.requireFullTruncate()
+                try self.removePurgedAskAttachments(paths)
+            } catch {
+                self.askDeleteCleanupPending = true
+                let reason = (error as? StoreError)?.reason ?? "unknown"
+                HaloLog.store.notice("ask delete cleanup deferred reason=\(reason, privacy: .public)")
+            }
         }
     }
 

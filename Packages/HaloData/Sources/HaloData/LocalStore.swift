@@ -123,6 +123,10 @@ public actor LocalStore {
     private let includesAsk: Bool
     /// Tests only: inject a failure immediately before synchronizing an attachment directory descriptor.
     let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
+    /// Tests only: inject a failure after a single-chat purge commits, before truncating the WAL.
+    let beforeAskDeleteCheckpoint: @Sendable () throws -> Void
+    // The files and the live blob rows are the durable inputs for this sweep; open also reconstructs it.
+    var askDeleteCleanupPending = false
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -152,13 +156,15 @@ public actor LocalStore {
 
     init(
         root: URL, keys: any KeyStore, migrationTarget: String?, includesAsk: Bool = false,
-        beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in }
+        beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
+        beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
         self.includesAsk = includesAsk
         self.beforeAskAttachmentDirectorySync = beforeAskAttachmentDirectorySync
+        self.beforeAskDeleteCheckpoint = beforeAskDeleteCheckpoint
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
@@ -1203,6 +1209,10 @@ public actor LocalStore {
             try removeRelative(path)
         }
         try removePurgedAskAttachments(askPaths)
+        if askDeleteCleanupPending {
+            try await sweepAttachments()
+            askDeleteCleanupPending = false
+        }
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }
 

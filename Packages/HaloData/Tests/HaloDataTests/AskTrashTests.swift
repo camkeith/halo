@@ -151,6 +151,33 @@ import Testing
         }
     }
 
+    @Test func committedDeleteDefersUnlinkWhenCheckpointFails() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskDeleteCheckpoint: { throw StoreError.checkpointIncomplete })
+        try await store.open()
+        let shared = askDraft("shared contents")
+        let unique = askDraft("unique contents")
+        let chat = try await askChat(store, text: "Erase me", drafts: [(shared, "Shared.txt"), (unique, "Unique.txt")])
+        let survivor = try await askChat(store, text: "Keep me", drafts: [(shared, "Shared.txt")])
+        let filesBefore = attachmentFiles(fixture)
+        try #require(filesBefore.count == 2)
+
+        await #expect(throws: Never.self) { try await store.deleteConversationNow(id: chat.id) }
+        #expect(try await store.conversation(id: chat.id) == nil)
+        #expect(try await store.blob(hash: unique.hash) == nil)
+        #expect(attachmentFiles(fixture) == filesBefore)
+
+        try await store.runRetention(at: askEpoch)
+        #expect(attachmentFiles(fixture).count == 1)
+        #expect(try await store.conversation(id: survivor.id) == survivor)
+        #expect(try await store.blobData(hash: shared.hash) == Data("shared contents".utf8))
+        await #expect(throws: StoreError.invalidChat) { try await store.deleteConversationNow(id: chat.id) }
+        await store.close()
+    }
+
     @Test func renameIsJournaledAndReindexed() async throws {
         try await withAskStore { store, _ in
             let chat = try await askChat(store, text: "first title")

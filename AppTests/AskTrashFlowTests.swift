@@ -188,7 +188,8 @@ import Vision
         #expect(try await store.trashRows().map(\.kind) == [.note])
     }
 
-    @Test func trashDeleteNowClearsRetainedFollowUpAndUnreadNotice() async throws {
+    @Test(arguments: [false, true])
+    func trashDeleteNowClearsRetainedFollowUpAndUnreadNotice(blockUnlink: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let store = fixture.store
@@ -197,15 +198,17 @@ import Vision
         let sharedBytes = Data("Shared attachment".utf8)
         let shared = AskDraftAttachment(data: sharedBytes, kind: "text")
         let card = AskAttachmentRef(blobHash: shared.hash, name: "Shared.txt")
+        let unique = AskDraftAttachment(data: Data("Unique attachment".utf8), kind: "text")
+        let uniqueCard = AskAttachmentRef(blobHash: unique.hash, name: "Unique.txt")
         let scope = AskScope(shipped: [.dictations])
-        func firstVersion(_ text: String) throws -> AskVersion {
-            let thread = AskThread.start(text: text, attachments: [card], lookIn: scope, at: now)
+        func firstVersion(_ text: String, cards: [AskAttachmentRef]) throws -> AskVersion {
+            let thread = AskThread.start(text: text, attachments: cards, lookIn: scope, at: now)
             return try #require(thread.selectedPath().first)
         }
-        let first = try firstVersion("Erase this chat")
-        try await store.createConversation(id: id, firstVersion: first, attachments: [shared], at: now)
+        let first = try firstVersion("Erase this chat", cards: [card, uniqueCard])
+        try await store.createConversation(id: id, firstVersion: first, attachments: [shared, unique], at: now)
         let survivor = try await store.createConversation(
-            firstVersion: firstVersion("Keep this chat"), attachments: [shared], at: now)
+            firstVersion: firstVersion("Keep this chat", cards: [card]), attachments: [shared], at: now)
         try await store.trashNote(id: id, at: now)
 
         let service = HeldGeneration()
@@ -238,14 +241,33 @@ import Vision
         notices.completed(chatID: id, title: "Erase this chat")
         try #require(notices.notice?.chatID == id)
 
+        let directory = fixture.root.appending(path: "Attachments", directoryHint: .isDirectory)
+        func setPermissions(_ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: directory.path)
+        }
+        func fileCount() throws -> Int {
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).count
+        }
+        try #require(fileCount() == 2)
+        defer { try? setPermissions(0o700) }
+        if blockUnlink { try setPermissions(0o500) }
+        var announcement: String?
+        library.announce = { announcement = $0 }
         library.makeActions().deleteNow(chatRow)
         try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(library.state.alert == nil)
+        #expect(announcement == "Chat deleted.")
         #expect(await runner.queuedMessage(in: id) == nil)
         #expect(notices.unread == [survivor])
         #expect(notices.notice == nil)
         #expect(try await store.conversation(id: id) == nil)
         #expect(try await store.trashRows().map(\.kind) == [.note])
         #expect(try await store.conversation(id: survivor)?.selectedPath().first?.attachments == [card])
+        #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
+        #expect(try fileCount() == (blockUnlink ? 2 : 1))
+        try setPermissions(0o700)
+        try await store.runRetention(at: now)
+        #expect(try fileCount() == 1)
         #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
         #expect(await service.requestCount == 1)
     }
