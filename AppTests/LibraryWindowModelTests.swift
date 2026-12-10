@@ -179,14 +179,26 @@ import Testing
         }
         let table = try #require(collectionTable(in: window))
         let rect = table.rect(ofRow: rowIndex)
-        let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let x: CGFloat
+        if mode == .list {
+            let title = table.rect(ofColumn: 0)
+            let next = table.rect(ofColumn: 1)
+            x = (title.maxX + next.minX) / 2
+        } else {
+            x = rect.midX
+        }
+        let point = table.convert(NSPoint(x: x, y: rect.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try #require(
                 NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                     pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
+            if mode == .list {
+                NSApp.postEvent(event, atStart: false)
+            } else {
+                window.sendEvent(event)
+            }
         }
 
         try await waitUntil { dictations.state.detail?.id == id }

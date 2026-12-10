@@ -121,7 +121,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
 /// Paints one table's selection with tokens: it turns the system highlight off and puts an inset, rounded fill
 /// under each selected row, graphite while the table has focus in the key window and the selection token otherwise.
 /// It repaints on a selection, scroll, size, key-window or first-responder change, and whenever a row joins.
-@MainActor final class LedgerSelectionPainter: NSObject, NSGestureRecognizerDelegate {
+@MainActor final class LedgerSelectionPainter: NSObject {
     /// The fill's inset from each side of the row: 8 pt outside the 20 pt content inset, so the words keep air.
     static let horizontalInset = HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm
     static let layerName = "halo.ledger.selection"
@@ -154,7 +154,9 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     private var repaintPending = false
     private var hoveredRow: Int?
     private var openRow: ((Int) -> Void)?
-    private var click: NSClickGestureRecognizer?
+    private weak var tableTarget: AnyObject?
+    private var tableAction: Selector?
+    private var tableDoubleAction: Selector?
 
     private init(table: NSTableView) {
         self.table = table
@@ -182,28 +184,27 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 
     private func installClick() {
-        guard click == nil, let table else { return }
-        let recognizer = NSClickGestureRecognizer(target: self, action: #selector(didClick(_:)))
-        recognizer.delaysPrimaryMouseButtonEvents = false
-        recognizer.delegate = self
-        table.addGestureRecognizer(recognizer)
-        click = recognizer
+        guard let table, table.target !== self || table.action != #selector(didClick(_:)) else { return }
+        tableTarget = table.target
+        tableAction = table.action
+        tableDoubleAction = table.doubleAction
+        table.target = self
+        table.action = #selector(didClick(_:))
+        table.doubleAction = #selector(didDoubleClick(_:))
     }
 
-    func gestureRecognizer(
-        _ gestureRecognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent
-    ) -> Bool {
-        guard event.type == .leftMouseDown,
+    @objc private func didClick(_ sender: NSTableView) {
+        if let tableAction { NSApp.sendAction(tableAction, to: tableTarget, from: sender) }
+        guard let event = NSApp.currentEvent,
+            event.type == .leftMouseDown || event.type == .leftMouseUp,
             event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
-            let table
-        else { return false }
-        return table.row(at: table.convert(event.locationInWindow, from: nil)) >= 0
+            sender.clickedRow >= 0
+        else { return }
+        openRow?(sender.clickedRow)
     }
 
-    @objc private func didClick(_ sender: NSClickGestureRecognizer) {
-        guard let table, sender.state == .ended else { return }
-        let row = table.row(at: sender.location(in: table))
-        if row >= 0 { openRow?(row) }
+    @objc private func didDoubleClick(_ sender: NSTableView) {
+        if let tableDoubleAction { NSApp.sendAction(tableDoubleAction, to: tableTarget, from: sender) }
     }
 
     func setNeedsRepaint() {
