@@ -103,6 +103,24 @@ import Testing
         #expect(model.position(of: F.date(2026, 12, 6)) == .inRange)
     }
 
+    @Test func oneDayBandHasNoGraphiteEnd() {
+        let calendar = F.calendar()
+        let day = F.date(2026, 12, 9)
+        let nextDay = F.date(2026, 12, 10)
+        let model = MonthGridModel(
+            grid: CalendarGrid.month(containing: day, calendar: calendar), today: F.now,
+            selection: DateInterval(start: day, end: nextDay), selectionEnds: false)
+        #expect(model.position(of: day) == .inRange)
+        #expect(!model.isSelectionEnd(day))
+        #expect(model.position(of: nextDay) == nil)
+        #expect(model.accessibilityLabel(for: day) == "Wednesday, December 9, in range")
+
+        let picker = DatePickerState(mode: .date, value: day, now: F.now, calendar: calendar).gridModel
+        #expect(picker.position(of: day) == .selected)
+        #expect(picker.isSelectionEnd(day))
+        #expect(picker.accessibilityLabel(for: day) == "Wednesday, December 9, selected")
+    }
+
     @MainActor @Test(arguments: [ColorScheme.light, .dark], [false, true])
     func weekdayInitialsMeetTextContrastOnSampledMaterial(scheme: ColorScheme, increaseContrast: Bool) throws {
         let grid = CalendarGrid.month(containing: F.now, calendar: F.calendar())

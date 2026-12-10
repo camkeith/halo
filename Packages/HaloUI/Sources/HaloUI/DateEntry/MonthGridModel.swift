@@ -88,8 +88,8 @@ public struct MonthGridModel: Equatable, Sendable {
 
     public func position(of day: Date) -> SelectionPosition? {
         guard isInBand(day), let (first, last) = selectionDays else { return nil }
-        if first == last { return .selected }
         guard selectionEnds else { return .inRange }
+        if first == last { return .selected }
         let start = calendar.startOfDay(for: day)
         if start == first { return .start }
         if start == last { return .end }
