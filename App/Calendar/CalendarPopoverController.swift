@@ -574,7 +574,7 @@ import SwiftUI
     }
 
     func dismissGridPopovers() {
-        datePicker?.closeGoToDate()
+        datePicker?.closeGoToDate(restoreFocus: false)
         dismissHiddenList()
         dismissEventImmediately()
     }

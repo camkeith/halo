@@ -10,6 +10,8 @@ enum CalendarGoToDateResult: Equatable {
     case cancel
     /// A click outside the popover, which counts as Cancel; focus stays where the click put it.
     case outside
+    /// The grid or its title is no longer active; don't return focus to it.
+    case surfaceChanged
 }
 
 /// The sidebar's mini month: it shows the visible period and reports a click on a day.
@@ -27,9 +29,13 @@ protocol CalendarDatePickerProvider: AnyObject {
     /// itself closed the popover as an outside click (`trigger` is that click) leaves it closed.
     func toggleGoToDate(
         below anchor: NSView, day: Date, trigger: NSEvent?, onClose: @escaping (CalendarGoToDateResult) -> Void)
-    /// Closes Go to Date as a cancel, when another calendar popover opens (D12's coordinator).
-    func closeGoToDate()
+    func closeGoToDate(restoreFocus: Bool)
     func makeMiniMonth(calendar: Calendar, onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth
+}
+
+extension CalendarDatePickerProvider {
+    /// Closes Go to Date as a cancel when another calendar popover opens (D12's coordinator).
+    func closeGoToDate() { closeGoToDate(restoreFocus: true) }
 }
 
 /// Shows Go to Date's content; the production presenter is a transient `NSPopover`, tests pass a fake.
@@ -145,9 +151,9 @@ final class SystemCalendarDatePickerProvider: CalendarDatePickerProvider {
         }
     }
 
-    func closeGoToDate() {
+    func closeGoToDate(restoreFocus: Bool) {
         guard presenter.isShown else { return }
-        finish(.cancel, immediately: true)
+        finish(restoreFocus ? .cancel : .surfaceChanged, immediately: true)
     }
 
     func makeMiniMonth(calendar: Calendar, onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth {

@@ -91,11 +91,7 @@ import SwiftUI
     func setVisible(_ shown: Bool) {
         guard shown != sectionShown else { return }
         sectionShown = shown
-        if !shown {
-            model.openPopover = nil
-            popovers.dismissOverflow()
-            dismissHiddenList()
-        }
+        if !shown { dismissGridPopovers() }
         if shown && !hasAppeared {
             hasAppeared = true
             now = clock.now
@@ -108,12 +104,13 @@ import SwiftUI
     func setWindowVisible(_ visible: Bool) {
         guard visible != windowVisible else { return }
         windowVisible = visible
-        if !visible {
-            model.openPopover = nil
-            popovers.dismissOverflow()
-            dismissHiddenList()
-        }
+        if !visible { dismissGridPopovers() }
         updateSurfaceVisibility()
+    }
+
+    private func dismissGridPopovers() {
+        popovers.dismissGridPopovers()
+        model.openPopover = nil
     }
 
     private func updateSurfaceVisibility() {
@@ -148,9 +145,7 @@ import SwiftUI
         settings = next
         settingsStore.save(next)
         if weekdayChanged || zoneChanged {
-            popovers.dismissGridPopovers()
-            dismissHiddenList()
-            model.openPopover = nil
+            dismissGridPopovers()
             if zoneChanged {
                 let day =
                     CalendarTimeRules.wallClockDate(anchor, from: previousCalendar.timeZone, to: nextCalendar.timeZone)
@@ -370,8 +365,7 @@ import SwiftUI
     func beginSearch() {
         searching = true
         updateDayLedgerDisplay()
-        model.openPopover = nil
-        popovers.dismissOverflow()
+        dismissGridPopovers()
     }
 
     func closeSearch() {
@@ -467,7 +461,7 @@ import SwiftUI
                 goToDate(date)
                 if model.period.view != .year { restoreTitleFocus() }
             case .cancel: restoreTitleFocus()
-            case .outside: break
+            case .outside, .surfaceChanged: break
             }
         }
     }

@@ -5,7 +5,73 @@ import Testing
 
 @testable import Halo
 
-@MainActor @Suite struct GoToDatePopoverTests {
+@MainActor @Suite(.serialized) struct GoToDatePopoverTests {
+    @Test(arguments: ["section", "window", "search"])
+    func leavingTheGridDismissesThePickerWithoutRestoringTitleFocus(surface: String) throws {
+        let harness = CalendarSectionHarness()
+        let presenter = FakeGoToDatePresenter()
+        let provider = SystemCalendarDatePickerProvider(presenter: presenter)
+        let section = CalendarSection(
+            model: harness.model.model, settingsStore: CalendarSettingsStore(defaults: harness.defaults),
+            clock: harness.clock, router: harness.router, datePicker: provider)
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        let period = section.model.period
+        let anchor = NSView()
+        var restores = 0
+        section.toggleGoToDate(below: anchor) { restores += 1 }
+        try #require(provider.isGoToDateShown)
+
+        switch surface {
+        case "section": section.setVisible(false)
+        case "window": section.setWindowVisible(false)
+        default: section.beginSearch()
+        }
+
+        #expect(!provider.isGoToDateShown)
+        #expect(provider.goToDateContent == nil)
+        #expect(restores == 0)
+        #expect(section.model.period == period)
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func theHomeSectionChordClosesTheNativePicker() async throws {
+        let harness = CalendarSectionHarness()
+        let provider = SystemCalendarDatePickerProvider()
+        let section = CalendarSection(
+            model: harness.model.model, settingsStore: CalendarSettingsStore(defaults: harness.defaults),
+            clock: harness.clock, router: harness.router, datePicker: provider)
+        let library = LibraryWindowModel(store: nil, defaults: harness.defaults)
+        let controller = MainWindowController(model: library, calendar: section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer {
+            provider.closeGoToDate()
+            window.close()
+        }
+        library.state.select(.section(.calendar))
+        window.orderFront(nil)
+        section.setWindowVisible(true)
+        try #require(await eventually { section.activatePeriodTitle != nil })
+
+        controller.goToDate(nil)
+        try #require(
+            await eventually { provider.isGoToDateShown && window.childWindows?.contains(where: \.isVisible) == true })
+        let picker = try #require(provider.goToDateContent)
+        let child = try #require(picker.view.window)
+        let menu = MainMenu.viewMenu(controller: { controller })
+        let home = try #require(menu.item(withTitle: "Home"))
+        home.target = controller
+        let chord = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                windowNumber: child.windowNumber, context: nil, characters: "1", charactersIgnoringModifiers: "1",
+                isARepeat: false, keyCode: 18))
+        #expect(menu.performKeyEquivalent(with: chord))
+        #expect(library.state.destination == .section(.home))
+        #expect(await eventually { !provider.isGoToDateShown && !child.isVisible })
+    }
+
     @Test func viewMenuBindsTheGoToDateShortcut() throws {
         let menu = withAppMenusKept { MainMenu.make() }
         let view = try #require(menu.items.compactMap(\.submenu).first { $0.title == "View" })

@@ -177,7 +177,7 @@ struct CalendarSectionHeader: View {
         .onDisappear {
             section.activatePeriodTitle = nil
             section.activateHiddenList = nil
-            section.datePicker.closeGoToDate()
+            section.datePicker.closeGoToDate(restoreFocus: false)
             section.dismissHiddenList()
         }
         .onChange(of: section.model.period) { _, _ in section.dismissHiddenList() }
