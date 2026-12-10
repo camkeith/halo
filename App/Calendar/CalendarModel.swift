@@ -322,12 +322,12 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
             next = nil
         } else if period.view == .day {
             next = dayLedgerEvent?.key
-        } else if case .event(let key)? = openPopover, period.view == .week {
+        } else if case .event(let key)? = openPopover, period.view == .week || period.view == .month {
             next = key
         } else {
             next = nil
         }
-        // Day and Week both use the full cache. Private rows can change without any change to a drawn occurrence.
+        // Day, Week and Month use the full cache. Private rows can change without a change to a drawn occurrence.
         let generation = next == nil ? nil : service.cache.latestGeneration
         guard next != detailKey || generation != detailGeneration else { return }
         if next != detailKey { presentedEventDetail = nil }

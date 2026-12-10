@@ -27,7 +27,7 @@ nonisolated enum CalendarMonthGrid {
 }
 
 /// Month (D4): the weekday row, then six weeks of cells. A day number opens Day on that date; a pill selects its
-/// event; "+N more" opens the day's list without leaving Month.
+/// event and a double-click opens its details; "+N more" opens the day's list without leaving Month.
 struct CalendarMonthView: View {
     static let weekColumnWidth: CGFloat = 24
 
@@ -94,16 +94,7 @@ struct CalendarMonthView: View {
             .frame(height: MonthLayout<OccurrenceKey>.dayHeaderHeight)
             ForEach(day.pills, id: \.key) { pill in
                 if let occurrence = model.occurrences[pill.key] {
-                    MonthPillView(
-                        pill: pill, swatch: CalendarBlockContent.swatch(occurrence.color), width: width,
-                        isSelected: model.selection == .event(pill.key), isFocused: section.isGridFocused,
-                        isPast: occurrence.end <= section.now
-                    )
-                    .onTapGesture { model.selection = .event(pill.key) }
-                    .help(occurrence.title)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(
-                        [occurrence.title, pill.time].compactMap { $0 }.joined(separator: ", "))
+                    CalendarMonthPill(pill: pill, occurrence: occurrence, width: width, section: section)
                 }
             }
             if let more = day.moreLabel {
@@ -113,15 +104,56 @@ struct CalendarMonthView: View {
         }
         .padding(.horizontal, MonthLayout<OccurrenceKey>.horizontalPadding)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .background((day.isInMonth ? HaloTokens.Color.ground : HaloTokens.Color.sunken).color)
+        .background {
+            (day.isInMonth ? HaloTokens.Color.ground : HaloTokens.Color.sunken).color
+                .onTapGesture { model.selection = nil }
+        }
         .overlay(alignment: .topLeading) {
             Rectangle().fill(HaloTokens.Color.rule.color).frame(height: 1)
         }
         .overlay(alignment: .leading) {
             Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
         }
-        .contentShape(Rectangle())
-        .onTapGesture { model.selection = nil }
+    }
+}
+
+private struct CalendarMonthPill: View {
+    let pill: MonthPill<OccurrenceKey>
+    let occurrence: CalendarOccurrence
+    let width: CGFloat
+    let section: CalendarSection
+    @State private var anchor = CalendarAnchor()
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let target = CalendarObjectKey.event(pill.key)
+        let model = section.model
+        MonthPillView(
+            pill: pill, swatch: CalendarBlockContent.swatch(occurrence.color), width: width,
+            isSelected: model.selection == target, isFocused: focused || model.openPopover == target,
+            isPast: occurrence.end <= section.now
+        )
+        .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
+        .gesture(
+            TapGesture(count: 2).onEnded { open(fromPointer: true) }
+                .exclusively(before: TapGesture().onEnded { model.selection = target })
+        )
+        .focusable()
+        .focused($focused)
+        .help(occurrence.title)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([occurrence.title, pill.time].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAction(named: Text("Show Event Details")) { open(fromPointer: false) }
+        .onDisappear { section.popovers.dismissEvent(at: anchor.view) }
+    }
+
+    private func open(fromPointer: Bool) {
+        let target = CalendarObjectKey.event(pill.key)
+        section.model.selection = target
+        guard let view = anchor.view, !fromPointer || !section.popovers.dismissedByClick(on: target) else { return }
+        section.popovers.openMonthEvent(occurrence, in: section.model, calendar: section.calendar, at: view) {
+            focused = true
+        }
     }
 }
 

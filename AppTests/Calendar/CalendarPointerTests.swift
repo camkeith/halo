@@ -29,7 +29,9 @@ import Testing
             model.openPopover = nil
             window.close()
         }
-        try #require(await eventually { window.isVisible })
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        try #require(await eventually { window.isKeyWindow })
         try await Task.sleep(for: .milliseconds(200))
         let host = try #require(window.contentView)
         let point = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
@@ -41,6 +43,7 @@ import Testing
                         windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count,
                         pressure: type == .leftMouseDown ? 1 : 0))
                 window.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(30))
             }
         }
         try #require(await eventually { model.selection == .event(key) }, "The click must reach the event block.")
@@ -116,6 +119,108 @@ extension CalendarPointerTests {
         .enabled(if: AXIsProcessTrusted()),
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
     )
+    func monthPillSelectsOnClickAndOpensAnchoredDetailsOnDoubleClick() async throws {
+        let day = FakeCalendar.date(9)
+        let harness = CalendarModelHarness(events: [
+            CalendarModelHarness.event("Review", title: "Review", day: 9, hour: 10)
+        ])
+        try #require(await harness.drawn(["Review"]))
+        harness.setAccessibility(reduceMotion: true)
+        let model = harness.model
+        let defaults = try #require(UserDefaults(suiteName: "CalendarPointerTests.\(UUID())"))
+        let section = CalendarSection(
+            model: model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: FakeCalendarClock(now: day), router: CalendarFixtureRouter(),
+            datePicker: SystemCalendarDatePickerProvider())
+        section.openMonth(day)
+        try #require(await harness.drawn(["Review"]))
+        let month = model.period
+        let size = CGSize(width: 700, height: 384)
+        let key = CalendarModelHarness.key("Review")
+
+        let window = show(CalendarMonthView(section: section), size: size)
+        defer {
+            section.popovers.dismissEventImmediately()
+            window.close()
+        }
+        window.setContentSize(size)
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        try #require(await eventually { window.isKeyWindow }, "The Month window must be key for synthetic clicks.")
+        let identifier = "calendar-month-pill-\(UUID())"
+        window.setAccessibilityIdentifier(identifier)
+        func pillNode() -> AXFrames.Node? {
+            AXFrames.read(windowIdentifier: identifier).first {
+                ($0.label == "Review" || $0.label.hasPrefix("Review,")) && !$0.frame.isEmpty
+            }
+        }
+        try #require(await eventually { pillNode() != nil })
+        let frame = try #require(pillNode()?.frame)
+        let primary = try #require(NSScreen.screens.first)
+        let point = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: primary.frame.maxY - frame.midY))
+
+        func click(_ count: Int) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count,
+                        pressure: type == .leftMouseDown ? 1 : 0))
+                window.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+
+        try await click(1)
+        try #require(await eventually { model.selection == .event(key) }, "The pill must receive the click.")
+        #expect(model.openPopover == nil)
+        #expect(window.childWindows?.contains(where: \.isVisible) != true)
+
+        try await click(1)
+        try await click(2)
+        try #require(await eventually { model.openPopover == .event(key) }, "Double-click must open details.")
+        let children = window.childWindows?.filter(\.isVisible) ?? []
+        #expect(children.count == 1)
+        let child = try #require(children.first)
+        let pillOnScreen = CGRect(
+            x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+        #expect(child.frame.insetBy(dx: -12, dy: -12).intersects(pillOnScreen))
+        #expect(model.period == month)
+        let escape = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: child.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        child.makeKey()
+        try #require(await eventually { child.isKeyWindow && child.firstResponder != nil })
+        NSApp.sendEvent(escape)
+        try #require(await eventually { !child.isVisible && model.openPopover == nil })
+        #expect(model.selection == .event(key))
+        #expect(await eventually { window.isKeyWindow && focusedMonthPill() })
+    }
+
+    private func focusedMonthPill() -> Bool {
+        let app = AXUIElementCreateApplication(getpid())
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+            let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { return false }
+        let element = focused as! AXUIElement
+        for attribute in [kAXDescriptionAttribute, kAXTitleAttribute] {
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+                let label = value as? String, label == "Review" || label.hasPrefix("Review,")
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    @Test(
+        .enabled(if: AXIsProcessTrusted()),
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
+    )
     func locationAppearsOnItsOwnLineAboveTheValue() async throws {
         let fixture = FakeCalendar.event(
             FakeCalendar.fields("Review", start: FakeCalendar.date(9, 10), location: "Map Room"))
@@ -138,9 +243,9 @@ extension CalendarPointerTests {
     }
 }
 
-@MainActor private func show(_ view: some View) -> NSWindow {
+@MainActor private func show(_ view: some View, size: CGSize = CGSize(width: 320, height: 300)) -> NSWindow {
     let window = NSWindow(
-        contentRect: NSRect(x: 240, y: 240, width: 320, height: 300), styleMask: [.titled], backing: .buffered,
+        contentRect: NSRect(origin: CGPoint(x: 240, y: 240), size: size), styleMask: [.titled], backing: .buffered,
         defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: view)

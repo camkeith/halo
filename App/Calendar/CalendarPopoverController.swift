@@ -8,6 +8,7 @@ import SwiftUI
     private let popover = NSPopover()
     private var monitor: Any?
     private var onClose: (() -> Void)?
+    private var afterClose: (() -> Void)?
     private var outsideClick: ((NSEvent) -> Bool)?
     private(set) var suppressesAnchorActivation = false
 
@@ -15,7 +16,8 @@ import SwiftUI
 
     func show(
         beside anchor: NSView, reduceMotion: Bool, isGridItem: Bool = false, content: some View,
-        outsideClick: ((NSEvent) -> Bool)? = nil, onClose: @escaping () -> Void
+        outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
+        onClose: @escaping () -> Void
     )
         -> Bool
     {
@@ -32,10 +34,12 @@ import SwiftUI
         popover.contentViewController = host
         popover.contentSize = NSSize(width: width, height: min(360, max(1, placement.maxHeight)))
         self.onClose = onClose
+        self.afterClose = afterClose
         self.outsideClick = outsideClick
         popover.show(
             relativeTo: placement.rect, of: anchor, preferredEdge: placement.edge.rectEdge(flipped: anchor.isFlipped))
         guard popover.isShown else {
+            self.afterClose = nil
             finishClose()
             return false
         }
@@ -86,6 +90,9 @@ import SwiftUI
         outsideClick = nil
         popover.contentViewController = nil
         notifyClosed()
+        let restore = afterClose
+        afterClose = nil
+        restore?()
     }
 
     // SwiftUI may deliver the tap after AppKit has moved on to a window event.
@@ -127,9 +134,26 @@ import SwiftUI
     }
 
     func openWeekEvent(_ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
+        guard model.period.view == .week else { return }
+        openGridEvent(event, in: model, calendar: calendar, at: anchor)
+    }
+
+    func openMonthEvent(
+        _ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView,
+        restoreFocus: @escaping () -> Void
+    ) {
+        guard model.period.view == .month else { return }
+        openGridEvent(event, in: model, calendar: calendar, at: anchor, restoreFocus: restoreFocus)
+    }
+
+    private func openGridEvent(
+        _ event: CalendarOccurrence, in model: CalendarModel, calendar: Calendar, at anchor: NSView,
+        restoreFocus: (() -> Void)? = nil
+    ) {
         let target = CalendarObjectKey.event(event.key)
+        let period = model.period
         let visible = anchor.bounds.intersection(anchor.visibleRect)
-        guard model.period.view == .week, model.service.access == .fullAccess, model.openPopover != target,
+        guard model.service.access == .fullAccess, model.openPopover != target,
             model.occurrences[event.key] != nil,
             let root = anchor.window?.contentView, !visible.isEmpty
         else { return }
@@ -140,7 +164,7 @@ import SwiftUI
         root.addSubview(positioning)
         let content = CalendarEventPopoverView(
             model: model, source: .week(event.key), calendar: calendar, router: router, goThere: goToWeekEvent,
-            currentTime: currentTime
+            currentTime: currentTime, focusRootOnOpen: period.view == .month
         ) { [weak self] in
             self?.presenter.close()
         }
@@ -150,6 +174,15 @@ import SwiftUI
                 guard event.type == .leftMouseDown, let anchor = self?.eventAnchor else { return false }
                 return anchor.bounds.intersection(anchor.visibleRect).contains(
                     anchor.convert(event.locationInWindow, from: nil))
+            },
+            afterClose: restoreFocus.map { restore in
+                { [weak anchor, weak model] in
+                    guard let window = anchor?.window, model?.period == period, model?.selection == target else {
+                        return
+                    }
+                    window.makeKey()
+                    restore()
+                }
             },
             onClose: { [weak self, weak model] in
                 positioning.removeFromSuperview()
@@ -540,7 +573,9 @@ struct CalendarEventPopoverView: View {
     var router: (any CalendarLinkRouter)? = nil
     var goThere: ((CalendarOccurrence) -> Void)? = nil
     var currentTime: () -> Date = { .now }
+    var focusRootOnOpen = false
     let close: () -> Void
+    @FocusState private var rootFocused: Bool
     @State private var copyConfirmation: UUID? = nil
 
     var body: some View {
@@ -604,6 +639,9 @@ struct CalendarEventPopoverView: View {
             }
         }
         .padding(HaloTokens.Spacing.lg)
+        .focusable(focusRootOnOpen)
+        .focused($rootFocused)
+        .onAppear { if focusRootOnOpen { rootFocused = true } }
         .onExitCommand(perform: close)
         .onChange(of: isWeekPopoverOpen) { _, shown in
             if !shown { close() }
