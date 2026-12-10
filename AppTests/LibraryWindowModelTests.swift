@@ -149,14 +149,19 @@ import Testing
         let window = controller.window
         window.setFrameAutosaveName("")
         defer { window.close() }
-        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        controller.show()
 
         let rowIndex = mode == .timeline ? 2 : 0
         try await waitUntil {
             window.contentView?.layoutSubtreeIfNeeded()
-            return collectionTable(in: window)?.numberOfRows == rowIndex + 1
+            guard window.isKeyWindow, let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
+                table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
+            else { return false }
+            return mode != .list || table.action == NSSelectorFromString("didClick:")
         }
         let table = try #require(collectionTable(in: window))
+        try #require(window.makeFirstResponder(table))
         let rect = table.rect(ofRow: rowIndex)
         let x: CGFloat
         if mode == .list {
@@ -164,21 +169,32 @@ import Testing
             let next = table.rect(ofColumn: 1)
             x = (title.maxX + next.minX) / 2
         } else {
-            // The trailing inset is part of the row and sits just beyond the Copy button.
-            x = rect.maxX - HaloTokens.Layout.contentInset - 6
+            let cell = try #require(table.view(atColumn: 0, row: rowIndex, makeIfNecessary: false))
+            x = cell.convert(cell.bounds, to: table).midX
         }
         let point = table.convert(NSPoint(x: x, y: rect.midY), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        // Put both events ahead of unrelated input. NSTableView may consume the up event while tracking the down.
+        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
             let event = try #require(
                 NSEvent.mouseEvent(
                     with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                     pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.postEvent(event, atStart: false)
+            NSApp.postEvent(event, atStart: true)
+        }
+        let clickMask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp]
+        for _ in 0..<2 {
+            guard
+                let event = NSApp.nextEvent(
+                    matching: clickMask, until: Date(timeIntervalSinceNow: 0.1), inMode: .default, dequeue: true)
+            else { break }
+            try #require(event.windowNumber == window.windowNumber)
+            NSApp.sendEvent(event)
         }
 
         let openedRoute = LibraryRoute.item(.dictation, id)
         try await waitUntil { model.state.path == [openedRoute] && dictations.state.detail?.id == id }
+        try #require(model.state.path == [openedRoute])
         #expect(model.state.destination == .section(.home))
         controller.perform(.back)
         #expect(model.state.path.isEmpty)
