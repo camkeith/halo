@@ -468,6 +468,7 @@ public struct DatePickerState: Equatable, Sendable {
     /// T: today, focused and selected.
     @discardableResult
     public mutating func goToToday() -> Outcome {
+        if mode == .range { show(today) }
         awaitingEnd = false
         return select(day: today)
     }

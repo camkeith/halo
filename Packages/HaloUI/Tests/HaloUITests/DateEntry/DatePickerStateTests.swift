@@ -235,6 +235,20 @@ import Testing
         #expect(state.applyValue == .date(F.date(2026, 12, 8, 9)))
     }
 
+    @Test func todayKeyShowsItsMonthAndStartsANewRange() {
+        let opening = F.days((2027, 3, 8), (2027, 3, 10))
+        var state = DatePickerState(range: opening, now: now, calendar: us)
+        state.select(day: F.date(2027, 3, 12))
+
+        #expect(state.goToToday() == .stay)
+        #expect(state.displayedMonth.interval.start == F.date(2026, 12, 1))
+        #expect(state.focusedDay == F.date(2026, 12, 7))
+        #expect(state.applyValue == .range(F.days((2026, 12, 7), (2026, 12, 7))))
+
+        #expect(state.select(day: F.date(2026, 12, 9)) == .stay)
+        #expect(state.applyValue == .range(F.days((2026, 12, 7), (2026, 12, 9))))
+    }
+
     // MARK: Typed line (D10)
 
     @Test func typedPreviewAndReturn() {
