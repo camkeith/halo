@@ -8,10 +8,28 @@ struct CalendarSettingsPane: View {
 
     var body: some View {
         SettingsPane {
-            Section("Show Calendar Events") {
+            Section {
                 LabeledContent(accessDescription) {
                     accessAction
                 }
+                CalendarSettingsCheckbox(title: "Show declined events", isOn: binding(\.showDeclined)).fixedSize()
+            } header: {
+                Text("Show Calendar Events")
+            } footer: {
+                VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
+                    Text(
+                        "Halo reads your calendar while Calendar is open. "
+                            + "Event details stay in memory and are never saved by Halo."
+                    )
+                    Text(
+                        "Changes appear here as soon as your Mac's calendar has them. "
+                            + "How fast changes from other devices arrive depends on each account's "
+                            + "Refresh setting in Calendar."
+                    )
+                }
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Section("Working hours") {
                 timeRow("Day starts at", \.dayStart)
@@ -23,6 +41,13 @@ struct CalendarSettingsPane: View {
                 choiceRow("First day of week", options: firstWeekdayOptions, key: \.firstWeekday)
                 CalendarSettingsCheckbox(title: "Show week numbers", isOn: binding(\.showWeekNumbers)).fixedSize()
                 CalendarSettingsCheckbox(title: "Time zone support", isOn: binding(\.timeZoneSupport)).fixedSize()
+            }
+            if !section.sourcedKinds.isEmpty {
+                Section("Show in Calendar") {
+                    ForEach(section.sourcedKinds.sorted { $0.rawValue < $1.rawValue }, id: \.self) { kind in
+                        CalendarSettingsCheckbox(title: kind.pluralTitle, isOn: visibility(of: kind)).fixedSize()
+                    }
+                }
             }
         }
     }
@@ -61,6 +86,16 @@ struct CalendarSettingsPane: View {
         Binding(
             get: { section.settings[keyPath: key] },
             set: { value in section.update { $0[keyPath: key] = value } })
+    }
+
+    private func visibility(of kind: CalendarHaloKind) -> Binding<Bool> {
+        Binding(
+            get: { section.settings.haloKinds.contains(kind) },
+            set: { isShown in
+                section.update {
+                    if isShown { $0.haloKinds.insert(kind) } else { $0.haloKinds.remove(kind) }
+                }
+            })
     }
 
     private func timeRow(_ label: String, _ key: WritableKeyPath<CalendarSettings, Int>) -> some View {

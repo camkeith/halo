@@ -252,6 +252,113 @@ import Testing
         #expect(await eventually { showsWeek(start: localStart, zone: calendar.timeZone) })
     }
 
+    @Test func declinedCheckboxUpdatesTheCalendarEventCount() async throws {
+        let fixture = try AccessFixture(authorization: .fullAccess)
+        defer { fixture.close() }
+        fixture.backend.database.add(
+            FakeCalendar.event(
+                FakeCalendar.fields("declined", start: FakeCalendar.date(9, 14), hasAttendees: true),
+                currentUserStatus: .declined))
+        let section = fixture.section
+        section.show(.week, containing: FakeCalendar.date(9))
+        let key = CalendarModelHarness.key("declined")
+        try #require(await eventually { section.model.occurrences[key]?.ownStatus == .declined })
+
+        let checkbox = try #require(fixture.button(titled: "Show declined events"))
+        let store = CalendarSettingsStore(defaults: fixture.defaults)
+        #expect(checkbox.state == .off)
+        #expect(section.periodEventCount == 1)
+        checkbox.performClick(nil)
+        #expect(store.load().showDeclined)
+        #expect(section.periodEventCount == 2)
+        checkbox.performClick(nil)
+        #expect(!store.load().showDeclined)
+        #expect(section.periodEventCount == 1)
+    }
+
+    @Test func showInCalendarListsOnlySourcedKindsAndSharesVisibilityWithTheDayLedger() async throws {
+        let item = CalendarHaloItem(
+            id: "fixture-dictation", kind: .dictation, start: FakeCalendar.date(9, 11),
+            end: FakeCalendar.date(9, 11, 1), title: "Synthetic dictation")
+        let source = CalendarFixtureSource(kind: .dictation, items: [item])
+        let fixture = try AccessFixture(authorization: .fullAccess, haloSources: [source])
+        defer { fixture.close() }
+        let section = fixture.section
+        section.show(.day, containing: item.start)
+        func ledgerItems() -> [CalendarHaloItem] {
+            CalendarDayLedgerView(model: section.model, settings: section.settings, calendar: section.calendar)
+                .haloItems
+        }
+        try #require(await eventually { ledgerItems() == [item] })
+        let checkbox = try #require(fixture.button(titled: "Dictations"))
+        #expect(fixture.button(titled: "Meetings") == nil)
+        #expect(fixture.button(titled: "Recordings") == nil)
+        for label in ["Default duration", "Default alert", "Default calendar"] {
+            #expect(descendant(NSControl.self, in: fixture.pane, label: label) == nil)
+        }
+        #expect(checkbox.state == .on)
+        let store = CalendarSettingsStore(defaults: fixture.defaults)
+        checkbox.performClick(nil)
+        #expect(!store.load().haloKinds.contains(.dictation))
+        #expect(section.hiddenLabel == "Dictations hidden")
+        #expect(ledgerItems().isEmpty)
+        checkbox.performClick(nil)
+        #expect(store.load().haloKinds.contains(.dictation))
+        #expect(section.hiddenLabel == nil)
+        #expect(ledgerItems() == [item])
+    }
+
+    @Test func workingHoursAndWeekControlsDriveTheCalendar() async throws {
+        let fixture = try AccessFixture(authorization: .fullAccess)
+        defer { fixture.close() }
+        let section = fixture.section
+        section.show(.week, containing: FakeCalendar.date(9))
+        let host = NSHostingView(rootView: CalendarSectionView(section: section))
+        host.frame = NSRect(x: 0, y: 0, width: 960, height: 640)
+        func hasStrip(columns: Int, snap: Int) -> Bool {
+            host.layoutSubtreeIfNeeded()
+            guard let strip = descendant(DayStripScrollView.self, in: host) else { return false }
+            return strip.configuration.periodColumns == columns && strip.configuration.unit.columns == snap
+        }
+        try #require(await eventually { hasStrip(columns: 7, snap: 1) })
+
+        fixture.pane.layoutSubtreeIfNeeded()
+        let start = try #require(descendant(NSDatePicker.self, in: fixture.pane, label: "Day starts at"))
+        let end = try #require(descendant(NSDatePicker.self, in: fixture.pane, label: "Day ends at"))
+        let days = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "Days per week"))
+        let swipe = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "Swipe moves by"))
+        let weekday = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "First day of week"))
+        func pickerTime(_ minute: Int) -> Date {
+            Date(timeIntervalSinceReferenceDate: Double(minute) * 60)
+        }
+        #expect(start.dateValue == pickerTime(8 * 60))
+        #expect(end.dateValue == pickerTime(18 * 60))
+        #expect(days.titleOfSelectedItem == "7")
+        #expect(swipe.titleOfSelectedItem == "Day")
+        #expect(weekday.titleOfSelectedItem == "System")
+
+        start.dateValue = pickerTime(9 * 60)
+        #expect(start.sendAction(start.action, to: start.target))
+        end.dateValue = pickerTime(17 * 60)
+        #expect(end.sendAction(end.action, to: end.target))
+        let grid = CalendarWeekGrid(
+            days: [section.calendar.startOfDay(for: section.now)], occurrences: [], calendar: section.calendar,
+            settings: section.settings, dayWidth: 112, allDayOpen: false)
+        #expect(grid.grounds(column: 0, now: section.now).map(\.minutes) == [0..<540, 540..<1020, 1020..<1440])
+
+        days.selectItem(withTitle: "5")
+        #expect(days.sendAction(days.action, to: days.target))
+        try #require(await eventually { hasStrip(columns: 5, snap: 1) })
+        swipe.selectItem(withTitle: "Week")
+        #expect(swipe.sendAction(swipe.action, to: swipe.target))
+        #expect(await eventually { hasStrip(columns: 5, snap: 5) })
+        let saved = CalendarSettingsStore(defaults: fixture.defaults).load()
+        #expect(saved.dayStart == 540)
+        #expect(saved.dayEnd == 1020)
+        #expect(saved.daysPerWeek == 5)
+        #expect(saved.swipeByWeek)
+    }
+
     private func descendant<T: NSView>(_ type: T.Type, in view: NSView, label: String? = nil) -> T? {
         if let match = view as? T, label == nil || match.accessibilityLabel() == label { return match }
         return view.subviews.lazy.compactMap { descendant(type, in: $0, label: label) }.first
@@ -267,7 +374,10 @@ import Testing
         let window: NSWindow
         let pane: NSView
 
-        init(authorization: CalendarAccessState, calendar: Calendar = .current) throws {
+        init(
+            authorization: CalendarAccessState, calendar: Calendar = .current,
+            haloSources: [any CalendarHaloItemSource] = []
+        ) throws {
             let database = FakeCalendarDatabase(authorization: authorization)
             database.add(CalendarModelHarness.event("review", day: 9, hour: 11))
             backend = FakeCalendarBackend(database: database)
@@ -275,7 +385,8 @@ import Testing
                 store: CalendarStore(backend: backend), center: NotificationCenter(),
                 workspaceCenter: NotificationCenter())
             let model = CalendarModel(
-                service: service, period: CalendarPeriod(view: .week, interval: CalendarModelHarness.week))
+                service: service, period: CalendarPeriod(view: .week, interval: CalendarModelHarness.week),
+                haloSources: haloSources)
             defaults = try #require(UserDefaults(suiteName: "CalendarSettingsTests.\(UUID())"))
             let library = LibraryWindowModel(store: nil, defaults: defaults)
             section = CalendarSection(
