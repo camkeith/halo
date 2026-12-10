@@ -115,9 +115,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var listeningMode: @MainActor () -> NSMenu
         var cleanUp: @MainActor () -> Bool
         var toggleCleanUp: @MainActor () -> Void
-        /// Nil when Undo AI Edit does not apply now; otherwise whether the AI edit is undone (Redo AI Edit).
-        var aiEdit: @MainActor () -> Bool?
-        var toggleAIEdit: @MainActor () -> Void
+        var aiEdit: @MainActor () -> NotchTools.AIEditCommand?
+        var toggleAIEdit: @MainActor (NotchTools.AIEditCommand) -> Void
         var openDictations: @MainActor () -> Void
         /// The notch is the surface and may draw its controls.
         var showControlsAvailable: @MainActor () -> Bool
@@ -145,7 +144,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             title: "Copy Last Transcript as Spoken", action: #selector(copyLastAsSpoken), keyEquivalent: "")
         let cancelItem = NSMenuItem(
             title: DialCatalog.menuTitle(.cancel)!, action: #selector(cancelDictation), keyEquivalent: "")
-        let aiEditItem = NSMenuItem(title: "", action: #selector(toggleAIEdit), keyEquivalent: "")
+        private(set) var aiEditItem = NSMenuItem(title: "", action: #selector(toggleAIEdit(_:)), keyEquivalent: "")
         let dictationsItem = NSMenuItem(
             title: DialCatalog.menuTitle(.dictations)!, action: #selector(openDictations), keyEquivalent: "")
         let microphoneItem = NSMenuItem(title: DialCatalog.menuTitle(.microphone)!, action: nil, keyEquivalent: "")
@@ -191,6 +190,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             super.init()
             noticeItem.isHidden = true
             noticeActionItem.isHidden = true
+            aiEditItem.isHidden = true
             let dictationItems = [
                 dictationItem, pauseItem, cancelItem, noticeItem, noticeActionItem, pasteItem, pasteSpokenItem,
                 copyItem,
@@ -290,6 +290,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         /// device list is read on a dictation state change.
         func refreshTools(withSubmenus: Bool = false) {
             let tools = actions == nil ? nil : self.tools
+            if withSubmenus { prepareAIEditItem(tools?.aiEdit()) }
             let toolItems = [
                 toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
                 haloSeparator, controlsItem, presentingItem, hideItem,
@@ -299,10 +300,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 return
             }
             for item in toolItems { item.isHidden = false }
-            let undone = tools.aiEdit()
-            aiEditItem.isHidden = undone == nil
-            aiEditItem.title = DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: undone ?? false) ?? ""
-            aiEditItem.toolTip = DialCatalog.aiEditConfirmation(undone: !(undone ?? false))
+
             cleanUpItem.state = tools.cleanUp() ? .on : .off
             controlsItem.isHidden = !tools.showControlsAvailable()
             let hide = tools.hideState()
@@ -319,6 +317,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             listeningItem.submenu = tools.listeningMode()
         }
 
+        /// Replace the row only at menu preparation. A retained sender keeps its original command, even if
+        /// another opening has already prepared its replacement.
+        private func prepareAIEditItem(_ command: NotchTools.AIEditCommand?) {
+            let row = NSMenuItem(
+                title: command?.title ?? "", action: #selector(toggleAIEdit(_:)),
+                keyEquivalent: aiEditItem.keyEquivalent)
+            row.keyEquivalentModifierMask = aiEditItem.keyEquivalentModifierMask
+            row.target = self
+            row.representedObject = command
+            row.isHidden = command == nil
+            if let command { row.toolTip = DialCatalog.aiEditConfirmation(undone: !command.undone) }
+            let index = menu.index(of: aiEditItem)
+            menu.removeItem(at: index)
+            menu.insertItem(row, at: index)
+            aiEditItem = row
+        }
+
         /// An alternate shares its primary's key and adds Option, so AppKit pairs them. AppKit folds the pair only
         /// when the masks differ, so a chord that already holds Option adds the first modifier it lacks instead.
         static func alternateMask(_ primary: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
@@ -326,10 +341,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return primary.union(extra ?? .option)
         }
 
-        /// More owns these rows and must not inherit the status menu's unbound callbacks.
+        /// More builds its own transcript rows rather than duplicating the status menu's.
         static func isMoreTranscriptRow(_ item: NSMenuItem) -> Bool {
             switch item.action {
-            case #selector(pasteLastAsSpoken), #selector(copyLastAsSpoken), #selector(toggleAIEdit): true
+            case #selector(pasteLastAsSpoken), #selector(copyLastAsSpoken), #selector(toggleAIEdit(_:)): true
             default: false
             }
         }
@@ -371,7 +386,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { actions?.copyLastAsSpoken() }
         @objc private func cancelDictation() { actions?.cancelDictation() }
-        @objc private func toggleAIEdit() { tools?.toggleAIEdit() }
+        @objc private func toggleAIEdit(_ item: NSMenuItem) {
+            guard actions != nil, let command = item.representedObject as? NotchTools.AIEditCommand else { return }
+            tools?.toggleAIEdit(command)
+        }
         @objc private func openDictations() { tools?.openDictations() }
         @objc private func toggleCleanUp() { tools?.toggleCleanUp() }
         @objc private func showControls() { tools?.showControls() }

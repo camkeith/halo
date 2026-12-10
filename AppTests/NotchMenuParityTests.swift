@@ -30,6 +30,7 @@ import Testing
         var calls: [String] = []
         var cleanUp = true
         var aiEdit: Bool? = false
+        let session = UUID()
         var controlsAvailable = true
         var hide: CaptureHideState = .shown
 
@@ -43,8 +44,14 @@ import Testing
                     self.cleanUp.toggle()
                     self.calls.append("cleanUp")
                 },
-                aiEdit: { [unowned self] in self.aiEdit },
-                toggleAIEdit: { [unowned self] in self.calls.append("aiEdit") },
+                aiEdit: { [unowned self] in
+                    self.aiEdit.map { undone in
+                        NotchTools.AIEditCommand(
+                            session: self.session, undone: undone,
+                            title: DialCatalog.menuTitle(.undoAIEdit, aiEditUndone: undone)!)
+                    }
+                },
+                toggleAIEdit: { [unowned self] _ in self.calls.append("aiEdit") },
                 openDictations: { [unowned self] in self.calls.append("openDictations") },
                 showControlsAvailable: { [unowned self] in self.controlsAvailable },
                 showControls: { [unowned self] in self.calls.append("showControls") },

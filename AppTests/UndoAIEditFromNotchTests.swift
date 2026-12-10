@@ -70,7 +70,8 @@ import Testing
         let before = try #require(rig.tools.moreMenu().item(withTitle: "Undo AI Edit"))
         #expect(before.toolTip == "Paste and Copy now use your words as spoken")
 
-        await rig.tools.toggleAIEdit()
+        let command = try #require(rig.tools.aiEditCommand)
+        await rig.tools.toggleAIEdit(command)
         rig.sync()
         #expect(try await fixture.store.dictation(id: DictationHistory.key(session))?.aiEditUndone == true)
         rig.tools.perform(.pasteLast)
@@ -143,6 +144,59 @@ import Testing
         _ = model
     }
 
+    @Test(arguments: [false, true])
+    func preparedStatusMenuRejectsAChangedSessionOrDirection(sameSession: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let opening = try await dictate(fixture.store)
+        let current = sameSession ? opening : try await dictate(fixture.store)
+        let rig = rig(session: opening)
+        let model = await model(fixture.store, rig)
+        let fake = NotchMenuParityTests.FakeTools()
+        let status = NotchMenuParityTests.menu(.init(transcript: rig.last), tools: fake)
+        var statusTools = fake.tools
+        statusTools.aiEdit = { rig.tools.aiEditCommand }
+        statusTools.toggleAIEdit = rig.tools.requestAIEdit
+        status.tools = statusTools
+        status.refreshTools(withSubmenus: true)
+        let staleRow = status.aiEditItem
+        let action = try #require(staleRow.action)
+        #expect(staleRow.title == "Undo AI Edit")
+
+        if sameSession {
+            // Undo from Dictations while the status menu still offers Undo.
+            let undone = await model.toggleAIEdit(id: DictationHistory.key(current))
+            try #require(undone == true)
+        } else {
+            rig.last?.sessionID = current
+        }
+        rig.sync()
+        let toggle = rig.toggle
+        var editRequests: [String] = []
+        rig.toggle = { id in
+            editRequests.append(id)
+            return await toggle(id)
+        }
+
+        status.refreshTools()
+        #expect(staleRow.title == "Undo AI Edit")
+        #expect(NSApp.sendAction(action, to: staleRow.target, from: staleRow))
+        status.refreshTools(withSubmenus: true)
+        let freshRow = status.aiEditItem
+        #expect(freshRow.title == (sameSession ? "Redo AI Edit" : "Undo AI Edit"))
+        #expect(NSApp.sendAction(action, to: staleRow.target, from: staleRow))
+        let freshAction = try #require(freshRow.action)
+        #expect(NSApp.sendAction(freshAction, to: freshRow.target, from: freshRow))
+
+        #expect(await eventually { rig.rig.host.aiEditMeta == .aiEdit(undone: !sameSession) })
+        #expect(editRequests == [DictationHistory.key(current)])
+        #expect(try await fixture.store.dictation(id: DictationHistory.key(current))?.aiEditUndone == !sameSession)
+        #expect(rig.last?.text == (sameSession ? Self.cleaned : Self.raw))
+        if !sameSession {
+            #expect(try await fixture.store.dictation(id: DictationHistory.key(opening))?.aiEditUndone == false)
+        }
+    }
+
     @Test func tuckedStatusMenuDoesNotRestoreIneligibleTranscriptRows() {
         let rig = rig(session: UUID())
         let statusTools = NotchMenuParityTests.FakeTools()
@@ -158,7 +212,7 @@ import Testing
         #expect(menu.item(withTitle: "Quit Halo") != nil)
     }
 
-    @Test func undoDoesNotConfirmOverASupersedingDictation() async {
+    @Test func undoDoesNotConfirmOverASupersedingDictation() async throws {
         let opening = UUID()
         let replacement = UUID()
         let rig = rig(session: opening)
@@ -171,7 +225,8 @@ import Testing
             return true
         }
 
-        await rig.tools.toggleAIEdit()
+        let command = try #require(rig.tools.aiEditCommand)
+        await rig.tools.toggleAIEdit(command)
 
         #expect(rig.rig.host.aiEditMeta == nil)
         #expect(rig.tools.aiEdit == nil)
