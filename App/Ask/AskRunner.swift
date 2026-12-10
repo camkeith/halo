@@ -172,6 +172,9 @@ actor AskRunner: AskQuitWork {
 
     func preview(in chatID: String) -> Preview? { runs[chatID]?.preview }
 
+    /// Includes retrieval, waiting for a model or slot, and terminal persistence.
+    func hasPendingReply(in chatID: String) -> Bool { runs[chatID] != nil }
+
     func isWriting() -> Bool {
         runs.values.contains { $0.producer != nil && !$0.stopping }
     }

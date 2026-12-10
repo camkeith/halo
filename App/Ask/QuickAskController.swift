@@ -4,6 +4,7 @@ import Observation
 import SwiftUI
 
 @Observable final class QuickAskController {
+    private static let idleTimeout: Duration = .seconds(15 * 60)
     private(set) var chatID: String?
     private(set) var isPresented = false
     private(set) var summons = 0
@@ -15,7 +16,10 @@ import SwiftUI
     let dictationKey: () -> String
     private let visibleFrame: () -> CGRect?
     private let present: (QuickAskPanel) -> Void
+    private let now: () -> ContinuousClock.Instant
     private let handoff: (String?, AskSession.Draft) -> Bool
+    @ObservationIgnored private var hiddenAt: ContinuousClock.Instant?
+    @ObservationIgnored private var idleSummon: Task<Void, Never>?
     @ObservationIgnored private var localMouseMonitor: Any?
     @ObservationIgnored private var globalMouseMonitor: Any?
     @ObservationIgnored private var outsideRelease: NSEvent.EventType?
@@ -23,12 +27,14 @@ import SwiftUI
     init(
         session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
         present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
+        now: @escaping () -> ContinuousClock.Instant = { .now },
         openInHalo: @escaping (String?, AskSession.Draft) -> Bool
     ) {
         self.session = session
         self.visibleFrame = visibleFrame
         self.dictationKey = dictationKey
         self.present = present
+        self.now = now
         handoff = openInHalo
         panel.onOpenInHalo = { [weak self] in self?.openInHalo() }
         panel.onHide = { [weak self] in self?.hide() }
@@ -46,7 +52,21 @@ import SwiftUI
             return
         }
         guard let frame = visibleFrame(), !frame.isEmpty else { return }
-        show(in: frame)
+        guard !isPresented, let chatID, let hiddenAt, now() - hiddenAt >= Self.idleTimeout else {
+            show(in: frame)
+            return
+        }
+        idleSummon?.cancel()
+        let session = self.session
+        idleSummon = Task { [weak self] in
+            let pending = await session.hasPendingReply(in: chatID)
+            guard let self, !Task.isCancelled else { return }
+            if !pending, session.canMoveDraft, panel.attachedSheet == nil {
+                // Keep the composer intact and detach only from the old conversation.
+                self.chatID = nil
+            }
+            show(in: frame)
+        }
     }
 
     /// Notice Open always presents the requested chat; it never toggles the panel out of sight.
@@ -63,6 +83,9 @@ import SwiftUI
     }
 
     private func show(in frame: CGRect) {
+        idleSummon?.cancel()
+        idleSummon = nil
+        hiddenAt = nil
         placement = QuickAskPlacement(visibleFrame: frame)
         summons += 1
         isPresented = true
@@ -79,6 +102,7 @@ import SwiftUI
         removeMouseMonitors()
         session.attachmentPreview.close()
         isPresented = false
+        hiddenAt = now()
         panel.orderOut(nil)
     }
 

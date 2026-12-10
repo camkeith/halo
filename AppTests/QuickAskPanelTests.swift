@@ -626,6 +626,67 @@ import Testing
         #expect(try await fixture.store.recentConversations(limit: 5).map(\.id) == [threadID])
     }
 
+    @Test func idleSummonKeepsRunningChatThenStartsFreshWithItsDraft() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let service = NewChatHeldReply(release: release.stream)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        var now = ContinuousClock.now
+        var presentations = 0
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in presentations += 1 }, now: { now },
+            openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        let panel = controller.panel
+        controller.summon()
+        let composer = try await field(in: panel)
+        composer.insertText("First question", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) { session.preview?.text == "Working" && composer.string.isEmpty }
+        let chatID = try #require(controller.chatID)
+        composer.insertText("Unsent draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        _ = try #require(session.attachPastedText(String(repeating: "Fixture words. ", count: 100)))
+        session.updateScope("chats")
+        let draft = session.draftForHandoff
+        try #require(draft.files.count == 1)
+        #expect(draft.text == "Unsent draft")
+
+        controller.hide()
+        now += .seconds(40 * 60)
+        controller.summon()
+        try await wait(in: panel) { presentations == 2 }
+        #expect(controller.chatID == chatID)
+        #expect(await service.cancellations.isEmpty)
+        release.continuation.finish()
+        await runner.waitForReply(in: chatID)
+
+        controller.hide()
+        now += .seconds(15 * 60 - 1)
+        controller.summon()
+        try await wait(in: panel) { presentations == 3 }
+        #expect(controller.chatID == chatID)
+        controller.hide()
+        now += .seconds(15 * 60)
+        controller.summon()
+        try await wait(in: panel) { presentations == 4 }
+        #expect(controller.chatID == nil)
+        #expect(controller.isPresented)
+        #expect(session.draft == draft.text)
+        #expect(session.scope == draft.scope)
+        #expect(session.draftFiles.map(\.id) == draft.files.map(\.id))
+        #expect(try await fixture.store.recentConversations(limit: 5).map(\.id) == [chatID])
+        #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().last?.reply?.state == .done)
+        #expect(controller.openChat(chatID))
+        #expect(controller.chatID == chatID)
+    }
+
     @Test func returnInIdlePanelSavesFollowUpInSameChat() async throws {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()

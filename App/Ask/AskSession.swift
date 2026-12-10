@@ -147,6 +147,10 @@ import Observation
 
     var canMoveDraft: Bool { !isSending && !isAttaching && !isChangingVersion && edit == nil }
 
+    func hasPendingReply(in chatID: String) async -> Bool {
+        await runner.hasPendingReply(in: chatID)
+    }
+
     func watchHistory(in chatID: String?) async {
         guard !Task.isCancelled else { return }
         replaceHistory([], in: chatID)
