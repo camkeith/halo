@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
+import HaloPlatform
 import HaloUI
 import SwiftUI
 import Testing
@@ -345,6 +346,145 @@ import Testing
         }
 
         func cancel(requestID: UUID) async { held.removeValue(forKey: requestID)?.resume() }
+    }
+}
+
+@Suite(.serialized) @MainActor struct ComposerDictationTests {
+    @Test(arguments: [false, true])
+    func dictationInsertsAtTheCaretInTheKeyComposer(quickAsk: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        let library = LibraryWindowModel(store: fixture.store, registry: .shipping, defaults: defaults)
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let runner = AskRunner(store: fixture.store, service: AskFirstSendTests.RecordingService(), tier: .essentials)
+        let mainSession = AskSession(store: fixture.store, runner: runner)
+        let panelSession = AskSession(store: fixture.store, runner: runner)
+        let main = MainWindowController(model: library, ask: mainSession)
+        main.window.setFrameAutosaveName("")
+        let panel = QuickAskController(
+            session: panelSession, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        defer {
+            panel.hide()
+            main.window.close()
+        }
+        panel.summon()
+        let mainField = try await composer(in: main.window)
+        let panelField = try await composer(in: panel.panel)
+        try #require(main.window.makeFirstResponder(mainField))
+        try #require(panel.panel.makeFirstResponder(panelField))
+        // Both fields remember their responder status; only the key window may receive dictation.
+        let focus = KeyWindow()
+        focus.window = quickAsk ? panel.panel : main.window
+        let field = quickAsk ? panelField : mainField
+        let session = quickAsk ? panelSession : mainSession
+        let otherSession = quickAsk ? mainSession : panelSession
+        field.insertText("the  today", replacementRange: NSRange(location: 0, length: 0))
+        field.setSelectedRange(NSRange(location: 4, length: 0))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let changeCount = board.changeCount
+        let dictation = makeDictation(defaults: defaults, board: board)
+        defer { dictation.stopListening() }
+        AskComposerDictation.install(on: dictation, main: { main }, quickAsk: { panel }, isKey: { $0 === focus.window })
+
+        dictation.startFromMenu()
+        try #require(dictation.presenter == .composer)
+        dictation.stop()
+        try await AskFirstSendTests.waitForAsk { dictation.lastOutcome != nil }
+        #expect(dictation.lastOutcome == .inserted(.verified))
+        #expect(field.string == "the blue deck today")
+        #expect(session.draft == "the blue deck today")
+        #expect(otherSession.draft.isEmpty)
+        #expect(board.changeCount == changeCount)
+
+        let target = try #require(dictation.inProcessTarget?())
+        focus.window = quickAsk ? main.window : panel.panel
+        let otherTarget = try #require(dictation.inProcessTarget?())
+        #expect(otherTarget.id != target.id)
+        #expect(!target.insert("stale"))
+        focus.window = nil
+        #expect(dictation.inProcessTarget?() == nil)
+    }
+
+    @MainActor private final class KeyWindow {
+        weak var window: NSWindow?
+    }
+
+    private func composer(in window: NSWindow) async throws -> AskComposerTextView {
+        let content = try #require(window.contentView)
+        func find() -> AskComposerTextView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? AskComposerTextView }.first
+        }
+        try await AskFirstSendTests.waitForAsk { find() != nil }
+        return try #require(find())
+    }
+
+    private func makeDictation(defaults: UserDefaults, board: NSPasteboard) -> DictationController {
+        let ax = UnexpectedAX()
+        let clock = SystemInsertionClock()
+        let inserter = TextInserter(
+            accessibility: ax, pasteboard: PasteboardWriter(pasteboard: board, sourceBundleID: "halo.test"),
+            snapshotter: UnexpectedSnapshot(),
+            poster: KeyPoster(flags: { [] }, post: { _, _ in Issue.record("Posted a key") }),
+            clock: clock, scope: { .full }, trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false })
+        let input = InputDevice(name: "Fixture", uid: "fixture", transport: .builtIn)
+        let cleanup = CleanupSettings(defaults: defaults)
+        cleanup.enabled = false
+        return DictationController(
+            .init(
+                source: FixtureKeySource(), hotkeys: { _ in G0NoHotkeys() }, shortcuts: .fixed(),
+                settings: DictationSettings(defaults: defaults, globe: { .doNothing }), capture: FixtureCapture(),
+                microphoneAccess: { .granted },
+                inputs: { .init(defaultInput: input, devices: [input], lidClosed: false) },
+                transcriber: DictationTranscriber(
+                    prewarm: { _, _ in }, begin: { _ in .ultra }, append: { _, _ in },
+                    finish: { _ in
+                        Transcript(
+                            text: "blue deck", engine: .ultra, language: .en, mode: .batch,
+                            audioMilliseconds: 100, decodeMilliseconds: 1)
+                    }, cancel: { _ in }),
+                cleaner: .passThrough, cleanupSettings: cleanup, lowPower: { false }, inserter: inserter,
+                accessibility: ax, scope: { .full }, trusted: { _ in true },
+                frontmost: { .init(pid: 100, bundleID: "test.other-app", name: "Other App", bundleURL: nil) },
+                isActive: { false }, voiceOverRunning: { false }, announcer: Announcer { _ in }, clock: clock,
+                personalization: PersonalizationSettings(defaults: defaults), commonWords: SpellCheckerCommonWords()))
+    }
+
+    private struct UnexpectedSnapshot: ClipboardSnapshotting {
+        func start() -> PendingSnapshot {
+            Issue.record("Read the clipboard")
+            let pending = PendingSnapshot()
+            pending.cancel()
+            return pending
+        }
+    }
+
+    private struct UnexpectedAX: AccessibilityClient {
+        func focusedTarget(pid: pid_t) async -> FocusRead {
+            Issue.record("Read AX focus")
+            return .unreadable
+        }
+        func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool {
+            Issue.record("Wrote through AX")
+            return false
+        }
+        func readBack(token: ElementToken) async -> TextState? {
+            Issue.record("Read back through AX")
+            return nil
+        }
+        func readRole(pid: pid_t) async { Issue.record("Read an AX role") }
+        func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
+            Issue.record("Read AX context")
+            return .empty
+        }
+        func selectedText(token: ElementToken) async -> String? {
+            Issue.record("Read an AX selection")
+            return nil
+        }
     }
 }
 

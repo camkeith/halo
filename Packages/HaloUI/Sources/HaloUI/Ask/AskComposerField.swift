@@ -55,6 +55,18 @@ public struct AskComposerFieldActions {
     public var isFocused: Bool { textView?.isFocused ?? false }
     public var window: NSWindow? { textView?.window }
 
+    /// The identity belongs to the mounted editor, not to the handle that can outlive it.
+    public var dictationFieldID: UUID? {
+        guard let view = textView, view.isFocused, view.isEditable else { return nil }
+        return view.dictationFieldID
+    }
+
+    public func insertDictation(_ text: String, into id: UUID) -> Bool {
+        guard dictationFieldID == id, let view = textView, !view.hasMarkedText() else { return false }
+        view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        return true
+    }
+
     /// Inserts at the caret, replacing the selection, as typing would (undoable).
     public func insert(_ text: String) {
         textView?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -229,6 +241,7 @@ public final class AskComposerTextView: NSTextView {
     /// Where pastes read from; tests pass a private pasteboard so the owner's clipboard is never touched.
     var pasteboard: NSPasteboard = .general
     private(set) var isFocused = false
+    let dictationFieldID = UUID()
 
     var enclosingFieldView: AskComposerFieldView? {
         var view = superview

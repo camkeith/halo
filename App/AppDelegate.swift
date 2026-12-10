@@ -150,6 +150,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 askSession = AskSession(
                     store: localStore, runner: runner, languageModels: llm, defaults: .standard,
                     openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+                AskComposerDictation.install(
+                    on: wiring.controller, main: { [weak self] in self?.mainWindowController },
+                    quickAsk: { [weak self] in self?.quickAsk })
                 NSApp.mainMenu = MainMenu.make(registry: libraryModel.state.registry)
             }
         #endif

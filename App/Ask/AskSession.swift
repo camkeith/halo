@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloUI
 import Observation
 
 /// The library owner supplies the draft and routes; the app-owned runner owns evidence retrieval.
@@ -24,6 +25,7 @@ import Observation
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
     private var history = AskHistory(chatID: nil)
+    @ObservationIgnored let composerField = AskComposerFieldHandle()
     var draft = ""
     struct DraftFile: Identifiable {
         let id = UUID().uuidString

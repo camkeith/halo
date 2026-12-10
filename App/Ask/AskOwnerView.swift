@@ -8,7 +8,7 @@ import SwiftUI
 struct AskOwnerView: View {
     @Bindable var session: AskSession
     let library: LibraryWindowModel
-    @State private var field = AskComposerFieldHandle()
+    private var field: AskComposerFieldHandle { session.composerField }
     @State private var citationPresenter = AskCitationPresenter()
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero

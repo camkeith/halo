@@ -16,6 +16,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
     private let ask: AskSession?
+    var askComposerField: AskComposerFieldHandle? { ask?.composerField }
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil) {
