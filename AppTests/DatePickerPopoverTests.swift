@@ -116,13 +116,23 @@ import Testing
     }
 
     @Test func seededCharacterSettlesWithoutAnotherKey() async throws {
-        let rig = try await PickerRig()
+        let host = PickerHost()
+        host.focusStartOnOpen = true
+        let rig = try await PickerRig(host: host)
         defer { rig.close() }
-        try await rig.focusField("day")
+        try await requirePickerCondition("initial Start focus with no picker open") {
+            rig.window.isKeyWindow && host.startIsFocused && rig.pickerWindow == nil
+        }
         try await rig.press(.character("b"))
         try await requirePickerCondition { rig.typedLineIsEditing }
-        #expect(rig.editedText == "b")
-        try await requirePickerCondition { rig.host.announcements == [DatePickerState.unreadableDate] }
+        try #require(rig.editedText == "b")
+        let message = DatePickerState.unreadableDate
+        try await requirePickerCondition("the seeded draft to settle without another key") {
+            rig.pickerItems.contains { $0.label == message }
+        }
+        try await requirePickerCondition("one announcement for the seeded draft") {
+            rig.host.announcements == [message]
+        }
         try await rig.press(.returnKey)
         #expect(rig.host.announcements == [DatePickerState.unreadableDate])
         #expect(rig.pickerWindow?.isKeyWindow == true)
@@ -1253,7 +1263,8 @@ struct PickerHostView: View {
         let marks = host.marks
         VStack(alignment: .leading, spacing: 20) {
             DateField(
-                "Start", selection: $host.start, context: host.context, marks: { _ in marks }, focus: $startFocused
+                "Start", selection: $host.start, context: host.recordingContext, marks: { _ in marks },
+                focus: $startFocused
             )
             .accessibilityIdentifier("field-start")
             .reportFrame("start", host)
