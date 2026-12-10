@@ -215,7 +215,8 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// Stops the Others track (In person turned on); it holds zeros from here, reported as `othersUnavailable`.
     public func stopOthers() {
-        guard othersRecording else { return }
+        othersAtResume = false
+        guard systemRunning else { return }
         system?.stop()
         systemRunning = false
         loseOthers(at: max(0, timeline.index(at: dependencies.now())), report: false)

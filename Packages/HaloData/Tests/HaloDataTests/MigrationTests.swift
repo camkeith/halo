@@ -289,6 +289,71 @@ import Testing
         #expect(try await store.search(.dictation, query: "personalization") == [id])
     }
 
+    @Test func aPopulatedV5StoreMigratesToMeetingCaptureWithoutReplayingRows() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let dictationID = try await old.insertDictation(
+            rawText: "a rough transcript", cleanedText: "A cleaned transcript.", bundleID: "com.apple.Notes",
+            createdAt: Date())
+        try await old.setCorrectedText(id: dictationID, text: "The synthetic blueshift dictation.")
+        _ = try await old.addWord(term: "Halocline", aliases: ["halo cline"], starred: true)
+        _ = try await old.addSnippet(trigger: "fixture signoff", expansion: "Thanks from the migration fixture.")
+        let meetingID = try await old.insertMeeting(title: "Planning session", createdAt: Date())
+        let dictation = try #require(try await old.dictation(id: dictationID))
+        let dictionary = try await old.dictionaryEntries()
+        let aliases = try await old.aliases()
+        let snippets = try await old.snippets()
+        try #require(dictionary.count == 1)
+        try #require(aliases.count == 1)
+        try #require(snippets.count == 1)
+        #expect(try await old.search(.dictation, query: "blueshift") == [dictationID])
+        await old.close()
+
+        let header = try Data(contentsOf: fixture.databaseURL).prefix(16)
+        #expect(header.count == 16)
+        #expect(header != Data("SQLite format 3\u{0}".utf8))
+
+        let upgraded = fixture.store()
+        try await upgraded.open()
+        #expect(try await upgraded.migrationIdentifiers() == identifiers)
+        #expect(try await upgraded.search(.meeting, query: "planning") == [meetingID])
+        let meeting = try #require(try await upgraded.meeting(id: meetingID))
+        #expect(meeting.title == "Planning session")
+        #expect(meeting.state == .done)
+        try await upgraded.insertLiveSegments(
+            meetingID: meetingID, track: .others,
+            segments: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "Discuss the periscope.")], onSpeakers: false)
+        #expect(try await upgraded.search(.meeting, query: "periscope") == [meetingID])
+        let segments = try await upgraded.meetingSegments(id: meetingID)
+        try #require(segments.count == 1)
+        await upgraded.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await reopened.migrationIdentifiers() == identifiers)
+        #expect(try await reopened.dictation(id: dictationID) == dictation)
+        #expect(try await reopened.search(.dictation, query: "blueshift") == [dictationID])
+        #expect(try await reopened.dictionaryEntries() == dictionary)
+        #expect(try await reopened.aliases() == aliases)
+        #expect(try await reopened.snippets() == snippets)
+        #expect(try await reopened.meeting(id: meetingID) == meeting)
+        #expect(try await reopened.search(.meeting, query: "planning") == [meetingID])
+        #expect(try await reopened.search(.meeting, query: "periscope") == [meetingID])
+        #expect(try await reopened.meetingSegments(id: meetingID) == segments)
+        let counts = try await reopened.withDatabase { db in
+            try [
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation"),
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM meeting"),
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM transcript_segment"),
+            ]
+        }
+        #expect(counts == [1, 1, 1])
+        await reopened.close()
+    }
+
     @Test func anEmptyKeyFailsItsCheck() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

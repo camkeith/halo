@@ -365,6 +365,28 @@ final class FixtureMic: MeetingMicSource {
         #expect(rig.gaps.allSatisfy { !($0.track == .others && $0.reason == .paused) })
     }
 
+    @Test func returningToInPersonWhilePausedCancelsThePendingTap() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        let system = SyntheticSystemAudio(startHostTime: base)
+
+        try rig.recorder.start()
+        rig.recorder.pause()
+        rig.recorder.startOthers(system)
+        rig.recorder.stopOthers()
+        try rig.recorder.resume()
+        #expect(system.starts == 0)
+        #expect(!rig.recorder.othersRecording)
+
+        mic.deliver(0.5, from: 0, to: 1, base: base)
+        #expect(await rig.placed(16_000, on: [.me]))
+        rig.setNow(1)
+        await rig.recorder.stop()
+        #expect(rig.sink.snapshot.begins == [.me: 0])
+        #expect(rig.captioner.count(.others) == 0)
+    }
+
     @Test func aJournalThatStopsTakingSecondsIsReportedOnce() async throws {
         let base = Self.base()
         let mic = FixtureMic()
