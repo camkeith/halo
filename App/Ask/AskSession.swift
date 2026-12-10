@@ -23,7 +23,7 @@ import Observation
     @ObservationIgnored let checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)?
     @ObservationIgnored let openSpeechModels: @MainActor () -> Void
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
-    @ObservationIgnored private let writeReplyToPasteboard: (String) -> Bool
+    @ObservationIgnored private let writeToPasteboard: (String) -> Bool
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
     private var history = AskHistory(chatID: nil)
@@ -81,7 +81,7 @@ import Observation
         openMicrophoneSettings: @escaping @MainActor () -> Void = { SystemSettingsPane.microphone.open() },
         checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)? = nil,
         openSpeechModels: @escaping @MainActor () -> Void = {},
-        writeReplyToPasteboard: ((String) -> Bool)? = nil,
+        writeToPasteboard: ((String) -> Bool)? = nil,
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
@@ -94,7 +94,7 @@ import Observation
         self.openMicrophoneSettings = openMicrophoneSettings
         self.checkSpeechStatus = checkSpeechStatus
         self.openSpeechModels = openSpeechModels
-        self.writeReplyToPasteboard = writeReplyToPasteboard ?? Self.writeToGeneralPasteboard
+        self.writeToPasteboard = writeToPasteboard ?? Self.writeToGeneralPasteboard
         self.presentReplyMenu = presentReplyMenu
     }
 
@@ -104,8 +104,8 @@ import Observation
         return board.setString(text, forType: .string)
     }
 
-    func copyReply(_ text: String) -> Bool {
-        !text.isEmpty && writeReplyToPasteboard(text)
+    func copyText(_ text: String) -> Bool {
+        !text.isEmpty && writeToPasteboard(text)
     }
 
     func dictationSource(_ id: String) async throws -> DictationRecord? {

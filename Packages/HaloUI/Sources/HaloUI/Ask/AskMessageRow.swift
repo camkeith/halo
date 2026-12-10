@@ -36,7 +36,6 @@ public struct AskMessageInput {
 }
 
 public enum AskMessageAction: String {
-    case copy = "Copy"
     case edit = "Edit"
     case addFiles = "Add Files…"
     case cancel = "Cancel"
@@ -142,6 +141,7 @@ public struct AskMessageRow: View {
     let appearance: AskAppearance
     let cards: AskCardActions
     let toggleLookIn: (String) -> LookInMenuInput?
+    let copyText: (() -> Bool)?
     let perform: (AskMessageAction) -> Void
     @State private var hover = false
     @State private var focus = false
@@ -151,7 +151,8 @@ public struct AskMessageRow: View {
     public init(
         message: AskMessageInput, editing: Binding<String>? = nil, canSend: Bool,
         canAddFiles: Bool = true, canEdit: Bool = true, appearance: AskAppearance, cards: AskCardActions,
-        toggleLookIn: @escaping (String) -> LookInMenuInput?, perform: @escaping (AskMessageAction) -> Void
+        toggleLookIn: @escaping (String) -> LookInMenuInput?, copy: (() -> Bool)? = nil,
+        perform: @escaping (AskMessageAction) -> Void
     ) {
         self.message = message
         self.editing = editing
@@ -161,6 +162,7 @@ public struct AskMessageRow: View {
         self.appearance = appearance
         self.cards = cards
         self.toggleLookIn = toggleLookIn
+        self.copyText = message.text.isEmpty ? nil : copy
         self.perform = perform
     }
 
@@ -240,8 +242,7 @@ public struct AskMessageRow: View {
                 } else if editing == nil {
                     HStack {
                         AskRowActionStrip(
-                            items: [.init(name: "Copy", symbol: copyToken == nil ? "doc.on.doc" : "checkmark")]
-                                + (canEdit ? [.init(name: "Edit", symbol: "pencil")] : []),
+                            items: actionItems,
                             revealed: hover || focus, appearance: appearance
                         ) { name in
                             if name == "Copy" { copy() } else { perform(.edit) }
@@ -267,9 +268,18 @@ public struct AskMessageRow: View {
         }.transition(.opacity)
     }
 
+    private var actionItems: [AskRowActionStrip.Item] {
+        var items: [AskRowActionStrip.Item] = []
+        if copyText != nil {
+            items.append(.init(name: "Copy", symbol: copyToken == nil ? "doc.on.doc" : "checkmark"))
+        }
+        if canEdit { items.append(.init(name: "Edit", symbol: "pencil")) }
+        return items
+    }
+
     @ViewBuilder private var rowActions: some View {
         if editing == nil && !message.queued {
-            Button("Copy") { copy() }
+            if copyText != nil { Button("Copy") { copy() } }
             if canEdit { Button("Edit") { perform(.edit) } }
             if message.ordinal > 1 { Button("Previous version") { perform(.previous) } }
             if message.ordinal < message.count { Button("Next version") { perform(.next) } }
@@ -277,7 +287,7 @@ public struct AskMessageRow: View {
     }
 
     private func copy() {
-        perform(.copy)
+        guard copyText?() == true else { return }
         let token = UUID()
         copyToken = token
         Task {

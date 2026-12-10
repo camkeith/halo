@@ -182,6 +182,7 @@ enum AskViewInputs {
                         guard let draft else { return nil }
                         return session.toggleEditScope(draft.id, kind: kind).map { lookIn($0).menu }
                     },
+                    copy: { session.copyText(version.text) },
                     perform: { action in
                         switch action {
                         case .edit: session.beginEdit(version)
@@ -264,7 +265,7 @@ enum AskViewInputs {
                         default: break
                         }
                     },
-                    copy: { session.copyReply(text) },
+                    copy: { session.copyText(text) },
                     presentMenu: session.presentReplyMenu,
                     perform: { action in
                         switch action {
