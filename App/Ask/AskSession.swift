@@ -46,6 +46,7 @@ import Observation
     private(set) var notice: String?
     private(set) var recent: [AskConversationRow] = []
     private(set) var activity: [String: AskRunner.Activity] = [:]
+    var notices: AskNotices?
     private(set) var transcript: Transcript?
     private(set) var preview: AskRunner.Preview?
     private(set) var queuedMessage: AskRunner.QueuedMessage?
@@ -279,6 +280,10 @@ import Observation
     func cancelQueuedReply(in chatID: String, versionID: String) async {
         guard !isRevealingSearch, transcript?.thread.id == chatID else { return }
         await runner.cancelQueuedReply(chatID: chatID, versionID: versionID)
+    }
+
+    func chatRow(_ row: AskConversationRow) -> AskChatRowInput {
+        AskViewInputs.chatRow(row, activity: activity[row.id], unread: notices?.unread.contains(row.id) == true)
     }
 
     func watchActivity(updateCount: (Int) -> Void = { _ in }) async {

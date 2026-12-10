@@ -6,8 +6,10 @@ import SwiftUI
 
 /// Map stored values into the package's presentation inputs without giving HaloUI access to the library.
 enum AskViewInputs {
-    static func chatRow(_ row: AskConversationRow, activity: AskRunner.Activity?) -> AskChatRowInput {
-        .init(id: row.id, title: row.title, updatedAt: row.updatedAt, state: chatState(activity))
+    static func chatRow(_ row: AskConversationRow, activity: AskRunner.Activity?, unread: Bool) -> AskChatRowInput {
+        .init(
+            id: row.id, title: row.title, updatedAt: row.updatedAt,
+            state: activity == nil && unread ? .unread : chatState(activity))
     }
 
     private static func chatState(_ activity: AskRunner.Activity?) -> AskChatRowInput.State {

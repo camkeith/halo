@@ -99,6 +99,7 @@ actor AskRunner: AskQuitWork {
     private let retriever: AskRetriever
     private let appendTurn: AppendTurn
     private let now: @Sendable () -> Date
+    private let replyCompleted: @MainActor @Sendable (String, String) -> Void
     private var admission: AskAdmission<String>
     private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
     private var runs: [String: Run] = [:]
@@ -114,13 +115,15 @@ actor AskRunner: AskQuitWork {
 
     init(
         store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
-        appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now }
+        appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
+        replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in }
     ) {
         self.store = store
         self.service = service
         retriever = AskRetriever(store: store, tier: tier)
         admission = AskAdmission(tier: tier)
         self.now = now
+        self.replyCompleted = replyCompleted
         self.appendTurn =
             appendTurn ?? { chat, parent, version, attachments in
                 try await store.appendTurn(
@@ -676,6 +679,7 @@ actor AskRunner: AskQuitWork {
         }
         do {
             try await terminal.value
+            if state == .done { await replyCompleted(chatID, thread.title) }
             if let failure { log(AskLogLine.failed(failure)) }
             log(
                 AskLogLine.run(

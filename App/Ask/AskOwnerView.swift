@@ -152,7 +152,7 @@ struct AskOwnerView: View {
             kinds: [.dictations], hasLibraryItems: !dictations.isEmpty,
             dictationKey: library.state.dictationKeyName,
             starters: starterResult?.inputs == inputs ? starterResult?.questions ?? [] : [],
-            chats: session.recent.map { AskViewInputs.chatRow($0, activity: session.activity[$0.id]) })
+            chats: session.recent.map(session.chatRow))
         return AskLandingView(
             state: state, appearance: appearance, leaving: chatID != nil, shortcut: landingShortcut,
             fillStarter: { question in
@@ -317,7 +317,7 @@ private struct AskAllChatsView: View {
                 EmptyStateView(title: "Chats are unavailable", sentence: "Try opening the list again.")
             } else {
                 AskChatListView(
-                    chats: chats.map { AskViewInputs.chatRow($0, activity: session.activity[$0.id]) },
+                    chats: chats.map(session.chatRow),
                     now: library.state.now, open: open, moveToTrash: library.moveChatToTrash)
             }
         }

@@ -41,6 +41,23 @@ import SwiftUI
             return
         }
         guard let frame = visibleFrame(), !frame.isEmpty else { return }
+        show(in: frame)
+    }
+
+    /// Notice Open always presents the requested chat; it never toggles the panel out of sight.
+    func openChat(_ id: String) -> Bool {
+        guard chatID == id || (panel.attachedSheet == nil && session.canMoveDraft),
+            let frame = visibleFrame(), !frame.isEmpty
+        else { return false }
+        if chatID != id {
+            session.attachmentPreview.close()
+            chatID = id
+        }
+        show(in: frame)
+        return true
+    }
+
+    private func show(in frame: CGRect) {
         placement = QuickAskPlacement(visibleFrame: frame)
         summons += 1
         isPresented = true
@@ -48,6 +65,7 @@ import SwiftUI
         panel.contentView?.layoutSubtreeIfNeeded()
         present(panel)
         field.focus()
+        session.notices?.refreshVisibility()
     }
 
     func hide() {
@@ -68,6 +86,7 @@ import SwiftUI
             field.focus()
             return
         }
+        if let chatID { session.notices?.movedToMain(chatID) }
         chatID = nil
         session.clearAfterHandoff()
     }
@@ -82,6 +101,7 @@ import SwiftUI
             } else {
                 await session.sendFirst { id in
                     chatID = id
+                    session.notices?.quickOpened(id)
                     applyFrame()
                 }
             }
@@ -147,7 +167,10 @@ private struct QuickAskContent: View {
             ZStack(alignment: .bottom) {
                 if let id {
                     VStack(spacing: 0) {
-                        header(controller, title: session.transcript?.thread.title ?? "Quick Ask")
+                        header(
+                            controller,
+                            title: session.transcript.flatMap { $0.thread.id == id ? $0.thread.title : nil }
+                                ?? "Quick Ask")
                         AskThreadSurface(
                             rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }.map {
                                 AskViewInputs.rows(
@@ -179,6 +202,10 @@ private struct QuickAskContent: View {
             .animation(nil, value: id)
             .transaction { $0.animation = nil }
             .task { await session.watchActivity() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
+                event in
+                if event.object as? NSWindow === controller.panel { session.notices?.refreshVisibility() }
+            }
             .task(id: id) {
                 if let id { await session.watchChat(id) }
             }

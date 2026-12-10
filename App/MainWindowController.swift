@@ -17,6 +17,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private let dictations: DictationsModel?
     private let ask: AskSession?
     var askComposerField: AskComposerFieldHandle? { ask?.composerField }
+    var askNotices: AskNotices? { ask?.notices }
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
     init(model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil) {
@@ -154,6 +155,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         dictations?.stopPlayback()
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        ask?.notices?.refreshVisibility()
+    }
+
     // MARK: Focus around the overlay (D10)
 
     /// Remembers the first responder as the overlay opens and gives focus back to it after the overlay closes.
@@ -215,6 +220,22 @@ private struct MainWindowHost: View {
 
     var body: some View {
         MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
+            .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
+            .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                ask?.notices?.refreshVisibility()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let notices = ask?.notices, let notice = notices.notice, notice.destination == .mainWindow {
+                    HStack(spacing: HaloTokens.Spacing.sm) {
+                        Text(notice.message).haloTextStyle(HaloTokens.Typography.body)
+                        Button("Open") { notices.open(notice) }.buttonStyle(HaloButtonStyle(.secondary))
+                    }
+                    .padding(HaloTokens.Spacing.sm)
+                    .frame(maxWidth: .infinity)
+                    .background(HaloTokens.Color.surface.color)
+                }
+            }
             .task {
                 await ask?.watchActivity { count in
                     if model.state.askWorkingCount != count { model.state.askWorkingCount = count }

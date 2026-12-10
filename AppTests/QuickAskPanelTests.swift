@@ -157,6 +157,120 @@ import Testing
         await owner.close()
     }
 
+    @Test func unseenCompletionMarksTheMountedRecentRowUnread() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let service = NewChatHeldReply(release: release.stream)
+        let app = AppDelegate()
+        let visibility = NoticeVisibility()
+        visibility.value.mainIsActiveAndKey = true
+        app.configureLibrary(
+            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
+            defaults: LibraryTestStore.defaults(), askVisibility: { visibility.value },
+            makeStore: { _ in fixture.store })
+        await app.openStore()
+        let runner = try #require(app.libraryModel.askRunner)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "What did we decide?", sentAt: .now,
+            lookIn: AskScope(shipped: [.dictations, .chats]))
+        let title = "Fixture decision"
+        let chat = try await fixture.store.createConversation(
+            title: title, firstVersion: version, attachments: [], at: version.sentAt)
+        let main = app.makeMainWindowController()
+        let window = main.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        try await selectAskInSidebar(of: window, model: app.libraryModel)
+        let content = try #require(window.contentView)
+        func recentValue() -> String? {
+            allViews(in: content).first { $0.accessibilityLabel() == title }?.accessibilityValue() as? String
+        }
+        try await wait(in: window) { recentValue() != nil }
+        try await runner.enqueue(
+            chatID: chat, versionID: version.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096))
+        try await wait(in: window) { recentValue()?.contains("Writing") == true }
+        release.continuation.finish()
+        await runner.waitForReply(in: chat)
+        let saved = try await fixture.store.conversation(id: chat)
+        try #require(saved?.selectedPath().last?.reply?.state == .done)
+        try await wait(in: window) { recentValue()?.contains("Unread") == true }
+        let notices = try #require(main.askNotices)
+        #expect(notices.unread == [chat])
+        #expect(notices.notice?.message == "Answer ready in Fixture decision")
+        #expect(notices.notice?.destination == .mainWindow)
+
+        let recent = try #require(allViews(in: content).first { $0.accessibilityLabel() == title })
+        visibility.value.mainChat = chat
+        try #require(recent.accessibilityPerformPress())
+        try await wait(in: window) { app.libraryModel.state.path.last == .item(.chat, chat) && notices.unread.isEmpty }
+        #expect(notices.notice == nil)
+        notices.completed(chatID: chat, title: title)
+        #expect(notices.unread.isEmpty)
+        #expect(notices.notice == nil)
+    }
+
+    @Test(arguments: [true, false]) func unseenQuickAskNoticeReopensTheOriginalChat(usesIsland: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let service = NewChatHeldReply(release: release.stream)
+        let visibility = NoticeVisibility()
+        visibility.value.usesIsland = usesIsland
+        let notices = AskNotices(
+            visibility: { visibility.value },
+            openChat: { id, quick in
+                guard quick else { return false }
+                return visibility.panel?.openChat(id) == true
+            })
+        let clock = Date(timeIntervalSince1970: 1_000)
+        let runner = AskRunner(
+            store: fixture.store, service: service, tier: .essentials, now: { clock },
+            replyCompleted: { chat, title in notices.completed(chatID: chat, title: title) })
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        session.notices = notices
+        let panel = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        visibility.panel = panel
+        defer { panel.hide() }
+        panel.summon()
+        let composer = try await field(in: panel.panel)
+        composer.insertText("What did we decide?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel.panel))
+        try await wait(in: panel.panel) { session.preview?.text == "Working" }
+        let chat = try #require(panel.chatID)
+        try await wait(in: panel.panel) { session.activity[chat] == .writing(since: clock) }
+        // An open main window on the same route still does not count if it is not the active, key window.
+        visibility.value.mainChat = chat
+        panel.newChat()
+        panel.hide()
+        release.continuation.finish()
+        await runner.waitForReply(in: chat)
+        let notice = try #require(notices.notice)
+        #expect(notice.destination == (usesIsland ? .island : .floatingBar))
+        #expect(notices.unread == [chat])
+        notices.open(notice)
+        #expect(panel.isPresented)
+        #expect(panel.chatID == chat)
+        #expect(notices.unread.isEmpty)
+        #expect(notices.notice == nil)
+        try await wait(in: panel.panel) { session.transcript?.thread.selectedPath().last?.reply?.text == "Finished" }
+        visibility.value.quickChat = chat
+        notices.completed(chatID: chat, title: notice.title)
+        #expect(notices.unread.isEmpty)
+        #expect(notices.notice == nil)
+    }
+
+    private final class NoticeVisibility {
+        var value = AskNotices.Visibility()
+        weak var panel: QuickAskController?
+    }
+
     private func selectAskInSidebar(of window: NSWindow, model: LibraryWindowModel) async throws {
         let content = try #require(window.contentView)
         let sections = model.state.registry.visibleSections(in: .primary)

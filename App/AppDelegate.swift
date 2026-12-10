@@ -252,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         arguments: [String], service: any AskStreamingService, tier: HardwareTier,
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
         quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
+        askVisibility: (() -> AskNotices.Visibility)? = nil,
         makeStore: (Bool) -> LocalStore = { AppDelegate.makeLibraryStore(preview: $0) }
     ) {
         previewsAsk = Self.admitsAskPreview(arguments: arguments)
@@ -261,13 +262,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         localStore = store
         #if DEBUG
             guard previewsAsk else { return }
-            let runner = AskRunner(store: store, service: service, tier: tier)
+            let notices = AskNotices(
+                visibility: askVisibility ?? { [weak self] in self?.askVisibility ?? .init() },
+                openChat: { [weak self] id, quick in self?.openAskAnswer(id, inQuickAsk: quick) ?? false })
+            let runner = AskRunner(
+                store: store, service: service, tier: tier,
+                replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) })
             askRunner = runner
             askQuit = AskQuit(runner: runner)
             libraryModel.askRunner = runner
             askSession = AskSession(
                 store: store, runner: runner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
+            askSession?.notices = notices
             if let quickAskRegistration {
                 let state = QuickAskChordState(defaults: defaults)
                 let shortcut = QuickAskShortcut(state: state, registration: quickAskRegistration) { [weak self] in
@@ -316,6 +323,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
+        private var askVisibility: AskNotices.Visibility {
+            let state = libraryModel.state
+            let mainChat: String? =
+                if state.section == .ask, state.overlay == nil, case .item(.chat, let id)? = state.path.last {
+                    id
+                } else { nil }
+            let quickChat: String? =
+                if let quickAsk, quickAsk.isPresented, quickAsk.panel.isVisible,
+                    quickAsk.panel.occlusionState.contains(.visible)
+                { quickAsk.chatID } else { nil }
+            let mainKey = mainWindowController?.window.isKeyWindow == true
+            return .init(
+                mainIsActiveAndKey: NSApp.isActive && mainKey, mainChat: mainChat, quickChat: quickChat,
+                usesIsland: floatingBar?.showsOnIsland == true)
+        }
+
+        private func openAskAnswer(_ id: String, inQuickAsk: Bool) -> Bool {
+            if inQuickAsk { return quickAsk?.openChat(id) == true }
+            libraryModel.state.select(.section(.ask))
+            libraryModel.state.lens.query = ""
+            libraryModel.state.overlay = nil
+            libraryModel.state.open(.item(.chat, id))
+            showMainWindow()
+            return true
+        }
+
         /// Explicit preview only. Restore an acknowledged shortcut once the panel can receive it.
         private func installQuickAskPreview(_ store: LocalStore) async {
             guard previewsAsk, quickAsk == nil, let askRunner else { return }
@@ -330,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, runner: askRunner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) })
             session.dictation = dictation?.controller
+            session.notices = askSession?.notices
             quickAsk = QuickAskController(
                 session: session,
                 visibleFrame: {
