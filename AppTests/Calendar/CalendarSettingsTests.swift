@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -50,12 +51,74 @@ import Testing
         #expect(fixture.button(titled: "Show My Calendar") == nil)
     }
 
+    @Test func weekNumbersCheckboxRoundTripsTheSetting() throws {
+        let fixture = try AccessFixture(authorization: .fullAccess)
+        defer { fixture.close() }
+
+        let checkbox = try #require(fixture.button(titled: "Show week numbers"))
+        let store = CalendarSettingsStore(defaults: fixture.defaults)
+        #expect(checkbox.state == .off)
+        #expect(!store.load().showWeekNumbers)
+
+        checkbox.performClick(nil)
+        #expect(fixture.section.settings.showWeekNumbers)
+        #expect(store.load().showWeekNumbers)
+
+        checkbox.performClick(nil)
+        #expect(!fixture.section.settings.showWeekNumbers)
+        #expect(!store.load().showWeekNumbers)
+    }
+
+    @Test(
+        .enabled(if: AXIsProcessTrusted()),
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
+    )
+    func weekNumbersCheckboxUpdatesTheMountedCalendar() async throws {
+        let fixture = try AccessFixture(authorization: .fullAccess)
+        defer { fixture.close() }
+        let checkbox = try #require(fixture.button(titled: "Show week numbers"))
+        let section = fixture.section
+        let day = FakeCalendar.date(9)
+        let calendarWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        calendarWindow.isReleasedWhenClosed = false
+        defer { calendarWindow.close() }
+        calendarWindow.contentView = NSHostingView(rootView: CalendarSectionView(section: section))
+        let identifier = "calendar-week-numbers-\(UUID())"
+        calendarWindow.setAccessibilityIdentifier(identifier)
+        calendarWindow.orderFront(nil)
+
+        func showsWeekRows(_ count: Int) async -> Bool {
+            await eventually {
+                let labels = AXFrames.read(windowIdentifier: identifier).map(\.label)
+                return labels.contains(section.title) && labels.filter { $0.hasPrefix("Week ") }.count == count
+            }
+        }
+
+        section.show(.week, containing: day)
+        try #require(await showsWeekRows(0))
+        checkbox.performClick(nil)
+        #expect(await showsWeekRows(1))
+
+        section.show(.month, containing: day)
+        #expect(await showsWeekRows(6))
+        checkbox.performClick(nil)
+        #expect(await showsWeekRows(0))
+
+        checkbox.performClick(nil)
+        try #require(await showsWeekRows(6))
+        section.show(.year, containing: day)
+        #expect(await showsWeekRows(0))
+    }
+
     @MainActor private final class AccessFixture {
         let backend: FakeCalendarBackend
         let service: CalendarService
         let section: CalendarSection
         let workspace = FakeCalendarWorkspace()
         let controller: SettingsWindowController
+        let defaults: UserDefaults
         let window: NSWindow
         let pane: NSView
 
@@ -68,7 +131,7 @@ import Testing
                 workspaceCenter: NotificationCenter())
             let model = CalendarModel(
                 service: service, period: CalendarPeriod(view: .week, interval: CalendarModelHarness.week))
-            let defaults = try #require(UserDefaults(suiteName: "CalendarSettingsTests.\(UUID())"))
+            defaults = try #require(UserDefaults(suiteName: "CalendarSettingsTests.\(UUID())"))
             let library = LibraryWindowModel(store: nil, defaults: defaults)
             section = CalendarSection(
                 model: model, settingsStore: CalendarSettingsStore(defaults: defaults),

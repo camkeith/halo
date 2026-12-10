@@ -20,6 +20,7 @@ struct CalendarSettingsPane: View {
             Section("Week") {
                 choiceRow("Days per week", options: [("7", 7), ("5", 5)], key: \.daysPerWeek)
                 choiceRow("Swipe moves by", options: [("Day", false), ("Week", true)], key: \.swipeByWeek)
+                CalendarWeekNumbersCheckbox(isOn: binding(\.showWeekNumbers)).fixedSize()
             }
         }
     }
@@ -67,6 +68,32 @@ struct CalendarSettingsPane: View {
     ) -> some View {
         LabeledContent(label) {
             CalendarChoiceField(label: label, options: options, selection: binding(key)).fixedSize()
+        }
+    }
+}
+
+private struct CalendarWeekNumbersCheckbox: NSViewRepresentable {
+    @Binding var isOn: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        NSButton(
+            checkboxWithTitle: "Show week numbers", target: context.coordinator,
+            action: #selector(Coordinator.commit(_:)))
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        let binding = $isOn
+        context.coordinator.onChange = { binding.wrappedValue = $0 }
+        button.state = isOn ? .on : .off
+    }
+
+    final class Coordinator: NSObject {
+        var onChange: (Bool) -> Void = { _ in }
+
+        @objc func commit(_ button: NSButton) {
+            onChange(button.state == .on)
         }
     }
 }
