@@ -114,6 +114,24 @@ struct AskBubbleLayout: Layout {
     }
 }
 
+#if DEBUG
+    // A non-interactive geometry marker for the hosted display-cycle regression.
+    private struct AskBubbleGeometryMarker: NSViewRepresentable {
+        private final class Marker: NSView {
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        }
+
+        func makeNSView(context: Context) -> NSView {
+            let view = Marker()
+            view.identifier = NSUserInterfaceItemIdentifier("AskBubbleGeometry")
+            view.setAccessibilityElement(false)
+            return view
+        }
+
+        func updateNSView(_ nsView: NSView, context: Context) {}
+    }
+#endif
+
 public struct AskMessageRow: View {
     let message: AskMessageInput
     /// A binding is present only while editing this version. Card and Look in changes also belong to that draft.
@@ -191,6 +209,9 @@ public struct AskMessageRow: View {
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble))
                 .overlay {
+                    #if DEBUG
+                        AskBubbleGeometryMarker().allowsHitTesting(false).accessibilityHidden(true)
+                    #endif
                     if edgeWidth > 0 {
                         RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble).strokeBorder(
                             AskAppearance.borderHC.color, lineWidth: edgeWidth)
