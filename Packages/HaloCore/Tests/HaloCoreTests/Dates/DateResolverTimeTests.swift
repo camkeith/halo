@@ -28,8 +28,18 @@ import Testing
         for (text, hour) in cases {
             #expect(us.resolveTime(text) == time(hour), "\(text)")
         }
+    }
+
+    @Test func zeroPaddingMakesTheHourLiteralUnlessMeridiemIsExplicit() {
         #expect(us.resolveTime("6:30") == time(18, 30))
         #expect(us.resolveTime("06") == time(6))
+        #expect(us.resolveTime("06:30") == time(6, 30))
+        #expect(us.resolveTime("06:30pm") == time(18, 30))
+
+        let morning = ResolvedDate(date: DateFixture.date(2026, 12, 8, 6, 30), hasDay: true, hasTime: true)
+        let evening = ResolvedDate(date: DateFixture.date(2026, 12, 8, 18, 30), hasDay: true, hasTime: true)
+        #expect(us.resolve("tomorrow at 06:30", now: DateFixture.now, preference: .upcoming) == morning)
+        #expect(us.resolve("tomorrow at 6:30", now: DateFixture.now, preference: .upcoming) == evening)
     }
 
     @Test func bareHoursOnTwentyFourHourMac() {

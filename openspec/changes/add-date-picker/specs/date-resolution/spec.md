@@ -92,7 +92,7 @@ The resolver SHALL read "3pm", "3 pm", "3p", "3:30pm", "3:30 p.m.", "330pm", "15
 
 ### Requirement: Bare hours follow the hour cycle
 
-On a Mac whose locale uses a 12-hour cycle, a bare hour SHALL read 7 to 11 as AM, 12 as noon, 1 to 6 as PM, and 0 and 13 to 23 as 24-hour times. On a 24-hour Mac (including the 24-hour switch on a US locale) a bare hour SHALL be literal. A bare number SHALL be read as an hour only as the time part of a phrase or as the whole input of the time field.
+Without an explicit AM or PM, on a 12-hour Mac the resolver SHALL read unpadded 1 to 6 as PM, 7 to 11 as AM, and 12 as noon. Zero-padded hours, 0, and 13 to 23 SHALL be literal. On a 24-hour Mac, all hours without AM or PM SHALL be literal. These rules apply with or without minutes, within phrases and as whole input to both `resolve` and `resolveTime`. Explicit AM or PM SHALL take precedence over padding.
 
 #### Scenario: Bare evening hour on a 12-hour Mac
 - **WHEN** "6" is resolved at 6:44 PM on December 7, 2026 with an en_US calendar and the upcoming preference
@@ -101,6 +101,11 @@ On a Mac whose locale uses a 12-hour cycle, a bare hour SHALL read 7 to 11 as AM
 #### Scenario: Bare morning hour
 - **WHEN** "at 9" is resolved at 6:44 PM on December 7, 2026 with an en_US calendar and the upcoming preference
 - **THEN** the result is December 8, 2026 at 9:00 AM
+
+#### Scenario: Zero-padded hour on a 12-hour Mac
+- **WHEN** `resolveTime` reads "06", "06:30", "6:30" and "06:30pm" on an en_US calendar
+- **THEN** it returns 06:00, 06:30, 18:30 and 18:30 respectively
+- **AND** on December 7, 2026, "tomorrow at 06:30" resolves to December 8 at 6:30 AM and "tomorrow at 6:30" resolves to December 8 at 6:30 PM
 
 #### Scenario: Bare hour on a 24-hour Mac
 - **WHEN** "6" is resolved at 05:00 on December 7, 2026 with an en_GB calendar and the upcoming preference
