@@ -850,7 +850,7 @@ import Testing
         try #require(condition(), sourceLocation: sourceLocation)
     }
 
-    private actor NewChatHeldReply: AskStreamingService {
+    actor NewChatHeldReply: AskStreamingService {
         let release: AsyncStream<Void>
         private(set) var cancellations: [UUID] = []
 

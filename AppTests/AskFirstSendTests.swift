@@ -616,6 +616,93 @@ import Testing
         #expect(board.changeCount == changeCount)
     }
 
+    @Test func outsideClickKeepsQuickAskDraftAndRunningReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let file = fixture.support.appending(path: "plan.txt")
+        try Data("Synthetic plan".utf8).write(to: file)
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        let service = QuickAskPanelTests.NewChatHeldReply(release: release.stream)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner, chooseFiles: { _ in [file] },
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, openInHalo: { _, _ in false })
+        controller.summon()
+        defer { controller.hide() }
+        let panel = controller.panel
+        let field = try await composer(in: panel)
+        try #require(panel.makeFirstResponder(field))
+        field.insertText("First question", replacementRange: NSRange(location: 0, length: 0))
+        field.keyDown(with: Key.returnKey.event(in: panel))
+        try await AskFirstSendTests.waitForAsk { session.preview?.text == "Working" && field.string.isEmpty }
+        let chat = try #require(controller.chatID)
+        field.insertText("Keep this draft", replacementRange: NSRange(location: 0, length: 0))
+        await session.attachFiles(in: panel)
+        session.updateScope("chats")
+        let card = try #require(session.draftFiles.first?.id)
+
+        let outside = MouseDestination(
+            contentRect: CGRect(x: 12, y: 12, width: 40, height: 40), styleMask: .borderless,
+            backing: .buffered, defer: false)
+        defer { outside.orderOut(nil) }
+        func send(_ type: NSEvent.EventType, to window: NSWindow) throws {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: CGPoint(x: 10, y: 10), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+            NSApp.sendEvent(event)
+        }
+        func clickOutside() throws {
+            try send(.leftMouseDown, to: outside)
+            try send(.leftMouseUp, to: outside)
+        }
+        panel.addChildWindow(outside, ordered: .above)
+        try clickOutside()
+        #expect(controller.isPresented)
+        panel.removeChildWindow(outside)
+
+        try send(.leftMouseDown, to: outside)
+        try send(.leftMouseDragged, to: outside)
+        #expect(controller.isPresented)
+        try send(.leftMouseUp, to: panel)
+        #expect(controller.isPresented)
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let dictation = makeDictation(defaults: LibraryTestStore.defaults(), board: board)
+        defer { dictation.stopListening() }
+        session.dictation = dictation
+        AskComposerDictation.install(on: dictation, main: { nil }, quickAsk: { controller }, isKey: { $0 === panel })
+        try #require(panel.makeFirstResponder(field))
+        let fieldID = try #require(controller.field.dictationFieldID)
+        dictation.startFromComposer(fieldID: fieldID)
+        try #require(dictation.composerFieldID == fieldID)
+        try clickOutside()
+        #expect(controller.isPresented)
+        dictation.cancelFromComposer(fieldID: fieldID)
+
+        try clickOutside()
+        try #require(!controller.isPresented, "An ordinary outside click must hide Quick Ask")
+        try #require(!panel.isVisible)
+        try #require(controller.openChat(chat))
+        #expect(field.string == "Keep this draft")
+        #expect(session.draftFiles.map(\.id) == [card])
+        #expect(session.scope.kinds == [.dictations])
+        #expect(session.preview?.text == "Working")
+        release.continuation.finish()
+        await runner.waitForReply(in: chat)
+        #expect(try await fixture.store.conversation(id: chat)?.selectedPath().first?.reply?.state == .done)
+    }
+
+    private final class MouseDestination: NSWindow {
+        override func sendEvent(_ event: NSEvent) {}
+    }
+
     @Test(arguments: [false, true])
     func micWithoutPermissionShowsOpenSettings(quickAsk: Bool) async throws {
         try await checkMicRecovery(quickAsk: quickAsk, permission: .denied)

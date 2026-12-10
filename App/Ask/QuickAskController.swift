@@ -16,6 +16,9 @@ import SwiftUI
     private let visibleFrame: () -> CGRect?
     private let present: (QuickAskPanel) -> Void
     private let handoff: (String?, AskSession.Draft) -> Bool
+    @ObservationIgnored private var localMouseMonitor: Any?
+    @ObservationIgnored private var globalMouseMonitor: Any?
+    @ObservationIgnored private var outsideRelease: NSEvent.EventType?
 
     init(
         session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
@@ -34,6 +37,8 @@ import SwiftUI
         hosting.sizingOptions = []
         panel.contentView = hosting
     }
+
+    isolated deinit { removeMouseMonitors() }
 
     func summon() {
         if isPresented, panel.isKeyWindow {
@@ -65,14 +70,58 @@ import SwiftUI
         panel.contentView?.layoutSubtreeIfNeeded()
         present(panel)
         field.focus()
+        installMouseMonitors()
         session.notices?.refreshVisibility()
     }
 
     func hide() {
         guard isPresented else { return }
+        removeMouseMonitors()
         session.attachmentPreview.close()
         isPresented = false
         panel.orderOut(nil)
+    }
+
+    private func installMouseMonitors() {
+        guard localMouseMonitor == nil, globalMouseMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.observeMouse(event, global: true) }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.observeMouse(event, global: false) }
+            return event
+        }
+    }
+
+    private func removeMouseMonitors() {
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
+        localMouseMonitor = nil
+        globalMouseMonitor = nil
+        outsideRelease = nil
+    }
+
+    private func observeMouse(_ event: NSEvent, global: Bool) {
+        guard isPresented, panel.isVisible else { return }
+        let target = global ? nil : event.window
+        let point = global ? event.cgEvent?.unflippedLocation ?? NSEvent.mouseLocation : event.locationInWindow
+        let windows = [panel as NSWindow] + (panel.childWindows ?? [])
+        let inside = windows.contains { window in
+            window === target || (target == nil && window.isVisible && window.frame.contains(point))
+        }
+        let dictating = field.mountedFieldID.map { session.dictation?.composerFieldID == $0 } ?? false
+        let canDismiss = !inside && !dictating && panel.attachedSheet == nil
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown:
+            // Wait for release so a Finder press can become a drag into the panel.
+            outsideRelease = canDismiss ? (event.type == .leftMouseDown ? .leftMouseUp : .rightMouseUp) : nil
+        case .leftMouseUp, .rightMouseUp:
+            guard outsideRelease == event.type else { return }
+            outsideRelease = nil
+            if canDismiss { hide() }
+        default: break
+        }
     }
 
     func openInHalo() {
@@ -84,6 +133,7 @@ import SwiftUI
             isPresented = true
             present(panel)
             field.focus()
+            installMouseMonitors()
             return
         }
         if let chatID { session.notices?.movedToMain(chatID) }
