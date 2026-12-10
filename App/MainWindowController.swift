@@ -83,8 +83,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     @objc func libraryBack(_ sender: Any?) {
+        guard !hasKeyCalendarPopover else { return }
         showAndPerform(.back)
     }
+
+    var hasKeyCalendarPopover: Bool { calendar?.popovers.isKey == true }
 
     @objc func showCommandPalette(_ sender: Any?) {
         showAndPerform(.palette)
@@ -177,6 +180,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         if menuItem.action == #selector(goToDate(_:)) { return goToDateAction != nil }
+        if menuItem.action == #selector(libraryBack(_:)), hasKeyCalendarPopover { return false }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
     }

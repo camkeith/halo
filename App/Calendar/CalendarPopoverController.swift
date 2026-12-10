@@ -11,6 +11,12 @@ import SwiftUI
     private var afterClose: (() -> Void)?
     private var outsideClick: ((NSEvent) -> Bool)?
     private(set) var suppressesAnchorActivation = false
+    var isKey: Bool { popover.isShown && popover.contentViewController?.view.window?.isKeyWindow == true }
+
+    private final class KeyboardRoot<Content: View>: NSHostingView<Content> {
+        override var acceptsFirstResponder: Bool { true }
+        override func becomeFirstResponder() -> Bool { true }
+    }
 
     isolated deinit { stopMonitoring() }
 
@@ -18,6 +24,7 @@ import SwiftUI
         beside anchor: NSView, reduceMotion: Bool, placementKind: AnchorKind = .block, content: some View,
         outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
         handleKey: ((NSEvent) -> Bool)? = nil,
+        keyboardClose: (() -> Void)? = nil,
         onClose: @escaping () -> Void
     )
         -> Bool
@@ -26,9 +33,18 @@ import SwiftUI
         stopMonitoring()
         let width: CGFloat = placementKind == .header ? 280 : 320
         let placement = placement(for: anchor, in: window, width: width, kind: placementKind)
-        let host = NSHostingController(
-            rootView: content.frame(width: width).frame(maxHeight: max(1, placement.maxHeight)))
-        host.sizingOptions = []
+        let body = content.frame(width: width).frame(maxHeight: max(1, placement.maxHeight))
+        let host: NSViewController
+        if keyboardClose != nil {
+            let root = KeyboardRoot(rootView: body)
+            root.sizingOptions = []
+            host = NSViewController()
+            host.view = root
+        } else {
+            let hostingController = NSHostingController(rootView: body)
+            hostingController.sizingOptions = []
+            host = hostingController
+        }
         popover.behavior = .applicationDefined
         popover.animates = !reduceMotion
         popover.delegate = self
@@ -44,12 +60,19 @@ import SwiftUI
             finishClose()
             return false
         }
+        if keyboardClose != nil, let child = host.view.window {
+            child.makeKey()
+            child.makeFirstResponder(host.view)
+        }
         var mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if handleKey != nil { mask.insert(.keyDown) }
+        if handleKey != nil || keyboardClose != nil { mask.insert(.keyDown) }
         monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self, weak window, weak host] event in
             guard let self else { return event }
             if event.type == .keyDown {
-                guard let child = host?.view.window, event.window === child else { return event }
+                guard let root = host?.view, let child = root.window, event.window === child else { return event }
+                if let keyboardClose, Self.handleDetailKey(event, in: child, root: root, close: keyboardClose) {
+                    return nil
+                }
                 return handleKey?(event) == true ? nil : event
             }
             if suppressesAnchorActivation {
@@ -61,6 +84,36 @@ import SwiftUI
             return event
         }
         return true
+    }
+
+    private static func handleDetailKey(_ event: NSEvent, in window: NSWindow, root: NSView, close: () -> Void)
+        -> Bool
+    {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers == "w" {
+            close()
+            return true
+        }
+        guard modifiers.isEmpty else { return false }
+        if event.keyCode == 53 {
+            close()
+            return true
+        }
+        guard window.firstResponder === root else { return false }
+        if event.keyCode == 49 {
+            close()
+            return true
+        }
+        guard event.keyCode == 36 || event.keyCode == 76 else { return false }
+        // The hosting view does not forward plain Return to its native button subtree.
+        if let primary = primaryButton(in: root) { primary.performClick(nil) } else { close() }
+        return true
+    }
+
+    private static func primaryButton(in view: NSView) -> NSButton? {
+        guard !view.isHidden else { return nil }
+        if let button = view as? NSButton, button.isEnabled, button.keyEquivalent == "\r" { return button }
+        return view.subviews.lazy.compactMap { primaryButton(in: $0) }.first
     }
 
     func close(immediately: Bool = false) {
@@ -147,6 +200,7 @@ import SwiftUI
     private var restoreHiddenFocus = false
     var goToWeekEvent: ((CalendarOccurrence) -> Void)?
     var currentTime: () -> Date = { .now }
+    var isKey: Bool { presenter.isKey }
     private final class PositioningView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
@@ -320,6 +374,14 @@ import SwiftUI
                     restore()
                 }
             },
+            keyboardClose: period.view == .week
+                ? { [weak self, weak window = anchor.window] in
+                    guard let self else { return }
+                    presenter.close(immediately: true)
+                    guard let window, let weekGrid, weekGrid.window === window else { return }
+                    window.makeKey()
+                    window.makeFirstResponder(weekGrid)
+                } : nil,
             onClose: { [weak self, weak model] in
                 positioning.removeFromSuperview()
                 self?.eventAnchor = nil

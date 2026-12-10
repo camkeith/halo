@@ -34,6 +34,62 @@ import Testing
         #expect(window.childWindows?.filter(\.isVisible).count == 1)
     }
 
+    @Test func weekEventDetailsOwnTheClosingKeysAndKeepTheGridSelection() async throws {
+        let (controller, calendar) = makeWindow()
+        let window = controller.window
+        defer { close(controller, calendar) }
+        let strip = try await showWeek(controller, calendar, requireKeyWindow: false)
+        let model = calendar.model.model
+        let key = CalendarModelHarness.key("review")
+        model.selection = .event(key)
+        try #require(await eventually { calendar.section.canGetWeekEventInfo })
+
+        let closeKeys: [(String, UInt16, NSEvent.ModifierFlags)] = [
+            ("\r", 36, []), (" ", 49, []), ("\u{1b}", 53, []), ("w", 13, .command),
+        ]
+        for (character, code, modifiers) in closeKeys {
+            try #require(window.makeFirstResponder(strip))
+            strip.keyDown(with: try keyEvent("\r", code: 36, in: window))
+            try #require(await eventually { model.openPopover == .event(key) })
+            let visibleChild = window.childWindows?.first(where: \.isVisible)
+            let child = try #require(visibleChild)
+            #expect(child.firstResponder is NSView, "Details should focus their content rather than the child window.")
+            NSApp.sendEvent(try keyEvent(character, code: code, modifiers: modifiers, in: child))
+            try #require(
+                await eventually { !child.isVisible && model.openPopover == nil }, "Details must close for key \(code)."
+            )
+            #expect(window.isVisible)
+            #expect(window.firstResponder === strip)
+            #expect(model.selection == .event(key))
+        }
+    }
+
+    @Test func returnInWeekEventDetailsInvokesThePrimaryJoinButton() async throws {
+        let link = try #require(URL(string: "https://zoom.us/j/123"))
+        let (controller, calendar) = makeWindow(callLink: link)
+        let window = controller.window
+        defer { close(controller, calendar) }
+        let strip = try await showWeek(controller, calendar, requireKeyWindow: false)
+        let model = calendar.model.model
+        let key = CalendarModelHarness.key("review")
+        model.selection = .event(key)
+        try #require(await eventually { calendar.section.canGetWeekEventInfo })
+        try #require(window.makeFirstResponder(strip))
+        strip.keyDown(with: try keyEvent("\r", code: 36, in: window))
+        try #require(await eventually { model.openPopover == .event(key) })
+        let visibleChild = window.childWindows?.first(where: \.isVisible)
+        let child = try #require(visibleChild)
+        func hasPrimaryJoin(in view: NSView?) -> Bool {
+            if let button = view as? NSButton, button.title == "Join", button.keyEquivalent == "\r" { return true }
+            return view?.subviews.contains { hasPrimaryJoin(in: $0) } == true
+        }
+        try #require(await eventually { hasPrimaryJoin(in: child.contentView) })
+        NSApp.sendEvent(try keyEvent("\r", code: 36, in: child))
+        #expect(await eventually { calendar.router.performed == [.join(link)] })
+        #expect(child.isVisible)
+        #expect(model.openPopover == .event(key))
+    }
+
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func getInfoIsCalendarScopedAndTogglesTheSelectedWeekEvent() async throws {
         let (controller, calendar) = makeWindow()
@@ -72,6 +128,13 @@ import Testing
         let child = try #require(visibleChild)
         child.makeKey()
         try #require(await eventually { child.isKeyWindow })
+        let back = try #require(menu.item(withTitle: "View")?.submenu?.item(withTitle: "Back"))
+        let path: [LibraryRoute] = [.item(.dictation, "under-calendar-popover")]
+        controller.model.state.path = path
+        #expect(!controller.validateMenuItem(back))
+        controller.libraryBack(back)
+        #expect(controller.model.state.path == path)
+        controller.model.state.path = []
         #expect(menu.performKeyEquivalent(with: try keyEvent("i", code: 34, modifiers: .command, in: child)))
         try #require(await eventually { !child.isVisible && model.openPopover == nil })
         #expect(model.selection == .event(key))
@@ -139,10 +202,12 @@ import Testing
         try #require(await eventually { abs(strip.contentView.bounds.minY - y) < 1 })
     }
 
-    private func makeWindow() -> (MainWindowController, CalendarSectionHarness) {
+    private func makeWindow(callLink: URL? = nil) -> (MainWindowController, CalendarSectionHarness) {
         let calendar = CalendarSectionHarness(events: [
             CalendarModelHarness.event("decoy", day: 9, hour: 10),
-            CalendarModelHarness.event("review", day: 9, hour: 11),
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "review", start: FakeCalendar.date(9, 11), end: FakeCalendar.date(9, 12), url: callLink)),
         ])
         calendar.model.setAccessibility(reduceMotion: true)
         let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())

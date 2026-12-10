@@ -886,6 +886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func libraryBack(_ sender: Any?) {
+        guard mainWindowController?.hasKeyCalendarPopover != true else { return }
         performLibrary(.back)
     }
 
@@ -922,6 +923,9 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
+        }
+        if menuItem.action == #selector(libraryBack(_:)), mainWindowController?.hasKeyCalendarPopover == true {
+            return false
         }
         return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }
