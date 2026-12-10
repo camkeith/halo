@@ -36,6 +36,193 @@ import Testing
         #expect(details?.sources.map(\.itemID) == [item])
     }
 
+    @Test @MainActor func failedTerminalWriteKeepsTheFullAnswerAndLetsTheChatRecover() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chatID, versionID) = try await savedQuestion(in: store, text: "What did we promise Dev?")
+        let answer = "The complete answer, including its final sentence."
+        let service = Service(hold: true, finalText: answer)
+        let fault = ReplyWriteFault(failFinish: true)
+        let runner = AskRunner(
+            store: store, service: service, tier: .essentials, beforeSavingReply: { try await fault.check($0) })
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let started = try await eventually { session.preview?.text == "The deck [1], not [9]." }
+        if !started { await service.completeAll() }
+        try #require(started)
+        let followUp = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Only queue these words", sentAt: date,
+            lookIn: .init(shipped: [.dictations]))
+        try await runner.queueMessage(in: chatID, version: followUp, attachments: [], model: nil)
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+
+        #expect(await fault.finishAttempts > 0)
+        #expect(await !runner.isWriting())
+        #expect(await runner.preview(in: chatID)?.text == answer)
+        #expect(try await eventually { session.preview?.text == answer })
+        #expect(try await store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .writing)
+        #expect(try await store.conversation(id: chatID)?.version(id: followUp.id) == nil)
+        #expect(try await eventually { session.refusedFollowUp?.message.version.id == followUp.id })
+        session.draft = "An unrelated draft"
+        #expect(!session.canSendFollowUp(in: chatID))
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        let transcript = try #require(session.transcript)
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: false, moveToTrash: nil,
+                allowsFailedReplyRetry: true),
+            appearance: .init())
+        func saveItem(in view: NSView) -> NSMenuItem? {
+            view.menu?.item(withTitle: "Save Reply") ?? view.subviews.lazy.compactMap { saveItem(in: $0) }.first
+        }
+        let quit = AskQuit(runner: runner, present: { _ in .alertFirstButtonReturn })
+        var quitResult: Bool?
+        #expect(quit.request { quitResult = $0 } == .terminateLater)
+        #expect(try await eventually { quitResult != nil })
+        #expect(quitResult == false)
+
+        await fault.allowFinish()
+        content.layoutSubtreeIfNeeded()
+        try #require(try await eventually { saveItem(in: content) != nil })
+        let save = try #require(saveItem(in: content))
+        let action = try #require(save.action)
+        #expect(NSApp.sendAction(action, to: save.target, from: save))
+        #expect(try await eventually { session.preview == nil })
+        let saved = try await store.conversation(id: chatID)
+        #expect(saved?.version(id: versionID)?.reply?.state == .done)
+        #expect(saved?.version(id: versionID)?.reply?.text == answer)
+        #expect(saved?.version(id: followUp.id) == nil)
+        #expect(await service.requests.count == 1)
+        #expect(session.draft == "An unrelated draft")
+        await runner.retryRefusedFollowUp(in: chatID, versionID: followUp.id)
+        await runner.waitForReply(in: chatID)
+        #expect(try await store.conversation(id: chatID)?.version(id: followUp.id)?.text == followUp.text)
+    }
+
+    @Test @MainActor func quitSavesACompletedReplyInTerminationMode() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let fault = ReplyWriteFault(failFinish: true)
+        let runner = AskRunner(
+            store: fixture.store, service: Service(finalText: "Completed answer"), tier: .essentials,
+            beforeSavingReply: { try await fault.check($0) })
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        await runner.waitForReply(in: chatID)
+        try #require(await runner.preview(in: chatID)?.saveFailed == true)
+        await fault.allowFinish()
+
+        let quit = AskQuit(
+            runner: runner,
+            present: { _ in
+                Issue.record("A completed reply should save without prompting")
+                return .alertFirstButtonReturn
+            })
+        var result: Bool?
+        #expect(quit.request { result = $0 } == .terminateLater)
+        pumpTerminationMode(until: { result != nil })
+        #expect(result == true)
+        let stored = try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
+        #expect(stored?.state == .done)
+        #expect(stored?.text == "Completed answer")
+    }
+
+    @Test @MainActor func quitStopsAReplyWaitingForAModelInTerminationMode() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        var observerStarted = false
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) { @MainActor in
+            observerStarted = true
+            return await updates.first { _ in true } ?? false
+        }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: pending)
+        try #require(try await eventually { observerStarted })
+
+        let quit = AskQuit(
+            runner: runner,
+            present: { _ in
+                Issue.record("A reply waiting for a model should stop without prompting")
+                return .alertFirstButtonReturn
+            })
+        var result: Bool?
+        #expect(quit.request { result = $0 } == .terminateLater)
+        pumpTerminationMode(until: { result != nil })
+        #expect(result == true)
+        #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .stopped)
+        #expect(await service.requests.isEmpty)
+    }
+
+    /// Match the run loop AppKit pumps while waiting for the termination reply.
+    @MainActor private func pumpTerminationMode(until done: () -> Bool) {
+        let timer = Timer(timeInterval: 0.025, repeats: true) { _ in }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !done(), ContinuousClock.now < deadline {
+            RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.025))
+        }
+    }
+
+    @Test func aFailedFlushDoesNotEndPeriodicSaving() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service(hold: true)
+        let fault = ReplyWriteFault(failFirstFlush: true)
+        let runner = AskRunner(
+            store: fixture.store, service: service, tier: .essentials, beforeSavingReply: { try await fault.check($0) })
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let persistedWhileStreaming = try await eventually {
+            let thread = try? await fixture.store.conversation(id: chatID)
+            return thread?.version(id: versionID)?.reply?.text == "The deck [1], not [9]."
+        }
+        let flushAttempts = await fault.flushAttempts
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+        #expect(flushAttempts >= 2)
+        #expect(persistedWhileStreaming)
+    }
+
+    private actor ReplyWriteFault {
+        private var failFinish: Bool
+        private let failFirstFlush: Bool
+        private(set) var finishAttempts = 0
+        private(set) var flushAttempts = 0
+
+        init(failFinish: Bool = false, failFirstFlush: Bool = false) {
+            self.failFinish = failFinish
+            self.failFirstFlush = failFirstFlush
+        }
+
+        func check(_ write: AskRunner.ReplyWrite) throws {
+            switch write {
+            case .finish:
+                finishAttempts += 1
+                if failFinish { throw StoreError.fileSystem }
+            case .flush:
+                flushAttempts += 1
+                if failFirstFlush && flushAttempts == 1 { throw StoreError.fileSystem }
+            }
+        }
+
+        func allowFinish() { failFinish = false }
+    }
+
     @Test func noModelPersistsSearchOnlyWithoutCallingTheService() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

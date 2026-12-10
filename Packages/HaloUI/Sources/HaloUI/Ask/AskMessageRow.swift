@@ -243,7 +243,7 @@ public struct AskMessageRow: View {
                     HStack {
                         AskRowActionStrip(
                             items: actionItems,
-                            revealed: hover || focus, appearance: appearance
+                            revealed: hover || focus || copyToken != nil, appearance: appearance
                         ) { name in
                             if name == "Copy" { copy() } else { perform(.edit) }
                         }

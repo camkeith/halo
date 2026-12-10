@@ -24,6 +24,9 @@ extension LLMServiceClient: AskStreamingService {
 /// The app owns the runs; opening or closing a view does not own or cancel their tasks.
 actor AskRunner: AskQuitWork {
     typealias AppendTurn = @Sendable (String, String, AskVersion, [AskDraftAttachment]) async throws -> Void
+    enum ReplyWrite: Sendable {
+        case flush, finish
+    }
 
     struct Model: Sendable {
         let id: ModelSpec.ID
@@ -44,6 +47,7 @@ actor AskRunner: AskQuitWork {
         var evidenceLine: String?
         var sources: [AskSourceRecord] = []
         var waitingForModelID: ModelSpec.ID?
+        var saveFailed = false
     }
 
     enum Activity: Equatable, Sendable {
@@ -98,15 +102,25 @@ actor AskRunner: AskQuitWork {
         var stoppedAll = false
     }
 
+    private struct UnwrittenReply {
+        let preview: Preview
+        let save: @Sendable () async throws -> Void
+        let completedTitle: String?
+        var retry: Task<Bool, Never>?
+    }
+
     private let store: LocalStore
     private let service: any AskStreamingService
     private let retriever: AskRetriever
     private let appendTurn: AppendTurn
+    private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
     private let now: @Sendable () -> Date
     private let replyCompleted: @MainActor @Sendable (String, String) -> Void
     private var admission: AskAdmission<String>
     private var streamWaiters: [String: CheckedContinuation<Void, Never>] = [:]
+    private var modelWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
     private var runs: [String: Run] = [:]
+    private var unwrittenReplies: [String: UnwrittenReply] = [:]
     private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
     private var activityObservers: [UUID: AsyncStream<[String: Activity]>.Continuation] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
@@ -120,6 +134,7 @@ actor AskRunner: AskQuitWork {
     init(
         store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
+        beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in }
     ) {
         self.store = store
@@ -127,6 +142,7 @@ actor AskRunner: AskQuitWork {
         retriever = AskRetriever(store: store, tier: tier)
         admission = AskAdmission(tier: tier)
         self.now = now
+        self.beforeSavingReply = beforeSavingReply
         self.replyCompleted = replyCompleted
         self.appendTurn =
             appendTurn ?? { chat, parent, version, attachments in
@@ -163,17 +179,19 @@ actor AskRunner: AskQuitWork {
         let ticket: UUID
         if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
         if runs[chatID]?.versionID == versionID { return }
-        guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil, !trashingChats.contains(chatID) else {
+        guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil, unwrittenReplies[chatID] == nil,
+            !trashingChats.contains(chatID)
+        else {
             try await store.stopUnadmittedReply(versionID: versionID, at: .now)
             return
         }
         startRun(chatID: chatID, versionID: versionID, model: model)
     }
 
-    func preview(in chatID: String) -> Preview? { runs[chatID]?.preview }
+    func preview(in chatID: String) -> Preview? { unwrittenReplies[chatID]?.preview ?? runs[chatID]?.preview }
 
     /// Includes retrieval, waiting for a model or slot, and terminal persistence.
-    func hasPendingReply(in chatID: String) -> Bool { runs[chatID] != nil }
+    func hasPendingReply(in chatID: String) -> Bool { runs[chatID] != nil || unwrittenReplies[chatID] != nil }
 
     func isWriting() -> Bool {
         runs.values.contains { $0.producer != nil && !$0.stopping }
@@ -204,7 +222,7 @@ actor AskRunner: AskQuitWork {
         let run = runs[chatID]
         let queued = queuedMessages[chatID]
         return Update(
-            preview: run?.preview, queued: queued?.parentRequestID == run?.requestID ? queued : nil,
+            preview: preview(in: chatID), queued: queued?.parentRequestID == run?.requestID ? queued : nil,
             refused: refusedFollowUps[chatID])
     }
 
@@ -307,7 +325,7 @@ actor AskRunner: AskQuitWork {
     }
 
     func retryRefusedFollowUp(in chatID: String, versionID: String) async {
-        guard stoppingAll == 0, !trashingChats.contains(chatID), runs[chatID] == nil,
+        guard stoppingAll == 0, !trashingChats.contains(chatID), runs[chatID] == nil, unwrittenReplies[chatID] == nil,
             followUpRetries[chatID] == nil, let refused = refusedFollowUps[chatID],
             refused.message.version.id == versionID
         else { return }
@@ -382,13 +400,17 @@ actor AskRunner: AskQuitWork {
 
     /// Stop just this chat and keep its unsent follow-up in memory. Keep admission closed until Trash commits.
     func trashConversation(id: String, at time: Date) async throws -> String {
-        try await removeConversation(id: id) { try await self.store.trashConversation(id: id, at: time) }
+        try await removeConversation(id: id) {
+            guard await saveUnwrittenReply(in: id) else { throw StoreError.fileSystem }
+            return try await self.store.trashConversation(id: id, at: time)
+        }
     }
 
     /// Keep admission closed until the purge completes, then discard that chat's retained follow-up.
     func deleteConversationNow(id: String) async throws {
         try await removeConversation(id: id) {
             try await self.store.deleteConversationNow(id: id)
+            unwrittenReplies[id] = nil
             queuedMessages[id] = nil
             refusedFollowUps[id] = nil
             publishPreview(in: id)
@@ -403,6 +425,7 @@ actor AskRunner: AskQuitWork {
         await retry?.value
         suppressFollowUp(in: id)
         await requestStop(chatID: id)?.value
+        _ = await unwrittenReplies[id]?.retry?.value
         return try await remove()
     }
 
@@ -425,6 +448,50 @@ actor AskRunner: AskQuitWork {
         for retry in retries { await retry.value }
     }
 
+    func drainForQuit() async -> Bool {
+        stoppingAll += 1
+        defer { stoppingAll -= 1 }
+        await stopAll()
+        for id in unwrittenReplies.keys.sorted() where !trashingChats.contains(id) {
+            _ = await saveUnwrittenReply(in: id)
+        }
+        return unwrittenReplies.isEmpty
+    }
+
+    func retryReplySave(in chatID: String, versionID: String) async {
+        guard !trashingChats.contains(chatID), unwrittenReplies[chatID]?.preview.versionID == versionID else { return }
+        _ = await saveUnwrittenReply(in: chatID)
+    }
+
+    private func saveUnwrittenReply(in chatID: String) async -> Bool {
+        guard let reply = unwrittenReplies[chatID] else { return true }
+        if let retry = reply.retry { return await retry.value }
+        let retry = Task {
+            do {
+                try await reply.save()
+            } catch {
+                unwrittenReplies[chatID]?.retry = nil
+                log(AskLogLine.failed(.libraryUnavailable))
+                return false
+            }
+            unwrittenReplies[chatID] = nil
+            publishPreview(in: chatID)
+            if let title = reply.completedTitle { await notifyReplyCompleted(chatID: chatID, title: title) }
+            return true
+        }
+        unwrittenReplies[chatID]?.retry = retry
+        return await retry.value
+    }
+
+    private func notifyReplyCompleted(chatID: String, title: String) async {
+        await withCheckedContinuation { continuation in
+            AskQuit.onTerminationRunLoop { [replyCompleted] in
+                replyCompleted(chatID, title)
+                continuation.resume()
+            }
+        }
+    }
+
     private func suppressFollowUp(in chatID: String) {
         runs[chatID]?.suppressFollowUp = true
         runs[chatID]?.followUpSave?.cancel()
@@ -435,6 +502,7 @@ actor AskRunner: AskQuitWork {
         guard !run.stopping, !run.finalizing else { return run.task }
         runs[chatID]?.stopping = true
         run.task?.cancel()
+        modelWaiters.removeValue(forKey: run.requestID)?.resume(throwing: CancellationError())
         if let waiter = streamWaiters.removeValue(forKey: chatID) {
             admission.cancel(chatID)
             waiter.resume()
@@ -475,6 +543,25 @@ actor AskRunner: AskQuitWork {
         try Task.checkCancellation()
     }
 
+    private func awaitModel(_ wait: @Sendable @escaping () async throws -> Bool, requestID: UUID) async throws -> Bool {
+        try Task.checkCancellation()
+        // AppKit's termination loop cannot resume a cancelled MainActor readiness observer.
+        // Stop releases the runner directly, so that observer cannot hold up the terminal write.
+        var observer: Task<Void, Never>?
+        defer { observer?.cancel() }
+        return try await withCheckedThrowingContinuation { continuation in
+            modelWaiters[requestID] = continuation
+            observer = Task {
+                do {
+                    let ready = try await wait()
+                    modelWaiters.removeValue(forKey: requestID)?.resume(returning: ready)
+                } catch {
+                    modelWaiters.removeValue(forKey: requestID)?.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     private func startAdmitted() {
         defer { publishActivity() }
         guard stoppingAll == 0 else { return }
@@ -499,7 +586,8 @@ actor AskRunner: AskQuitWork {
             let suppressFollowUp = runs[chatID]?.suppressFollowUp == true
             let stoppedAll = runs[chatID]?.stoppedAll == true
             // Only messages that did not commit can still be here when the parent retires.
-            if stoppedAll || !suppressFollowUp, let message = queuedMessages[chatID],
+            if stoppedAll || !suppressFollowUp || unwrittenReplies[chatID] != nil,
+                let message = queuedMessages[chatID],
                 message.parentRequestID == run.requestID
             {
                 queuedMessages[chatID] = nil
@@ -623,7 +711,12 @@ actor AskRunner: AskQuitWork {
                         if model.waitUntilReady != nil { publishActivity() }
                         sourceWatch = watchSources(updates, in: chatID)
                     }
-                    let ready = try await model.waitUntilReady?() ?? true
+                    let ready: Bool
+                    if let wait = model.waitUntilReady {
+                        ready = try await awaitModel(wait, requestID: run.requestID)
+                    } else {
+                        ready = true
+                    }
                     try Task.checkCancellation()
                     runs[chatID]?.preview.waitingForModelID = nil
                     publishPreview(in: chatID)
@@ -711,15 +804,17 @@ actor AskRunner: AskQuitWork {
         let elapsed = Int(started.duration(to: clock.now) / .milliseconds(1))
         // Stop cancels the producer task; persist the terminal state in a fresh task that is not cancelled.
         let store = self.store
-        let terminal = Task { [state, modelID, failure, memoryRefusal, refreshedEvidence] in
+        let save: @Sendable () async throws -> Void = {
+            [state, modelID, failure, memoryRefusal, refreshedEvidence, beforeSavingReply] in
+            try await beforeSavingReply(.finish)
             try await store.finishReply(
                 id: replyID, state: state, text: text, modelID: modelID, durationMs: elapsed,
                 sources: sources, failure: failure?.rawValue, memoryRefusal: memoryRefusal,
                 evidence: refreshedEvidence, at: .now)
         }
         do {
-            try await terminal.value
-            if state == .done { await replyCompleted(chatID, thread.title) }
+            try await Task(operation: save).value
+            if state == .done { await notifyReplyCompleted(chatID: chatID, title: thread.title) }
             if let failure { log(AskLogLine.failed(failure)) }
             log(
                 AskLogLine.run(
@@ -728,6 +823,15 @@ actor AskRunner: AskQuitWork {
                     model: ModelRegistry.languageModels.first { $0.id == modelID }?.id))
             return true
         } catch {
+            var preview = runs[chatID]?.preview ?? Preview(versionID: version.id)
+            preview.text = text
+            preview.phase = nil
+            preview.waitingForModelID = nil
+            // The store rechecks citation sources when saving. Do not display stale source copies while unsaved.
+            preview.sources = []
+            preview.saveFailed = true
+            unwrittenReplies[chatID] = UnwrittenReply(
+                preview: preview, save: save, completedTitle: state == .done ? thread.title : nil)
             log(AskLogLine.failed(.libraryUnavailable))
             return false
         }
@@ -786,16 +890,16 @@ actor AskRunner: AskQuitWork {
         let flush = Task {
             var persisted = ""
             while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let text = runs[chatID]?.preview.text else { return }
                 do {
-                    try await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled, let text = runs[chatID]?.preview.text else { return }
                     if text != persisted {
+                        try await beforeSavingReply(.flush)
                         try await store.updateReplyText(id: replyID, text: text)
                         persisted = text
                     }
                 } catch {
                     if !Task.isCancelled { log(AskLogLine.failed(.libraryUnavailable)) }
-                    return
                 }
             }
         }

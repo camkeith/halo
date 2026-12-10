@@ -495,8 +495,15 @@ import Observation
         }
     }
 
+    func retryReplySave(in chatID: String, versionID: String) async {
+        guard transcript?.thread.id == chatID, visibleVersion(versionID) != nil else { return }
+        await runner.retryReplySave(in: chatID, versionID: versionID)
+    }
+
     func beginEdit(_ version: AskVersion) {
-        guard !isChangingVersion, !isRevealingSearch, visibleVersion(version.id) != nil else { return }
+        guard !isChangingVersion, !isRevealingSearch, preview?.saveFailed != true,
+            visibleVersion(version.id) != nil
+        else { return }
         edit = MessageEdit(
             versionID: version.id, text: version.text, lookIn: version.lookIn, cards: Array(version.attachments.indices)
         )
@@ -599,6 +606,7 @@ import Observation
         notice = nil
         defer { isChangingVersion = false }
         await runner.stopForVersionChange(chatID: chatID)
+        guard await runner.preview(in: chatID)?.saveFailed != true else { return }
         guard chatRead == read, visibleVersion(versionID) != nil else { return }
         do {
             try await work(chatID)
@@ -668,6 +676,7 @@ import Observation
 
     private func canQueueFollowUp(after versionID: String) -> Bool {
         guard canSend, refusedFollowUp == nil, !isChangingVersion, edit == nil, !isRevealingSearch,
+            preview?.saveFailed != true,
             let parent = transcript?.thread.selectedPath().last
         else { return false }
         return parent.id == versionID && parent.reply?.state.isFinal != true

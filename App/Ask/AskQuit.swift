@@ -2,7 +2,7 @@ import AppKit
 
 nonisolated protocol AskQuitWork: Sendable {
     func isWriting() async -> Bool
-    func stopAll() async
+    func drainForQuit() async -> Bool
 }
 
 @MainActor final class AskQuit {
@@ -27,8 +27,19 @@ nonisolated protocol AskQuitWork: Sendable {
                     return
                 }
                 Task.detached {
-                    await runner.stopAll()
-                    Self.onTerminationRunLoop { reply(true) }
+                    let saved = await runner.drainForQuit()
+                    Self.onTerminationRunLoop {
+                        if !saved {
+                            let alert = NSAlert()
+                            alert.messageText = "Halo couldn’t save an Ask reply."
+                            alert.informativeText =
+                                "Halo stayed open. Open the chat and choose Save Reply to try again."
+                            alert.addButton(withTitle: "OK")
+                            _ = self.present(alert)
+                            self.pending = false
+                        }
+                        reply(saved)
+                    }
                 }
             }
         }
@@ -44,7 +55,7 @@ nonisolated protocol AskQuitWork: Sendable {
     }
 
     /// After .terminateLater, AppKit pumps the modal run loop, not the main dispatch queue.
-    private nonisolated static func onTerminationRunLoop(_ action: @escaping @MainActor @Sendable () -> Void) {
+    nonisolated static func onTerminationRunLoop(_ action: @escaping @MainActor @Sendable () -> Void) {
         RunLoop.main.perform(inModes: [.default, .modalPanel]) {
             MainActor.assumeIsolated { action() }
         }

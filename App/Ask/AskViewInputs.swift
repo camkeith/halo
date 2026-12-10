@@ -129,6 +129,7 @@ enum AskViewInputs {
         let format = AskTimeFormat()
         let now = Date.now
         let preview = session.preview
+        let canChangeVersion = canChangeVersion && preview?.saveFailed != true
         let edit = session.edit
         let changing = session.isChangingVersion
         let attaching = session.isAttaching
@@ -222,9 +223,15 @@ enum AskViewInputs {
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
-            let result = replyResult(
-                reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
-                canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing)
+            let result: AskReplyResult
+            if live?.saveFailed == true {
+                result = .failed(
+                    "Halo couldn’t save this reply. It’s still available while Halo is open.", recovery: .saveReply)
+            } else {
+                result = replyResult(
+                    reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
+                    canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing)
+            }
             let blocks = AskMarkdown.blocks(text, final: result != .working)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let pause = live?.phase == .pausedForDictation ? "Paused while you dictate" : nil
@@ -260,6 +267,8 @@ enum AskViewInputs {
                         switch recovery {
                         case .retry, .tryAgain: Task { await session.retry(version.id) }
                         case .openModels: session.openModelsForFailedReply(reply?.modelID)
+                        case .saveReply:
+                            Task { await session.retryReplySave(in: transcript.thread.id, versionID: version.id) }
                         case .cancelWait:
                             Task { await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id) }
                         default: break

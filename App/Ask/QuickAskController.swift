@@ -350,7 +350,8 @@ private struct QuickAskContent: View {
         return [
             AskViewInputs.queuedRow(
                 queued, appearance: appearance, refused: refused,
-                canRetry: refused?.canRetry(after: transcript.thread.selectedPath().last?.id) == true,
+                canRetry: session.preview?.saveFailed != true
+                    && refused?.canRetry(after: transcript.thread.selectedPath().last?.id) == true,
                 canRestore: session.canRestoreRefusedFollowUp
             ) { [weak controller] action in
                 switch action {

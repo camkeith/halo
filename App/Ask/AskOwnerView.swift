@@ -253,7 +253,8 @@ struct AskOwnerView: View {
         return [
             AskViewInputs.queuedRow(
                 queued, appearance: appearance, refused: refused,
-                canRetry: refused?.canRetry(after: transcript.thread.selectedPath().last?.id) == true,
+                canRetry: session.preview?.saveFailed != true
+                    && refused?.canRetry(after: transcript.thread.selectedPath().last?.id) == true,
                 canRestore: session.canRestoreRefusedFollowUp
             ) { action in
                 switch action {
@@ -407,7 +408,7 @@ struct AskSessionComposer: View {
         let scope = session.scope
         let modelID = session.modelID
         let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
-        let activeChat = session.transcript?.thread.id == chatID && session.preview != nil ? chatID : nil
+        let activeChat = session.transcript?.thread.id == chatID && session.preview?.saveFailed == false ? chatID : nil
         let showsFiles = chatID == nil || showsThreadDraft
         let notice = composerNotice()
         return AskComposerView(

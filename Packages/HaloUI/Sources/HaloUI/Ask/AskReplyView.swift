@@ -61,7 +61,7 @@ public enum AskReplyResult: Equatable {
 }
 
 public enum AskReplyRecovery: Equatable {
-    case retry, openModels, tryAgain, attachAsFile, cancelWait
+    case retry, openModels, tryAgain, attachAsFile, cancelWait, saveReply
     case useSmaller(model: String)
     public var title: String {
         switch self {
@@ -70,6 +70,7 @@ public enum AskReplyRecovery: Equatable {
         case .tryAgain: "Try Again"
         case .attachAsFile: "Attach as File"
         case .cancelWait: "Cancel"
+        case .saveReply: "Save Reply"
         case .useSmaller(let model): "Use \(model) for This Reply"
         }
     }
@@ -271,7 +272,7 @@ private struct VersionReplyView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     AskRowActionStrip(
-                        items: actionItems, revealed: reply.last || hover || focused,
+                        items: actionItems, revealed: reply.last || hover || focused || copyToken != nil,
                         appearance: appearance, invoke: invokeNamed
                     )
                     .background(AskMenuAnchorView(anchor: moreAnchor))

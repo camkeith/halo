@@ -135,9 +135,10 @@ import Testing
 
         func isWriting() -> Bool { writing }
 
-        func stopAll() async {
+        func drainForQuit() async -> Bool {
             drainStarted = true
             for await _ in stream {}
+            return true
         }
 
         func releaseDrain() { release.finish() }

@@ -130,13 +130,11 @@ import Testing
             for (left, right) in zip(sorted, sorted.dropFirst()) {
                 #expect(left.maxX <= right.minX + 0.5, "overlap at \(width)")
             }
-            // A label that is shown is never cut: at 460 Look in shows its whole label at its fitting width.
-            if width >= 440, let lookIn = frames["lookIn"] {
-                let label = ("Dictations + Chats" as NSString).size(withAttributes: [
-                    .font: NSFont.systemFont(ofSize: 13)
-                ])
-                #expect(lookIn.width >= label.width + 12 + 8 + 4 + 9, "Look in label at \(width)")
-            }
+            #expect(frames["lookIn"]?.width == AskComposerMetrics.control)
+            var quickState = Self.state(lookInLabel: "Dictations + Chats")
+            quickState.host = .quickAsk
+            let quickFrames = controlFrames(Host(state: quickState, width: width))
+            #expect(frames["model"]?.width == quickFrames["model"]?.width)
         }
     }
 

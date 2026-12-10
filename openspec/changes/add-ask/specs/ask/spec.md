@@ -9,6 +9,10 @@ Defines the Ask conversation surface in the main window and the shared composer:
 ### Requirement: Ask section
 The main window SHALL show an Ask section in the sidebar after Home. Its root SHALL be a landing with a greeting by time of day, one line naming only the kinds Halo keeps in this build, the composer, up to three starters built from real library items, and up to five Recent chats with Show All. New Chat (⌥⌘N) SHALL always return to this landing.
 
+#### Scenario: Moving between Ask and Quick Ask
+- **WHEN** the owner switches between the main Ask composer and Quick Ask
+- **THEN** both use the same inset composer treatment, scope globe and plain model label. The panel retains its own growth limit and Open in Halo action
+
 #### Scenario: Landing on a library with dictations
 - **WHEN** the owner opens Ask with dictations from yesterday in the library
 - **THEN** the landing shows the greeting, "Ask reads your dictations on this Mac.", the focused composer, a starter that fills the field with its text without sending, and Recent

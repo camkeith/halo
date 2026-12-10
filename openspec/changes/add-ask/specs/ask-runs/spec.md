@@ -75,6 +75,10 @@ While a reply writes, its text SHALL be written to the library at least once per
 - **WHEN** Halo is killed while a reply has written two paragraphs
 - **THEN** after relaunch the chat shows those paragraphs as a stopped reply with Retry
 
+#### Scenario: The library refuses the final write
+- **WHEN** a reply finishes and Halo cannot save it to the library
+- **THEN** Ask frees its model slot, keeps the full answer in memory and offers Save Reply. Retrying saves the same reply without calling the model again or sending any queued follow-up
+
 ### Requirement: Stop and queued messages
 Stop (the button or ⌘.) SHALL end the reply and keep its partial text as stopped. Stop All SHALL stop every running reply. Return while a reply writes SHALL queue one message under it with Send Now and Remove; a second Return SHALL append to it; the queued message SHALL send when the reply ends or is stopped.
 
@@ -129,6 +133,10 @@ Quitting Halo while any reply is writing SHALL ask "A reply is still writing." w
 #### Scenario: Quit chosen
 - **WHEN** the owner chooses Quit in that alert
 - **THEN** Halo stops every run, stores their partial text as stopped, and quits
+
+#### Scenario: Quit with an unsaved reply
+- **WHEN** a reply is still in memory after a library write failure and the owner quits
+- **THEN** Halo retries the write. If it still cannot save, Halo stays open and explains how to retry
 
 ### Requirement: Ask logs codes and counts only
 Ask SHALL never log questions, answers, titles, passages, excerpts, attachment names or contents. Its log lines SHALL carry codes and counts only.
