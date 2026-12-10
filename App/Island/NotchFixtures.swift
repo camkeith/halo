@@ -1,5 +1,6 @@
 #if DEBUG
     import AppKit
+    import HaloCore
     import HaloUI
     import QuartzCore
 
@@ -11,6 +12,35 @@
     @MainActor enum NotchFixtures {
         /// The launch argument's state, or nil.
         static var requested: String? { UserDefaults.standard.string(forKey: "HaloNotchFixture") }
+
+        private static var deviceCanvas: LiveNotchCanvas?
+
+        /// Hold a real panel without starting dictation, the model store or onboarding.
+        static func runIfRequested() -> Bool {
+            guard let name = requested else { return false }
+            let receipt = showOnDevice(name, liveMetrics: IslandLiveLink.deviceFixtureMetrics()) { state in
+                let level = level(name)
+                let canvas = LiveNotchCanvas(
+                    metrics: state.metrics, level: { level }, actions: NotchContentActions(), sensor: { _ in })
+                canvas.commit(
+                    state, target: NotchLayout.target(state.shape, metrics: state.metrics), spring: nil,
+                    at: CACurrentMediaTime())
+                deviceCanvas = canvas
+            }
+            HaloLog.ui.notice("\(receipt, privacy: .public)")
+            return true
+        }
+
+        static func showOnDevice(
+            _ name: String, liveMetrics: NotchMetrics?, render: (NotchContentState) -> Void
+        ) -> String {
+            guard let metrics = liveMetrics, metrics.allowsIsland else {
+                return "notch fixture unavailable: no eligible built-in screen"
+            }
+            guard let state = state(name, metrics: metrics) else { return "notch fixture unknown" }
+            render(state)
+            return IslandHost.metricsLine(metrics, prefix: "notch fixture source=live-built-in")
+        }
 
         /// Every state, in snapshot order; each is registered as `notch-<name>`.
         static let names = [

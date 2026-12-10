@@ -165,22 +165,12 @@ struct IslandFullScreenState {
         let gaps = MenuBarGaps()
         self.gaps = gaps
         weak var hostRef: IslandHost?
-        var level: @MainActor () -> Double = { controller.level }
-        var activity: NotchMeterActivity? = NotchMeterActivity { controller.meterReading.gateOpen }
-        #if DEBUG
-            if let name = NotchFixtures.requested {
-                let fixed = NotchFixtures.level(name)
-                level = { fixed }
-                activity = nil
-            }
-        #endif
-        let liveLevel = level
-        let meterActivity = activity
+        let meterActivity = NotchMeterActivity { controller.meterReading.gateOpen }
         self.meterActivity = meterActivity
         var deps = IslandHost.Dependencies(
             makeCanvas: { metrics, actions in
                 LiveNotchCanvas(
-                    metrics: metrics, level: liveLevel, actions: actions, meterActivity: meterActivity,
+                    metrics: metrics, level: { controller.level }, actions: actions, meterActivity: meterActivity,
                     sensor: { sensor in
                         sensor.onEnter = { MainActor.assumeIsolated { hostRef?.reachedSensor() } }
                         sensor.onMove = { MainActor.assumeIsolated { hostRef?.pointer(.moved, .live()) } }
@@ -259,21 +249,14 @@ struct IslandFullScreenState {
         refreshFullScreen()
         refreshScreens()
         observe()
-        #if DEBUG
-            holdFixture()
-        #endif
     }
 
     #if DEBUG
-        /// `-HaloNotchFixture <state>`: one state on the notch, for the screenshot axis check.
-        private func holdFixture() {
-            guard let name = NotchFixtures.requested else { return }
-            let metrics = builtInMetrics() ?? .thisMac
-            guard let state = NotchFixtures.state(name, metrics: metrics) else {
-                HaloLog.ui.error("notch fixture unknown")
-                return
-            }
-            host.hold(state)
+        static func deviceFixtureMetrics() -> NotchMetrics? {
+            guard ClamshellState.read() != .closed,
+                !SurfaceSelector.systemIslandModels.contains(modelIdentifier())
+            else { return nil }
+            return builtInScreen().flatMap { NotchMetrics.live($0) }
         }
     #endif
 
@@ -576,7 +559,7 @@ struct IslandFullScreenState {
     }
 
     private func fullScreenReferenceFrame() -> CGRect? {
-        guard let screen = builtInScreen() ?? NSScreen.main,
+        guard let screen = Self.builtInScreen() ?? NSScreen.main,
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         else { return nil }
         return CGDisplayBounds(number.uint32Value)
@@ -603,7 +586,7 @@ struct IslandFullScreenState {
     }
 
     /// The notched built-in screen, unless it mirrors another display (mirroring goes to the bar, D3).
-    private func builtInScreen() -> NSScreen? {
+    private static func builtInScreen() -> NSScreen? {
         NSScreen.screens.first { screen in
             guard NotchMetrics.live(screen) != nil,
                 let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -614,7 +597,7 @@ struct IslandFullScreenState {
     }
 
     private func builtInMetrics() -> NotchMetrics? {
-        builtInScreen().flatMap { NotchMetrics.live($0) }
+        Self.builtInScreen().flatMap { NotchMetrics.live($0) }
     }
 
     // MARK: Helpers

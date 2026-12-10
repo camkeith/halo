@@ -304,9 +304,6 @@ struct NotchEnvironment: Equatable {
     }
 
     private var hotkeyShowsWings: Bool {
-        #if DEBUG
-            if held { return false }
-        #endif
         // The hotkey retracts the current notice, so its surface is not the new frame's surface.
         return selectedSurface == .island && snapshot.hide == .shown && !snapshot.locked
     }
@@ -840,8 +837,6 @@ struct NotchEnvironment: Equatable {
     }
 
     #if DEBUG
-        private var held = false
-
         /// Observes the renderer's resources, not the policy table's expected state.
         var restCost: (eventMonitors: Int, displayLinkRunning: Bool, scheduledTimers: Int) {
             let timers = [
@@ -855,18 +850,6 @@ struct NotchEnvironment: Equatable {
                 liveCanvas?.hullLinkRunning == true || meterLinkRunning == true,
                 timers.count + deps.notices.scheduledTimerCount
             )
-        }
-
-        /// `-HaloNotchFixture <state>` (task 8.7): commits one state and ignores every later input.
-        func hold(_ content: NotchContentState) {
-            let metrics = content.metrics
-            let canvas = self.canvas ?? makeCanvas(metrics)
-            held = true
-            canvas.sensorActive = false
-            canvas.commit(
-                content, target: NotchLayout.target(content.shape, metrics: metrics), spring: nil, at: deps.clock())
-            committed = content.shape
-            committedContent = content
         }
     #endif
 
@@ -1093,10 +1076,6 @@ struct NotchEnvironment: Equatable {
     }
 
     private func render(cause: Cause = .state, openingRecent: Bool = false) {
-        #if DEBUG
-            if held && !snapshot.locked { return }
-            held = false
-        #endif
         let now = deps.clock()
         defer { scheduleHover(at: now) }
         if hover.phase == .hub {
@@ -1905,10 +1884,10 @@ struct NotchEnvironment: Equatable {
         HaloLog.ui.notice("\(metricsLine(metrics), privacy: .public)")
     }
 
-    static func metricsLine(_ metrics: NotchMetrics) -> String {
+    static func metricsLine(_ metrics: NotchMetrics, prefix: String = "notch metrics") -> String {
         func number(_ value: CGFloat) -> String { String(format: "%g", Double(value)) }
         return
-            "notch metrics N=\(number(metrics.n)) cx=\(number(metrics.cx)) H=\(number(metrics.h)) M=\(number(metrics.m))"
+            "\(prefix) N=\(number(metrics.n)) cx=\(number(metrics.cx)) H=\(number(metrics.h)) M=\(number(metrics.m))"
     }
 
     /// Whether a level-101 pop-up menu is on screen (the menu guard). A window-list read: never on the hotkey path.

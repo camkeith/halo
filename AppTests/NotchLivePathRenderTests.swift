@@ -98,6 +98,25 @@ import Testing
         return state
     }
 
+    @Test func deviceFixtureDoesNotRenderOrReportSyntheticMetrics() {
+        var rendered = false
+        let receipt = NotchFixtures.showOnDevice("capture-listening-low", liveMetrics: nil) { _ in rendered = true }
+        #expect(!rendered)
+        #expect(receipt == "notch fixture unavailable: no eligible built-in screen")
+    }
+
+    @Test func deviceFixtureReportsTheMetricsItRendered() throws {
+        // Inject different values so the snapshot defaults cannot satisfy the positive control.
+        var measured = metrics
+        measured.leftAuxWidth += 2
+        var content: NotchContentState?
+        let receipt = NotchFixtures.showOnDevice("capture-listening-low", liveMetrics: measured) { content = $0 }
+        let rendered = try #require(content)
+        #expect(rendered.metrics == measured)
+        #expect(rendered.shape == .compactCapture(hovered: false))
+        #expect(receipt == "notch fixture source=live-built-in N=183 cx=864.5 H=32 M=34")
+    }
+
     @Test func maskProofSelfCheck() throws {
         let content = makeContent()
         let state = try fixture("dial")
