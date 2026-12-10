@@ -257,17 +257,22 @@ import Testing
         #expect(await eventually { fixture.router.performed == [.copyLink(link)] })
     }
 
-    @Test func verticalWeekScrollReanchorsTheSameEventPopover() async throws {
+    @Test func weekPopoverFollowsLayoutAndVerticalScrollButClosesAtHorizontalStart() async throws {
         _ = NSApplication.shared
+        let holidayIDs = (0..<5).map { "holiday\($0)" }
+        let allDay = holidayIDs.map { id in
+            FakeCalendar.event(
+                FakeCalendar.fields(id, start: FakeCalendar.date(9), end: FakeCalendar.date(10), allDay: true))
+        }
         let fixture = CalendarSectionHarness(
-            events: [fixture()],
+            events: [fixture()] + allDay,
             configure: {
                 $0.firstWeekday = 2
                 $0.hourHeight = 64
             })
         let section = fixture.section
         let harness = fixture.model
-        try #require(await harness.drawn(["review"]))
+        try #require(await harness.drawn(Set(["review"] + holidayIDs)))
         let model = harness.model
         let key = CalendarModelHarness.key("review")
         let event = try #require(model.occurrences[key])
@@ -312,6 +317,33 @@ import Testing
         let child = try #require(window.childWindows?.first(where: { $0.isVisible }))
         let positioning = try #require(root.subviews.first { $0 !== host && $0.frame == originalAnchor })
         try #require(await eventually { guests(in: model) == ["First guest"] })
+
+        func checkLayoutChange(_ label: String, change: () -> Void) async {
+            let before = positioning.frame
+            let childBefore = child.frame
+            change()
+            let followed = await eventually {
+                host.layoutSubtreeIfNeeded()
+                let frame = block.convert(block.bounds, to: root)
+                let screenFrame = window.convertToScreen(root.convert(frame, to: nil))
+                let gap = min(abs(child.frame.minX - screenFrame.maxX), abs(child.frame.maxX - screenFrame.minX))
+                return frame != before && positioning.frame == frame && child.frame != childBefore && gap < 35
+            }
+            let blockFrame = block.convert(block.bounds, to: root)
+            #expect(
+                followed,
+                """
+                The native child must follow unchanged event geometry after \(label).
+                Block: \(before) to \(blockFrame). Anchor: \(positioning.frame). Child: \(childBefore) to \(child.frame).
+                """)
+            #expect(window.childWindows?.first(where: \.isVisible) === child)
+            #expect(model.occurrences[key] == event)
+            #expect(model.openPopover == .event(key))
+        }
+
+        await checkLayoutChange("expanding the all-day strip") { model.allDayExpanded = true }
+        await checkLayoutChange("collapsing the all-day strip") { model.allDayExpanded = false }
+        await checkLayoutChange("resizing the window") { window.setContentSize(NSSize(width: 960, height: 540)) }
         let originalChild = child.frame
 
         scroll(to: 8 * 64 + 32)
@@ -334,6 +366,16 @@ import Testing
         #expect(model.selection == .event(key))
         #expect(model.occurrences[key] == event)
         #expect(guests(in: model) == ["First guest"])
+
+        let period = model.period
+        #expect(!strip.isMoving)
+        let distance = strip.configuration.columnWidth / 4
+        #expect(strip.handle(DayStripScrollSample(dx: -distance, dy: 0, phase: .began)) == .move(distance))
+        #expect(model.openPopover == nil)
+        #expect(await eventually { !child.isVisible })
+        #expect(strip.isUserMoving && strip.settleTarget == nil)
+        #expect(model.period == period)
+        strip.handle(DayStripScrollSample(dx: 0, dy: 0, phase: .cancelled))
     }
 
     private func gridPoint(x: CGFloat, hour: CGFloat, in document: NSView) -> NSPoint {

@@ -55,7 +55,7 @@ struct CalendarDayWeekView: View {
             let columnWidth = area / CGFloat(periodColumns)
             let context = gridContext(columnWidth: columnWidth)
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     weekNumberCell(columnWidth: columnWidth)
                     CalendarDayHeaderView(context: context, strip: strip, allDayOpen: $model.allDayExpanded)
                 }
@@ -92,7 +92,6 @@ struct CalendarDayWeekView: View {
             }
         }
         .frame(width: TimeGutterView.width, height: CalendarDayHeaderView.dayRowHeight)
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private func gridContext(columnWidth: CGFloat) -> CalendarGridContext {
@@ -157,6 +156,13 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         ) { [weak coordinator] _ in
             MainActor.assumeIsolated { coordinator?.hoursScrolled() }
         }
+        // The pinned all-day strip moves the hours viewport without moving a block in its hosting view.
+        view.postsFrameChangedNotifications = true
+        coordinator.frameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: view, queue: .main
+        ) { [weak coordinator] _ in
+            Task { @MainActor in coordinator?.followWeekViewport() }
+        }
         return view
     }
 
@@ -205,6 +211,7 @@ struct CalendarStripRepresentable: NSViewRepresentable {
         private var applied: CalendarScrollRequest?
         var hourHeight = TimeGridLayout<String>.defaultHourHeight
         var boundsObserver: (any NSObjectProtocol)?
+        var frameObserver: (any NSObjectProtocol)?
 
         /// The complete viewports in the contiguous loaded interval containing the current day. The one-day
         /// fetch padding on each edge is for floating and all-day projection, not for additional viewports.
@@ -235,15 +242,21 @@ struct CalendarStripRepresentable: NSViewRepresentable {
 
         isolated deinit {
             if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+            if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
         }
 
         /// The user scrolled the hours: the anchor keeps the minute at the top, so a reload, a view change or a
         /// period change keeps the place (D10).
         func hoursScrolled() {
             guard let view, let model, applied != nil else { return }
-            popovers?.followWeekScroll(in: view.contentView, model: model, calendar: calendar)
+            followWeekViewport()
             let minute = Int((view.contentView.bounds.minY / max(1, hourHeight) * 60).rounded())
             if model.scrollAnchor.minute != minute { model.scrollAnchor.minute = minute }
+        }
+
+        func followWeekViewport() {
+            guard let view, let model else { return }
+            popovers?.followWeekViewport(in: view.contentView, model: model, calendar: calendar)
         }
 
         /// Puts the strip on the model's period: at once the first time, on a layout change or beyond the prefetch;

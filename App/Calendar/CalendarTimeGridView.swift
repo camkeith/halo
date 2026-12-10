@@ -508,6 +508,7 @@ struct CalendarDayHeaderView: View {
                 }
                 .frame(
                     maxWidth: .infinity, minHeight: CGFloat(allDay.visibleRowCount) * Self.allDayRowHeight,
+                    maxHeight: CGFloat(allDay.visibleRowCount) * Self.allDayRowHeight,
                     alignment: .topLeading
                 )
                 .clipped()

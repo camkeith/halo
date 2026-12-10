@@ -184,17 +184,22 @@ import SwiftUI
             let window = anchor.window, window === root.window, !visible.isEmpty,
             model.weekPopoverMove(for: event.key, in: calendar) == nil,
             let current = model.weekPopoverEvent(for: event.key, in: calendar),
-            self.span(of: current) == span, eventKey != event.key || eventSpan != span
+            self.span(of: current) == span
         else { return }
+        // A resize or an expanded all-day strip can move the block without changing the occurrence.
+        let frame = anchor.convert(visible, to: root)
+        let eventMoved = eventKey != event.key || eventSpan != span
         eventAnchor = anchor
         eventSpan = span
         eventKey = event.key
-        positioning.frame = anchor.convert(visible, to: root)
-        presenter.reposition(beside: positioning)
-        model.weekPopoverNavigation = nil
+        if positioning.frame != frame {
+            positioning.frame = frame
+            presenter.reposition(beside: positioning)
+        }
+        if eventMoved { model.weekPopoverNavigation = nil }
     }
 
-    func followWeekScroll(in clip: NSClipView, model: CalendarModel, calendar: Calendar) {
+    func followWeekViewport(in clip: NSClipView, model: CalendarModel, calendar: Calendar) {
         guard model.period.view == .week, model.service.access == .fullAccess,
             case .event(let key) = model.openPopover, eventKey == key,
             model.weekPopoverMove(for: key, in: calendar) == nil,
