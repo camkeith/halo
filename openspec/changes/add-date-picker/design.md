@@ -391,6 +391,12 @@ At `e2a2a333` the hosted build succeeded. With capture skips unset and Full Keyb
 
 `DatePickerStateTests` passed all 57 tests in each of three sequential package runs. They verify state transitions, not native key delivery. Leave 6.2 open: the next native check needs to establish that the click opens a key picker and that its accessibility identifiers are available before interpreting the Tab and time-arrow results. Full Keyboard Access on was not exercised. Do not change the expected order or gate these cases on capture skips.
 
+#### Native Lens opening verification (task 7.3)
+
+At `a81e1960`, the hosted `LibraryWindowModelTests` run reached the native range menu. The checkmark assertion passed and selecting Custom… set `isRangePickerOpen`. The next wait timed out before finding a visible, key picker in the library window's children. The run ended `** TEST FAILED **` with 20 tests and 1 issue (`build/date-picker-115-hosted-lens.log`). That predicate cannot distinguish a missing child, a child the test did not recognize, and a child that never became key.
+
+A diagnostic build splitting child discovery from key status succeeded. Its hosted run stopped earlier because the library window itself never became key, so it did not reproduce the later failure (`build/date-picker-115-hosted-diag.log`). No picker or test behavior changed. Leave 7.3 open. On a GUI lane where the host can become key, check presentation, ownership, key status, field editor and accessibility focus separately before changing production behavior.
+
 ### Snapshot baseline (task 9.1)
 
 The unmodified renderer at `de2e88139be914a24bfbea6d94b5b1b14ecb4515` wrote 392 PNGs (196 light/dark pairs) and ended with `snapshot done` and no `key=false` entries. The sorted `snapshot wrote` lines are in `build/snapshots-baseline.txt`; each filename and size was checked against its PNG. The light and dark `library-shipping-lens-custom` images are both 2100x1360 and show the full picker and arrow inside the existing capture. This fixture does not exercise a picker extending beyond its host window.
