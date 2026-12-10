@@ -63,18 +63,19 @@ public struct DictationListView: View {
             ForEach(state.sections) { section in
                 DayHeaderRow(header: section.header, date: section.date)
                 ForEach(section.rows) { row in
+                    let open: @MainActor () -> Void = {
+                        actions.select(row.id)
+                        actions.open(row.id)
+                    }
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.preview), caption: row.app.map { .text($0) },
                         ledger: row.ledger, copied: false, label: row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
                         transcribing: row.transcribing,
                         copy: copyAction(row),
-                        open: {
-                            actions.select(row.id)
-                            actions.open(row.id)
-                        }
+                        open: open
                     )
-                    .ledgerRow(selected: state.selection == row.id)
+                    .ledgerRow(selected: state.selection == row.id, open: open)
                     .tag(row.id)
                 }
             }

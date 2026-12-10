@@ -17,14 +17,15 @@ struct LibraryTimelineView: View {
             ForEach(state.timelineDays) { day in
                 DayHeaderRow(header: day.header, date: day.date)
                 ForEach(day.rows) { row in
+                    let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
                         copy: copyAction(row.kind, row.itemID, actions: actions),
-                        open: libraryRowOpen(row.id, state: $state, canOpen: canOpen)
+                        open: open
                     )
-                    .ledgerRow(selected: state.selection.contains(row.id))
+                    .ledgerRow(selected: state.selection.contains(row.id), open: open)
                     .tag(row.id)
                     .draggable(row.id)
                 }
@@ -237,11 +238,8 @@ struct TimelineRowView: View {
                     .allowsHitTesting(false)
             }
         }
-        .ledgerPrimaryClick(open)
         .overlay(alignment: .trailing) {
             trailingSlot
-                .frame(maxHeight: .infinity)
-                .background { Color.clear.ledgerPrimaryClick(open) }
                 .padding(.trailing, HaloTokens.Layout.contentInset)
         }
         .onHover { hovering = $0 }
@@ -333,14 +331,6 @@ enum LedgerInsets {
 }
 
 extension View {
-    func ledgerPrimaryClick(_ action: (@MainActor () -> Void)?) -> some View {
-        contentShape(Rectangle())
-            .gesture(
-                TapGesture().modifiers([]).onEnded { action?() },
-                including: action == nil ? .subviews : .all
-            )
-    }
-
     /// Ends the row's rule at the trailing content inset, as it starts at the leading one, so no rule runs into
     /// the window's edge.
     func ledgerRuleInset() -> some View {

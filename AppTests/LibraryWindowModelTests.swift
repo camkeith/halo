@@ -158,7 +158,7 @@ import Testing
             guard window.isKeyWindow, let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
                 table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
             else { return false }
-            return mode != .list || table.action == NSSelectorFromString("didClick:")
+            return table.action == NSSelectorFromString("didClick:")
         }
         let table = try #require(collectionTable(in: window))
         try #require(window.makeFirstResponder(table))
