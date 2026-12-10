@@ -84,6 +84,18 @@ public struct DatePickerState: Equatable, Sendable {
         @_spi(DatePickerSnapshots) public var locksFixtureHover = false
     #endif
     public private(set) var typedText = ""
+    private enum TypedInput {
+        case blank, phrase, oversized
+
+        init(_ text: String) {
+            guard DateResolver.isWithinPhraseByteLimit(text) else {
+                self = .oversized
+                return
+            }
+            self = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .blank : .phrase
+        }
+    }
+    private var typedInput: TypedInput = .blank
     private var typedPreview = Preview.none
     private var lastReadablePreview: String?
     public var preview: Preview {
@@ -244,8 +256,8 @@ public struct DatePickerState: Equatable, Sendable {
 
     public var showsTimeRow: Bool { mode == .dateAndTime }
 
-    /// The typed line holds more than spaces.
-    public var hasTypedText: Bool { !typedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// The typed line holds more than spaces or exceeds the phrase byte limit.
+    public var hasTypedText: Bool { typedInput != .blank }
 
     private var hasUnresolvedText: Bool {
         if case .resolved = typedPreview { return false }
@@ -361,6 +373,7 @@ public struct DatePickerState: Equatable, Sendable {
             typingBaseFocus = focusedDay
         }
         typedText = text
+        typedInput = TypedInput(text)
         lastEdit = time
         submittedUnreadableEdit = false
         resolveTyped()
@@ -643,14 +656,14 @@ public struct DatePickerState: Equatable, Sendable {
             }
             return
         }
-        if mode == .range, let typed = typedRange() {
+        if typedInput == .phrase, mode == .range, let typed = typedRange() {
             range = typed
             focusedDay = localCalendar.startOfDay(for: typed.start)
             show(focusedDay)
             typedPreview = .resolved(DateEntryFormat.rangeText(typed, calendar: calendar, now: now))
             return
         }
-        if mode != .range, let (typed, hasTime) = typedValue() {
+        if typedInput == .phrase, mode != .range, let (typed, hasTime) = typedValue() {
             setDate(typed, preservingTimeDraft: !hasTime)
             focusedDay = localCalendar.startOfDay(for: typed)
             show(focusedDay)
@@ -702,6 +715,7 @@ public struct DatePickerState: Equatable, Sendable {
     private mutating func clearTyped() {
         appliedRangePreset = nil
         typedText = ""
+        typedInput = .blank
         lastEdit = nil
         submittedUnreadableEdit = false
         typedPreview = .none

@@ -162,11 +162,15 @@ public struct DateResolver: Sendable {
         .word("to"), .word("through"), .word("thru"), .symbol("-"), .symbol("\u{2013}"),
     ]
 
+    /// Check a raw draft before trimming or tokenizing it. Whitespace counts toward the limit.
+    public static func isWithinPhraseByteLimit(_ text: String) -> Bool {
+        text.utf8.prefix(maximumPhraseBytes + 1).count <= maximumPhraseBytes
+    }
+
     /// Keep ordinal suffixes and periods attached to their tokens so only the matching grammar consumes them.
     /// Preserve en dashes for range parsing without accepting them inside numeric dates.
     static func tokens(_ text: String, acceptsLocalizedDigits: Bool = false) -> [Token] {
-        // Look at only enough bytes to reject a large paste before allocating tokens or trying splits.
-        guard text.utf8.prefix(maximumPhraseBytes + 1).count <= maximumPhraseBytes else { return [] }
+        guard isWithinPhraseByteLimit(text) else { return [] }
         let characters = Array(text.lowercased())
         var tokens: [Token] = []
         var index = 0

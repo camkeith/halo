@@ -335,6 +335,33 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func whitespacePasteChecksUTF8LimitBeforeTreatingInputAsBlank(isRange: Bool) throws {
+        var state = isRange ? DatePickerState(range: nil, now: F.now, calendar: F.calendar()) : picker(.date, F.now)
+        let opening = try #require(state.applyValue)
+        let blank = String(repeating: "\u{00a0}", count: 128)
+        #expect(blank.utf8.count == 256)
+        state.type(blank, at: F.editStart)
+        #expect(state.preview == .none)
+        #expect(state.pressReturn() == .apply)
+        #expect(state.applyValue == opening)
+
+        let phrase = isRange ? "Dec 1 to 3" : "tomorrow"
+        state.type(phrase, at: F.at(1))
+        let typed = try #require(state.applyValue)
+        try #require(typed != opening)
+        let oversized = blank + "\t"
+        #expect(oversized.utf8.count == 257)
+        state.type(oversized, at: F.at(2))
+        #expect(state.applyValue == nil)
+        #expect(state.pressReturn() == .stay)
+        #expect(state.preview == .unreadable(state.unreadableMessage))
+        #expect(!state.isApplyEnabled)
+
+        state.type("", at: F.at(3))
+        #expect(state.applyValue == opening)
+    }
+
+    @Test(arguments: [false, true])
     func editingAfterASettledErrorRestartsThePreviewDebounce(isRange: Bool) throws {
         var state = isRange ? DatePickerState(range: nil, now: F.now, calendar: F.calendar()) : picker(.date, F.now)
         let phrase = isRange ? "last 7 days" : "tomorrow"
