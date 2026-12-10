@@ -106,7 +106,9 @@ Conventions for every task:
 
 - [ ] 11.4 `DESIGN.md`: under Components › Controls, a "Date entry" bullet (field look and words, minimum height 28 growing on wrap, the popover's parts and fixed size, the month grid cell states, chips, the time field, range band, keys, hover, Reduce Motion, Increase Contrast as an explicit input, the measured contrast pairs on the rendered picker body from task 9.5, never gold); a Decisions Log row dated 2026-12-07 for the shared date picker (NSPopover with an opaque `surface` body and an AppKit arrow, with their join checked in native captures, click outside cancels, typed line focused on open, one click applies a date, six-row grid, Apple's "next <weekday>" reading, bare-hour rule). Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && grep -q 'Date entry' DESIGN.md && grep -q '2026-12-07 | Date picker' DESIGN.md && make lint && echo ok` prints `ok`.
 
-- [ ] 11.5 Docs guard. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && make docs-check` prints `ok docs-check`.
+- [x] 11.5 Docs guard. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-date-picker && make docs-check` prints `ok docs-check`.
+
+  Verification receipt at `2058cd0c`: `make docs-check` exited 0 and printed `ok docs-check`. The guard checks the existing docs, not the date picker content required by 11.1 through 11.4. No protected docs were changed. Rerun at the final gate after those updates (12.6).
 
 ## 12. Final checks
 
