@@ -65,11 +65,11 @@ import Testing
             try rejected.write(to: privateFile)
             rig.model.importFile(at: privateFile)
             #expect(rig.model.state.pendingImport == nil)
-            await rig.model.confirmImport()
+            await rig.model.confirmImport()?.value
         }
         rig.model.importData(valid)
         rig.model.cancelImport()
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(try await rig.entries().isEmpty)
         #expect(!rig.undo.canUndo)
         #expect(
@@ -77,12 +77,12 @@ import Testing
                 "Halo imports files up to 3 MB.", "Halo can import plain text, CSV or TSV files.",
             ])
         rig.model.importData(valid)
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         rig.undo.removeAllActions()
         let tooLong = String(repeating: "q", count: 61)
         rig.model.importData(Data(("Private fixture\n" + tooLong + "\n!!!").utf8))
         #expect(rig.model.state.pendingImport == nil)
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(try await rig.entries().count == 1)
         #expect(!rig.undo.canUndo)
         #expect(notices.count == 3)
@@ -90,6 +90,22 @@ import Testing
         #expect(empty.title == "Nothing new to import.")
         #expect(empty.detail == "1 is already in your dictionary; 1 is longer than 60 characters; 1 is empty.")
         #expect(!notices.contains { $0.announce.text.contains("Private") || $0.action != nil })
+    }
+
+    @Test func staleImportButtonsCannotConsumeAReplacementPreview() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First".utf8))
+        let old = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.importData(Data("Second".utf8))
+        let new = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.actions.confirmImport(old)
+        rig.model.actions.cancelImport(old)
+        #expect(rig.model.state.pendingImport?.confirmationID == new)
+        #expect(!rig.undo.canUndo)
+        rig.model.actions.cancelImport(new)
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(try await rig.entries().isEmpty)
     }
 
     @Test func unsavedDraftKeepsFeedbackAndClosedOperationsPostOnce() async throws {
@@ -164,7 +180,7 @@ import Testing
         // Nothing is written before the confirmation.
         #expect(try await rig.entries().count == 1)
 
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(rig.model.state.pendingImport == nil)
         #expect(rig.undo.undoActionName == "Import Words")
         let imported = try await rig.entries().filter { $0.source == .imported }.map(\.term)
@@ -183,7 +199,7 @@ import Testing
         rig.undo.removeAllActions()
         rig.model.importData(Data("Private spelling,Private name".utf8))
         #expect(rig.model.pendingImport == nil)
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(!rig.undo.canUndo)
         #expect(notices.map(\.detail) == ["1 is already in your dictionary."])
         #expect(try await rig.library.store.aliases().count == 1)

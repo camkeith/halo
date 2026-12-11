@@ -53,8 +53,8 @@ import Observation
             save: { [weak self] editor, open in await self?.save(editor, editorIsOpen: open) ?? false },
             remove: { [weak self] ids in Task { await self?.remove(ids) } },
             chooseImport: { [weak self] in Task { await self?.chooseImport() } },
-            confirmImport: { [weak self] in Task { await self?.confirmImport() } },
-            cancelImport: { [weak self] in self?.cancelImport() },
+            confirmImport: { [weak self] id in self?.confirmImport(id) },
+            cancelImport: { [weak self] id in self?.cancelImport(id) },
             dismissFailure: { [weak self] in self?.failure = nil })
     }
 
@@ -138,15 +138,18 @@ import Observation
         pendingImport = (summary, result.rows)
     }
 
-    func confirmImport() async {
-        guard let pending = pendingImport else { return }
+    @discardableResult func confirmImport(_ id: UUID? = nil) -> Task<Void, Never>? {
+        guard let pending = pendingImport, id == nil || id == pending.summary.confirmationID else { return nil }
         pendingImport = nil
-        let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
-        let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
-        if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        return Task {
+            let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+            let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
+            if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        }
     }
 
-    func cancelImport() {
+    func cancelImport(_ id: UUID? = nil) {
+        guard id == nil || id == pendingImport?.summary.confirmationID else { return }
         pendingImport = nil
     }
 

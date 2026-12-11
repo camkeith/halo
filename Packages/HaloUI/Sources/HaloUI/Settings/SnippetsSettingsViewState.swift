@@ -219,8 +219,8 @@ public struct SnippetsSettingsActions: Sendable {
     public var save: @MainActor @Sendable (SnippetEditorState, @MainActor () -> Bool) async -> Bool
     public var remove: @MainActor @Sendable (_ ids: [String]) -> Void
     public var chooseImport: @MainActor @Sendable () -> Void
-    public var confirmImport: @MainActor @Sendable () -> Void
-    public var cancelImport: @MainActor @Sendable () -> Void
+    public var confirmImport: @MainActor @Sendable (UUID) -> Void
+    public var cancelImport: @MainActor @Sendable (UUID) -> Void
     public var dismissFailure: @MainActor @Sendable () -> Void
 
     public init(
@@ -232,8 +232,8 @@ public struct SnippetsSettingsActions: Sendable {
         },
         remove: @escaping @MainActor @Sendable ([String]) -> Void = { _ in },
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
-        confirmImport: @escaping @MainActor @Sendable () -> Void = {},
-        cancelImport: @escaping @MainActor @Sendable () -> Void = {},
+        confirmImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+        cancelImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         dismissFailure: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setSearch = setSearch

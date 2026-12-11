@@ -445,6 +445,8 @@ public struct ImportSummary: Sendable, Equatable {
         case words, snippets
     }
 
+    /// Binds the presented confirmation to this preview, including when two files have identical counts.
+    public let confirmationID: UUID
     public var kind: Kind
     /// Rows Import adds.
     public var adding: Int
@@ -455,6 +457,7 @@ public struct ImportSummary: Sendable, Equatable {
     public var overLimit: Int
 
     public init(kind: Kind, adding: Int, duplicates: Int = 0, tooLong: Int = 0, empty: Int = 0, overLimit: Int = 0) {
+        confirmationID = UUID()
         self.kind = kind
         self.adding = adding
         self.duplicates = duplicates
@@ -526,8 +529,8 @@ public struct DictionarySettingsActions: Sendable {
     public var clearDuplicate: @MainActor @Sendable () -> Void
     /// Opens the file panel; the App parses the file and retains a positive preview until confirmed.
     public var chooseImport: @MainActor @Sendable () -> Void
-    public var confirmImport: @MainActor @Sendable () -> Void
-    public var cancelImport: @MainActor @Sendable () -> Void
+    public var confirmImport: @MainActor @Sendable (UUID) -> Void
+    public var cancelImport: @MainActor @Sendable (UUID) -> Void
     public var clearLearned: @MainActor @Sendable () -> Void
     public var deleteAll: @MainActor @Sendable () -> Void
     public var addSuggestion: @MainActor @Sendable (String) -> Void
@@ -548,8 +551,8 @@ public struct DictionarySettingsActions: Sendable {
         setSearch: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         clearDuplicate: @escaping @MainActor @Sendable () -> Void = {},
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
-        confirmImport: @escaping @MainActor @Sendable () -> Void = {},
-        cancelImport: @escaping @MainActor @Sendable () -> Void = {},
+        confirmImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+        cancelImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         clearLearned: @escaping @MainActor @Sendable () -> Void = {},
         deleteAll: @escaping @MainActor @Sendable () -> Void = {},
         addSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },

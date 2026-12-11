@@ -54,8 +54,8 @@ public struct SnippetsSettingsView: View {
                 })
         }
         .alert(state.pendingImport?.title ?? "", isPresented: importing, presenting: state.pendingImport) { summary in
-            Button(ImportSummary.importTitle) { actions.confirmImport() }
-            Button("Cancel", role: .cancel) { actions.cancelImport() }
+            Button(ImportSummary.importTitle) { actions.confirmImport(summary.confirmationID) }
+            Button("Cancel", role: .cancel) { actions.cancelImport(summary.confirmationID) }
         } message: { summary in
             Text(summary.message)
         }
@@ -195,8 +195,14 @@ public struct SnippetsSettingsView: View {
     }
 
     private var importing: Binding<Bool> {
-        // Import and Cancel own the pending rows. AppKit also writes false when either button closes the alert.
-        Binding(get: { state.pendingImport != nil }, set: { _ in })
+        let id = state.pendingImport?.confirmationID
+        let cancel = actions.cancelImport
+        return Binding(
+            get: { id != nil },
+            set: { presented in
+                // Let the Import button claim its rows before processing AppKit's dismissal.
+                if !presented, let id { Task { @MainActor in cancel(id) } }
+            })
     }
 
     private var failed: Binding<Bool> {

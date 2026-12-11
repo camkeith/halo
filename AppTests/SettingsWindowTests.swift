@@ -72,6 +72,19 @@ import Testing
     private static let key = Notification(name: NSWindow.didBecomeKeyNotification)
     private static let resign = Notification(name: NSWindow.didResignKeyNotification)
 
+    @Test func closingSettingsDiscardsBothImportPreviews() throws {
+        let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
+        controller.dictionary.importData(Data("Private fixture".utf8))
+        controller.snippets.importData(Data("Private trigger,Private text".utf8))
+        let word = try #require(controller.dictionary.state.pendingImport?.confirmationID)
+        let snippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        #expect(controller.dictionary.state.pendingImport == nil)
+        #expect(controller.snippets.state.pendingImport == nil)
+        #expect(controller.dictionary.confirmImport(word) == nil)
+        #expect(controller.snippets.confirmImport(snippet) == nil)
+    }
+
     @Test func aboutLicenseActionsOpenTheirOwnGitHubPages() {
         let world = FakeWorld()
         let actions = AboutHost(sources: Self.sources(world)).actions

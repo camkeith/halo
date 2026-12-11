@@ -79,8 +79,8 @@ import Observation
             setSearch: { [weak self] in self?.search = $0 },
             clearDuplicate: { [weak self] in self?.duplicate = nil },
             chooseImport: { [weak self] in Task { await self?.chooseImport() } },
-            confirmImport: { [weak self] in Task { await self?.confirmImport() } },
-            cancelImport: { [weak self] in self?.cancelImport() },
+            confirmImport: { [weak self] id in self?.confirmImport(id) },
+            cancelImport: { [weak self] id in self?.cancelImport(id) },
             clearLearned: { [weak self] in Task { await self?.clearLearned() } },
             deleteAll: { [weak self] in Task { await self?.deleteAll() } },
             addSuggestion: { [weak self] id in Task { await self?.addSuggestion(id) } },
@@ -250,15 +250,18 @@ import Observation
         pendingImport = (summary, result.rows)
     }
 
-    func confirmImport() async {
-        guard let pending = pendingImport else { return }
+    @discardableResult func confirmImport(_ id: UUID? = nil) -> Task<Void, Never>? {
+        guard let pending = pendingImport, id == nil || id == pending.summary.confirmationID else { return nil }
         pendingImport = nil
-        let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
-        let wrote = await write("imported-words") { try await $0.importWords(pending.rows) }
-        if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        return Task {
+            let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+            let wrote = await write("imported-words") { try await $0.importWords(pending.rows) }
+            if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        }
     }
 
-    func cancelImport() {
+    func cancelImport(_ id: UUID? = nil) {
+        guard id == nil || id == pendingImport?.summary.confirmationID else { return }
         pendingImport = nil
     }
 

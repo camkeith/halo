@@ -237,6 +237,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        dictionary.cancelImport()
+        snippets.cancelImport()
         isKey = false
         updateMeter()
         speechTask?.cancel()

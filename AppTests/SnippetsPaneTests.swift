@@ -55,11 +55,11 @@ import Testing
             try rejected.write(to: privateFile)
             rig.model.importFile(at: privateFile)
             #expect(rig.model.state.pendingImport == nil)
-            await rig.model.confirmImport()
+            await rig.model.confirmImport()?.value
         }
         rig.model.importData(valid)
         rig.model.cancelImport()
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(try await rig.snippets().isEmpty)
         #expect(!rig.undo.canUndo)
         #expect(
@@ -68,12 +68,12 @@ import Testing
                 "Halo can import plain text, CSV or TSV files, and Text Replacements from System Settings.",
             ])
         rig.model.importData(valid)
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         rig.undo.removeAllActions()
         let tooLong = String(repeating: "q", count: 61)
         rig.model.importData(Data(("Private fixture,Private expansion\n" + tooLong + ",too long\n!!!,no trigger").utf8))
         #expect(rig.model.state.pendingImport == nil)
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(try await rig.snippets().count == 1)
         #expect(!rig.undo.canUndo)
         #expect(notices.count == 3)
@@ -81,6 +81,22 @@ import Testing
         #expect(empty.title == "Nothing new to import.")
         #expect(empty.detail == "1 is already in your snippets; 1 is too long; 1 is empty.")
         #expect(!notices.contains { $0.announce.text.contains("Private") || $0.action != nil })
+    }
+
+    @Test func staleImportButtonsCannotConsumeAReplacementPreview() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First,One".utf8))
+        let old = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.importData(Data("Second,Two".utf8))
+        let new = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.actions.confirmImport(old)
+        rig.model.actions.cancelImport(old)
+        #expect(rig.model.state.pendingImport?.confirmationID == new)
+        #expect(!rig.undo.canUndo)
+        rig.model.actions.cancelImport(new)
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(try await rig.snippets().isEmpty)
     }
 
     @Test func unsavedDraftKeepsFeedbackAndClosedOperationsPostOnce() async throws {
@@ -164,7 +180,7 @@ import Testing
         #expect(summary.title == "Import 1 snippet.")
         #expect(try await rig.snippets().isEmpty)
 
-        await rig.model.confirmImport()
+        await rig.model.confirmImport()?.value
         #expect(rig.undo.undoActionName == "Import Snippets")
         let snippets = try await rig.snippets()
         #expect(snippets.map(\.trigger) == ["omw"])
