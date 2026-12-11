@@ -50,7 +50,8 @@
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input,
                 selectedLanguageModel: selectedLanguageModel)
-            let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
+            let privacy = PrivacySettingsView(
+                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
             var panes: [SettingsWindowController.Tab] = [
