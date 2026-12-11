@@ -186,6 +186,10 @@ The publish step SHALL refuse a partial run, a run with a limit on any set, a no
 - **WHEN** a run has four sets and one of them was run with a limit
 - **THEN** the publish step refuses it
 
+#### Scenario: Duplicate clip hides a missing clip
+- **WHEN** a publication run repeats a clip ID while omitting another ID from the same prepared dataset
+- **THEN** publication fails and `docs/benchmarks/results.json` stays unchanged
+
 ### Requirement: Bounded experiments do not change dictation
 Experiments to close a gap with the leaderboard SHALL run only inside the benchmark (an engine choice and a two-window split for clips over 15 s and at most 30 s), SHALL be recorded with their paired intervals whatever they show, and SHALL NOT change the dictation path, engine settings or cleanup routing in the product.
 
@@ -218,6 +222,10 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 #### Scenario: Failed trials
 - **WHEN** one of the lines has an outcome other than `inserted`
 - **THEN** the summary counts it under its outcome and excludes it from the percentiles
+
+#### Scenario: Unverified public latency
+- **WHEN** a latency summary has fewer than 30 verified TextEdit direct writes for any fixture, mixes insertion routes, or lacks the recorded load, AC power, or file-harness note
+- **THEN** publication fails and `docs/benchmarks/results.json` stays unchanged
 
 ### Requirement: Offline selftest in CI
 `make bench-check` SHALL run without network, models or datasets on the system Python, SHALL check normalizer and aligner parity, the chunk merge, WER arithmetic, the dictation-length pooling, the bootstrap, the publish refusals, the latency summary, the pin check and the vendored files' SHA-256 against committed fixtures only, and SHALL fail on any failure.

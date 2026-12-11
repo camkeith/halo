@@ -83,8 +83,10 @@ VENDORED_SHA256 = {
 }
 MAC_FIELDS = ["chip", "model", "memoryBytes", "macOS", "macOSBuild"]
 LATENCY_FIXTURES = ("latency-3s", "latency-6s", "latency-10s")
-LATENCY_TRIALS = 30
+LATENCY_MIN_TRIALS = 30
 LATENCY_TARGET = "com.apple.TextEdit"
+LATENCY_NOTE = ("Audio came from a file through the add-dictation harness, so neither microphone buffering nor the "
+                "capture hub is included.")
 LATENCY_KEYS = ["fixture", "count", "inserted", "p50", "p95", "max", "outcomes", "routes", "target", "loadAverage",
                 "power", "note"]
 
@@ -648,6 +650,11 @@ def publish_refusal(meta: dict, records: Dict[str, List[dict]], data_dir: Path, 
     return None
 
 
+def has_timing_load(start: object, end: object) -> bool:
+    return all(isinstance(load, list) and load and type(load[0]) in (int, float)
+               and 0 <= load[0] <= MAX_TIMING_LOAD for load in (start, end))
+
+
 def latency_refusal(latency: object) -> Optional[str]:
     fixtures = latency.get("fixtures") if isinstance(latency, dict) else None
     if not isinstance(fixtures, list) or len(fixtures) != len(LATENCY_FIXTURES):
@@ -658,10 +665,16 @@ def latency_refusal(latency: object) -> Optional[str]:
         return "latency repeats a benchmark fixture"
     for entry in fixtures:
         name = entry["fixture"]
-        if (entry.get("target") != LATENCY_TARGET or entry.get("count") != LATENCY_TRIALS
-                or entry.get("inserted") != LATENCY_TRIALS or entry.get("outcomes") != {"inserted": LATENCY_TRIALS}
-                or entry.get("routes") != {"axWrite": LATENCY_TRIALS}):
-            return f"{name}: public latency requires {LATENCY_TRIALS} verified TextEdit axWrite trials"
+        count = entry.get("count")
+        if (type(count) is not int or count < LATENCY_MIN_TRIALS or entry.get("target") != LATENCY_TARGET
+                or entry.get("inserted") != count or entry.get("outcomes") != {"inserted": count}
+                or entry.get("routes") != {"axWrite": count}):
+            return f"{name}: public latency requires at least {LATENCY_MIN_TRIALS} verified TextEdit axWrite trials"
+        loads = entry.get("loadAverage")
+        if not isinstance(loads, dict) or not has_timing_load(loads.get("start"), loads.get("end")):
+            return f"{name}: latency requires recorded one-minute loads at most {MAX_TIMING_LOAD}"
+        if entry.get("power") != "AC Power" or entry.get("note") != LATENCY_NOTE:
+            return f"{name}: public latency requires AC power and the file-harness note"
         p50, p95, maximum = (entry.get(key) for key in ("p50", "p95", "max"))
         if not all(type(value) in (int, float) and math.isfinite(value) for value in (p50, p95, maximum)):
             return f"{name}: latency percentiles and maximum must be finite numbers"
@@ -747,9 +760,7 @@ def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboa
         return refusal
     if not wer_only:
         for set_id, info in meta["sets"].items():
-            loads = (info.get("loadStart"), info.get("loadEnd"))
-            if any(not isinstance(load, list) or not load or type(load[0]) not in (int, float)
-                   or not 0 <= load[0] <= MAX_TIMING_LOAD for load in loads):
+            if not has_timing_load(info.get("loadStart"), info.get("loadEnd")):
                 return f"{set_id}: timing requires recorded one-minute loads at most {MAX_TIMING_LOAD}; use --wer-only"
     latency = None
     if latency_path is not None:
@@ -1061,7 +1072,9 @@ def selftest_publish(check) -> None:
         latency = tmp / "latency.json"
         fixtures = [
             {"fixture": name, "count": 30, "inserted": 30, "p50": 120, "p95": 200, "max": 210,
-             "outcomes": {"inserted": 30}, "routes": {"axWrite": 30}, "target": "com.apple.TextEdit"}
+             "outcomes": {"inserted": 30}, "routes": {"axWrite": 30}, "target": "com.apple.TextEdit",
+             "loadAverage": {"start": [1, 2, 3], "end": [2, 3, 4]}, "power": "AC Power",
+             "note": LATENCY_NOTE}
             for name in ("latency-3s", "latency-6s", "latency-10s")
         ]
         for name, entries in (
@@ -1072,14 +1085,21 @@ def selftest_publish(check) -> None:
             ("alternate route", fixtures[:2] + [dict(fixtures[2], routes={"axWrite": 29, "paste": 1})]),
             ("incorrect target", fixtures[:2] + [dict(fixtures[2], target="com.example.other")]),
             ("invalid percentile", fixtures[:2] + [dict(fixtures[2], p95=50)]),
+            ("unrecorded load", fixtures[:2] + [dict(fixtures[2], loadAverage=None)]),
+            ("high latency load", fixtures[:2] + [dict(fixtures[2], loadAverage={"start": [51], "end": [1]})]),
+            ("battery-powered run", fixtures[:2] + [dict(fixtures[2], power="Battery Power")]),
+            ("missing harness note", fixtures[:2] + [dict(fixtures[2], note=None)]),
         ):
             latency.write_text(json.dumps({"fixtures": entries}))
             refusal = attempt(TESTDATA / "run", latency=latency)
             check(f"publish refuses {name} latency", refusal is not None and out.read_text() == sentinel, str(refusal))
-        latency.write_text(json.dumps({"fixtures": fixtures}))
-        refusal = attempt(TESTDATA / "run", latency=latency)
-        check("publish complete direct-insertion timing", refusal is None and len(read_json(out)["latency"]) == 3,
-              str(refusal))
+        for count in (30, 31):
+            measured = [dict(entry, count=count, inserted=count, outcomes={"inserted": count},
+                             routes={"axWrite": count}) for entry in fixtures]
+            latency.write_text(json.dumps({"fixtures": measured}))
+            refusal = attempt(TESTDATA / "run", latency=latency)
+            check(f"publish complete direct-insertion timing ({count} per fixture)",
+                  refusal is None and len(read_json(out)["latency"]) == 3, str(refusal))
 
         license_pins = tmp / "pins.json"
         changed = json.loads(json.dumps(pins))

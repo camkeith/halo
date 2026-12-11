@@ -23,12 +23,10 @@ from typing import Dict, Iterable, List, Optional
 # `python3 -I` leaves the script's directory off sys.path.
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench import LATENCY_TARGET, ROOT, percentile  # noqa: E402
+from bench import LATENCY_NOTE, LATENCY_TARGET, ROOT, percentile  # noqa: E402
 
 OUT = ROOT / "build" / "bench" / "latency.json"
 TARGET = LATENCY_TARGET
-NOTE = ("Audio came from a file through the add-dictation harness, so neither microphone buffering nor the "
-        "capture hub is included.")
 FIELD = re.compile(r"(?:^|\s)(outcome|route|endToInsertMs)=(\S+)")
 
 
@@ -59,7 +57,7 @@ def summarize(lines: Iterable[str], fixture: str, target: str, load_start: Optio
     return {"fixture": fixture, "count": count, "inserted": len(inserted), "p50": percentile(inserted, 50),
             "p95": percentile(inserted, 95), "max": max(inserted) if inserted else None, "outcomes": outcomes,
             "routes": routes, "target": target, "loadAverage": {"start": load_start, "end": load_end},
-            "power": power, "note": NOTE}
+            "power": power, "note": LATENCY_NOTE}
 
 
 def merge(path: Path, entry: dict) -> None:
