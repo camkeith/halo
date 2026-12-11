@@ -58,14 +58,13 @@ extension View {
         onApply: @escaping (Date?) -> Void
     ) -> some View {
         background(
-            DatePickerAnchor(
-                isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
-                marks: marks, focus: focus,
-                apply: { selection in
-                    if case .date(let date) = selection.value { onApply(date) }
-                }
-            ).clearingPresentationOnDisappear
-        )
+            DatePickerAnchorHost(
+                anchor: DatePickerAnchor(
+                    isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
+                    marks: marks, focus: focus,
+                    apply: { selection in
+                        if case .date(let date) = selection.value { onApply(date) }
+                    })))
     }
 
     /// The range form of `datePickerPopover` (`.range` mode): `onApply` receives a day-aligned interval with an
@@ -87,18 +86,37 @@ extension View {
         onApply: @escaping (DateInterval, DateRangePreset?) -> Void
     ) -> some View {
         background(
-            DatePickerAnchor(
-                isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
-                marks: marks, focus: focus, menuIdentifier: menuIdentifier,
-                apply: { selection in
-                    if case .range(let range) = selection.value { onApply(range, selection.rangePreset) }
-                }
-            ).clearingPresentationOnDisappear
-        )
+            DatePickerAnchorHost(
+                anchor: DatePickerAnchor(
+                    isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
+                    marks: marks, focus: focus, menuIdentifier: menuIdentifier,
+                    apply: { selection in
+                        if case .range(let range) = selection.value { onApply(range, selection.rangePreset) }
+                    })))
     }
 }
 
 // MARK: Anchor
+
+@MainActor final class DatePickerAnchorPresentation {
+    var isOwned = false
+}
+
+/// A measured but unused adaptive layout branch must leave the visible branch's open request intact.
+private struct DatePickerAnchorHost: View {
+    let anchor: DatePickerAnchor
+    @State private var presentation = DatePickerAnchorPresentation()
+
+    var body: some View {
+        var mounted = anchor
+        mounted.presentation = presentation
+        return mounted.onDisappear {
+            guard presentation.isOwned else { return }
+            presentation.isOwned = false
+            if anchor.isPresented { anchor.isPresented = false }
+        }
+    }
+}
 
 /// The view the popover points at: the modified view's frame, invisible to clicks.
 struct DatePickerAnchor: NSViewRepresentable {
@@ -111,13 +129,7 @@ struct DatePickerAnchor: NSViewRepresentable {
     let focus: FocusState<Bool>.Binding?
     var menuIdentifier: String? = nil
     let apply: (DatePickerState.ApplySelection) -> Void
-
-    fileprivate var clearingPresentationOnDisappear: some View {
-        // SwiftUI owns the binding's lifetime. AppKit can deliver its close after the anchor is dismantled.
-        onDisappear {
-            if isPresented { isPresented = false }
-        }
-    }
+    var presentation: DatePickerAnchorPresentation? = nil
 
     func makeCoordinator() -> DatePickerPresenter { DatePickerPresenter() }
 
@@ -326,6 +338,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         popover.contentSize = NSSize(
             width: DatePickerLayout.width, height: DatePickerLayout.contentHeight(for: box.state.mode))
         self.popover = popover
+        config.presentation?.isOwned = true
         Self.shown[ObjectIdentifier(self)] = WeakPresenter(presenter: self)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
         startObserving()
@@ -509,6 +522,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         closingClick = nil
         stopObserving()
         popover = nil
+        config?.presentation?.isOwned = false
         Self.shown[ObjectIdentifier(self)] = nil
         anchorClosingClick = nil
         if reason == .outside {

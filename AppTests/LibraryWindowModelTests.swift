@@ -90,6 +90,20 @@ import Testing
         #expect(controller.window.frameAutosaveName.isEmpty)
     }
 
+    #if DEBUG
+        @Test func seededCustomLensSurvivesAdaptiveLayout() async throws {
+            let window = LibraryFixtures.customRange
+            defer {
+                for child in window.childWindows ?? [] where PickerRig.isPicker(child) { child.close() }
+                window.close()
+            }
+            try await PickerRig.activate(window)
+            try await requirePickerCondition("the visible Lens to retain its seeded picker request") {
+                window.childWindows?.contains { $0.isVisible && PickerRig.isPicker($0) } == true
+            }
+        }
+    #endif
+
     @Test func customLensRangeCancelsAppliesAndReturnsFocus() async throws {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state(registry: .shipping)
