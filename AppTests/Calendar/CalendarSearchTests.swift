@@ -1,9 +1,9 @@
 import AppKit
-import HaloUI
 import SwiftUI
 import Testing
 
 @testable import Halo
+@testable import HaloUI
 
 @MainActor @Suite(.serialized) struct CalendarSearchTests {
     @Test func commandFFocusesTheToolbarFromCalendarAndDictationsListButNotADetail() async throws {
@@ -149,11 +149,21 @@ import Testing
         #expect(calendar.model.model.selection == dentist)
     }
 
+    enum SearchActivation: Sendable {
+        case leadingPadding, lightTrailingPadding, darkTrailingPadding, keyboard
+
+        var appearance: NSAppearance.Name {
+            self == .darkTrailingPadding ? .darkAqua : .aqua
+        }
+    }
+
     @Test(
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
-        arguments: [true, false]
+        arguments: [
+            SearchActivation.leadingPadding, .lightTrailingPadding, .darkTrailingPadding, .keyboard,
+        ]
     )
-    func mountedSearchOpensTheExactResultByClickOrReturn(usingPointer: Bool) async throws {
+    func mountedSearchOpensTheExactResult(activation: SearchActivation) async throws {
         let first = CalendarObjectKey.event(CalendarModelHarness.key("first"))
         let second = CalendarObjectKey.event(CalendarModelHarness.key("second"))
         let calendar = CalendarSectionHarness(events: [
@@ -165,12 +175,21 @@ import Testing
         let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         let controller = MainWindowController(model: library, calendar: section)
         let window = controller.window
+        window.appearance = NSAppearance(named: activation.appearance)
         window.setFrameAutosaveName("")
         defer { window.close() }
         library.state.select(.section(.calendar))
-        library.state.lens.query = "dentist"
         NSApp.activate()
         controller.show()
+        let content = try #require(window.contentView)
+        try #require(
+            await eventually {
+                content.layoutSubtreeIfNeeded()
+                return window.isKeyWindow && allViews(in: content).contains { $0 is DayStripScrollView }
+            })
+        // Let the initial Calendar load finish before selecting a search row.
+        try #require(await calendar.model.drawn(["first", "second"]))
+        library.state.lens.query = "dentist"
         try #require(
             await eventually {
                 window.contentView?.layoutSubtreeIfNeeded()
@@ -184,34 +203,37 @@ import Testing
         window.sendEvent(Key.down.event(in: window))
         try #require(await eventually { section.selectedSearchResult == second })
 
-        if usingPointer {
-            // Use the keyboard selection's stable ID to identify the corresponding native row.
-            let row = table.selectedRow
-            try #require(row >= 0 && table.isRowSelected(row))
+        // Use the keyboard selection's stable ID to identify the corresponding native row.
+        let row = table.selectedRow
+        try #require(row >= 0 && table.isRowSelected(row))
+        if activation != .keyboard {
             window.sendEvent(Key.up.event(in: window))
             try #require(await eventually { section.selectedSearchResult == first && !table.isRowSelected(row) })
+        }
 
+        switch activation {
+        case .leadingPadding, .lightTrailingPadding, .darkTrailingPadding:
             let rect = table.frameOfCell(atColumn: 0, row: row).intersection(table.visibleRect)
             try #require(!rect.isEmpty)
-            let padding = NSPoint(x: rect.minX + HaloTokens.Spacing.xs, y: rect.midY)
+            let x =
+                activation == .leadingPadding ? rect.minX + HaloTokens.Spacing.xs : rect.maxX - HaloTokens.Spacing.xs
+            let padding = NSPoint(x: x, y: rect.midY)
             try #require(table.row(at: padding) == row)
+            if activation != .leadingPadding {
+                try await verifyHover(in: table, window: window, row: row, at: padding)
+                #expect(section.selectedSearchResult == first)
+            }
             let point = table.convert(padding, to: nil)
-            func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+            let click = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map { type in
                 try #require(
                     NSEvent.mouseEvent(
                         with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
                         pressure: type == .leftMouseDown ? 1 : 0))
             }
-            window.acceptsMouseMovedEvents = true
-            window.sendEvent(try mouseEvent(.mouseMoved))
-            await Task.yield()
-            #expect(section.selectedSearchResult == first)
-            #expect(!table.isRowSelected(row))
-            let click = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map(mouseEvent)
             // The table can track mouse-up inside mouse-down, so queue both before yielding.
             for event in click { NSApp.postEvent(event, atStart: false) }
-        } else {
+        case .keyboard:
             window.sendEvent(Key.returnKey.event(in: window))
         }
 
@@ -273,6 +295,48 @@ import Testing
             !edit.items.contains {
                 $0.title.hasPrefix("Find") || ($0.keyEquivalent == "f" && $0.keyEquivalentModifierMask == .command)
             })
+    }
+
+    private func verifyHover(in table: NSTableView, window: NSWindow, row: Int, at point: NSPoint) async throws {
+        let selectedIndex = table.selectedRow
+        try #require(selectedIndex >= 0 && selectedIndex != row)
+        let selected = try #require(table.rowView(atRow: selectedIndex, makeIfNecessary: true))
+        let hovered = try #require(table.rowView(atRow: row, makeIfNecessary: true))
+        let tracking = try #require(table.trackingAreas.first { $0.owner is LedgerSelectionPainter })
+        let owner = try #require(tracking.owner as? LedgerSelectionPainter)
+        #expect(tracking.options.contains([.inVisibleRect, .activeInKeyWindow, .mouseMoved]))
+
+        func hoverFill(_ view: NSTableRowView) -> CALayer? {
+            view.layer?.sublayers?.first { $0.name == LedgerSelectionPainter.layerName && !$0.isHidden }
+        }
+
+        func deliver(_ type: NSEvent.EventType, _ selector: Selector) throws {
+            try #require(owner.responds(to: selector))
+            let event = try #require(
+                NSEvent.enterExitEvent(
+                    with: type, location: table.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
+            _ = owner.perform(selector, with: event)
+        }
+
+        let exited = #selector(NSResponder.mouseExited(with:))
+        try deliver(.mouseExited, exited)
+        try #require(await eventually { hoverFill(hovered) == nil })
+
+        try deliver(.mouseEntered, #selector(NSResponder.mouseEntered(with:)))
+        try #require(await eventually { hoverFill(hovered) != nil })
+        let fill = try #require(hoverFill(hovered))
+        #expect(fill.opacity == 0.6)
+        #expect(hovered.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == window.appearance?.name)
+        #expect(table.selectionHighlightStyle != .none)
+        #expect(selected.isSelected)
+        #expect(hoverFill(selected) == nil)
+        #expect(table.selectedRowIndexes == IndexSet(integer: selectedIndex))
+
+        try deliver(.mouseExited, exited)
+        try #require(await eventually { hoverFill(hovered) == nil })
+        #expect(table.selectedRowIndexes == IndexSet(integer: selectedIndex))
     }
 
     private func sendFind(to window: NSWindow) {
