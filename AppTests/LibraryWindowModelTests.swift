@@ -266,6 +266,62 @@ import Testing
         #expect(model.state.copied == [LibraryWindowState.rowID(.dictation, newer)])
     }
 
+    @Test func homeAndSearchCopyOnlyRowsWithStoredText() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let legacy = try await store.insertDictation(rawText: " \n", cleanedText: nil, bundleID: nil, createdAt: now)
+        let second = try await store.insertDictation(
+            rawText: "Second", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(-2))
+        let audio = try await DictationsModelTests().untranscribed(store, at: now.addingTimeInterval(-1))
+        let payload = "\nDictation  "
+        let text = try await store.insertDictation(rawText: payload, cleanedText: "\t", bundleID: nil, createdAt: now)
+        let board = NSPasteboard(name: .init("halo-library-availability-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let model = LibraryWindowModel(store: store, defaults: LibraryTestStore.defaults(), pasteboard: board)
+        var announcements: [String] = []
+        model.announce = { announcements.append($0) }
+        await model.storeOpened()
+        let timeline = model.state.timelineDays.flatMap(\.rows)
+        #expect(Set(timeline.map(\.itemID)) == [legacy, audio, text, second])
+        #expect(timeline.filter(\.hasCopyText).map(\.itemID) == [text, second])
+        #expect(model.state.listRows.filter(\.hasCopyText).map(\.itemID) == [text, second])
+
+        let textRow = LibraryWindowState.rowID(.dictation, text)
+        let audioRows = Set([legacy, audio].map { LibraryWindowState.rowID(.dictation, $0) })
+        model.state.selection = audioRows
+        #expect(model.state.selectedDictationIDs.isEmpty)
+        let originalCount = board.changeCount
+        await model.copyDictations([audio, legacy])
+        #expect(board.changeCount == originalCount)
+        #expect(announcements.isEmpty)
+        #expect(model.state.copied.isEmpty)
+
+        model.state.lens.query = "type:dictation"
+        try await waitUntil { model.state.search?.query == "type:dictation" }
+        let searchRows = try #require(model.state.search?.groups.first?.rows)
+        #expect(Set(searchRows.map(\.itemID)) == [legacy, audio, text, second])
+        #expect(
+            searchRows.filter { model.state.item($0.kind, $0.itemID)?.hasCopyText == true }.map(\.itemID) == [
+                text, second,
+            ])
+        let secondRow = LibraryWindowState.rowID(.dictation, second)
+        model.state.selection = audioRows.union([textRow, secondRow])
+        #expect(model.state.selectedDictationIDs == [text, second])
+        await model.copyDictations([legacy, text, audio, second])
+        #expect(board.string(forType: .string) == payload + "\n\nSecond")
+        #expect(model.state.copied == [textRow, secondRow])
+        #expect(announcements == ["Copied 2 dictations"])
+
+        try await store.deleteDictation(id: second)
+        await model.copyDictations([second])
+        #expect(announcements == ["Copied 2 dictations"])
+        await model.reload()
+        try await waitUntil { model.state.search?.groups.first?.rows.count == 3 }
+        #expect(model.state.selectedDictationIDs == [text])
+    }
+
     @Test func refusedRowCopyDoesNotConfirm() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }

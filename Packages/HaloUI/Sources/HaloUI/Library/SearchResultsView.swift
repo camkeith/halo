@@ -43,7 +43,7 @@ struct SearchResultsView: View {
             } primaryAction: { ids in
                 openFirst(ids, state: &state, canOpen: canOpen)
             }
-            .onCopyCommand { copySelection(state: state, actions: actions) }
+            .onCopyCommand(perform: copySelectionCommand(state: state, actions: actions))
         }
     }
 
@@ -64,7 +64,7 @@ struct SearchResultsView: View {
                     ?? DictationLedger(),
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
                 gutter: width,
-                copy: copyAction(row.kind, row.itemID, actions: actions),
+                copy: copyAction(item?.hasCopyText == true, id: row.itemID, actions: actions),
                 open: open
             )
             .ledgerRow(selected: state.selection.contains(row.id), open: open)

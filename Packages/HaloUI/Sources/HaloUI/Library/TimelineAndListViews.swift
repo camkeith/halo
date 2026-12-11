@@ -22,7 +22,7 @@ struct LibraryTimelineView: View {
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                        copy: copyAction(row.kind, row.itemID, actions: actions),
+                        copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
                         open: open
                     )
                     .ledgerRow(selected: state.selection.contains(row.id), open: open)
@@ -38,7 +38,7 @@ struct LibraryTimelineView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand { copySelection(state: state, actions: actions) }
+        .onCopyCommand(perform: copySelectionCommand(state: state, actions: actions))
     }
 
 }
@@ -345,8 +345,8 @@ private struct LedgerCopyButton: View {
 }
 
 /// Copy for a dictation row, which has text to copy; nil for other kinds.
-@MainActor func copyAction(_ kind: ItemKind, _ id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
-    guard kind == .dictation else { return nil }
+@MainActor func copyAction(_ hasCopyText: Bool, id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
+    guard hasCopyText else { return nil }
     return { actions.copyDictations([id]) }
 }
 
@@ -397,10 +397,14 @@ extension View {
 
 /// Edit › Copy on the selection: the dictations' text, in row order (D3). The App writes the pasteboard after the
 /// store answers, so the empty provider list here never races it.
-@MainActor func copySelection(state: LibraryWindowState, actions: LibraryActions) -> [NSItemProvider] {
+@MainActor func copySelectionCommand(state: LibraryWindowState, actions: LibraryActions) -> (() -> [NSItemProvider])? {
+    guard !state.selection.isEmpty else { return nil }
     let ids = state.selectedDictationIDs
-    if !ids.isEmpty { actions.copyDictations(ids) }
-    return []
+    guard !ids.isEmpty else { return nil }
+    return {
+        actions.copyDictations(ids)
+        return []
+    }
 }
 
 /// The row context menu (D3, D6): Open and Copy, then the note actions only when Notes ship. A note action is
@@ -413,10 +417,7 @@ struct RowMenu: View {
 
     var body: some View {
         let ordered = state.visibleRowIDs.filter(ids.contains).compactMap(LibraryWindowState.route(rowID:))
-        let dictations = ordered.compactMap { route -> String? in
-            guard case .item(.dictation, let id) = route else { return nil }
-            return id
-        }
+        let dictations = state.copyableDictationIDs(in: ordered)
         let notes = ordered.compactMap { route -> String? in
             guard case .item(.note, let id) = route else { return nil }
             return id
@@ -505,7 +506,7 @@ struct LibraryTableView: View {
                             .haloTextStyle(HaloTokens.Typography.monoMeta)
                             .monospacedDigit()
                             .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        if let copy = copyAction(row.kind, row.itemID, actions: actions) {
+                        if let copy = copyAction(row.hasCopyText, id: row.itemID, actions: actions) {
                             Spacer(minLength: 0)
                             LedgerCopyButton(
                                 copied: state.copied.contains(row.id), hovered: hoveredID == row.id, action: copy
@@ -556,7 +557,7 @@ struct LibraryTableView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand { copySelection(state: state, actions: actions) }
+        .onCopyCommand(perform: copySelectionCommand(state: state, actions: actions))
     }
 
     private func cell<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {

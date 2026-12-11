@@ -130,6 +130,36 @@ import Testing
         #expect(texts[rawOnly] == "  only the raw words  ")
     }
 
+    @Test func copyAvailabilityUsesTheWholePayloadBeforeFormattingThePreview() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let raw = " \r\n" + String(repeating: "a", count: 130) + "\nsecond line  "
+        let cases: [(raw: String, cleaned: String?, preview: String, payload: String)] = [
+            ("", nil, "Dictation", ""),
+            (" \t\r\n", "\t", "Dictation", ""),
+            (raw, "\n\t ", String(repeating: "a", count: 120), raw),
+            ("Dictation", nil, "Dictation", "Dictation"),
+            ("old", "  Audio only\n", "Audio only", "  Audio only\n"),
+        ]
+        var ids: [String] = []
+        for entry in cases {
+            ids.append(
+                try await store.insertDictation(
+                    rawText: entry.raw, cleanedText: entry.cleaned, bundleID: nil, createdAt: Date()))
+        }
+        let rows = try await store.dictationPreviewRows(ids: ids)
+        let previews = try await store.dictationPreviews(ids: ids)
+        let texts = try await store.dictationTexts(ids: ids)
+        for (id, entry) in zip(ids, cases) {
+            #expect(rows[id]?.hasCopyText == !entry.payload.isEmpty)
+            #expect(rows[id]?.text == entry.preview)
+            #expect(previews[id] == entry.preview)
+            #expect(texts[id] == entry.payload)
+        }
+    }
+
     @Test func libraryRowsSelectsNoTranscriptColumn() throws {
         let source = try String(
             contentsOf: repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/LocalStore.swift"),

@@ -136,9 +136,11 @@ final class LibraryWindowModel {
                 }
             }
             var dictations = try await rows(.dictation)
-            let previews = try await store.dictationPreviews(ids: dictations.map(\.id))
+            let previews = try await store.dictationPreviewRows(ids: dictations.map(\.id))
             for index in dictations.indices {
-                dictations[index].preview = previews[dictations[index].id]
+                let preview = previews[dictations[index].id]
+                dictations[index].preview = preview?.text
+                dictations[index].hasCopyText = preview?.hasCopyText == true
                 dictations[index].fineness = dictationFineness[dictations[index].id]
             }
             let notes = try await rows(.note)
