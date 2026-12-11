@@ -50,15 +50,18 @@ public enum NoticeCatalog {
             case failed = "Halo couldn't save the change to your library."
         }
 
-        public enum UndoFailure: String, Sendable {
-            case erased = "This change can't be undone because a note in it was erased."
-            case expired = "This change is too old to undo."
-            case failed = "Halo couldn't undo the change to your library."
+        public enum UndoFailure: Sendable { case erased, expired, failed }
+
+        public enum Revert: String, Sendable {
+            case undo = "Undo"
+            case redo = "Redo"
+
+            var past: String { self == .undo ? "undone" : "redone" }
         }
 
         case changeNotMade(Refusal)
-        case undoUnavailable(UndoFailure)
-        case undoKeptLaterChange
+        case revertUnavailable(Revert, UndoFailure, partial: Bool)
+        case keptLaterChange(Revert)
         case dictationCleanupIncomplete
     }
 
@@ -67,12 +70,25 @@ public enum NoticeCatalog {
         switch outcome {
         case .changeNotMade(let reason):
             copy = ("library.write", "This change wasn't made", reason.rawValue)
-        case .undoUnavailable(let reason):
-            copy = ("library.undo", "Nothing was undone", reason.rawValue)
-        case .undoKeptLaterChange:
+        case .revertUnavailable(let operation, let reason, let partial):
+            let verb = operation.rawValue.lowercased()
+            let detail: String
+            let subject = partial ? "Part of this change" : "This change"
+            switch reason {
+            case .erased: detail = "\(subject) can't be \(operation.past) because a note in it was erased."
+            case .expired: detail = "\(subject) is too old to \(verb)."
+            case .failed:
+                detail =
+                    partial
+                    ? "Halo couldn't \(verb) the rest of the change."
+                    : "Halo couldn't \(verb) the change to your library."
+            }
+            let title = partial ? "Part of this change was \(operation.past)" : "Nothing was \(operation.past)"
+            copy = ("library.\(verb)", title, detail)
+        case .keptLaterChange(let operation):
             copy = (
-                "library.undo", "Part of this change was kept",
-                "It changed again afterward, so Undo left the newer version."
+                "library.\(operation.rawValue.lowercased())", "Part of this change was kept",
+                "It changed again afterward, so \(operation.rawValue) left the newer version."
             )
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", DictationsCopy.deleteCleanupIncomplete)

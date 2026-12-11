@@ -392,6 +392,47 @@ import Testing
         #expect(!undo.canUndo)
     }
 
+    @Test func undoOfGroupedTrashRetainsRedoForSurvivingNote() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let purged = try await store.store.insertNote(title: "Private first", body: "", createdAt: LibraryFixtures.now)
+        let surviving = try await store.store.insertNote(
+            title: "Private second", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        model.host.postOutcome = { outcomes.append($0) }
+        model.moveToTrash([purged, surviving])
+        try await waitUntil { undo.canUndo }
+        try await store.store.deleteNoteNow(id: purged)
+        undo.undo()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.revertUnavailable(.undo, .erased, partial: true)])
+        #expect(try await store.store.libraryRows(.note).map(\.id) == [surviving])
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { try await store.store.trashRows().map(\.id) == [surviving] }
+        #expect(outcomes.count == 1)
+    }
+
+    @Test func redoOfPurgedNoteReportsRedoAndLeavesNoUndo() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Private", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        model.host.postOutcome = { outcomes.append($0) }
+        model.moveToTrash([note])
+        try await waitUntil { undo.canUndo }
+        undo.undo()
+        try await waitUntil { try await store.store.trashRows().isEmpty }
+        try await store.store.deleteNoteNow(id: note)
+        undo.redo()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.revertUnavailable(.redo, .erased, partial: false)])
+        #expect(outcomes.map(NoticeCatalog.library).first?.title == "Nothing was redone")
+        #expect(!undo.canUndo)
+    }
+
     @Test func undoKeepsALaterMoveAndRedoesOnlyTheRevertedMove() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }

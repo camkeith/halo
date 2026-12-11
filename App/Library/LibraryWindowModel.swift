@@ -513,7 +513,8 @@ final class LibraryWindowModel {
     /// not be reverted.
     private struct RevertOutcome {
         var recorded: [String] = []
-        var notice: NoticeCatalog.LibraryOutcome?
+        var failure: NoticeCatalog.LibraryOutcome.UndoFailure?
+        var kept = false
     }
 
     /// The registration's own target, so a Redo that would do nothing can be removed alone.
@@ -524,7 +525,7 @@ final class LibraryWindowModel {
     /// registration as Redo only while `isUndoing` is true. The inverse awaits that task and reverts the change sets
     /// it recorded, so Redo never waits on a registration made after an `await`.
     @discardableResult
-    private func registerUndo(name: String, _ pending: @escaping @MainActor () async throws -> [String])
+    private func registerUndo(name: String, _ pending: @escaping @MainActor () async -> [String])
         -> UndoToken?
     {
         guard let manager = undoManager() else { return nil }
@@ -540,37 +541,39 @@ final class LibraryWindowModel {
     /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
     /// expired) or a field kept because it changed later is reported by the toast owner, and when nothing was recorded the
     /// inverse registration is removed, so Redo never offers a step that does nothing.
-    private func revert(name: String, _ pending: @escaping @MainActor () async throws -> [String]) {
+    private func revert(name: String, _ pending: @escaping @MainActor () async -> [String]) {
         let store = self.store
-        let task = Task { () async throws -> RevertOutcome in
-            guard let store else { return RevertOutcome() }
+        let operation: NoticeCatalog.LibraryOutcome.Revert = undoManager()?.isRedoing == true ? .redo : .undo
+        let task = Task {
             var outcome = RevertOutcome()
-            var kept = false
-            // The newest change set first. The inverses are recorded in the order they ran, so the next revert
-            // undoes them newest first too.
-            for id in try await pending().reversed() {
-                let result = try await store.undoChangeSet(id: id, at: Date())
-                if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
-                switch result.state {
-                case .tombstone: outcome.notice = .undoUnavailable(.erased)
-                case .expired: outcome.notice = .undoUnavailable(.expired)
-                case .available, .undone: break
+            guard let store else { return outcome }
+            for id in await pending().reversed() {
+                do {
+                    let result = try await store.undoChangeSet(id: id, at: Date())
+                    if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
+                    switch result.state {
+                    case .tombstone: outcome.failure = .erased
+                    case .expired: outcome.failure = .expired
+                    case .available, .undone: break
+                    }
+                    if !result.keptFields.isEmpty { outcome.kept = true }
+                } catch {
+                    outcome.failure = .failed
+                    HaloLog.store.notice(
+                        "library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                    break
                 }
-                if !result.keptFields.isEmpty { kept = true }
             }
-            if outcome.notice == nil, kept { outcome.notice = .undoKeptLaterChange }
             return outcome
         }
-        let redo = registerUndo(name: name) { try await task.value.recorded }
+        let inverse = registerUndo(name: name) { await task.value.recorded }
         Task {
-            do {
-                let outcome = try await task.value
-                if outcome.recorded.isEmpty, let redo { undoManager()?.removeAllActions(withTarget: redo) }
-                if let notice = outcome.notice { host.postOutcome(notice) }
-            } catch {
-                if let redo { undoManager()?.removeAllActions(withTarget: redo) }
-                host.postOutcome(.undoUnavailable(.failed))
-                HaloLog.store.notice("library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            let outcome = await task.value
+            if outcome.recorded.isEmpty, let inverse { undoManager()?.removeAllActions(withTarget: inverse) }
+            if let failure = outcome.failure {
+                host.postOutcome(.revertUnavailable(operation, failure, partial: !outcome.recorded.isEmpty))
+            } else if outcome.kept {
+                host.postOutcome(.keptLaterChange(operation))
             }
             await reload()
         }

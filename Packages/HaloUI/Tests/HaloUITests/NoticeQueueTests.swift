@@ -29,8 +29,8 @@ import Testing
 
     @Test func operationResultsWaitForDeliveryAndAnnounceOnlyOnce() {
         var queue = restingQueue { $0.presenting = true }
-        queue.post(C.library(.undoUnavailable(.expired)), at: 10)
-        let newest = C.library(.undoUnavailable(.erased))
+        queue.post(C.library(.revertUnavailable(.undo, .expired, partial: false)), at: 10)
+        let newest = C.library(.revertUnavailable(.undo, .erased, partial: false))
         queue.post(newest, at: 11)
         queue.hotkeyDown(at: 12)
         queue.update(with(queue) { $0.presenting = false }, at: 13)
