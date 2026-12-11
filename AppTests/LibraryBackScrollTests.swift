@@ -51,6 +51,13 @@ import Testing
         clip.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: 23).minY + 7))
         scroll.reflectScrolledClipView(clip)
         let row = 29
+        func restorationPosition(in table: NSTableView, scroll: NSScrollView) -> CGFloat {
+            let clip = scroll.contentView
+            guard surface == .dictationsPointer else { return clip.bounds.minY }
+            let visibleTop = table.convert(clip.bounds, from: clip).minY + scroll.contentInsets.top
+            return table.rect(ofRow: row).minY - visibleTop
+        }
+
         let previousSelection = dictations.selection
         try #require(window.makeFirstResponder(table))
         table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -60,8 +67,8 @@ import Testing
         }
         // Scrolling a SwiftUI list realizes its rows and refines their estimated heights.
         try await Task.sleep(for: .milliseconds(150))
-        var offset = clip.bounds.minY
-        try #require(offset > 0)
+        try #require(clip.bounds.minY > 0)
+        var position = restorationPosition(in: table, scroll: scroll)
         if pointer {
             let expected = try #require(dictations.selection)
             table.selectRowIndexes(IndexSet(integer: row - 1), byExtendingSelection: false)
@@ -72,9 +79,13 @@ import Testing
                 clip.bounds.minY + rect.minY - table.convert(clip.bounds, from: clip).minY
                 - scroll.contentInsets.top
             // The selected neighbor leaves 6.5 pt of the target under the toolbar. Native selection reveals it.
-            offset = aligned + 6.5
-            clip.scroll(to: NSPoint(x: 0, y: offset))
+            clip.scroll(to: NSPoint(x: 0, y: aligned + 6.5))
             scroll.reflectScrolledClipView(clip)
+            position = restorationPosition(in: table, scroll: scroll)
+            if surface == .dictationsPointer {
+                // A remounted table can refine earlier row heights while keeping the clicked row in place.
+                try #require(abs(position + 6.5) <= 1)
+            }
             let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
             let down = try #require(
                 NSEvent.mouseEvent(
@@ -117,24 +128,32 @@ import Testing
             return dictations.state.detail?.id == id && mountedTable() == nil
         }
 
+        let openedID = try #require(dictations.state.detail?.id)
         controller.perform(.back)
         try await waitUntil { library.state.path.isEmpty && mountedTable() != nil }
+        if surface == .dictationsPointer {
+            let content = try #require(window.contentView)
+            try await waitUntil {
+                allViews(in: content).compactMap { $0 as? DictationViewportProbe.View }.contains { probe in
+                    probe.viewport?.probe === probe && probe.selection == openedID
+                }
+            }
+            // Let the restoration task sample the installed selection before the next navigation can cancel it.
+            try await Task.sleep(for: .milliseconds(150))
+        }
         try await waitUntil {
-            guard let table = mountedTable(), let clip = table.enclosingScrollView?.contentView else { return false }
-            return table.selectedRow == row && abs(clip.bounds.minY - offset) <= 1
+            guard let table = mountedTable(), let scroll = table.enclosingScrollView else { return false }
+            return table.selectedRow == row && abs(restorationPosition(in: table, scroll: scroll) - position) <= 1
         }
         let restored = try #require(mountedTable())
-        let restoredOffset = try #require(restored.enclosingScrollView?.contentView.bounds.minY)
+        let restoredScroll = try #require(restored.enclosingScrollView)
+        let restoredPosition = restorationPosition(in: restored, scroll: restoredScroll)
         #expect(library.state.destination == origin)
         #expect(library.state.lens.query == (searching ? "Cobalt" : ""))
         #expect(restored.selectedRow == row)
-        #expect(abs(restoredOffset - offset) <= 1)
+        #expect(abs(restoredPosition - position) <= 1)
         if surface == .dictationsPointer {
-            let restoredScroll = try #require(restored.enclosingScrollView)
-            let restoredClip = restoredScroll.contentView
-            let visibleTop =
-                restored.convert(restoredClip.bounds, from: restoredClip).minY + restoredScroll.contentInsets.top
-            #expect(abs(restored.rect(ofRow: row).minY - visibleTop + 6.5) <= 1)
+            #expect(abs(restoredPosition + 6.5) <= 1)
             let firstID = try #require(dictations.selection)
             let next = try #require(restored.rowView(atRow: row + 1, makeIfNecessary: true))
             let openNext = try #require(LedgerSelectionPainter.rowAction(in: next))
