@@ -85,20 +85,32 @@ Each difference from the published row SHALL be written in words (for example "0
 - **THEN** `make site-check` fails
 
 ### Requirement: Results fixture for review only
-The build SHALL read the path in `HALO_BENCH_RESULTS` in place of `docs/benchmarks/results.json` only when that variable is set, for visual review of the optional rows; `make site-check` and `make site-deploy` SHALL NOT set it.
+For visual review of the optional rows, the build SHALL read the path in a nonempty `HALO_BENCH_RESULTS` in place of `docs/benchmarks/results.json`. Neither `make site-check` nor `make site-deploy` SHALL set the variable. Deployment SHALL reject an inherited override and verify the built results against the committed file before uploading.
 
 #### Scenario: Fixture build caught
 - **WHEN** the site is built with `HALO_BENCH_RESULTS=Evals/asr-bench/testdata/results-full.json` and `Scripts/site-check.py` runs on it
 - **THEN** it fails because `dist/benchmarks/results.json` differs from `docs/benchmarks/results.json`
 
+#### Scenario: Deploying with a fixture override
+- **WHEN** `make site-deploy` inherits a nonempty `HALO_BENCH_RESULTS`
+- **THEN** it exits before the build and tells the caller to unset the variable
+
+#### Scenario: Built results differ before upload
+- **WHEN** the deployment build finishes and `website/dist/benchmarks/results.json` differs by any byte from `docs/benchmarks/results.json`
+- **THEN** deployment fails before uploading any file
+
 ## MODIFIED Requirements
 
 ### Requirement: One features page
-The features page (`/`, built from `website/src/pages/index.astro`) SHALL contain, in this order, a sticky nav, a hero, six feature sections (Dictation as one scene of Hold, Let go and Lands; Meetings; Second brain; Ask; the floating bar and the notch island; On this Mac), the Benchmarks section and a footer, with the copy given in add-website design.md D4 and, for the Benchmarks section, add-asr-benchmarks design.md D12. It SHALL NOT contain testimonials, pricing, a blog, a team section, a newsletter or email capture, a cookie banner or an FAQ.
+The features page (`/`, built from `website/src/pages/index.astro`) SHALL contain, in this order, a sticky nav, a hero, six feature sections (Dictation as one scene of Hold, Let go and Lands; Meetings; Second brain; Ask; the floating bar and the notch island; On this Mac), the Benchmarks section and a footer, with the copy given in add-website design.md D4 and, for the Benchmarks section, add-asr-benchmarks design.md D12.
 
 #### Scenario: Section order
 - **WHEN** the page is loaded at 1440 by 900
 - **THEN** the `main` element contains exactly the hero, the six feature sections in the order above and the Benchmarks section, every feature H2 matches add-website design.md D4 word for word, and the Benchmarks H2 is "Measured, not promised."
+
+#### Scenario: Features page exclusions
+- **WHEN** the features page is built
+- **THEN** it contains no testimonials, pricing, blog, team section, newsletter or email capture, cookie banner or FAQ
 
 #### Scenario: Nav over scrolled content
 - **WHEN** the page is scrolled 200 px at 390 and at 1440 px wide

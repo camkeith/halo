@@ -37,7 +37,11 @@ Only `make bench-check` SHALL run in CI; `bench-data`, `bench`, `bench-publish`,
 ## MODIFIED Requirements
 
 ### Requirement: Site check for URLs and requests
-`site-check.py` SHALL fail on an absolute `http(s)` URL other than the repository, the `SITE_URL` canonical and Open Graph URLs and SVG namespaces, in the built HTML, CSS and SVG and in the website sources, the legal Markdown, the benchmarks Markdown (`docs/benchmarks/*.md`), the infrastructure files and the workflow; on a resource reference in the built site that is not same-origin; and on a network, cookie or storage API in Halo's own website code. The benchmarks page names its data sources as plain text and links no site other than the repository.
+`site-check.py` SHALL reject unapproved absolute HTTP(S) URLs, cross-origin resource references in the built site and uses of network, cookie or storage APIs in Halo's own website code. The benchmarks page SHALL name its data sources as plain text and link to no other site than the repository.
+
+#### Scenario: URL scan scope and exceptions
+- **WHEN** the checker scans built HTML, CSS and SVG, website sources, legal Markdown, benchmark Markdown (`docs/benchmarks/*.md`), infrastructure files and the website workflow
+- **THEN** it rejects every absolute HTTP(S) URL except the repository URL, canonical and Open Graph URLs for `SITE_URL`, and SVG namespaces
 
 #### Scenario: Third-party font
 - **WHEN** `website/src/styles/site.css` gains `@import url(https://fonts.googleapis.com/css2?family=Archivo)`
@@ -48,7 +52,15 @@ Only `make bench-check` SHALL run in CI; `bench-data`, `bench`, `bench-publish`,
 - **THEN** `make site-check` prints a `FAIL site-check:` line for that URL and exits 1
 
 ### Requirement: Site check for content
-`site-check.py` SHALL fail on an em dash; a literal color in the website sources outside `tokens.css`, a `style` attribute in the built HTML, or `theme-color` values that differ from `ground`; "open source" in any checked file (built from parts so the check never matches its own source) or a listed competitor name on the built features, benchmarks or 404 page; a stray availability string; a hallmark whose text disagrees with its `data-latency-ms`; a missing footer line "Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in How Halo is measured."; or missing page metadata.
+`site-check.py` SHALL reject em dashes, literal colors in website sources outside `tokens.css`, inline `style` attributes in built HTML, `theme-color` values that differ from `ground`, prohibited claims and competitor names, stray availability strings, hallmark text that disagrees with `data-latency-ms`, missing footer disclosure and missing page metadata.
+
+#### Scenario: Prohibited claims and names
+- **WHEN** the checker scans content
+- **THEN** it rejects "open source" in any checked file, building the phrase from parts to avoid matching its own source, and rejects any listed competitor name on the built features, benchmarks or 404 page
+
+#### Scenario: Missing benchmark disclosure
+- **WHEN** the footer omits "Figures in the demonstrations are examples, not measurements; figures under Benchmarks are measurements, explained in How Halo is measured."
+- **THEN** the content check fails
 
 #### Scenario: Literal color
 - **WHEN** `website/src/styles/site.css` gains `color: #ffffff`
@@ -59,7 +71,11 @@ Only `make bench-check` SHALL run in CI; `bench-data`, `bench`, `bench-publish`,
 - **THEN** `make site-check` prints a `FAIL site-check:` line naming the page and exits 1
 
 ### Requirement: Website CI triggers and permissions
-`.github/workflows/website.yml` SHALL run on pull requests that change `website/**`, `infra/website/**`, `docs/legal/**`, `docs/benchmarks/**` (the results file and How Halo is measured, which the site reads at build time), `Design/System/tokens.json`, `Design/Brand/**` (the brand copies and the live mark geometry), `Scripts/gen-design.py`, `Scripts/site-check.py`, `Scripts/site-deploy.sh`, the `Makefile` or the workflow itself, on `ubuntu-latest` with only `contents: read` and a `timeout-minutes` limit, and SHALL NOT deploy.
+`.github/workflows/website.yml` SHALL run on pull requests that change any website workflow input. It SHALL run on `ubuntu-latest` with only `contents: read` permission and a `timeout-minutes` limit, and SHALL NOT deploy.
+
+#### Scenario: Website workflow inputs
+- **WHEN** a pull request changes any of `website/**`, `infra/website/**`, `docs/legal/**`, `docs/benchmarks/**` (including results and methodology read at build time), `Design/System/tokens.json`, `Design/Brand/**` (including brand copies and live mark geometry), `Scripts/gen-design.py`, `Scripts/site-check.py`, `Scripts/site-deploy.sh`, `Makefile` or `.github/workflows/website.yml`
+- **THEN** the website workflow runs
 
 #### Scenario: Unrelated pull request
 - **WHEN** a pull request changes only `App/`
