@@ -144,11 +144,15 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 ### Requirement: Owned sections
 
-On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. Items SHALL open over their owner's root. Dictations opened from Home Timeline or List SHALL stay over Home.
+On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. Items SHALL open over their owner's root except for search results and dictations opened from Home Timeline or List. Those rows SHALL open over the current section.
 
 #### Scenario: Dictation opened from Home
 - **WHEN** a dictation row in the Home Timeline or List is opened
 - **THEN** its detail is pushed over Home, and Back returns to the same Home row and scroll position
+
+#### Scenario: Dictation opened from Home search
+- **WHEN** a dictation row in Home search is opened and Back is chosen
+- **THEN** Home keeps the same search query, selected result and scroll position
 
 #### Scenario: Range set on Home
 - **WHEN** the Lens range is today on Home and the user selects the owned Dictations section
