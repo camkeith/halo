@@ -213,18 +213,12 @@ import Observation
 
     /// Reads a chosen file, refusing one over the size limit before reading it (D15).
     func importFile(at url: URL) {
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= VocabularyImport.maximumBytes else {
+        switch VocabularyImport.readFile(at: url) {
+        case .success(let data): importData(data)
+        case .failure(let reason):
             pendingImport = nil
-            environment.postOutcome(.refused(.words, .tooLarge))
-            return
+            environment.postOutcome(.refused(.words, reason))
         }
-        guard let data = try? Data(contentsOf: url) else {
-            pendingImport = nil
-            environment.postOutcome(.refused(.words, .unsupportedFormat))
-            return
-        }
-        importData(data)
     }
 
     func importData(_ data: Data) {

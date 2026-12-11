@@ -18,7 +18,7 @@ public struct ImportResult: Sendable, Equatable {
         case empty
     }
 
-    public enum Refusal: Sendable, Equatable {
+    public enum Refusal: Error, Sendable, Equatable {
         case tooLarge, unsupportedFormat
 
         public func message(for kind: VocabularyImport.Kind) -> String {
@@ -57,6 +57,21 @@ public enum VocabularyImport {
 
     static let dictionaryHeaders: Set<String> = ["word", "term", "phrase", "from", "wrong", "misspelling"]
     static let snippetHeaders: Set<String> = ["trigger", "shortcut", "snippet", "abbreviation"]
+
+    /// Check the open file's current length before reading, and bound the read if the file grows.
+    public static func readFile(at url: URL) -> Result<Data, ImportResult.Refusal> {
+        do {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            guard try file.seekToEnd() <= maximumBytes else { return .failure(.tooLarge) }
+            try file.seek(toOffset: 0)
+            let data = try file.read(upToCount: maximumBytes + 1) ?? Data()
+            guard data.count <= maximumBytes else { return .failure(.tooLarge) }
+            return .success(data)
+        } catch {
+            return .failure(.unsupportedFormat)
+        }
+    }
 
     /// `existing` holds the library's keys (`TermFold.key` of entries, or `SnippetFold.key` of triggers), so rows
     /// already there are skipped as duplicates.
