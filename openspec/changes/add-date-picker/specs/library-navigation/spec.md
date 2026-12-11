@@ -8,7 +8,7 @@ The main window's information architecture: which sections exist and when they a
 
 ### Requirement: Shared Lens
 
-The Lens SHALL be one window-wide value of range, tags and query. Its range and tags SHALL filter Timeline, List, Calendar and search results in every section. Kinds SHALL be chosen per section, and Home SHALL offer "All kinds" as its default when two or more kinds are visible. The range menu SHALL offer All time, Today, This week, Last 7 days, This month, Last 30 days and Custom…; a preset SHALL stay relative to the current day. Custom… SHALL open the shared range picker anchored to the range control (the `date-entry` capability: a month grid with range chips, typed ranges with a preview, drag and keyboard selection, Cancel and Apply), whose ends are always ordered, so there is no end-before-start error.
+The Lens SHALL share one range, tags and query across the window. Range and tags SHALL filter every Timeline, List, Calendar and search. Kinds SHALL be per section, with All kinds the Home default when multiple kinds are visible. The range menu SHALL offer All time, Today, This week, Last 7 days, This month, Last 30 days and Custom…. Presets SHALL stay relative to today. Custom… SHALL open the shared range picker from the range control and always yield ordered dates.
 
 #### Scenario: Shared range
 - **WHEN** the Lens range is set to This week in Timeline and the mode is switched to Calendar
@@ -34,9 +34,13 @@ The Lens SHALL be one window-wide value of range, tags and query. Its range and 
 - **WHEN** the library has items and the Lens range is a day with none
 - **THEN** the collection shows "Nothing in this range", a sentence naming the day, and one action Show All Time, and not the library-empty copy
 
+#### Scenario: Custom range error
+- **WHEN** the user picks the later day first and then the earlier day in the custom range picker
+- **THEN** the preview shows the dates in chronological order and Apply remains available for the ordered range
+
 #### Scenario: Custom range picker
 - **WHEN** Custom… is chosen with the Lens at All time on December 7, 2026
-- **THEN** the shared range picker opens anchored to the range control with December 1 to 7 selected, and no From and To stepper fields are shown
+- **THEN** the shared `date-entry` range picker opens anchored to the range control with December 1 to 7 selected, using a month grid, range chips, typed range preview, drag and keyboard selection, Cancel and Apply, with no From or To steppers
 
 #### Scenario: Preset in one click
 - **WHEN** the user chooses Last 30 days from the range menu
