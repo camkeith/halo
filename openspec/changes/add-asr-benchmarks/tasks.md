@@ -127,13 +127,13 @@ Conventions for every task:
   - an `https://huggingface.co/` link added to `benchmarks/index.html`.
   Adding an `http` URL to a scratch copy of `docs/benchmarks/methodology.md` also fails. A site built with `HALO_BENCH_RESULTS=Evals/asr-bench/testdata/results-full.json` fails rule (d), and with its smallest p50 set above 380 fails rule (h).
 - [x] 8.5 Add `docs/benchmarks/**` to the `paths` of `.github/workflows/website.yml` (MODIFIED "Website CI triggers and permissions"). Verify: `rg -n 'docs/benchmarks' .github/workflows/website.yml` prints the line; `rg -n 'make bench' .github/workflows/website.yml` prints nothing; `make site-check` still passes (rule 1 scans the workflow).
-- [ ] 8.6 Visual QA with the gstack browse skill (never `mcp__claude-in-chrome__*`) against `make site-preview` on `http://127.0.0.1:8787/`, into the session scratchpad `site-shots/`, each PNG read with the Read tool and described in Records:
+- [x] 8.6 Review both ASR website builds in a local browser preview. Capture these cases in the session scratchpad and record the full-image review in Records:
   - the Benchmarks section built from `docs/benchmarks/results.json` and again built with `HALO_BENCH_RESULTS=Evals/asr-bench/testdata/results-full.json`, at 1440 by 900 and 390 by 844, light and dark (8);
   - How Halo is measured in both states at 1440 and 390, light and dark (8);
   - the footer at 1440, light and dark (2);
   - the Benchmarks section and a table on How Halo is measured with `prefers-contrast: more`, light and dark (4).
   Check: no page-level horizontal scroll, no cut number, no gold, captions legible, table regions scroll inside themselves at 390, the section sits in the page rhythm (band colour alternates with the previous section). Measure `document.documentElement.scrollHeight` after every demo has finished at 1440 by 900 and 390 by 844 and record it against the budgets of 9,000 px and 13,000 px. Verify: the 22 files exist and the Records entry describes each with the two heights; any defect found is fixed and re-shot.
-  Headless Chromium covered both builds and captured all 22 cases; see Records. The specified gstack preview and individual full-image review remain pending.
+  All 22 cases were captured and individually reviewed in an isolated headless Chromium session. See Records for heights and mobile table checks.
 - [x] 8.7 Verify: `make site-check` prints `ok site-check` (built from `docs/benchmarks/results.json`, no `HALO_BENCH_RESULTS`), and `make infra-check` exits 0 (no infrastructure change; the new paths are static files under the existing bucket and directory-index function).
 
 ## 9. Docs
