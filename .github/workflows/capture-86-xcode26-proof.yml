@@ -1,0 +1,131 @@
+name: Capture full scheme with pinned MLX backport
+
+on:
+  push:
+    branches: [codex/proof-86-capture-xcode26]
+
+permissions:
+  contents: read
+
+jobs:
+  full-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: test
+            result: build/Test.xcresult
+          - target: test-tsan
+            result: build/TestTSan.xcresult
+    runs-on: macos-26
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      LOCK: Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      TEST_RUNNER_DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      TARGET: ${{ matrix.target }}
+      RESULT: ${{ matrix.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify clean checkout and toolchain
+        run: |
+          mkdir proof
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD > proof/commit.txt
+          test ! -e .spm
+          test ! -e build/DerivedData
+          # CPU JIT launches xcrun from the test host. Match the system default to the selected Xcode.
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          env -u DEVELOPER_DIR xcode-select -p | tee proof/xcode-default.txt
+          grep -Fx "$DEVELOPER_DIR" proof/xcode-default.txt
+          env -u DEVELOPER_DIR xcrun --find g++ | tee proof/cpu-compiler.txt
+          xcodebuild -version | tee proof/xcode.txt
+          grep -Fx 'Xcode 26.0.1' proof/xcode.txt
+          grep -Fx 'Build version 17A400' proof/xcode.txt
+          xcrun swift --version > proof/swift.txt
+          make bootstrap 2>&1 | tee proof/bootstrap.log
+      - name: Record the committed dependency graph
+        run: |
+          git show "HEAD:$LOCK" > proof/Package.resolved
+          cmp "$LOCK" proof/Package.resolved
+          make test-mlx-preparation 2>&1 | tee proof/preparation-tests.log
+      - name: Run the complete default Halo scheme
+        run: |
+          test "$CI" = true
+          make "$TARGET" 2>&1 | tee proof/make.log
+      - name: Verify the prepared source and compiler receipt
+        run: |
+          test ! -e .spm
+          cmp "$LOCK" proof/Package.resolved
+          cp "build/DerivedData/mlx-Debug-$TARGET.json" proof/compiler.json
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          proof = json.loads(Path("proof/compiler.json").read_text())
+          provenance = json.loads(Path("Scripts/patches/mlx-0.31.4/provenance.json").read_text())
+          project = Path.cwd().resolve()
+          source = Path(proof["source"]).resolve()
+          assert source.parent.parent == project / "build/.halo-mlx", source
+          assert proof["action"] == os.environ["TARGET"], proof
+          assert proof["toolchain"] == "Xcode 26.0.1\nBuild version 17A400", proof
+          assert proof["pins"] == provenance["pins"], proof
+          assert proof["core"] == provenance["core"], proof
+          assert proof["patch"] == provenance["patch"], proof
+          assert proof["lockSHA256"] == hashlib.sha256(Path("proof/Package.resolved").read_bytes()).hexdigest(), proof
+          assert set(proof["compiler"]) == {"allocator", "scheduler"}, proof
+          for row in proof["compiler"].values():
+              assert set(row) == {"dependencies", "object"}, row
+              assert all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in row.values()), row
+          for name, expected in provenance["after"].items():
+              compiled = source / "checkouts/mlx-swift/Source/Cmlx/mlx" / name
+              assert hashlib.sha256(compiled.read_bytes()).hexdigest() == expected, name
+          print("Verified the recorded compiler and patched source for", proof["action"])
+          PY
+      - name: Collect and check full-suite results
+        if: always()
+        run: |
+          echo "$RESULT" > proof/result-path.txt
+          xcrun xcresulttool get test-results summary --path "$RESULT" > proof/summary.json
+          xcrun xcresulttool get test-results tests --path "$RESULT" > proof/tests.json
+          test -s proof/make.log
+          console_status=0
+          xcrun xcresulttool get log --path "$RESULT" --type console > proof/console.log 2> proof/console.stderr || console_status=$?
+          cat proof/console.stderr >&2
+          if [ "$console_status" -ne 0 ]; then
+            test "$console_status" -eq 1
+            test ! -s proof/console.log
+            printf '%s\n' 'Error: No console log available' | cmp - proof/console.stderr
+          fi
+          python3 .github/scripts/check-capture-proof.py | tee proof/cases.txt
+          cmp "$LOCK" proof/Package.resolved
+          if grep -Ein '(WARNING|SUMMARY): ThreadSanitizer|ThreadSanitizer: (reported|data race)' proof/{make.log,console.log,console.stderr,tests.json,summary.json}; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Verify sanitizer linkage in the tested product
+        if: always() && matrix.target == 'test-tsan'
+        run: |
+          bundle=$(find build/DerivedData/Build/Products -type d -name '*HaloLLMEngineTests.xctest' -print -quit)
+          test -n "$bundle"
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+          otool -L "$bundle/Contents/MacOS/$binary" | tee proof/linked-libraries.txt
+          grep -F 'libclang_rt.tsan_osx_dynamic.dylib' proof/linked-libraries.txt
+      - name: Retain raw and parsed evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            proof/
+            ${{ matrix.result }}
+          retention-days: 7
