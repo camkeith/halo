@@ -66,7 +66,12 @@ public struct DictationHistorySink: Sendable {
     /// The session's non-empty words, before insertion starts.
     public var transcribed: @MainActor @Sendable (UUID, DictationHistoryText) -> Void
     /// How a transcribed session ended; always follows `transcribed`.
-    public var settled: @MainActor @Sendable (UUID, DictationOutcome) -> Void
+    public var settledWithFieldGroup: @MainActor @Sendable (UUID, DictationOutcome, UUID?) -> Void
+    /// Compatibility for sinks and decorators that only consume the outcome.
+    public var settled: @MainActor @Sendable (UUID, DictationOutcome) -> Void {
+        get { { [settledWithFieldGroup] id, outcome in settledWithFieldGroup(id, outcome, nil) } }
+        set { settledWithFieldGroup = { id, outcome, _ in newValue(id, outcome) } }
+    }
     /// Transcription failed after audio was journaled: the audio is kept to transcribe later.
     public var untranscribed: @MainActor @Sendable (UUID) -> Void
     /// Nothing to keep: an early Esc, no words, or a failure before any audio.
@@ -81,11 +86,26 @@ public struct DictationHistorySink: Sendable {
         untranscribed: @escaping @MainActor @Sendable (UUID) -> Void,
         discarded: @escaping @MainActor @Sendable (UUID) -> Void
     ) {
+        self.init(
+            willCapture: willCapture, began: began, audio: audio, transcribed: transcribed,
+            settledWithFieldGroup: { id, outcome, _ in settled(id, outcome) },
+            untranscribed: untranscribed, discarded: discarded)
+    }
+
+    public init(
+        willCapture: @escaping @MainActor @Sendable () -> Void,
+        began: @escaping @MainActor @Sendable (DictationHistoryStart) -> Void,
+        audio: @escaping @MainActor @Sendable (UUID, [Float]) -> Void,
+        transcribed: @escaping @MainActor @Sendable (UUID, DictationHistoryText) -> Void,
+        settledWithFieldGroup: @escaping @MainActor @Sendable (UUID, DictationOutcome, UUID?) -> Void,
+        untranscribed: @escaping @MainActor @Sendable (UUID) -> Void,
+        discarded: @escaping @MainActor @Sendable (UUID) -> Void
+    ) {
         self.willCapture = willCapture
         self.began = began
         self.audio = audio
         self.transcribed = transcribed
-        self.settled = settled
+        self.settledWithFieldGroup = settledWithFieldGroup
         self.untranscribed = untranscribed
         self.discarded = discarded
     }

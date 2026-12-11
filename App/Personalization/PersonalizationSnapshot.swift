@@ -53,8 +53,8 @@ import HaloPlatform
             if !text.replacements.isEmpty { self?.pending[id] = text.replacements }
             history.transcribed(id, text)
         }
-        sink.settled = { [weak self] id, outcome in
-            history.settled(id, outcome)
+        sink.settledWithFieldGroup = { [weak self] id, outcome, group in
+            history.settledWithFieldGroup(id, outcome, group)
             guard let self, let replacements = self.pending.removeValue(forKey: id) else { return }
             switch outcome {
             case .cancelled, .discarded: return

@@ -1,9 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
-import HaloPlatform
 import Synchronization
 import Testing
+
+@testable import HaloPlatform
 
 @MainActor
 struct TextInserterTests {
@@ -49,6 +50,100 @@ struct TextInserterTests {
         #expect(world.snapshot.events.isEmpty)
         #expect(snapshotter.startCount == 0)
         #expect(world.snapshot.value.value == "Hi " + Self.text)
+    }
+
+    @Test func consecutiveVerifiedFieldsOnlyReuseTheCurrentGroup() async throws {
+        let writer = inserter()
+        var groups = DictationFieldGroups()
+        var target = fakeTarget(.native)
+        let field = try #require(target.element)
+        let first = await writer.insert(Self.text, into: target)
+        let group = groups.record(first.confirmedField, session: 1)
+        try #require(group != nil)
+        let second = await writer.insert(Self.text, into: target)
+        #expect(groups.record(second.confirmedField, session: 2) == group)
+
+        var other = field
+        other.token = ElementToken(rawValue: 3)
+        target.focus = .focused(other)
+        let moved = await writer.insert(Self.text, into: target)
+        let otherGroup = groups.record(moved.confirmedField, session: 3)
+        try #require(otherGroup != nil)
+        #expect(otherGroup != group)
+        target.focus = .focused(field)
+        let back = await writer.insert(Self.text, into: target)
+        let later = groups.record(back.confirmedField, session: 4)
+        try #require(later != nil)
+        #expect(later != group)
+        target.app.pid += 1
+        let relaunched = await writer.insert(Self.text, into: target)
+        let newProcess = groups.record(relaunched.confirmedField, session: 5)
+        try #require(newProcess != nil)
+        #expect(newProcess != later)
+        #expect(groups.record(nil, session: 6) == nil)
+        let afterBreak = groups.record(relaunched.confirmedField, session: 7)
+        try #require(afterBreak != nil)
+        #expect(afterBreak != newProcess)
+    }
+
+    @Test func evictedFieldStartsANewGroupAndAnUnverifiedWriteBreaksIt() async throws {
+        var cache = ElementTokens<String>(limit: 1, equal: ==)
+        var target = fakeTarget(.native)
+        var element = try #require(target.element)
+        element.token = cache.token(for: "first")
+        target.focus = .focused(element)
+        let writer = inserter()
+        var groups = DictationFieldGroups()
+        let first = await writer.insert(Self.text, into: target)
+        let group = groups.record(first.confirmedField, session: 1)
+        try #require(group != nil)
+
+        _ = cache.token(for: "another")
+        element.token = cache.token(for: "first")
+        target.focus = .focused(element)
+        let replaced = await writer.insert(Self.text, into: target)
+        let replacementGroup = groups.record(replaced.confirmedField, session: 2)
+        try #require(replacementGroup != nil)
+        #expect(replacementGroup != group)
+        world.update { $0.writeLanding = .wrong }
+        let unmatched = await writer.insert(Self.text, into: target)
+        #expect(unmatched.outcome == .inserted(.unverified))
+        #expect(groups.record(unmatched.confirmedField, session: 3) == nil)
+        #expect(groups.record(replaced.confirmedField, session: 4) != replacementGroup)
+    }
+
+    @Test func lateCompletionCannotBridgeACancellationOrReplaceANewerGroup() async throws {
+        let result = await inserter().insert(Self.text, into: fakeTarget(.native))
+        let field = try #require(result.confirmedField)
+        var groups = DictationFieldGroups()
+        let first = groups.record(field, session: 1)
+        #expect(groups.record(nil, session: 3) == nil)
+        let late = groups.record(field, session: 2)
+        let next = groups.record(field, session: 4)
+        #expect(first != late)
+        #expect(late != next)
+        #expect(first != next)
+        #expect(groups.record(field, session: 5) == next)
+
+        let skipped = groups.record(field, session: 7)
+        #expect(skipped != next)
+        #expect(groups.record(nil, session: 6) == nil)
+        #expect(groups.record(field, session: 8) == skipped)
+    }
+
+    @Test func deliveryVerificationAloneDoesNotProveAnEditableField() async {
+        let writer = inserter()
+        for target in [fakeTarget(.web), fakeTarget(.terminal), fakeTarget(.native, secure: true)] {
+            let result = await writer.insert(Self.text, into: target)
+            #expect(result.confirmedField == nil)
+        }
+        world.update { $0.writeLanding = .wrong }
+        // The AX delivery rule accepts length growth. The field proof needs the actual inserted text.
+        let weak = await writer.insert("xy", into: fakeTarget(.native))
+        #expect(weak.outcome == .inserted(.verified))
+        #expect(weak.confirmedField == nil)
+        let cancelled = await writer.insert(Self.text, into: fakeTarget(.native), proceed: { false })
+        #expect(cancelled.confirmedField == nil)
     }
 
     @Test func axUnchangedPastesOnce() async {

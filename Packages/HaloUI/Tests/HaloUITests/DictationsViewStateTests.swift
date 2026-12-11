@@ -72,6 +72,59 @@ import Testing
         #expect(state.emptyKind == .none)
     }
 
+    @Test func fieldRulesFollowVisibleNeighborsWithoutReplacingRows() {
+        let a = UUID()
+        let b = UUID()
+        let now = Self.at1402
+        func member(_ id: String, _ offset: Double, _ group: UUID?) -> DictationRowInput {
+            DictationRowInput(id: id, createdAt: now.addingTimeInterval(offset), preview: id, fieldGroupID: group)
+        }
+        let rows = [
+            member("older", -86_400, a), member("last", 0, a), member("other", 1, b),
+            member("a", 2, a), member("b", 2, a), member("c", 2, a), row("legacy", now.addingTimeInterval(3)),
+        ]
+        let state = DictationsViewState.build(rows: rows, selection: "b", detail: nil, clock: Self.clockGB)
+        let today = state.sections[0]
+        #expect(state.orderedIDs == ["legacy", "c", "b", "a", "other", "last", "older"])
+        #expect(today.fieldGroupPositions.map { $0?.ordinal } == [nil, 1, 2, 3, nil, nil])
+        #expect(
+            today.fieldGroupPositions[2]?.accessibilityLabel(for: today.rows[2])
+                == "\(today.rows[2].accessibilityLabel), same text box, 2 of 3")
+        #expect(state.sections[1].fieldGroupPositions == [nil])
+        #expect(state.selection == "b")
+        #expect(state.neighbor(of: "b", offset: 1) == "a")
+        #expect(today.rows[2].menu.contains(.copy))
+        #expect(today.rows[2].menu.contains(.play))
+
+        let afterDeletingTwo = DictationsViewState.build(
+            rows: rows.filter { $0.id != "b" && $0.id != "c" }, selection: "a", detail: nil, clock: Self.clockGB)
+        #expect(afterDeletingTwo.sections[0].fieldGroupPositions[1] == nil)
+    }
+
+    @Test func aLensClipsBothEndsOfAFieldRule() {
+        let group = UUID()
+        let rows = (0..<4).map {
+            DictationRowInput(
+                id: String($0), createdAt: Self.at1402.addingTimeInterval(Double($0)), preview: "draft",
+                fieldGroupID: group)
+        }
+        let state = DictationsViewState.build(rows: rows, selection: "0", detail: nil, clock: Self.clockGB)
+        let start = Self.at1402.addingTimeInterval(1)
+        let pair = state.within(DateInterval(start: start, duration: 2))
+        #expect(pair.orderedIDs == ["2", "1"])
+        #expect(pair.selection == nil)
+        let day = pair.sections[0]
+        #expect(day.fieldGroupPositions.map { $0?.ordinal } == [1, 2])
+        for (index, row) in day.rows.enumerated() {
+            #expect(
+                day.fieldGroupPositions[index]?.accessibilityLabel(for: row)
+                    == "\(row.accessibilityLabel), same text box, \(index + 1) of 2")
+        }
+        let singleton = state.within(DateInterval(start: start, duration: 1))
+        #expect(singleton.orderedIDs == ["1"])
+        #expect(singleton.sections[0].fieldGroupPositions == [nil])
+    }
+
     @Test func groupingAcrossMidnightFollowsTheTimeZone() {
         // 23:30 and 00:30 UTC on consecutive days; in UTC+2 both fall on the later day.
         let late = Date(timeIntervalSince1970: 1_796_340_600)  // 3 Dec 23:30 UTC

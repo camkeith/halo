@@ -326,7 +326,7 @@ extension LocalStore: DictationsStore {}
             retryEngines: done && summary.hasAudio ? engines(language: summary.language, engine: summary.engine) : [],
             // A corrected dictation shows its corrected text: Undo AI Edit has nothing to change there (D23).
             aiEditUndone: summary.cleanedDiffers && !summary.corrected ? summary.aiEditUndone : nil,
-            transcribing: isRunning(summary.id))
+            transcribing: isRunning(summary.id), fieldGroupID: summary.fieldGroupID)
     }
 
     private func detailInput(_ record: DictationRecord) -> DictationDetailInput {

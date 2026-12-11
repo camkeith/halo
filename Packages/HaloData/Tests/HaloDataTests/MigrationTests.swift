@@ -12,9 +12,11 @@ import Testing
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
-    private let identifiers = [
+    private let migrationOrder = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-meeting-capture",
+        "v10-dictation-field-groups",
     ]
+    private var identifiers: [String] { migrationOrder.sorted() }
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
         "dictation_replacement",
@@ -71,11 +73,11 @@ import Testing
             try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
                 .map { row in row.databaseValues.map(\.description) }
         }
-        // v5-personalization appends `dictation.corrected_text` (NULL for an old row); every v3 column is unchanged.
+        // Personalization and field grouping append nullable columns. Every v3 column is unchanged.
         let v3Row = try #require(before)
-        let v6Row = try #require(after)
-        #expect(Array(v6Row.prefix(v3Row.count)) == v3Row)
-        #expect(Array(v6Row.dropFirst(v3Row.count)) == ["NULL"])
+        let migratedRow = try #require(after)
+        #expect(Array(migratedRow.prefix(v3Row.count)) == v3Row)
+        #expect(Array(migratedRow.dropFirst(v3Row.count)) == ["NULL", "NULL"])
         let record = try #require(try await store.meeting(id: meeting))
         #expect(record.state == .done)
         #expect(record.title == "Before meetings")
@@ -235,7 +237,7 @@ import Testing
         defer { fixture.remove() }
         let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
         try await old.open()
-        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(4)))
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(4)))
         await old.close()
         let store = fixture.store()
         try await store.open()
@@ -268,7 +270,7 @@ import Testing
         defer { fixture.remove() }
         let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
         try await old.open()
-        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(4)))
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(4)))
         let id = try await old.insertDictation(
             rawText: "before personalization", cleanedText: "Before personalization.", bundleID: nil,
             createdAt: Date())
@@ -294,7 +296,7 @@ import Testing
         defer { fixture.remove() }
         let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
         try await old.open()
-        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(5)))
         let dictationID = try await old.insertDictation(
             rawText: "a rough transcript", cleanedText: "A cleaned transcript.", bundleID: "com.apple.Notes",
             createdAt: Date())
@@ -319,6 +321,10 @@ import Testing
         let upgraded = fixture.store()
         try await upgraded.open()
         #expect(try await upgraded.migrationIdentifiers() == identifiers)
+        let appliedOrder = try await upgraded.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(appliedOrder == migrationOrder)
         #expect(try await upgraded.search(.meeting, query: "planning") == [meetingID])
         let meeting = try #require(try await upgraded.meeting(id: meetingID))
         #expect(meeting.title == "Planning session")
@@ -421,6 +427,10 @@ import Testing
         let second = fixture.store()
         try await second.open()
         #expect(try await second.migrationIdentifiers() == identifiers)
+        let appliedOrder = try await second.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(appliedOrder == migrationOrder)
         #expect(try await second.dictationRawText(id: id) == "once")
         let count = try await second.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")

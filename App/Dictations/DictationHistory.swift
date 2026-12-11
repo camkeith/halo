@@ -14,7 +14,7 @@ protocol DictationHistoryStore: Sendable {
     func finishDictationJournal(id: UUID, text: DictationTextFields) async throws
     func markUntranscribed(id: UUID) async throws
     func discardDictation(id: UUID) async throws
-    func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws
+    func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID?) async throws
     func runRetention(at instant: Date) async throws
 }
 
@@ -51,7 +51,7 @@ actor DictationHistory {
         case began(DictationHistoryStart, Windows)
         case audio(UUID, [Float])
         case transcribed(UUID, DictationHistoryText)
-        case settled(UUID, DictationOutcome)
+        case settled(UUID, DictationOutcome, UUID?)
         case untranscribed(UUID)
         case discarded(UUID)
         case barrier(CheckedContinuation<Void, Never>)
@@ -96,7 +96,7 @@ actor DictationHistory {
             began: { start in events.yield(.began(start, Self.windows(settings, start: start.startedAt))) },
             audio: { id, samples in events.yield(.audio(id, samples)) },
             transcribed: { id, text in events.yield(.transcribed(id, text)) },
-            settled: { id, outcome in events.yield(.settled(id, outcome)) },
+            settledWithFieldGroup: { id, outcome, group in events.yield(.settled(id, outcome, group)) },
             untranscribed: { id in events.yield(.untranscribed(id)) },
             discarded: { id in events.yield(.discarded(id)) })
     }
@@ -174,8 +174,8 @@ actor DictationHistory {
             await append(id, samples: samples)
         case .transcribed(let id, let text):
             await finish(id, text: text)
-        case .settled(let id, let outcome):
-            await settle(id, outcome: outcome)
+        case .settled(let id, let outcome, let group):
+            await settle(id, outcome: outcome, fieldGroupID: group)
         case .untranscribed(let id):
             guard sessions.removeValue(forKey: id) != nil, let store else { return }
             if await run("history journal failed", { try await store.markUntranscribed(id: id) }) {
@@ -235,7 +235,7 @@ actor DictationHistory {
         }
     }
 
-    private func settle(_ id: UUID, outcome: DictationOutcome) async {
+    private func settle(_ id: UUID, outcome: DictationOutcome, fieldGroupID: UUID?) async {
         guard let session = sessions[id] else { return }
         guard session.windows.keep else {
             await discard(id, reason: "notKept")
@@ -244,7 +244,8 @@ actor DictationHistory {
         sessions[id] = nil
         guard let store else { return }
         let code = Self.outcomeCode(outcome)
-        _ = await run("history journal failed", { try await store.setDictationOutcome(id: id, code) })
+        _ = await run(
+            "history journal failed", { try await store.setDictationOutcome(id: id, code, fieldGroupID: fieldGroupID) })
         post(.changed(id: Self.key(id)))
     }
 
