@@ -635,6 +635,9 @@ struct CalendarDayHeaderView: View {
             }
             Rectangle().fill(HaloTokens.Color.rule.color).frame(height: 1)
         }
+        .onChange(of: strip.isMoving) { _, moving in
+            if moving { hoveredAllDay = nil }
+        }
     }
 
     private func dayTitle(_ day: Date, calendar: Calendar) -> some View {
@@ -681,24 +684,21 @@ struct CalendarDayHeaderView: View {
                         let leading = max(0, x + (index == segment.firstColumn ? 1 : 0))
                         let trailing = min(strip.viewport, x + strip.columnWidth - (index == lastColumn ? 1 : 0))
                         if trailing > leading {
-                            CalendarAllDayHitArea(event: occurrence, day: segmentDay, context: context, strip: strip)
-                                .id(segmentDay)
-                                .frame(width: trailing - leading, height: Self.allDayRowHeight - 2)
-                                .offset(x: leading - barX)
+                            CalendarAllDayHitArea(event: occurrence, day: segmentDay, context: context, strip: strip) {
+                                inside in
+                                if inside && !strip.isMoving {
+                                    hoveredAllDay = segment.key
+                                } else if hoveredAllDay == segment.key {
+                                    hoveredAllDay = nil
+                                }
+                            }
+                            .id(segmentDay)
+                            .frame(width: trailing - leading, height: Self.allDayRowHeight - 2)
+                            .offset(x: leading - barX)
                         }
                     }
                 }
                 .frame(width: width, height: Self.allDayRowHeight - 2, alignment: .topLeading)
-            }
-            .onHover { inside in
-                if inside && !strip.isMoving {
-                    hoveredAllDay = segment.key
-                } else if hoveredAllDay == segment.key {
-                    hoveredAllDay = nil
-                }
-            }
-            .onChange(of: strip.isMoving) { _, moving in
-                if moving { hoveredAllDay = nil }
             }
             .offset(
                 x: strip.x(ofColumn: strip.window.column(of: day)) + 1,
@@ -713,24 +713,27 @@ private struct CalendarAllDayHitArea: View {
     let day: Date
     let context: CalendarGridContext
     let strip: CalendarStripState
+    let hover: (Bool) -> Void
     @State private var anchor = CalendarAnchor()
 
     var body: some View {
-        CalendarEventPointerView(anchor: anchor, key: event.key, isMoving: strip.isMoving, activate: activate)
-            .onAppear {
-                if context.model.period.view == .week {
-                    context.popovers.registerWeekAllDayAnchor(anchor, for: event.key, on: day)
-                }
+        CalendarEventPointerView(
+            anchor: anchor, key: event.key, isMoving: strip.isMoving, hover: hover, activate: activate
+        )
+        .onAppear {
+            if context.model.period.view == .week {
+                context.popovers.registerWeekAllDayAnchor(anchor, for: event.key, on: day)
             }
-            .onDisappear {
-                context.popovers.unregisterWeekAllDayAnchor(anchor, for: event.key, on: day)
-                if context.model.service.access == .fullAccess, context.model.occurrences[event.key] != nil {
-                    context.popovers.dismissEvent(at: anchor.view)
-                }
+        }
+        .onDisappear {
+            context.popovers.unregisterWeekAllDayAnchor(anchor, for: event.key, on: day)
+            if context.model.service.access == .fullAccess, context.model.occurrences[event.key] != nil {
+                context.popovers.dismissEvent(at: anchor.view)
             }
-            .onChange(of: context.model.openPopover == .event(event.key)) { _, shown in
-                if !shown { context.popovers.dismissEvent(at: anchor.view) }
-            }
+        }
+        .onChange(of: context.model.openPopover == .event(event.key)) { _, shown in
+            if !shown { context.popovers.dismissEvent(at: anchor.view) }
+        }
     }
 
     private func activate(count: Int) {
@@ -757,6 +760,7 @@ struct CalendarEventPointerView: NSViewRepresentable {
     let anchor: CalendarAnchor
     let key: OccurrenceKey
     var isMoving = false
+    let hover: (Bool) -> Void
     let activate: (Int) -> Void
 
     func makeNSView(context: Context) -> HitView { HitView() }
@@ -766,6 +770,7 @@ struct CalendarEventPointerView: NSViewRepresentable {
         if view.key != key || isMoving { view.pressed = false }
         view.key = key
         view.isMoving = isMoving
+        view.hover = hover
         view.activate = activate
     }
 
@@ -773,7 +778,22 @@ struct CalendarEventPointerView: NSViewRepresentable {
         var key: OccurrenceKey?
         var pressed = false
         var isMoving = false
+        var hover: ((Bool) -> Void)?
         var activate: ((Int) -> Void)?
+        private var tracking: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { hover?(!isMoving) }
+        override func mouseExited(with event: NSEvent) { hover?(false) }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -782,7 +802,10 @@ struct CalendarEventPointerView: NSViewRepresentable {
             if !pressed { super.mouseDown(with: event) }
         }
 
-        override func mouseDragged(with event: NSEvent) { pressed = false }
+        override func mouseDragged(with event: NSEvent) {
+            pressed = false
+            super.mouseDragged(with: event)
+        }
 
         override func scrollWheel(with event: NSEvent) {
             pressed = false

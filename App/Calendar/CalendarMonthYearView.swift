@@ -123,6 +123,7 @@ private struct CalendarMonthPill: View {
     let occurrence: CalendarOccurrence
     let width: CGFloat
     let section: CalendarSection
+    @State private var hovered = false
     @State private var anchor = CalendarAnchor()
     @FocusState private var focused: Bool
 
@@ -132,10 +133,10 @@ private struct CalendarMonthPill: View {
         MonthPillView(
             pill: pill, swatch: CalendarBlockContent.swatch(occurrence.color), width: width,
             isSelected: model.selection == target, isFocused: focused || model.openPopover == target,
-            isPast: occurrence.end <= section.now
+            isPast: occurrence.end <= section.now, pointerHover: hovered
         )
         .overlay {
-            CalendarEventPointerView(anchor: anchor, key: pill.key) { count in
+            CalendarEventPointerView(anchor: anchor, key: pill.key, hover: { hovered = $0 }) { count in
                 if count == 1 { open(fromPointer: true) }
             }
         }
@@ -152,6 +153,8 @@ private struct CalendarMonthPill: View {
         .help(occurrence.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([occurrence.title, pill.time].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open(fromPointer: false) }
         .accessibilityAction(named: Text("Show Event Details")) { open(fromPointer: false) }
         .onDisappear {
             if section.monthPills[pill.key]?[day]?.anchor === anchor {

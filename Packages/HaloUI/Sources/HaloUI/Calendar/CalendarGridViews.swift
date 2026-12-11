@@ -287,12 +287,14 @@ public struct MonthPillView<Key: Hashable & Sendable>: View {
     let isSelected: Bool
     let isFocused: Bool
     let isPast: Bool
+    let pointerHover: Bool?
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var hovered = false
 
     public init(
-        pill: MonthPill<Key>, swatch: CalendarSwatch, width: CGFloat, isSelected: Bool, isFocused: Bool, isPast: Bool
+        pill: MonthPill<Key>, swatch: CalendarSwatch, width: CGFloat, isSelected: Bool, isFocused: Bool, isPast: Bool,
+        pointerHover: Bool? = nil
     ) {
         self.pill = pill
         self.swatch = swatch
@@ -300,9 +302,11 @@ public struct MonthPillView<Key: Hashable & Sendable>: View {
         self.isSelected = isSelected
         self.isFocused = isFocused
         self.isPast = isPast
+        self.pointerHover = pointerHover
     }
 
     public var body: some View {
+        let isHovered = pointerHover ?? hovered
         let isDark = colorScheme == .dark
         let rgb = swatch.rgb(dark: isDark)
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.sm, style: .continuous)
@@ -339,8 +343,8 @@ public struct MonthPillView<Key: Hashable & Sendable>: View {
         .frame(width: width, height: pill.height, alignment: .leading)
         .background {
             if pill.isBar {
-                (hovered ? style.hoverFill : style.fill).color.clipShape(shape)
-            } else if hovered || isSelected {
+                (isHovered ? style.hoverFill : style.fill).color.clipShape(shape)
+            } else if isHovered || isSelected {
                 (isSelected ? HaloTokens.Color.selection : HaloTokens.Color.sunken).color.clipShape(shape)
             }
         }
@@ -352,6 +356,7 @@ public struct MonthPillView<Key: Hashable & Sendable>: View {
         }
         .contentShape(shape)
         .onHover { hovering in
+            guard pointerHover == nil else { return }
             withAnimation(.easeOut(duration: hovering ? 0.12 : 0.16)) { hovered = hovering }
         }
     }
