@@ -8,7 +8,7 @@ import SwiftUI
 struct TrashView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
-    @State private var hoveredNoteID: String?
+    @State private var hoveredRowID: String?
 
     var body: some View {
         let rows = state.trashRows
@@ -18,50 +18,33 @@ struct TrashView: View {
         } else {
             List(selection: $state.selection) {
                 ForEach(rows) { row in
-                    let id = LibraryWindowState.rowID(row.kind, row.id)
                     TrashRow(row: row)
                         .contentShape(Rectangle())
                         .onHover { inside in
-                            if inside { hoveredNoteID = row.id } else if hoveredNoteID == row.id { hoveredNoteID = nil }
+                            if inside { hoveredRowID = row.id } else if hoveredRowID == row.id { hoveredRowID = nil }
                         }
-                        .ledgerRow(selected: state.selection.contains(id))
-                        .tag(id)
+                        .ledgerRow(selected: state.selection.contains(row.id))
+                        .tag(row.id)
                 }
             }
-            .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredNoteID })
+            .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredRowID })
             .contextMenu(forSelectionType: String.self) { ids in
-                let trashed = Self.trashIDs(Array(ids))
-                Button("Restore") { restore(trashed) }
+                let trashed = rows.filter { ids.contains($0.id) }.map(\.id)
+                Button("Restore") { actions.restore(trashed) }
+                    .disabled(trashed.isEmpty)
                 if trashed.count == 1, let id = trashed.first {
-                    Button("Delete Now…") { state.alert = .deleteNow(id: id) }
+                    Button("Delete Now…") { state.alert = .deleteNow(rowID: id) }
                 }
                 Divider()
                 Button("Empty Trash…") { state.alert = .emptyTrash }
             }
             .onDeleteCommand {
                 let trashed = state.selectedTrashIDs
-                if trashed.count == 1, let id = trashed.first { state.alert = .deleteNow(id: id) }
+                if trashed.count == 1, let id = trashed.first { state.alert = .deleteNow(rowID: id) }
             }
         }
     }
 
-    private func restore(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        for item in state.trash where ids.contains(item.id) {
-            state.selection.remove(LibraryWindowState.rowID(item.kind, item.id))
-        }
-        actions.restore(ids)
-    }
-
-    /// The ids of trashed notes and meetings among row ids.
-    static func trashIDs(_ rowIDs: [String]) -> [String] {
-        rowIDs.compactMap { rowID in
-            switch LibraryWindowState.route(rowID: rowID) {
-            case .item(.note, let id), .item(.meeting, let id): id
-            default: nil
-            }
-        }
-    }
 }
 
 /// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
@@ -74,9 +57,6 @@ struct TrashToolbar: ToolbarContent {
         let trashed = state.selectedTrashIDs
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                for item in state.trash where trashed.contains(item.id) {
-                    state.selection.remove(LibraryWindowState.rowID(item.kind, item.id))
-                }
                 actions.restore(trashed)
             } label: {
                 Label("Restore", systemImage: "arrow.uturn.backward")

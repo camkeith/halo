@@ -4,7 +4,8 @@ import Foundation
 /// the store's (trashed plus 30 days); this only words it. The date is a timestamp in Martian Mono; the words around
 /// it are SF Pro.
 public struct TrashRowState: Equatable, Sendable, Identifiable {
-    public let id: String
+    public let itemID: String
+    public var id: String { LibraryWindowState.rowID(kind, itemID) }
     public let title: String
     /// The trash date alone ("12/03/2026").
     public let trashedDate: String
@@ -15,7 +16,7 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
         id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
         kind: ItemKind = .note
     ) {
-        self.id = id
+        itemID = id
         self.title = title
         self.kind = kind
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
