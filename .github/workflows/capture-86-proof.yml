@@ -94,10 +94,22 @@ jobs:
           echo "$RESULT" > proof/result-path.txt
           xcrun xcresulttool get test-results summary --path "$RESULT" > proof/summary.json
           xcrun xcresulttool get test-results tests --path "$RESULT" > proof/tests.json
-          xcrun xcresulttool get log --path "$RESULT" --type console > proof/console.log
+          test -s proof/make.log
+          console_status=0
+          xcrun xcresulttool get log --path "$RESULT" --type console > proof/console.log 2> proof/console.stderr || console_status=$?
+          cat proof/console.stderr >&2
+          if [ "$console_status" -ne 0 ]; then
+            test "$console_status" -eq 1
+            test ! -s proof/console.log
+            printf '%s\n' 'Error: No console log available' | cmp - proof/console.stderr
+          fi
           python3 .github/scripts/check-capture-proof.py | tee proof/cases.txt
           cmp "$LOCK" proof/Package.resolved
-          if grep -Ein '(WARNING|SUMMARY): ThreadSanitizer|ThreadSanitizer: (reported|data race)' proof/{make.log,console.log,tests.json,summary.json}; then exit 1; fi
+          if grep -Ein '(WARNING|SUMMARY): ThreadSanitizer|ThreadSanitizer: (reported|data race)' proof/{make.log,console.log,console.stderr,tests.json,summary.json}; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
       - name: Verify sanitizer linkage in the tested product
         if: always() && matrix.target == 'test-tsan'
         run: |
