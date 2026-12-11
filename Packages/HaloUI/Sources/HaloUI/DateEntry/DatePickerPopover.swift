@@ -199,7 +199,6 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private var box: DatePickerBox?
     private var popover: NSPopover?
     private var pendingClose: DatePickerClose?
-    private var applied: DatePickerState.ApplySelection?
     /// The event that closed the popover and the one eligible to suppress its own anchor tap (D6).
     private var closingClick: NSEvent?
     private var anchorClosingClick: NSEvent?
@@ -276,7 +275,6 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         config = nil
         anchor = nil
         pendingClose = nil
-        applied = nil
         closingClick = nil
         anchorClosingClick = nil
         previousResponder = nil
@@ -296,7 +294,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     private func open() {
-        guard let config, config.isPresented, !isShown, let anchor, let window = anchor.window, let box else { return }
+        guard let config, config.isPresented, popover == nil, let anchor, let window = anchor.window, let box
+        else { return }
         // A child picker can hold the key window that this host needs in order to open its replacement.
         // Retire that child before waiting, but leave unrelated windows alone until this host is key.
         if !window.isKeyWindow { closeOtherPickers(around: window, sameHostOnly: true) }
@@ -473,13 +472,15 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
 
     /// Every close: Apply (only while the state has a value to apply), Cancel, or a click outside.
     private func close(_ reason: DatePickerClose) {
-        guard let popover, popover.isShown else { return }
-        if reason == .apply {
-            guard let selection = box?.state.applySelection else { return }
-            applied = selection
-        }
+        guard pendingClose == nil, let popover, popover.isShown else { return }
+        let selection = reason == .apply ? box?.state.applySelection : nil
+        guard reason != .apply || selection != nil else { return }
+        let apply = config?.apply
         pendingClose = reason
+        // A new action during the native dismissal must be able to request a new presentation.
+        if reason != .outside, config?.isPresented == true { config?.isPresented = false }
         popover.close()
+        if let selection { apply?(selection) }
     }
 
     /// Closes with no apply and no focus move: the caller cleared `isPresented`, another picker opened, or the
@@ -499,19 +500,21 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     func popoverDidClose(_ notification: Notification) {
         guard let closing = notification.object as? NSPopover, closing === popover else { return }
         let reason = pendingClose ?? .outside
-        let value = applied
         let click = closingClick
         pendingClose = nil
-        applied = nil
         closingClick = nil
         stopObserving()
         popover = nil
         Self.shown[ObjectIdentifier(self)] = nil
         anchorClosingClick = nil
-        if reason == .outside, let click, let anchor, contains(click, anchor) { anchorClosingClick = click }
-        if config?.isPresented == true { config?.isPresented = false }
-        if reason == .apply, let value { config?.apply(value) }
-        if reason != .outside { returnFocus() }
+        if reason == .outside {
+            if let click, let anchor, contains(click, anchor) { anchorClosingClick = click }
+            if config?.isPresented == true { config?.isPresented = false }
+        } else if config?.isPresented == true {
+            scheduleOpen()
+        } else {
+            returnFocus()
+        }
     }
 
     /// A focus binding is a request, not proof that the anchor took focus. A menu cannot take it with Full

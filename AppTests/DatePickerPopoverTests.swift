@@ -734,6 +734,28 @@ import Testing
         #expect(rig.host.rangeOpen)
     }
 
+    @Test func applyingWhileTheAnchorDisappearsCommitsOnce() async throws {
+        let rig = try await PickerRig()
+        defer { rig.close() }
+        rig.host.rangeOpen = true
+        try await rig.waitForTypedLine()
+        let content = try #require(rig.pickerContent)
+        let expected = try #require(rig.host.rangeState.range)
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSPopover.willCloseNotification, object: nil, queue: .main
+        ) { notification in
+            let popover = notification.object as? NSPopover
+            MainActor.assumeIsolated {
+                if popover?.contentViewController?.view === content { rig.host.showsRange = false }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        try await rig.press(.returnKey)
+        try await rig.waitForCommit { !rig.host.showsRange && rig.host.range == expected }
+        #expect(rig.host.rangeWrites == 1)
+    }
+
     // MARK: Size, surface, appearance and motion (D6)
 
     @Test func contentHasEachModesFixedSize() async throws {
@@ -1843,7 +1865,10 @@ private final class PickerWindowWithoutUndo: NSWindow {
     var rangeOpen = false
     var rangeState = DatePickerState(range: nil, now: PickerRig.now, calendar: PickerRig.calendar)
     @ObservationIgnored var rangeMarkRequests: [DateInterval] = []
-    var range: DateInterval?
+    @ObservationIgnored private(set) var rangeWrites = 0
+    var range: DateInterval? {
+        didSet { rangeWrites += 1 }
+    }
     var frames: [String: CGRect] = [:]
 
     var recordingContext: DatePickerContext {
