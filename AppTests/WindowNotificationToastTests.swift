@@ -56,6 +56,14 @@ import Testing
         #expect(window.contentViewController === controller)
         #expect(window.firstResponder === responder)
 
+        let oversized = String(repeating: "Unusually long external device name ", count: 200)
+        let actionToast = NotificationToast(
+            message: oversized, detail: oversized, actionTitle: "Choose a microphone", onAction: {}, onDismiss: {})
+        try #require(host.show(actionToast, id: UUID(), in: window))
+        #expect(positionedHeight(mounted) <= 220)
+        let narrowHost = NSHostingView(rootView: actionToast.frame(width: 180))
+        #expect(narrowHost.fittingSize.height <= 220)
+
         host.dismiss()
         #expect(mounted.superview == nil)
         #expect(window.contentView === content)

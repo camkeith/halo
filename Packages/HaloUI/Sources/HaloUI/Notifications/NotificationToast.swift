@@ -43,13 +43,17 @@ public struct NotificationToast: View {
                 Text(verbatim: message)
                     .haloTextStyle(HaloTokens.Typography.headline)
                     .foregroundStyle(HaloTokens.Color.ink.color)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(verbatim: message))
 
                 if let detail, !detail.isEmpty {
                     Text(verbatim: detail)
                         .haloTextStyle(HaloTokens.Typography.body)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(Text(verbatim: detail))
                 }
 
                 if let actionTitle, !actionTitle.isEmpty, let onAction {

@@ -22,6 +22,11 @@ When a visible Halo content window is key, Halo SHALL show the notice as a dismi
 
 A toast SHALL expose its message, optional action, and dismissal to accessibility. Actions SHALL run at most once and retain the original recovery item or dictionary change. Halo SHALL announce each delivered toast once. Hover and keyboard focus SHALL give the owner time to act. Reduce Motion SHALL remove positional animation.
 
+#### Scenario: An unusually long app or device name
+
+- **WHEN** notice text would grow beyond the compact card
+- **THEN** the card keeps its action and dismiss controls visible and exposes the full text to accessibility
+
 #### Scenario: Teach Halo confirmation
 
 - **WHEN** Halo offers to add text from the clipboard
