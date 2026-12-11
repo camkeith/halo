@@ -20,6 +20,8 @@ import SwiftUI
     /// The capture failed to start for a reason other than a missing device (the engine did not start).
     private var captureFailed = false
     private var level = MicrophoneCapture.floor
+    /// The Microphone step's level verdict (onboarding-live-mark D6); nil before one exists.
+    private var levelVerdict: LevelVerdict?
     /// `onboarding.downloadConsent`, kept here so the ledger re-renders when it changes.
     private var consent: Bool
     /// Models the user removed. They read as not downloaded until a download starts them again.
@@ -97,6 +99,9 @@ import SwiftUI
     @ObservationIgnored private var typingRequested = false
     @ObservationIgnored private var capture: (any MicrophoneCapturing)?
     @ObservationIgnored private var check = MicrophoneCheck()
+    @ObservationIgnored private var tracker = MicrophoneLevelTracker()
+    /// True while Too loud holds the Microphone step's automatic advance after "Heard you" (onboarding-live-mark D6).
+    @ObservationIgnored private var advanceHeld = false
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
@@ -207,11 +212,12 @@ import SwiftUI
             step: step, report: monitor.report, skipped: skipped, appName: appName,
             requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
-            tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
+            levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.instructedKey(globeActs: globeActs), environment: environment,
             microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
-            ledger: ledger, recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true,
+            ledger: ledger, modelDownloadsOffline: installs.isOffline,
+            recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true,
             sheet: sheet, shortcuts: step == .shortcuts ? shortcutsInputs : nil)
     }
 
@@ -284,6 +290,9 @@ import SwiftUI
             setMicrophone: { [weak self] uid in self?.setMicrophone(uid) },
             openTerms: { [weak self] in self?.effects.openLegal("terms") },
             openPrivacy: { [weak self] in self?.effects.openLegal("privacy") },
+            // The plate's live mark reads the step's capture each frame; Try it records from it too
+            // (onboarding-live-mark D9).
+            level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor },
             shortcuts: shortcutsActions
         )
     }
@@ -349,13 +358,11 @@ import SwiftUI
     /// and installs the checked models. A removed model that is still checked comes back (D8).
     func downloadModels() {
         let ids = choice.installOrder
-        guard !ids.isEmpty else { return }
+        guard installs.download(ids) else { return }
         consent = true
-        progress.downloadConsent = true
         let ultra = ModelRegistry.parakeetUltra.id
         if ids.contains(ultra), removedModels.contains(ultra) { noteUltraWillReturn() }
         removedModels.subtract(ids)
-        installs.download(ids)
     }
 
     private func toggleModel(_ id: String) {
@@ -388,16 +395,15 @@ import SwiftUI
 
     /// Consent for `id`, unless the user removed it and has not asked for it again.
     private func consented(_ id: ModelSpec.ID) -> Bool {
-        consent && !removedModels.contains(id)
+        consent && !installs.isPaused && !removedModels.contains(id)
     }
 
     /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
     /// Parakeet Ultra couldn't start (D8).
     private func retryModel(_ id: ModelSpec.ID) {
         if case .failed = installer.readiness[id] {
+            guard installs.retry(id) else { return }
             if removedModels.remove(id) != nil, id == ModelRegistry.parakeetUltra.id { noteUltraWillReturn() }
-            installs.unskip(id)
-            installer.install(id)
         } else if id == ModelRegistry.parakeetUltra.id, ultraEngine == .failed {
             pollEngine()
         }
@@ -1034,6 +1040,9 @@ import SwiftUI
         captureFailed = false
         self.capture = capture
         check = MicrophoneCheck()
+        tracker.reset()
+        levelVerdict = nil
+        advanceHeld = false
         microphoneCheck = .listening
         let events = capture.events
         eventsTask = Task { [weak self] in
@@ -1058,6 +1067,9 @@ import SwiftUI
         capture?.stop()
         capture = nil
         level = MicrophoneCapture.floor
+        tracker.reset()
+        levelVerdict = nil
+        advanceHeld = false
     }
 
     /// The device the microphone setting resolves to now (add-dictation D6), nil to follow the system default.
@@ -1085,7 +1097,12 @@ import SwiftUI
     private func captureEvent(_ event: MicrophoneCaptureEvent) {
         switch event {
         case .deviceChanged:
-            guard microphoneCheck != .heard else { return }
+            // A new device starts a fresh verdict, also after "Heard you" (onboarding-live-mark D6).
+            tracker.reset()
+            setLevelVerdict(nil)
+            // During a loud hold, the old device's proof must not release the advance for the new device.
+            guard microphoneCheck != .heard || advanceHeld else { return }
+            advanceHeld = false
             check = MicrophoneCheck()
             microphoneCheck = .listening
         case .noInputDevice:
@@ -1098,11 +1115,40 @@ import SwiftUI
         guard let capture else { return }
         let now = capture.level
         if abs(now - level) >= 0.1 { level = now }
-        let result = check.update(level: now, at: instant())
+        let at = instant()
+        setLevelVerdict(tracker.update(level: now, at: at).map(Self.levelVerdict))
+        let result = check.update(level: now, at: at)
         guard result != microphoneCheck else { return }
         microphoneCheck = result
-        // "Heard you" stamps, then the step advances; Continue stays available (D5, D10).
-        if result == .heard, step == .microphone { scheduleAdvance() }
+        // "Heard you" stamps, then the step advances unless the level is too loud; Continue stays available (D5,
+        // D10; onboarding-live-mark D6).
+        guard result == .heard, step == .microphone else { return }
+        if levelVerdict == .tooLoud { advanceHeld = true } else { scheduleAdvance() }
+    }
+
+    /// Stores the verdict. After "Heard you" on Microphone, too loud holds the automatic advance, and the next verdict
+    /// that is not too loud schedules it once. Clearing the verdict on a device change does not schedule an
+    /// advance; the replacement device must earn its own "Heard you" (onboarding-live-mark D6).
+    private func setLevelVerdict(_ verdict: LevelVerdict?) {
+        guard verdict != levelVerdict else { return }
+        levelVerdict = verdict
+        guard step == .microphone, microphoneCheck == .heard else { return }
+        if verdict == .tooLoud {
+            advanceTask?.cancel()
+            advanceTask = nil
+            advanceHeld = true
+        } else if advanceHeld, verdict != nil {
+            advanceHeld = false
+            scheduleAdvance()
+        }
+    }
+
+    private static func levelVerdict(_ verdict: MicrophoneLevelVerdict) -> LevelVerdict {
+        switch verdict {
+        case .tooQuiet: .tooQuiet
+        case .good: .good
+        case .tooLoud: .tooLoud
+        }
     }
 
     // MARK: Time

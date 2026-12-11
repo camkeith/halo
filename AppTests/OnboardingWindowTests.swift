@@ -48,7 +48,7 @@ import Testing
         let entries = WindowSnapshot.windows.filter {
             $0.name.hasPrefix("onboarding-") && !$0.name.hasPrefix("onboarding-anywhere-panel-")
         }
-        #expect(entries.count == 70)
+        #expect(entries.count == 76)
         // A key or chord conflict may scroll the Shortcuts step, with the actions row pinned (add-onboarding-shortcuts
         // D15); the step scrolls a chord conflict into view.
         let mayScroll: Set = [

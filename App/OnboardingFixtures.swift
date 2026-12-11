@@ -354,6 +354,30 @@
                 $0.environment = builtInOnly
             }
         }
+        /// The live mark and the level verdict while the check listens (onboarding-live-mark D6, D13).
+        static func microphoneListening(level: Double, verdict: LevelVerdict) -> OnboardingInputs {
+            inputs(.microphone, report(microphone: .granted)) {
+                $0.microphoneCheck = .listening
+                $0.level = level
+                $0.levelVerdict = verdict
+                $0.environment = builtInOnly
+            }
+        }
+        static var microphoneQuiet: OnboardingInputs { microphoneListening(level: -45, verdict: .tooQuiet) }
+        static var microphoneGood: OnboardingInputs { microphoneListening(level: -24, verdict: .good) }
+        static var microphoneLoud: OnboardingInputs { microphoneListening(level: -8, verdict: .tooLoud) }
+        /// Heard while too loud: the step holds and the row says Too loud, never Heard you.
+        static var microphoneHeardLoud: OnboardingInputs {
+            var inputs = microphoneLoud
+            inputs.microphoneCheck = .heard
+            return inputs
+        }
+        /// No sound after a quiet verdict: only the no-sound line shows.
+        static var microphoneNoSoundQuiet: OnboardingInputs {
+            var inputs = microphoneListening(level: -80, verdict: .tooQuiet)
+            inputs.microphoneCheck = .noSound
+            return inputs
+        }
         static var microphoneNoDevice: OnboardingInputs {
             inputs(.microphone, report(microphone: .granted, device: nil)) { $0.level = MicrophoneCapture.floor }
         }
@@ -425,6 +449,8 @@
         }
         static var tryListening: OnboardingInputs { tryIt(.listening(level: level, elapsed: 2.4, handsFree: false)) }
         static var tryHandsFree: OnboardingInputs { tryIt(.listening(level: level, elapsed: 2.4, handsFree: true)) }
+        /// The plate's own 150 ms re-step runs inside the snapshot's settle, so the PNG shows the streak (D13).
+        static var tryWriting: OnboardingInputs { tryIt(.writing) }
         static var tryTooShort: OnboardingInputs { tryIt(.message(TryPhase.tooShortMessage)) }
         static var trySilence: OnboardingInputs { tryIt(.message(TryPhase.silenceMessage)) }
         static var tryError: OnboardingInputs { tryIt(.message(TryPhase.failureMessage)) }

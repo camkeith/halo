@@ -30,6 +30,7 @@ struct OnboardingProgress {
     static let stepKey = "onboarding.step"
     static let skippedKey = "onboarding.skipped"
     static let downloadConsentKey = "onboarding.downloadConsent"
+    private static let downloadInterruptedKey = "onboarding.downloadInterrupted"
     /// Present only after the user changes a check. The array is the checked model ids.
     static let downloadSelectionKey = "onboarding.downloadSelection"
     /// Onboarding model ids the user removed. Consent stays stored; a later launch does not download these again.
@@ -56,6 +57,12 @@ struct OnboardingProgress {
     var downloadConsent: Bool {
         get { defaults.bool(forKey: Self.downloadConsentKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.downloadConsentKey) }
+    }
+
+    /// Offline interrupted consented downloads. Only an admitted explicit download clears this marker.
+    var downloadInterrupted: Bool {
+        get { defaults.bool(forKey: Self.downloadInterruptedKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.downloadInterruptedKey) }
     }
 
     /// Nil until the user changes a check. Then the checked model ids, including an empty selection.

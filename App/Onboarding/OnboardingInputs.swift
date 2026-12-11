@@ -23,6 +23,8 @@ struct OnboardingInputs: Equatable {
     var captureFailed = false
     /// The live input level in dBFS.
     var level = MicrophoneCapture.floor
+    /// The Microphone step's level verdict, nil before one exists (onboarding-live-mark D6).
+    var levelVerdict: LevelVerdict?
     var tryPhase: TryPhase = .ready
     /// Try it's language, the stored dictation language (add-dictation D12).
     var language: DictationLanguage = .en
@@ -42,6 +44,7 @@ struct OnboardingInputs: Equatable {
     /// The chosen device's last known name, for the missing-device line.
     var microphoneName: String?
     var ledger: [LedgerRow] = []
+    var modelDownloadsOffline = false
     /// Tier defaults among the models the registry can download. Empty hides the recommendation line.
     var recommendedIDs: Set<String> = []
     /// False when `hw.memsize` could not be read.
@@ -93,6 +96,7 @@ extension OnboardingModel {
             deviceName: device?.name,
             bluetoothInput: device?.isBluetooth ?? false,
             level: inputs.level,
+            levelVerdict: inputs.levelVerdict,
             tryPhase: tryPhase(inputs),
             languages: TryItSession.languages.map { LanguageOption(id: $0.language.rawValue, name: $0.name) },
             language: inputs.language.rawValue,
@@ -102,6 +106,7 @@ extension OnboardingModel {
             dictationKey: inputs.dictationKey.displayName,
             microphoneChoice: microphoneChoice(inputs, resolution: resolution),
             ledger: inputs.ledger,
+            modelDownloadsOffline: inputs.modelDownloadsOffline,
             recommendedIDs: inputs.recommendedIDs,
             memoryKnown: inputs.memoryKnown,
             completion: completion(inputs),

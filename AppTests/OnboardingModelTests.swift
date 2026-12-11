@@ -144,6 +144,8 @@ import Testing
         @ObservationIgnored var holdUltra = false
         @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
 
+        var ultraIsHeld: Bool { gate != nil }
+
         func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
             installed.append(id)
             log.append("start \(id)")
@@ -330,6 +332,7 @@ import Testing
         let capture = FakeCapture()
         let installer = FakeInstaller()
         let installs: OnboardingInstalls
+        let network: ModelEgressSettings
         let speech: FakeSpeech
         let dictation = FakeDictation()
         let suiteName = "OnboardingModelTests.\(UUID().uuidString)"
@@ -348,6 +351,7 @@ import Testing
                 throw SpeechServiceError.sessionNotFound
             },
             testClock: TestClock? = nil,
+            advanceDelay: Duration = .milliseconds(10),
             meterInterval: Duration = .milliseconds(10),
             captureError: (any Error)? = nil,
             defaultLanguage: DictationLanguage = .en,
@@ -363,7 +367,8 @@ import Testing
             let defaults = UserDefaults(suiteName: suiteName)!
             progress = OnboardingProgress(defaults: defaults)
             progress.step = step
-            installs = OnboardingInstalls(installer: installer, progress: progress)
+            network = ModelEgressSettings(defaults: defaults)
+            installs = OnboardingInstalls(installer: installer, egress: network.policy, progress: progress)
             settings = DictationSettings(defaults: defaults, globe: { .doNothing })
             configureDictation(dictation, settings)
             try? FileManager.default.createDirectory(at: noteFolder, withIntermediateDirectories: true)
@@ -380,7 +385,7 @@ import Testing
                 dictation: dictation.dictation(settings: settings), practiceNote: note,
                 defaultLanguage: defaultLanguage, appName: "Halo", ownPID: 4242, now: { world.date },
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock(),
-                advanceDelay: .milliseconds(10), staleDelay: staleDelay, meterInterval: meterInterval,
+                advanceDelay: advanceDelay, staleDelay: staleDelay, meterInterval: meterInterval,
                 memoryBytes: 16 * HardwareModelTiers.gibibyte)
             model.windowDidShow()
         }
@@ -540,7 +545,8 @@ import Testing
         let s1 = ModelRegistry.s1MiniQ4KM.id
         harness.model.actions.primary()
         #expect(harness.progress.downloadConsent)
-        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        #expect(
+            await eventually { harness.installer.ultraIsHeld && harness.installer.log == ["start \(ultra)"] })
         for _ in 0..<20 { await Task.yield() }
         #expect(harness.installer.log == ["start \(ultra)"])
         harness.installer.releaseUltra()
@@ -634,7 +640,8 @@ import Testing
         let harness = Harness(step: .welcome, holdUltra: true)
         defer { harness.cleanUp() }
         harness.model.actions.primary()
-        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        #expect(
+            await eventually { harness.installer.ultraIsHeld && harness.installer.log == ["start \(ultra)"] })
         harness.model.actions.removeModel(s1)
         harness.installer.releaseUltra()
         #expect(await eventually { harness.installer.log.contains("end \(ultra)") })
@@ -664,7 +671,9 @@ import Testing
         #expect(await eventually { harness.installer.installed.contains(s1) })
         #expect(!harness.installer.installed.contains(ultra))
 
-        let resumed = OnboardingInstalls(installer: harness.installer, progress: harness.progress)
+        let resumed = OnboardingInstalls(
+            installer: harness.installer, egress: ModelEgressSettings(defaults: harness.progress.defaults).policy,
+            progress: harness.progress)
         resumed.start()
         for _ in 0..<30 { await Task.yield() }
         #expect(!harness.installer.installed.contains(ultra))
@@ -682,7 +691,8 @@ import Testing
         let harness = Harness(step: .welcome, holdUltra: true)
         defer { harness.cleanUp() }
         harness.model.actions.primary()
-        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        #expect(
+            await eventually { harness.installer.ultraIsHeld && harness.installer.log == ["start \(ultra)"] })
         harness.model.actions.removeModel(s1)
         harness.model.actions.downloadModels()
         for _ in 0..<30 { await Task.yield() }
@@ -692,6 +702,69 @@ import Testing
         let ended = harness.installer.log.firstIndex(of: "end \(ultra)")
         let started = harness.installer.log.firstIndex(of: "start \(s1)")
         #expect(ended != nil && started != nil && ended! < started!)
+    }
+
+    @Test func offlineLedgerExplainsWhyDownloadsAreUnavailable() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+
+        #expect(harness.model.state.ledgerDownloadEnabled)
+        #expect(harness.model.state.modelDownloadNotice == nil)
+
+        harness.network.setOffline(true)
+        #expect(!harness.model.state.ledgerDownloadEnabled)
+        #expect(harness.model.state.modelDownloadNotice == ModelDownloadCopy.offlineLine)
+
+        harness.network.setOffline(false)
+        #expect(harness.model.state.ledgerDownloadEnabled)
+        #expect(harness.model.state.modelDownloadNotice == nil)
+    }
+
+    @Test func offlineLedgerRetryDoesNotRestoreARemovedModel() async throws {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let harness = Harness(step: .welcome, readiness: [ultra: .ready(URL(filePath: "/models/ultra"))])
+        defer { harness.cleanUp() }
+        harness.progress.downloadConsent = true
+        harness.progress.downloadSelection = [ultra]
+        // Startup has already finished, so a later Offline toggle cannot mask a lost mark by pausing startup.
+        harness.installs.start([])
+        harness.installer.failRemoval = true
+        harness.model.actions.removeModel(ultra)
+        let failed = LedgerRow.Phase.failed(message: "Couldn't save the model.")
+        try #require(await eventually { harness.model.state.ledger.first { $0.id == ultra }?.phase == failed })
+
+        harness.network.setOffline(true)
+        harness.model.actions.retryModel(ultra)
+        #expect(harness.progress.removedModels == [ultra])
+        #expect(harness.installer.installed.isEmpty)
+
+        harness.network.setOffline(false)
+        let defaults = try #require(UserDefaults(suiteName: harness.suiteName))
+        let progress = OnboardingProgress(defaults: defaults)
+        let network = ModelEgressSettings(defaults: defaults)
+        let installer = FakeInstaller()
+        let installs = OnboardingInstalls(installer: installer, egress: network.policy, progress: progress)
+        let choice = DownloadChoice(progress: progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(progress.removedModels == [ultra])
+        #expect(progress.downloadConsent)
+        #expect(!network.isOffline)
+        try #require(LaunchRoute.decide(progress: progress).resumeInstalls)
+        #expect(choice.installOrder == [ultra])
+        installs.start(choice.installOrder)
+        for _ in 0..<30 { await Task.yield() }
+        #expect(installer.installed.isEmpty)
+        #expect(harness.installer.installed.isEmpty)
+
+        // A ready copy after the failed removal stays withheld until an admitted retry.
+        harness.installer.readiness[ultra] = .ready(URL(filePath: "/models/ultra"))
+        #expect(
+            harness.model.state.ledger.first { $0.id == ultra }?.phase
+                == .notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes))
+        harness.installer.readiness[ultra] = .failed(.fileSystem(description: "disk"))
+        harness.model.actions.retryModel(ultra)
+        try #require(await eventually { harness.installer.installed.contains(ultra) })
+        #expect(harness.installer.installed == [ultra])
+        #expect(!progress.removedModels.contains(ultra))
     }
 
     /// Removing Parakeet Ultra leaves the ready row alone until the files are gone, and a failed removal's Try
@@ -806,6 +879,147 @@ import Testing
         #expect(harness.model.state.currentStep == .microphone)
         #expect(await run(clock) { harness.model.state.currentStep == .typing })
         #expect(harness.capture.stops >= 1)
+    }
+
+    // MARK: Level verdict (onboarding-live-mark D6)
+
+    private static let tooQuiet = "Too quiet. Move closer or speak up."
+    private static let tooLoud = "Too loud. Move back a little."
+
+    /// The status row follows the capture: nothing at -80 dBFS, too quiet at -45, good at -24, and too quiet after
+    /// 4 s of a quiet microphone at -55.
+    @Test func levelLineFollowsTheCapture() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -80
+        #expect(await run(clock) { clock.now.offset >= .seconds(1) })
+        #expect(harness.model.state.microphoneStatus == nil)
+        harness.capture.level = -45
+        #expect(await run(clock) { harness.model.state.microphoneStatus?.text == Self.tooQuiet })
+        harness.capture.level = -24
+        #expect(await run(clock) { harness.model.state.microphoneStatus?.text == "Sounds good." })
+        #expect(harness.model.state.microphonePhase == .listening)
+
+        let quietClock = TestClock()
+        let quiet = Harness(step: .microphone, testClock: quietClock)
+        defer { quiet.cleanUp() }
+        quiet.capture.level = -55
+        #expect(await run(quietClock) { quietClock.now.offset >= .seconds(2) })
+        #expect(quiet.model.state.microphoneStatus == nil)
+        #expect(await run(quietClock) { quiet.model.state.microphoneStatus?.text == Self.tooQuiet })
+        #expect(quietClock.now.offset >= .seconds(3))
+        #expect(quietClock.now.offset <= .seconds(4))
+    }
+
+    /// A -8 dBFS capture reaches "Heard you" but the row says Too loud and the step waits; Continue still advances.
+    @Test func tooLoudHoldsTheAdvance() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.microphoneStatus?.text == Self.tooLoud)
+        #expect(harness.model.state.microphoneStatus?.glyph == .attention)
+        let heardAt = clock.now.offset
+        #expect(await run(clock) { clock.now.offset >= heardAt + .seconds(2) })
+        #expect(harness.model.state.currentStep == .microphone)
+        harness.model.actions.primary()
+        #expect(harness.model.state.currentStep == .typing)
+    }
+
+    /// The same start, then a good level: the verdict leaves too loud once the loud samples are a second old, and
+    /// the step advances once `advanceDelay` later.
+    @Test func tooLoudReleasesTheAdvance() async throws {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        harness.capture.level = -24
+        let releasedAt = clock.now.offset
+        try #require(await run(clock) { harness.model.state.levelVerdict == .good })
+        #expect(clock.now.offset >= releasedAt + .seconds(1))
+        try await expectAdvanceAfterLoudHold(harness, clock: clock)
+    }
+
+    /// A good level keeps the existing path: "Heard you", then the step advances.
+    @Test func goodLevelStillAdvances() async {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock)
+        defer { harness.cleanUp() }
+        harness.capture.level = -24
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+    }
+
+    /// Changing devices during a loud hold clears the verdict and hides the success row and announcement.
+    /// The step stays open until the new device is heard at a level that is not too loud.
+    @Test func verdictResetsOnDeviceChangeAfterHeard() async throws {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        #expect(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.levelVerdict == .tooLoud)
+        harness.capture.level = -80
+        harness.capture.emit(.deviceChanged)
+        #expect(await eventually { harness.model.state.levelVerdict == nil })
+        #expect(harness.model.state.microphonePhase == .listening)
+        #expect(harness.model.state.microphoneStatus == nil)
+        #expect(harness.model.state.announcement == harness.model.state.headline)
+        let changedAt = clock.now.offset
+        #expect(await run(clock) { clock.now.offset >= changedAt + .seconds(2) })
+        #expect(harness.model.state.currentStep == .microphone)
+        harness.capture.level = -24
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.levelVerdict == .good)
+        #expect(harness.model.state.microphoneStatus?.text == "Heard you")
+        #expect(harness.model.state.announcement == "Heard you")
+        try await expectAdvanceAfterLoudHold(harness, clock: clock)
+    }
+
+    @Test func quietReplacementMicrophoneMustBeHeardBeforeAdvancing() async throws {
+        let clock = TestClock()
+        let harness = Harness(step: .microphone, testClock: clock, advanceDelay: .milliseconds(600))
+        defer { harness.cleanUp() }
+        harness.capture.level = -8
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(harness.model.state.microphoneStatus?.text == Self.tooLoud)
+
+        harness.capture.level = -55
+        harness.capture.emit(.deviceChanged)
+        try #require(await eventually { harness.model.state.levelVerdict == nil })
+        let changedAt = clock.now.offset
+        var showedHeard = false
+        var announcedHeard = false
+        try #require(
+            await run(clock) {
+                let state = harness.model.state
+                showedHeard = showedHeard || state.microphoneStatus?.text == "Heard you"
+                announcedHeard = announcedHeard || state.announcement == "Heard you"
+                return clock.now.offset >= changedAt + .seconds(4) || state.currentStep != .microphone
+            })
+        #expect(harness.model.state.microphoneStatus?.text == Self.tooQuiet)
+        #expect(!showedHeard)
+        #expect(!announcedHeard)
+        try #require(harness.model.state.currentStep == .microphone)
+
+        harness.capture.level = -24
+        try #require(await run(clock) { harness.model.state.microphoneStatus?.text == "Heard you" })
+        #expect(harness.model.state.announcement == "Heard you")
+        try await expectAdvanceAfterLoudHold(harness, clock: clock)
+    }
+
+    private func expectAdvanceAfterLoudHold(_ harness: Harness, clock: TestClock) async throws {
+        // Wait without moving the clock so the meter and the single advance task both register their sleeps.
+        try #require(await eventually { clock.sleepers == 2 })
+        clock.advance(by: .milliseconds(599))
+        try #require(await eventually { clock.sleepers == 2 || harness.model.state.currentStep != .microphone })
+        #expect(harness.model.state.currentStep == .microphone)
+        clock.advance(by: .milliseconds(1))
+        #expect(await eventually { harness.model.state.currentStep == .typing })
     }
 
     /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.

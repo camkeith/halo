@@ -1,8 +1,9 @@
 import Foundation
 import HaloCore
-import HaloModels
 import Synchronization
 import Testing
+
+@testable import HaloModels
 
 /// The app-wide dictation guard in `ResourceCoordinator` (add-llm-service D9): held from keyDown until 1 s after
 /// settled, polled by the store's hashing, and published as a stream.
@@ -29,7 +30,9 @@ import Testing
             var now: @Sendable () -> ContinuousClock.Instant = { clock.now }
             if realClock { now = { ContinuousClock.now } }
             return ResourceCoordinator(
-                store: ModelStore(root: root, source: source, availableCapacity: { _ in .max }),
+                store: ModelStore(
+                    root: root, source: source, egress: ModelEgressPolicy(isOffline: false),
+                    availableCapacity: { _ in .max }),
                 models: [ResourceCoordinatorGuardTests.spec], now: now)
         }
 
