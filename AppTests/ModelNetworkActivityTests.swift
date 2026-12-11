@@ -114,6 +114,31 @@ import Testing
         #expect(source.repos == [legacy.repo, queued.repo])
     }
 
+    @Test func refusedSettingsDownloadCannotGrantLaunchConsent() throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let progress = OnboardingProgress(defaults: defaults)
+        progress.completed = true
+        let settings = ModelEgressSettings(defaults: defaults)
+        settings.setOffline(true)
+        let installer = HeldInstall(holdFirst: false)
+        let installs = OnboardingInstalls(installer: installer, egress: settings.policy, progress: progress)
+
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+        let startup = ModelRegistry.parakeetUltra.id
+        #expect(!installs.download([cleanup, startup]))
+        #expect(!installs.download([cleanup]))
+        #expect(installer.started.isEmpty)
+        #expect(!progress.downloadConsent)
+        #expect(!progress.downloadInterrupted)
+
+        settings.setOffline(false)
+        let reopened = try #require(UserDefaults(suiteName: suite))
+        #expect(!LaunchRoute.decide(progress: OnboardingProgress(defaults: reopened)).resumeInstalls)
+        #expect(installer.started.isEmpty)
+    }
+
     @Test func explicitOnboardingDownloadWhileInterruptedInstallDrainsIsNotLost() async throws {
         let suite = "halo-network-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

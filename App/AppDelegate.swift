@@ -607,7 +607,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     let ids = downloadChoice.installOrder
                     guard !ids.isEmpty else { return }
-                    progress.downloadConsent = true
                     onboardingInstalls?.download(ids)
                 },
                 downloadModel: { [weak self] id in
@@ -618,7 +617,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         _ = coordinator?.redownload(id)
                         return
                     }
-                    progress.downloadConsent = true
                     onboardingInstalls?.download([id])
                 },
                 downloadChoice: downloadChoice,
