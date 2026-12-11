@@ -70,8 +70,13 @@ import Testing
                 let reference = try await LLMTypeRegistry.shared.createModel(
                     configuration: Data(Self.config.utf8), modelType: "qwen3")
                 let base = try JSONDecoder.json5().decode(BaseConfiguration.self, from: Data(Self.config.utf8))
-                try loadWeights(
-                    modelDirectory: directory, model: reference, perLayerQuantization: base.perLayerQuantization)
+                // Keep the reference load inside the task's CPU device scope.
+                let loadReference: () throws -> Void = {
+                    try loadWeights(
+                        modelDirectory: self.directory, model: reference,
+                        perLayerQuantization: base.perLayerQuantization)
+                }
+                try loadReference()
 
                 let ours = Self.parameters(halo.model)
                 let theirs = Self.parameters(reference)

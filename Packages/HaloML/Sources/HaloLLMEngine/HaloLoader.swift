@@ -144,7 +144,7 @@ public struct HaloLoader: Sendable {
         }
         let configuration = ModelConfiguration(
             directory: directory, stopStrings: stopStrings, eosTokenIds: eosTokenIds,
-            toolCallFormat: ToolCallFormat.infer(from: base.modelType, configData: configData))
+            toolCallFormat: haloToolCallFormat(for: base.modelType, configData: configData))
         return LoadedModel(model: model, configuration: configuration)
     }
 
@@ -182,7 +182,7 @@ public struct HaloLoader: Sendable {
                 sources[ObjectIdentifier(placeholder)] = ReadJob(key: name, url: url, label: file.path, tensor: tensor)
             }
         }
-        let sanitized = try withError { model.sanitize(weights: placeholders, metadata: metadata) }
+        let sanitized = try withError { try model.sanitize(weights: placeholders, metadata: metadata) }
         let jobs = try sanitized.map { key, value in
             guard var job = sources[ObjectIdentifier(value)] else { throw LLMServiceError.needsConversion }
             job.key = key

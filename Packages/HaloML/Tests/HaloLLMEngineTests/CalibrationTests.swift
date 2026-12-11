@@ -54,6 +54,29 @@ final class TimedRunner: StepRunner {
         #expect(abs(seed.decodeMsPerToken - 10) < 0.001)
     }
 
+    @Test func cacheCreationFailureLeavesNoSeed() async throws {
+        enum CacheFailure: Error { case allocation }
+
+        let calibration = Calibration(defaults: ServiceDefaults(defaults))
+        let attempts = Mutex(0)
+        do {
+            _ = try await calibration.seed(
+                for: spec4B,
+                makeRunner: {
+                    let first = attempts.withLock {
+                        $0 += 1
+                        return $0 == 1
+                    }
+                    guard first else { throw CacheFailure.allocation }
+                    return TimedRunner(clock: clock, msPerToken: 2, msPerDecode: 20)
+                }, prompt: prompt, now: clock.now)
+            Issue.record("Calibration succeeded after cache creation failed")
+        } catch CacheFailure.allocation {
+            #expect(attempts.withLock { $0 } == 2)
+        }
+        #expect(calibration.seed(for: spec4B) == nil)
+    }
+
     @Test func theStoredSeedIsReusedOnTheNextLoad() async throws {
         let clock = clock
         _ = try await Calibration(defaults: ServiceDefaults(defaults)).seed(

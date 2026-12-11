@@ -123,8 +123,8 @@ final class MLXResidentModel: ResidentModel {
 
     var tokenizer: any ChatTemplateTokenizer { bridge }
 
-    func makeRunner(temperature: Double) -> any StepRunner {
-        MLXStepRunner(model: loaded.model, temperature: Float(temperature))
+    func makeRunner(temperature: Double) throws -> any StepRunner {
+        try MLXStepRunner(model: loaded.model, temperature: Float(temperature))
     }
 
     func fillerTokens(count: Int) -> [Int] {
@@ -142,10 +142,10 @@ final class MLXStepRunner: StepRunner {
     var cache: [KVCache]
     var state: LMOutput.State?
 
-    init(model: any LanguageModel, temperature: Float) {
+    init(model: any LanguageModel, temperature: Float) throws {
         self.model = model
         self.temperature = temperature
-        cache = model.newCache(parameters: nil)
+        cache = try withError { try model.newCache(parameters: nil) }
     }
 
     func prefill(_ tokens: ArraySlice<Int>) throws {
