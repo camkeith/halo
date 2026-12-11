@@ -408,7 +408,7 @@ struct AskSessionComposer: View {
         let scope = session.scope
         let modelID = session.modelID
         let model = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "Search only"
-        let activeChat = session.transcript?.thread.id == chatID && session.preview?.saveFailed == false ? chatID : nil
+        let stoppableVersion = session.stoppableVersion(in: chatID)
         let showsFiles = chatID == nil || showsThreadDraft
         let notice = composerNotice()
         return AskComposerView(
@@ -422,7 +422,7 @@ struct AskSessionComposer: View {
                 model: .init(
                     label: model, family: model, tooltip: model,
                     items: session.qualifiedModels.map { .init(id: $0.id, title: $0.name, checked: $0.id == modelID) }),
-                sendSlot: activeChat == nil ? .send : .stop,
+                sendSlot: stoppableVersion == nil ? .send : .stop,
                 canSend: activeDictation == nil && pasteEditor == nil
                     && (chatID == nil ? session.canSend : canSendInThread),
                 mic: micState,
@@ -443,8 +443,8 @@ struct AskSessionComposer: View {
                 sendNow: { if pasteEditor == nil && activeDictation == nil { sendNow() } },
                 send: { if activeDictation == nil { send() } },
                 stop: {
-                    guard let activeChat else { return }
-                    Task { await session.stopReply(in: activeChat) }
+                    guard let chatID, let stoppableVersion else { return }
+                    Task { await session.stopReply(in: chatID, versionID: stoppableVersion) }
                 },
                 escape: {
                     micCheck?.cancel()

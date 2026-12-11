@@ -287,8 +287,16 @@ import Observation
         return true
     }
 
-    func stopReply(in chatID: String) async {
-        await runner.stop(chatID: chatID)
+    func stoppableVersion(in chatID: String?) -> String? {
+        guard let chatID, transcript?.thread.id == chatID, let preview, !preview.saveFailed,
+            let version = visibleVersion(preview.versionID), version.reply?.state.isFinal != true
+        else { return nil }
+        return version.id
+    }
+
+    func stopReply(in chatID: String, versionID: String) async {
+        guard stoppableVersion(in: chatID) == versionID else { return }
+        await runner.stop(chatID: chatID, versionID: versionID)
     }
 
     func cancelQueuedReply(in chatID: String, versionID: String) async {

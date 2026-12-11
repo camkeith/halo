@@ -1633,6 +1633,41 @@ import Testing
         }
     }
 
+    @Test func historicalBranchCannotStopTheLiveReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = HeldService()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner)
+        let epoch = try await runner.prepareAdmission()
+        let now = Date.now
+        var thread = AskThread.start(text: "Original question", lookIn: AskScope(shipped: [.dictations]), at: now)
+        let old = try #require(thread.selectedPath().first)
+        _ = try await fixture.store.createConversation(id: thread.id, firstVersion: old, attachments: [], at: now)
+        let revised = thread.edit(versionID: old.id, text: "Revised question", at: now)
+        let live = try #require(revised)
+        try await fixture.store.addVersion(turnID: old.turnID, version: live, attachments: [], select: true)
+        let chatID = thread.id
+        try await runner.enqueue(chatID: chatID, versionID: live.id, model: HeldService.model, epoch: epoch)
+        try await waitForStore { await service.isHeld }
+        let historical = Task { await session.watchChat(chatID, revealing: old.id) }
+        defer { historical.cancel() }
+        try await waitForAsk {
+            session.transcript?.thread.selectedPath().first?.id == old.id && session.preview?.versionID == live.id
+        }
+        #expect(session.stoppableVersion(in: chatID) == nil)
+        await session.stopReply(in: chatID, versionID: live.id)
+        await runner.stop(chatID: chatID, versionID: old.id)
+        #expect(await runner.isWriting())
+        #expect(await service.cancellations.isEmpty)
+        historical.cancel()
+        let current = Task { await session.watchChat(chatID) }
+        defer { current.cancel() }
+        try await waitForAsk { session.stoppableVersion(in: chatID) == live.id }
+        await session.stopReply(in: chatID, versionID: live.id)
+        #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().first?.reply?.state == .stopped)
+    }
+
     @Test func composerStopKeepsAcceptedTextWhileTheServiceIsStillHeld() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

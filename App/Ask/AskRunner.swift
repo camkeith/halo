@@ -369,7 +369,8 @@ actor AskRunner: AskQuitWork {
         await runs[chatID]?.task?.value
     }
 
-    func stop(chatID: String) async {
+    func stop(chatID: String, versionID: String? = nil) async {
+        if let versionID, runs[chatID]?.versionID != versionID { return }
         await requestStop(chatID: chatID)?.value
     }
 
