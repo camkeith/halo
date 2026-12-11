@@ -1,6 +1,7 @@
 ## 1. Toast surface and in-app routes
 
-- [ ] 1.1 Adopt one compact accessible toast card using Halo tokens. Verify long messages, optional actions, dismissal, and rendering in both appearances.
+- [x] 1.1 Adopt one compact accessible toast card using Halo tokens. Verify long messages, optional actions, dismissal, and rendering in both appearances.
+  - Keyed 2x captures covered six inline scenarios in both appearances, including an oversized notice with its action and Dismiss visible. The mounted size and dismissal regression passed.
 - [ ] 1.2 Mount the toast in owned app windows and route personal and recovery events. Test expiration and replacement, action identity, announcement, and unchanged focus.
 
 ## 2. Background notices and notch
