@@ -128,7 +128,7 @@ import Testing
         let cleanup = ModelRegistry.s1MiniQ4KM.id
         let startup = ModelRegistry.parakeetUltra.id
         #expect(!installs.download([cleanup, startup]))
-        #expect(!installs.download([cleanup]))
+        #expect(!installs.download([cleanup], resumesChecklist: false))
         #expect(installer.started.isEmpty)
         #expect(!progress.downloadConsent)
         #expect(!progress.downloadInterrupted)
@@ -197,12 +197,21 @@ import Testing
         for _ in 0..<30 { await Task.yield() }
         #expect(relaunchedInstaller.started.isEmpty)
 
-        relaunched.download([cleanup])
+        relaunched.download([cleanup], resumesChecklist: false)
         try #require(await eventually { relaunchedInstaller.started.contains(cleanup) })
         #expect(relaunchedInstaller.started == [cleanup])
-        #expect(!relaunched.isPaused)
-        let nextLaunch = OnboardingInstalls(installer: HeldInstall(), egress: online.policy, progress: saved)
+        #expect(relaunched.isPaused)
+        #expect(saved.downloadInterrupted)
+        #expect(!LaunchRoute.decide(progress: saved).resumeInstalls)
+
+        let nextInstaller = HeldInstall(holdFirst: false)
+        let nextLaunch = OnboardingInstalls(installer: nextInstaller, egress: online.policy, progress: saved)
+        #expect(nextLaunch.isPaused)
+        #expect(nextInstaller.started.isEmpty)
+        nextLaunch.download(selection)
+        try #require(await eventually { nextInstaller.started == selection })
         #expect(!nextLaunch.isPaused)
+        #expect(!saved.downloadInterrupted)
     }
 
     @Test func offlineChecklistClickKeepsRemovalMarks() async throws {

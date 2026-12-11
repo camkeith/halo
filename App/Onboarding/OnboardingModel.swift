@@ -185,6 +185,7 @@ import Observation
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
             microphoneName: dictation.settings.microphoneName, ledger: ledger,
+            modelDownloadsOffline: installs.isOffline,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
     }
 

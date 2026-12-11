@@ -617,7 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         _ = coordinator?.redownload(id)
                         return
                     }
-                    onboardingInstalls?.download([id])
+                    onboardingInstalls?.download([id], resumesChecklist: false)
                 },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,

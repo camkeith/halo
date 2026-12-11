@@ -26,6 +26,7 @@ extension ResourceCoordinator: ModelInstalling {}
     @ObservationIgnored private var offlineObservation: ModelEgressPolicy.OfflineObservation?
     private var startupPermit: ModelEgressPolicy.Permit?
     private(set) var isPaused = false
+    private(set) var isOffline: Bool
     private var task: (work: Task<Void, Never>, permit: ModelEgressPolicy.Permit)?
     /// Bumped each time the sequence task is replaced, so an older pass cannot clear the newer task.
     private var pass = 0
@@ -40,9 +41,12 @@ extension ResourceCoordinator: ModelInstalling {}
         startupPermit = egress.permit()
         skipped = progress?.removedModels ?? []
         isPaused = progress?.downloadInterrupted ?? false
-        if egress.isOffline, progress?.downloadConsent == true { pause() }
+        isOffline = egress.isOffline
+        if isOffline, progress?.downloadConsent == true { pause() }
         offlineObservation = egress.observeOffline { [weak self] offline in
-            guard let self, offline else { return }
+            guard let self else { return }
+            isOffline = offline
+            guard offline else { return }
             let startupPending = startupPermit != nil && progress?.downloadConsent == true
             guard task != nil || startupPending else { return }
             // Persist before the transfer drains: Halo may quit while the task still awaits the installer.
@@ -64,13 +68,15 @@ extension ResourceCoordinator: ModelInstalling {}
     /// The user asked for these models again. Clears the removed mark for `ids` only. When a sequence is already
     /// running, newly restored models install after it. If Offline revoked that sequence, queue the whole new
     /// selection instead. In both cases the disk-space checks stay one at a time.
-    @discardableResult func download(_ ids: [String]) -> Bool {
+    @discardableResult func download(_ ids: [String], resumesChecklist: Bool = true) -> Bool {
         let permit = egress.permit()
         guard !ids.isEmpty, (try? egress.check(permit)) != nil else { return false }
         startupPermit = nil
-        progress?.downloadConsent = true
-        progress?.downloadInterrupted = false
-        isPaused = false
+        if resumesChecklist {
+            progress?.downloadConsent = true
+            progress?.downloadInterrupted = false
+            isPaused = false
+        }
         let asked = Set(ids)
         let returning = skipped.intersection(asked)
         skipped.subtract(asked)
@@ -79,7 +85,12 @@ extension ResourceCoordinator: ModelInstalling {}
             run(ids, permit: permit)
             return true
         }
-        let pending = (try? egress.check(running.permit)) != nil ? ids.filter { returning.contains($0) } : ids
+        let pending: [String]
+        if resumesChecklist, (try? egress.check(running.permit)) != nil {
+            pending = ids.filter { returning.contains($0) }
+        } else {
+            pending = ids
+        }
         if !pending.isEmpty { run(pending, permit: permit, after: running.work) }
         return true
     }
