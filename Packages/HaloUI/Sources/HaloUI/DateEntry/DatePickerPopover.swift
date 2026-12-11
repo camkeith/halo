@@ -189,7 +189,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private var popover: NSPopover?
     private var pendingClose: DatePickerClose?
     private var applied: DatePickerState.ApplySelection?
-    /// The mouse-down that closed the popover, and the one eligible to suppress its own release (D6).
+    /// The event that closed the popover and the one eligible to suppress its own anchor tap (D6).
     private var closingClick: NSEvent?
     private var anchorClosingClick: NSEvent?
     private weak var previousResponder: NSResponder?
@@ -230,7 +230,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
             if isShown {
                 scheduleRefresh()
             } else if consumesClosingClick(on: anchor) {
-                // The mouse-down of this click closed the popover; its tap must not reopen it.
+                // The click that closed the popover must not also reopen it.
                 Task { @MainActor [weak self] in self?.config?.isPresented = false }
             } else {
                 scheduleOpen()
@@ -469,9 +469,10 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     func popoverWillClose(_ notification: Notification) {
-        if pendingClose == nil, let event = currentEvent(), event.type == .leftMouseDown {
-            closingClick = event
-        }
+        guard pendingClose == nil, let event = currentEvent(),
+            event.type == .leftMouseDown || event.type == .leftMouseUp
+        else { return }
+        closingClick = event
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -533,14 +534,15 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         window.makeFirstResponder(previous)
     }
 
-    /// True for the mouse-up of the click whose mouse-down just closed the popover from inside the anchor.
+    /// True for the release of the anchor click that closed the popover, whether AppKit closed on press or release.
     private func consumesClosingClick(on anchor: DatePickerAnchorView) -> Bool {
         defer { anchorClosingClick = nil }
-        guard let down = anchorClosingClick, let up = currentEvent(), up.type == .leftMouseUp,
-            up.timestamp >= down.timestamp, down.window === up.window,
-            let number = down.cgEvent?.getIntegerValueField(.mouseEventNumber),
+        guard let click = anchorClosingClick, let up = currentEvent(), up.type == .leftMouseUp,
+            up.timestamp >= click.timestamp, click.window === up.window,
+            let number = click.cgEvent?.getIntegerValueField(.mouseEventNumber),
             up.cgEvent?.getIntegerValueField(.mouseEventNumber) == number
         else { return false }
+        if click.type == .leftMouseUp, up.timestamp != click.timestamp { return false }
         return contains(up, anchor)
     }
 

@@ -87,8 +87,8 @@ import Testing
         #expect(request.applyCount == 0)
     }
 
-    @Test(arguments: [true, false])
-    func onlyTheClosingClicksReleaseIsSuppressed(sameClick: Bool) async throws {
+    @Test(arguments: [NSEvent.EventType.leftMouseDown, .leftMouseUp], [true, false])
+    func onlyTheClosingClicksReleaseIsSuppressed(closingEvent: NSEvent.EventType, sameClick: Bool) async throws {
         _ = NSApplication.shared
         let window = PickerKeyWindow(
             contentRect: NSRect(x: 100, y: 200, width: 400, height: 300), styleMask: [.titled],
@@ -115,10 +115,12 @@ import Testing
                     pressure: type == .leftMouseDown ? 1 : 0))
         }
         // Drive the outside-close delegate through the native popover, then deliver the anchor's open request.
-        request.currentEvent = try mouseEvent(.leftMouseDown, number: 41, elapsed: 0)
+        request.currentEvent = try mouseEvent(closingEvent, number: 41, elapsed: 0)
         popover.close()
         try #require(!popover.isShown && !request.isPresented)
-        request.currentEvent = try mouseEvent(.leftMouseUp, number: sameClick ? 41 : 42, elapsed: 0.03)
+        let releaseDelay = closingEvent == .leftMouseUp && sameClick ? 0 : 0.03
+        let releaseNumber = sameClick || closingEvent == .leftMouseUp ? 41 : 42
+        request.currentEvent = try mouseEvent(.leftMouseUp, number: releaseNumber, elapsed: releaseDelay)
         request.open()
 
         if sameClick {
