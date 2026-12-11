@@ -533,6 +533,147 @@ extension CalendarPointerTests {
     return window
 }
 
+@MainActor @Suite(.serialized) struct CalendarMountedInputTests {
+    private let calendar = Calendar.current
+    private let day = FakeCalendar.date(9)
+
+    private func retreat(_ day: Int) -> FakeCalendarDatabase.Event {
+        FakeCalendar.event(
+            FakeCalendar.fields(
+                "retreat", title: "Retreat", start: FakeCalendar.date(day), end: FakeCalendar.date(day + 1),
+                allDay: true, repeats: true))
+    }
+
+    private func occurrence(_ day: Int) -> OccurrenceKey {
+        OccurrenceKey(
+            itemID: "retreat",
+            instance: .wallClock(CalendarWallClock(year: 2026, month: 12, day: day, hour: 0, minute: 0)))
+    }
+
+    private func mount(_ view: some View, size: CGSize) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        return window
+    }
+
+    private func hit(_ key: OccurrenceKey, at point: CGPoint, in window: NSWindow) async throws
+        -> CalendarEventPointerView.HitView
+    {
+        let root = try #require(window.contentView)
+        func target() -> CalendarEventPointerView.HitView? {
+            root.layoutSubtreeIfNeeded()
+            return root.hitTest(point) as? CalendarEventPointerView.HitView
+        }
+        try #require(await eventually { target()?.key == key })
+        return try #require(target())
+    }
+
+    private func mouse(
+        _ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow, on hit: CalendarEventPointerView.HitView
+    ) throws {
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+        if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
+    }
+
+    @Test func dayHeaderSingleClickSelectsTheOccurrenceAndReturnFocusesTheLedger() async throws {
+        let harness = CalendarModelHarness(events: [retreat(9)])
+        let model = harness.model
+        harness.setAccessibility(reduceMotion: true)
+        let interval = try #require(calendar.dateInterval(of: .day, for: day))
+        model.show(CalendarPeriod(view: .day, interval: interval))
+        model.setDayLedgerDisplay(calendar: calendar, showDeclined: false)
+        let key = occurrence(9)
+        try #require(await eventually { model.occurrences[key] != nil })
+        let popovers = CalendarPopoverCoordinator()
+        let settings = CalendarSettings()
+        let window = mount(
+            HStack(spacing: 0) {
+                CalendarDayWeekView(
+                    model: model, settings: settings, calendar: calendar, now: day, isFocused: true, popovers: popovers)
+                CalendarDayLedgerView(model: model, settings: settings, calendar: calendar, popovers: popovers)
+                    .frame(width: 280)
+            }, size: CGSize(width: 960, height: 480))
+        defer { window.close() }
+        let y =
+            window.contentLayoutRect.height - CalendarDayHeaderView.dayRowHeight - CalendarDayHeaderView.allDayRowHeight
+            / 2
+        let point = CGPoint(x: TimeGutterView.width + 160, y: y)
+        let target = try await hit(key, at: point, in: window)
+        let grid = try #require(popovers.dayGrid)
+        let ledger = try #require(popovers.dayLedgerRoot)
+        try mouse(.leftMouseDown, at: point, in: window, on: target)
+        try #require(target.pressed && model.selection == nil)
+        try mouse(.leftMouseUp, at: point, in: window, on: target)
+        try #require(!target.pressed && model.selection == .event(key) && model.dayLedgerEvent?.key == key)
+        try #require(window.firstResponder === grid)
+        let enter = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        window.firstResponder?.keyDown(with: enter)
+        #expect(window.firstResponder === ledger && model.selection == .event(key))
+        #expect(model.openPopover == nil && !window.isVisible)
+    }
+
+    @Test(arguments: [false, true])
+    func heldWeekHeaderReleaseIgnoresADeletedOccurrenceOrRevocation(revoke: Bool) async throws {
+        let harness = CalendarModelHarness(events: [retreat(9), retreat(13)])
+        let model = harness.model
+        let key = occurrence(9)
+        let sibling = occurrence(13)
+        try #require(await eventually { Set(model.occurrences.keys) == [key, sibling] })
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: calendar))
+        // Hold the original header snapshot and responder while its live backing occurrence changes.
+        let grid = CalendarWeekGrid(
+            days: strip.realizedDays, occurrences: Array(model.occurrences.values), calendar: calendar,
+            settings: CalendarSettings(), dayWidth: strip.columnWidth - 8, allDayOpen: false)
+        var selectionCalls = 0
+        let context = CalendarGridContext(
+            grid: grid, model: model, selection: nil, isFocused: true, now: day,
+            increaseContrast: false,
+            select: {
+                selectionCalls += 1
+                model.selection = $0
+            }, openDay: { _ in },
+            popovers: CalendarPopoverCoordinator(),
+            beforeOpenEvent: { Issue.record("A stale release reached presentation.") })
+        let height = CalendarDayHeaderView.dayRowHeight + CalendarDayHeaderView.allDayRowHeight + 1
+        let window = mount(
+            CalendarDayHeaderView(context: context, strip: strip, allDayOpen: .constant(false)),
+            size: CGSize(width: strip.viewport, height: height))
+        defer { window.close() }
+        let point = CGPoint(
+            x: strip.columnWidth * 2.5,
+            y: height - CalendarDayHeaderView.dayRowHeight - CalendarDayHeaderView.allDayRowHeight / 2)
+        let target = try await hit(key, at: point, in: window)
+        try mouse(.leftMouseDown, at: point, in: window, on: target)
+        try #require(target.pressed && selectionCalls == 0)
+        if revoke {
+            harness.database.setAuthorization(.denied)
+            harness.backend.postChange()
+            try #require(await eventually { model.service.access == .denied && model.occurrences.isEmpty })
+        } else {
+            harness.database.state.withLock { state in
+                state.events.removeAll { $0.fields.itemID == key.itemID && $0.fields.occurrenceDate == day }
+            }
+            harness.refetch()
+            try #require(await eventually { Set(model.occurrences.keys) == [sibling] })
+        }
+        try #require(try await hit(key, at: point, in: window) === target && target.pressed)
+        try mouse(.leftMouseUp, at: point, in: window, on: target)
+        #expect(!target.pressed && selectionCalls == 0 && model.selection == nil)
+        #expect(model.openPopover == nil && !window.isVisible)
+    }
+}
+
 @MainActor @Suite(.serialized) struct CalendarMountedHoverTests {
     @Test(arguments: [false, true])
     func monthPillHoverRestoresItsFill(dark: Bool) async throws {
