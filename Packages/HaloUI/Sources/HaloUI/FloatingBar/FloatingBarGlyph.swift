@@ -5,11 +5,11 @@ public enum FloatingBarGlyph {
     /// The resource name, or nil when this state has no still (notices use a status glyph).
     public static func name(for kind: FloatingBarKind, dark: Bool) -> String? {
         let base: String?
-        switch kind {
+        switch kind.glyphKind {
         case .listening: base = "halo-listening"
         case .writing, .ready: base = "halo-processing"
         case .paused: base = "halo-paused"
-        case .notice, .hidden: base = nil
+        case .notice, .hidden, .meeting: base = nil
         }
         guard let base else { return nil }
         return dark ? base : base + "-on-light"

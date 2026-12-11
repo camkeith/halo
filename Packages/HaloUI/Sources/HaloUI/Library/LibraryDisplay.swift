@@ -9,10 +9,15 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     /// The trash date alone ("12/03/2026").
     public let trashedDate: String
     public let erasedText: String
+    public let kind: ItemKind
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar) {
+    public init(
+        id: String, title: String, trashedAt: Date, eraseAt: Date, now: Date, calendar: Calendar,
+        kind: ItemKind = .note
+    ) {
         self.id = id
         self.title = title
+        self.kind = kind
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
         if remaining < 24 * 3600 {
@@ -26,7 +31,8 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     /// "Trashed 12/03/2026".
     public var trashedText: String { "Trashed " + trashedDate }
 
-    public var accessibilityLabel: String { "\(title), \(trashedText), \(erasedText)" }
+    /// "Vendor call, meeting, Trashed 12/02/2026, Erased in 28 days": the kind, since Trash holds notes and meetings.
+    public var accessibilityLabel: String { "\(title), \(kind.singular), \(trashedText), \(erasedText)" }
 }
 
 /// One search hit as the window receives it (mirrors `HaloData.SearchHit`). The excerpt marks matches with
@@ -241,11 +247,14 @@ public struct EmptyStateCopy: Equatable, Sendable {
         case dictationSettings
         /// Opens the store again and reloads.
         case tryAgain
+        /// Starts a meeting, as Option-Cmd-R does (add-meeting-capture D16).
+        case recordMeeting
 
         public var title: String {
             switch self {
             case .dictationSettings: "Dictation Settings…"
             case .tryAgain: "Try Again"
+            case .recordMeeting: "Record Now"
             }
         }
     }
@@ -264,13 +273,19 @@ public struct EmptyStateCopy: Equatable, Sendable {
             return dictations(keyName: keyName)
         case .meetings:
             return EmptyStateCopy(
-                title: "No meetings yet", sentence: "Meetings you record on this Mac appear here.", action: nil)
+                title: "Your next call lands here",
+                sentence: "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records.",
+                action: .recordMeeting)
         case .notes:
             return EmptyStateCopy(
                 title: "No notes yet", sentence: "Notes you keep on this Mac appear here.", action: nil)
         case .trash:
+            let kinds = [ItemKind.note, .meeting].filter(registry.visibleKinds.contains)
+            let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))
             return EmptyStateCopy(
-                title: "Trash is empty", sentence: "Notes you delete stay here for 30 days, then Halo erases them.",
+                title: "Trash is empty",
+                sentence: names.prefix(1).uppercased() + names.dropFirst()
+                    + " you delete stay here for 30 days, then Halo erases them.",
                 action: nil)
         default:
             // With only dictations, Home is where a new user lands: say how to dictate, as Dictations does.

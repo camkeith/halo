@@ -3,7 +3,8 @@ import Foundation
 /// One stored row, as the window lists it. The title is already display text. A dictation's `preview` (the first
 /// line of its text, D3) is its title wherever rows are drawn. `folderID` and `tagIDs` are filled for notes only.
 /// A dictation also carries its app, length, status, outcome, recovered flag and fineness, so its row shows the same
-/// facts as the Dictations list.
+/// facts as the Dictations list. A meeting carries its source app (`appName`), duration (`audioMilliseconds`), phase
+/// and in-person flag (DESIGN.md "Meeting list").
 public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
@@ -19,12 +20,15 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var recovered: Bool
     /// A dictation's fineness, as the Dictations list measured it; nil when unknown or the text is all its own.
     public var fineness: DictationFineness?
+    /// A meeting's phase; nil for other kinds.
+    public var meetingPhase: MeetingPhase?
+    public var inPerson: Bool
 
     public init(
         id: String, title: String, createdAt: Date, kind: ItemKind = .note, folderID: String? = nil,
         tagIDs: [String] = [], preview: String? = nil, appName: String? = nil, audioMilliseconds: Int? = nil,
         status: DictationItemStatus = .done, outcome: DictationItemOutcome? = nil, recovered: Bool = false,
-        fineness: DictationFineness? = nil
+        fineness: DictationFineness? = nil, meetingPhase: MeetingPhase? = nil, inPerson: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -39,6 +43,8 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
         self.outcome = outcome
         self.recovered = recovered
         self.fineness = fineness
+        self.meetingPhase = meetingPhase
+        self.inPerson = inPerson
     }
 
     /// The title rows show: a dictation's preview when it has one, otherwise the stored title.

@@ -1,0 +1,786 @@
+import CryptoKit
+import Foundation
+import GRDB
+import HaloCore
+
+/// A recording of a meeting track that was journaling when the app stopped.
+private struct InterruptedTrack: Sendable {
+    let recordingID: String
+    let relativePath: String
+    let wrappedKey: Data
+}
+
+extension LocalStore {
+    // MARK: Meeting and journal (add-meeting-capture D6)
+
+    /// Inserts a `recording` meeting in one durable commit and returns its id. The title (from a calendar event,
+    /// or nil) is not journaled; later renames are.
+    @discardableResult
+    public func createMeeting(
+        createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
+        calendarSeriesKey: String?, occurrenceDate: Date?
+    ) async throws -> String {
+        let id = Self.newID()
+        let stamp = StoreTime.string(from: createdAt)
+        let occurrence = occurrenceDate.map { StoreTime.string(from: $0) }
+        try await exclusive {
+            try await self.durableWrite { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO meeting (
+                          id, created_at, title, started_at, state, source_app, in_person, language,
+                          calendar_series_key, occurrence_date
+                        ) VALUES (?, ?, ?, ?, 'recording', ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        id, stamp, title, stamp, sourceApp, inPerson ? 1 : 0, language, calendarSeriesKey, occurrence,
+                    ])
+            }
+        }
+        return id
+    }
+
+    /// Inserts the track's recording row (durable) and opens its `Staging/` file. The meeting must be `recording`.
+    /// `startOffsetMs` places the recording on the meeting timeline (a resumed meeting appends recordings).
+    /// `audioExpiresAt` nil keeps the audio forever; the sweep never removes it before the final pass is done.
+    public func beginMeetingJournal(
+        id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?
+    ) async throws {
+        try await exclusive {
+            try await self.beginMeetingJournalNow(
+                id: id, track: track, startOffsetMs: startOffsetMs, createdAt: createdAt,
+                audioExpiresAt: audioExpiresAt)
+        }
+    }
+
+    /// Seals one synced frame per 16,000 samples (`F_FULLFSYNC` every tenth). After a failed write the track stops
+    /// taking audio; the failure is thrown once.
+    public func appendMeetingAudio(id: String, track: MeetingTrack, samples: [Float]) async throws {
+        try await exclusive {
+            try self.appendJournalNow(
+                id: Self.journalKey(meetingID: id, track: track), samples: samples, log: "meeting")
+        }
+    }
+
+    /// Seals the tail and moves the file to `Audio/` in one durable commit. A track with no audio keeps no recording.
+    public func finishMeetingJournal(id: String, track: MeetingTrack) async throws {
+        try await exclusive {
+            let end = try self.endJournal(Self.journalKey(meetingID: id, track: track), log: "meeting")
+            try await self.durableWrite { db in
+                try Self.storeEnd(db, end)
+            }
+            try await self.settleNoAudio(end)
+        }
+    }
+
+    /// Stores confirmed live captions as `live` segments. `onSpeakers` is the fallback for drafts without a route.
+    public func insertLiveSegments(
+        meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool
+    ) async throws {
+        guard !segments.isEmpty else { return }
+        try await exclusive {
+            try await self.write { db in
+                let inPerson = try Self.inPerson(db, meetingID: meetingID)
+                for segment in segments {
+                    let taint = MeetingJournal.taint(
+                        track: track, inPerson: inPerson, onSpeakers: segment.capturedOnSpeakers ?? onSpeakers)
+                    try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .live, segment, taint: taint)
+                }
+            }
+        }
+    }
+
+    /// Stores one span: a gap, a stretch on speakers or a bleed gate.
+    public func addSpan(meetingID: String, _ span: MeetingSpan) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO meeting_span (id, meeting_id, track, start_ms, end_ms, reason)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        Self.newID(), meetingID, span.track?.rawValue, span.startMs, span.endMs, span.reason.rawValue,
+                    ])
+            }
+        }
+    }
+
+    /// Stores the state in a durable commit, with the end time, duration and auto-stop reason when given. Reaching
+    /// `recording` (a start, or Resume after a stop) clears the end time, duration and auto-stop reason, so a later
+    /// recovery measures the recordings and a later stop stores its own. Reaching `done` runs the retention sweep
+    /// when this meeting's audio window has passed, so Until transcribed audio goes as soon as the final transcript
+    /// is stored.
+    public func setMeetingState(
+        id: String, _ state: MeetingState, endedAt: Date? = nil, durationMs: Int? = nil, autoStopReason: String? = nil
+    ) async throws {
+        let ended = endedAt.map { StoreTime.string(from: $0) }
+        let now = Date()
+        let stamp = StoreTime.string(from: now)
+        let sql =
+            state == .recording
+            ? "UPDATE meeting SET state = ?, ended_at = ?, duration_ms = ?, auto_stop_reason = ? WHERE id = ?"
+            : """
+            UPDATE meeting SET state = ?, ended_at = COALESCE(?, ended_at),
+              duration_ms = COALESCE(?, duration_ms), auto_stop_reason = COALESCE(?, auto_stop_reason)
+            WHERE id = ?
+            """
+        try await exclusive {
+            let due = try await self.durableWrite { db -> Bool in
+                try db.execute(sql: sql, arguments: [state.rawValue, ended, durationMs, autoStopReason, id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                guard state == .done else { return false }
+                return try Self.audioDue(db, meetingID: id, at: stamp)
+            }
+            if due { try await self.retainNow(at: now) }
+        }
+    }
+
+    /// The final pass finished: `done` in a durable commit, then the retention sweep when the audio window has
+    /// passed. Refused (`invalidJournal`) while the meeting is journaling again, so a pass that loses the race with
+    /// Resume never ends a recording meeting or lets the sweep reach its open journal.
+    public func markFinalDone(id: String) async throws {
+        let now = Date()
+        let stamp = StoreTime.string(from: now)
+        try await exclusive {
+            let due = try await self.durableWrite { db -> Bool in
+                try db.execute(
+                    sql: "UPDATE meeting SET state = 'done' WHERE id = ? AND state NOT IN ('recording', 'paused')",
+                    arguments: [id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                return try Self.audioDue(db, meetingID: id, at: stamp)
+            }
+            if due { try await self.retainNow(at: now) }
+        }
+    }
+
+    /// True when one of the meeting's recordings has an audio window that has passed.
+    private static func audioDue(_ db: Database, meetingID: String, at stamp: String) throws -> Bool {
+        try Bool.fetchOne(
+            db,
+            sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM recording WHERE subject_kind = 'meeting' AND subject_id = ?
+                    AND audio_expires_at IS NOT NULL AND audio_expires_at <= ?)
+                """,
+            arguments: [meetingID, stamp]) ?? false
+    }
+
+    /// The meeting language (D9): a setting of the meeting, not journaled.
+    public func setMeetingLanguage(id: String, language: String?) async throws {
+        try await updateMeeting(id: id, sql: "UPDATE meeting SET language = ? WHERE id = ?", [language, id])
+    }
+
+    public func setOthersCaptured(id: String, _ value: OthersCaptured) async throws {
+        try await updateMeeting(
+            id: id, sql: "UPDATE meeting SET others_captured = ? WHERE id = ?", [value.rawValue, id])
+    }
+
+    /// A final pass that stopped part way: state `failed` and where it stopped on the meeting timeline. Refused
+    /// (`invalidJournal`) if the meeting is in Trash or journaling again (Resume won the race).
+    public func markFinalFailed(id: String, stoppedMs: Int) async throws {
+        try await updateMeeting(
+            id: id,
+            sql: """
+                UPDATE meeting SET state = 'failed', final_stopped_ms = ?
+                WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
+                """,
+            [stoppedMs, id])
+    }
+
+    /// Publishes all decoded tracks, metadata and `done` in one durable transaction. A track without kept audio
+    /// is left alone. Only after publication can Until transcribed retention remove audio.
+    public func commitFinalTranscript(id: String, tracks: [MeetingTrack: MeetingTranscript]) async throws {
+        let now = Date()
+        let stamp = StoreTime.string(from: now)
+        try await exclusive {
+            try Task.checkCancellation()
+            let due = try await self.durableWrite { db -> Bool in
+                try db.execute(
+                    sql: """
+                        UPDATE meeting SET state = 'done', final_stopped_ms = NULL
+                        WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
+                        """, arguments: [id])
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                for track in MeetingTrack.allCases {
+                    guard let transcript = tracks[track] else { continue }
+                    let drafts = transcript.segments.map {
+                        MeetingSegmentDraft(
+                            startMs: $0.startMilliseconds, endMs: $0.endMilliseconds, text: $0.text, gated: $0.gated)
+                    }
+                    try Self.replaceTrackSegments(
+                        db, meetingID: id, track: track, segments: drafts, engine: transcript.engine.rawValue,
+                        ms: transcript.decodeMilliseconds)
+                }
+                return try Self.audioDue(db, meetingID: id, at: stamp)
+            }
+            if due {
+                do {
+                    try await self.retainNow(at: now)
+                } catch {
+                    // The transcript is already committed. A later retention sweep can retry.
+                    HaloLog.store.notice("retention failed reason=meetingAudio")
+                }
+            }
+        }
+    }
+
+    /// The final pass for one track in one transaction: the track's `live` (and any earlier `final`) segments go,
+    /// the `final` ones come in with `transcript_fts` following, so search never sees both. Taint comes from the
+    /// in-person flag and the stored `speakers` spans. `ms` is the pass time stored as `final_ms`.
+    public func replaceSegments(
+        meetingID: String, track: MeetingTrack, with segments: [MeetingSegmentDraft], engine: String, ms: Int
+    ) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try Self.replaceTrackSegments(
+                    db, meetingID: meetingID, track: track, segments: segments, engine: engine, ms: ms)
+            }
+        }
+    }
+
+    private static func replaceTrackSegments(
+        _ db: Database, meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], engine: String, ms: Int
+    ) throws {
+        let inPerson = try Self.inPerson(db, meetingID: meetingID)
+        let speakers = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT start_ms, end_ms FROM meeting_span
+                WHERE meeting_id = ? AND reason = 'speakers' AND (track IS NULL OR track = ?)
+                """,
+            arguments: [meetingID, track.rawValue]
+        ).map { row -> (Int, Int) in (row["start_ms"], row["end_ms"]) }
+        try db.execute(
+            sql: "DELETE FROM transcript_segment WHERE meeting_id = ? AND track = ?",
+            arguments: [meetingID, track.rawValue])
+        for segment in segments {
+            let onSpeakers = speakers.contains { $0.0 < segment.endMs && segment.startMs < $0.1 }
+            let taint = MeetingJournal.taint(track: track, inPerson: inPerson, onSpeakers: onSpeakers)
+            try Self.insertSegment(db, meetingID: meetingID, track: track, pass: .final, segment, taint: taint)
+        }
+        try db.execute(
+            sql: "UPDATE meeting SET final_engine = ?, final_ms = ? WHERE id = ?",
+            arguments: [engine, ms, meetingID])
+    }
+
+    // MARK: Journaled fields
+
+    /// Renames the meeting through the change journal (`meeting.rename`). Nil when the title is unchanged.
+    @discardableResult
+    public func renameMeeting(id: String, title: String?, at time: Date) async throws -> String? {
+        try await journalSet(id: id, field: "title", value: title, key: "meeting.rename", at: time)
+    }
+
+    /// Renames the Others label (`meeting.renameSpeaker`); nil shows "Others". Nil when unchanged.
+    @discardableResult
+    public func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String? {
+        try await journalSet(id: id, field: "speaker_others", value: label, key: "meeting.renameSpeaker", at: time)
+    }
+
+    /// Sets the in-person flag (`meeting.inPerson`). On marks every Me segment `mixed`. Nil when unchanged.
+    @discardableResult
+    public func setInPerson(id: String, _ inPerson: Bool, at time: Date) async throws -> String? {
+        try await journalSet(id: id, field: "in_person", value: inPerson ? "1" : "0", key: "meeting.inPerson", at: time)
+    }
+
+    // MARK: Trash
+
+    /// Moves the meeting to Trash through the journal, hiding it from search and lists. Its audio stays, encrypted
+    /// and playable, so Restore puts back everything its audio window still allows; it is crypto-shredded by Empty
+    /// Trash, Delete Now, the 30-day Trash purge or its audio window, which keeps running in Trash (retention expiry
+    /// erases in place and never waits for the purge). Returns the change set id for Undo. A meeting still
+    /// journaling audio is refused.
+    @discardableResult
+    public func trashMeeting(id: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try MeetingJournal.trash(db, meetingID: id, createdAt: stamp)
+            }
+        }
+    }
+
+    /// Returns a trashed meeting with its title, transcript and whatever audio its window left, and returns the
+    /// change set id.
+    @discardableResult
+    public func restoreMeeting(id: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try MeetingJournal.restore(db, meetingID: id, createdAt: stamp)
+            }
+        }
+    }
+
+    /// Purges the meeting now: its recordings, segments, spans and FTS rows, then the row itself.
+    public func deleteMeetingNow(id: String) async throws {
+        let handlers = derivedHandlers
+        try await exclusive {
+            let paths = try await self.write { db -> [String] in
+                let state = try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
+                guard let state, state != MeetingState.recording.rawValue, state != MeetingState.paused.rawValue
+                else { throw StoreError.invalidJournal }
+                return try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
+            }
+            try await self.requireFullTruncate()
+            for path in paths {
+                try self.removeRelative(path)
+            }
+        }
+    }
+
+    // MARK: Retention
+
+    /// Recomputes the meeting recordings' audio window from their `created_at`, then sweeps: one track's when `track`
+    /// is given (Keep my audio and Keep call audio are separate windows, owner decision 2026-12-07), every track's
+    /// when nil. `audioSeconds` nil keeps audio forever; `untilTranscribed` expires it now, so it goes once the final
+    /// pass is done. The sweep never removes audio of a meeting that is not `done` (journaling, waiting for or
+    /// failing its final pass).
+    public func applyMeetingRetention(
+        track: MeetingTrack? = nil, audioSeconds: TimeInterval?, untilTranscribed: Bool, at instant: Date
+    ) async throws {
+        let audio = untilTranscribed ? nil : audioSeconds.map { "+\(Int($0.rounded())) seconds" }
+        let stamp = StoreTime.string(from: instant)
+        let only = track?.rawValue
+        try await exclusive {
+            try await self.write { db in
+                let window = """
+                    (CASE WHEN ? THEN ? WHEN ? IS NULL THEN NULL
+                      ELSE strftime('%Y-%m-%dT%H:%M:%SZ', created_at, ?) END)
+                    """
+                try db.execute(
+                    sql: """
+                        UPDATE recording SET audio_expires_at = \(window)
+                        WHERE subject_kind = 'meeting' AND (? IS NULL OR track = ?)
+                          AND audio_expires_at IS NOT \(window)
+                        """,
+                    arguments: [
+                        untilTranscribed, stamp, audio, audio, only, only, untilTranscribed, stamp, audio, audio,
+                    ])
+            }
+            try await self.retainNow(at: instant)
+        }
+    }
+
+    /// How many finished meetings, in Trash or not, have audio of `track` (every track when nil) recorded at or
+    /// before `date`: the meetings a shorter window erases now (D17; the sweep covers Trash). Nil `date` counts every
+    /// such meeting with that audio (Until transcribed).
+    public func meetingAudioCount(track: MeetingTrack? = nil, createdBefore date: Date?) async throws -> Int {
+        let stamp = date.map { StoreTime.string(from: $0) }
+        let only = track?.rawValue
+        return try await exclusive {
+            try await self.read { db in
+                try Int.fetchOne(
+                    db,
+                    sql: """
+                        SELECT COUNT(DISTINCT m.id) FROM meeting m
+                        JOIN recording r ON r.subject_kind = 'meeting' AND r.subject_id = m.id
+                        WHERE m.state = 'done' AND (? IS NULL OR r.created_at <= ?)
+                          AND (? IS NULL OR r.track = ?)
+                        """,
+                    arguments: [stamp, stamp, only, only]) ?? 0
+            }
+        }
+    }
+
+    /// Delete All Meeting Audio (D17): crypto-shreds the audio of every meeting that is not recording and not waiting
+    /// for its final pass, in the existing delete order. Titles and transcripts stay.
+    public func deleteAllMeetingAudio() async throws {
+        let filter = """
+            subject_kind = 'meeting' AND subject_id NOT IN (
+              SELECT id FROM meeting WHERE state IN ('recording', 'paused', 'processing', 'interrupted'))
+            """
+        try await exclusive {
+            try await self.shred(pathsSQL: "SELECT relative_path FROM recording WHERE \(filter)", arguments: []) { db in
+                try db.execute(sql: "DELETE FROM recording WHERE \(filter)")
+            }
+        }
+    }
+
+    /// Links a meeting to the calendar event found after a late Calendar grant (D14): the title is set only while it
+    /// is still the default, and the series key and occurrence only while they are empty. Not journaled, like the
+    /// title a meeting gets at creation.
+    public func linkMeetingCalendar(id: String, title: String, seriesKey: String?, occurrenceDate: Date) async throws {
+        let occurrence = StoreTime.string(from: occurrenceDate)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE meeting SET
+                          title = CASE WHEN title IS NULL OR trim(title) = '' THEN ? ELSE title END,
+                          calendar_series_key = COALESCE(calendar_series_key, ?),
+                          occurrence_date = COALESCE(occurrence_date, ?)
+                        WHERE id = ?
+                        """,
+                    arguments: [title, seriesKey, occurrence, id])
+            }
+        }
+    }
+
+    // MARK: Reads
+
+    /// The ids of meetings in `states`, oldest first, trashed ones excluded: launch recovery finds the meetings that
+    /// still wait for their final pass (`interrupted`, `processing`).
+    public func meetingIDs(in states: [MeetingState]) async throws -> [String] {
+        guard !states.isEmpty else { return [] }
+        let marks = Array(repeating: "?", count: states.count).joined(separator: ", ")
+        return try await exclusive {
+            try await self.read { db in
+                try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id FROM meeting WHERE state IN (\(marks)) AND trashed_at IS NULL
+                        ORDER BY created_at, id
+                        """,
+                    arguments: StatementArguments(states.map(\.rawValue)))
+            }
+        }
+    }
+
+    /// One meeting with its recordings and spans, or nil. A trashed meeting still reads.
+    public func meeting(id: String) async throws -> MeetingRecord? {
+        try await exclusive {
+            try await self.read { db in
+                guard let row = try Row.fetchOne(db, sql: "SELECT * FROM meeting WHERE id = ?", arguments: [id])
+                else { return nil }
+                let recordings = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, track, start_offset_ms, frame_count, audio_expires_at FROM recording
+                        WHERE subject_kind = 'meeting' AND subject_id = ?
+                        ORDER BY start_offset_ms, track, id
+                        """,
+                    arguments: [id]
+                ).map { row -> MeetingRecordingInfo in
+                    let track: String? = row["track"]
+                    let expires: String? = row["audio_expires_at"]
+                    return MeetingRecordingInfo(
+                        id: row["id"], track: track.flatMap(MeetingTrack.init(rawValue:)) ?? .me,
+                        startOffsetMs: row["start_offset_ms"], frameCount: row["frame_count"],
+                        audioExpiresAt: expires.flatMap(StoreTime.date(from:)))
+                }
+                let spans = try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT track, start_ms, end_ms, reason FROM meeting_span
+                        WHERE meeting_id = ? ORDER BY start_ms, id
+                        """,
+                    arguments: [id]
+                ).compactMap { row -> MeetingSpan? in
+                    let track: String? = row["track"]
+                    let reason: String = row["reason"]
+                    guard let reason = MeetingSpanReason(rawValue: reason) else { return nil }
+                    return MeetingSpan(
+                        track: track.flatMap(MeetingTrack.init(rawValue:)), startMs: row["start_ms"],
+                        endMs: row["end_ms"], reason: reason)
+                }
+                return try Self.meetingRecord(row, recordings: recordings, spans: spans)
+            }
+        }
+    }
+
+    /// The meeting's segments on the meeting timeline, in time order.
+    public func meetingSegments(id: String) async throws -> [MeetingSegment] {
+        try await exclusive {
+            try await self.read { db in
+                try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, track, pass, start_ms, end_ms, text, taint, gated FROM transcript_segment
+                        WHERE meeting_id = ? ORDER BY start_ms, track, rowid
+                        """,
+                    arguments: [id]
+                ).map { row in
+                    let track: String = row["track"]
+                    let pass: String = row["pass"]
+                    let taint: String = row["taint"]
+                    let gated: Int = row["gated"]
+                    guard let track = MeetingTrack(rawValue: track), let pass = TranscriptPass(rawValue: pass),
+                        let taint = SegmentTaint(rawValue: taint)
+                    else { throw StoreError.invalidJournal }
+                    return MeetingSegment(
+                        id: row["id"], track: track, pass: pass, startMs: row["start_ms"], endMs: row["end_ms"],
+                        text: row["text"], taint: taint, gated: gated == 1)
+                }
+            }
+        }
+    }
+
+    // MARK: Recovery
+
+    /// Recovers one meeting left `recording` or `paused` (the wake path, D5): closes its open journals, keeps every
+    /// complete frame, drops torn tails, finishes the files and sets the meeting `interrupted`. False when the
+    /// meeting was not journaling.
+    @discardableResult
+    public func recoverMeeting(id: String) async throws -> Bool {
+        try await exclusive {
+            try await self.recoverMeetingNow(id: id)
+        }
+    }
+
+    /// Every meeting left journaling at the last stop, recovered at open. One meeting's failure leaves it for the
+    /// next launch and never stops the library from opening.
+    func recoverMeetingsNow() async throws -> Int {
+        let ids = try await read { db in
+            try String.fetchAll(
+                db, sql: "SELECT id FROM meeting WHERE state IN ('recording', 'paused') ORDER BY created_at, id")
+        }
+        var count = 0
+        for id in ids {
+            do {
+                if try await recoverMeetingNow(id: id) { count += 1 }
+            } catch {
+                let reason = (error as? StoreError)?.reason ?? "other"
+                HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
+            }
+        }
+        return count
+    }
+
+    private func recoverMeetingNow(id: String) async throws -> Bool {
+        guard let audioKey else { throw StoreError.notOpen }
+        for track in MeetingTrack.allCases {
+            closeJournal(Self.journalKey(meetingID: id, track: track))
+        }
+        let state = try await read { db in
+            try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
+        }
+        guard state == MeetingState.recording.rawValue || state == MeetingState.paused.rawValue else { return false }
+        // A finished recording has frames in its row; a journal's row has none until its finish commits.
+        let tracks = try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, relative_path, wrapped_file_key FROM recording
+                    WHERE subject_kind = 'meeting' AND subject_id = ? AND frame_count = 0
+                    """,
+                arguments: [id]
+            ).map { row in
+                InterruptedTrack(
+                    recordingID: row["id"], relativePath: row["relative_path"], wrappedKey: row["wrapped_file_key"])
+            }
+        }
+        for track in tracks {
+            try await recoverTrack(track, audioKey: audioKey)
+        }
+        // Finished rows are in the authenticated database. Every non-final frame is full, so with two or
+        // more frames the possible total byte counts of Float32 and Int16 cannot overlap.
+        let finished = try await read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, start_offset_ms, byte_count, frame_count FROM recording
+                    WHERE subject_kind = 'meeting' AND subject_id = ? AND frame_count > 0
+                    """, arguments: [id]
+            ).map { row -> (String, Int, Int, Int) in
+                (row["id"], row["start_offset_ms"] ?? 0, row["byte_count"], row["frame_count"])
+            }
+        }
+        var duration: Int?
+        for (recordingID, start, bytes, count) in finished {
+            let samples: Int
+            if count == 1 {
+                guard let audio = try? await readSamplesNow(recordingID: recordingID) else { continue }
+                samples = audio.count
+            } else {
+                let payload = bytes - AudioFile.headerLength - count * AudioFile.frameOverhead
+                let width = payload > count * AudioFile.samplesPerFrame * 2 ? 4 : 2
+                samples = payload / width
+            }
+            duration = max(duration ?? 0, start + Self.milliseconds(samples))
+        }
+        let recoveredDuration = duration
+        try await durableWrite { db in
+            try db.execute(
+                sql: "UPDATE meeting SET state = 'interrupted', duration_ms = COALESCE(duration_ms, ?) WHERE id = ?",
+                arguments: [recoveredDuration, id])
+        }
+        return true
+    }
+
+    /// Keeps a track's complete frames and moves the file to `Audio/`. A missing or empty journal leaves no
+    /// recording; a corrupt one stays as it is with no frame count.
+    private func recoverTrack(_ track: InterruptedTrack, audioKey: Data) async throws {
+        let recordingID = track.recordingID
+        guard let url = try? fileURL(track.relativePath), fileManager.fileExists(atPath: url.path) else {
+            try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [recordingID]) {
+                db in
+                try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
+            }
+            return
+        }
+        let frames: (samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool)?
+        do {
+            var fileKey = try unwrap(track.wrappedKey, audioKey: audioKey)
+            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+            frames = try AudioFile.readCompleteFrames(
+                from: url, fileKey: SymmetricKey(data: fileKey), context: .meeting)
+        } catch {
+            frames = nil
+        }
+        guard let frames, !frames.corrupt else { return }
+        if frames.samples.isEmpty {
+            try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [recordingID]) {
+                db in
+                try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
+            }
+            return
+        }
+        try truncate(url, to: frames.validLength)
+        try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
+        try setMode(0o600, at: url)
+        let finished = "Audio/\(recordingID).haloaudio"
+        if track.relativePath != finished {
+            do {
+                try fileManager.moveItem(at: url, to: try fileURL(finished))
+            } catch {
+                throw StoreError.fileSystem
+            }
+        }
+        let frameCount = (frames.samples.count + AudioFile.samplesPerFrame - 1) / AudioFile.samplesPerFrame
+        let bytes = frames.validLength
+        try await durableWrite { db in
+            try db.execute(
+                sql: "UPDATE recording SET frame_count = ?, byte_count = ?, relative_path = ? WHERE id = ?",
+                arguments: [frameCount, bytes, finished, recordingID])
+        }
+    }
+
+    // MARK: Internals
+
+    static func journalKey(meetingID: String, track: MeetingTrack) -> String {
+        "meeting:\(meetingID):\(track.rawValue)"
+    }
+
+    private func beginMeetingJournalNow(
+        id: String, track: MeetingTrack, startOffsetMs: Int, createdAt: Date, audioExpiresAt: Date?
+    ) async throws {
+        guard let audioKey else { throw StoreError.notOpen }
+        let key = Self.journalKey(meetingID: id, track: track)
+        guard openJournals[key] == nil else { throw StoreError.invalidJournal }
+        let recordingID = Self.newID()
+        guard let recordingUUID = UUID(uuidString: recordingID) else { throw StoreError.fileSystem }
+        var fileKey = try randomBytes(32)
+        var opened = false
+        defer { if !opened { fileKey.resetBytes(in: 0..<fileKey.count) } }
+        let prefix = try randomBytes(4)
+        let relative = "Staging/\(recordingID).haloaudio"
+        let staging = try fileURL(relative)
+        let header = AudioFile.header(recordingID: recordingUUID, noncePrefix: prefix, format: .int16)
+        do {
+            try header.write(to: staging, options: [.atomic])
+        } catch {
+            HaloLog.store.notice("meeting journal failed reason=fileSystem")
+            throw StoreError.fileSystem
+        }
+        try setMode(0o600, at: staging)
+        let wrapped = try wrap(fileKey: fileKey, audioKey: audioKey)
+        let stamp = StoreTime.string(from: createdAt)
+        let audioExpires = audioExpiresAt.map { StoreTime.string(from: $0) }
+        let headerBytes = header.count
+        do {
+            try await durableWrite { db in
+                let state = try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
+                guard state == MeetingState.recording.rawValue else { throw StoreError.invalidJournal }
+                try db.execute(
+                    sql: """
+                        INSERT INTO recording (
+                          id, subject_kind, subject_id, created_at, audio_expires_at, sample_rate, channel_count,
+                          frame_count, byte_count, relative_path, wrapped_file_key, track, start_offset_ms
+                        ) VALUES (?, 'meeting', ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        recordingID, id, stamp, audioExpires, SpeechAudioFormat.sampleRate, headerBytes, relative,
+                        wrapped, track.rawValue, startOffsetMs,
+                    ])
+            }
+        } catch {
+            try? removeRelative(relative)
+            let reason = (error as? StoreError)?.reason ?? "database"
+            HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
+            throw error
+        }
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forWritingTo: staging)
+            try handle.seekToEnd()
+        } catch {
+            HaloLog.store.notice("meeting journal failed reason=fileSystem")
+            try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [recordingID]) {
+                db in
+                try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
+            }
+            throw StoreError.fileSystem
+        }
+        openJournals[key] = OpenJournal(
+            recordingID: recordingID, recordingUUID: recordingUUID, relativePath: relative, handle: handle,
+            fileKey: fileKey, noncePrefix: prefix, format: .int16, bytes: headerBytes)
+        opened = true
+    }
+
+    private func journalSet(id: String, field: String, value: String?, key: String, at time: Date) async throws
+        -> String?
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try MeetingJournal.set(
+                    db, meetingID: id, field: field, value: value, messageKey: key, createdAt: stamp)
+            }
+        }
+    }
+
+    private func updateMeeting(id: String, sql: String, _ arguments: StatementArguments) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(sql: sql, arguments: arguments)
+                guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+            }
+        }
+    }
+
+    private static func inPerson(_ db: Database, meetingID: String) throws -> Bool {
+        guard let flag = try Int.fetchOne(db, sql: "SELECT in_person FROM meeting WHERE id = ?", arguments: [meetingID])
+        else { throw StoreError.invalidJournal }
+        return flag == 1
+    }
+
+    private static func insertSegment(
+        _ db: Database, meetingID: String, track: MeetingTrack, pass: TranscriptPass, _ segment: MeetingSegmentDraft,
+        taint: SegmentTaint
+    ) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO transcript_segment (id, meeting_id, track, pass, start_ms, end_ms, text, taint, gated)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                newID(), meetingID, track.rawValue, pass.rawValue, segment.startMs, segment.endMs, segment.text,
+                taint.rawValue, segment.gated ? 1 : 0,
+            ])
+    }
+
+    private static func meetingRecord(
+        _ row: Row, recordings: [MeetingRecordingInfo], spans: [MeetingSpan]
+    ) throws -> MeetingRecord {
+        func date(_ column: String) -> Date? {
+            let text: String? = row[column]
+            return text.flatMap(StoreTime.date(from:))
+        }
+        let created: String = row["created_at"]
+        guard let createdAt = StoreTime.date(from: created) else { throw StoreError.fileSystem }
+        let state: String = row["state"]
+        let others: String = row["others_captured"]
+        let inPerson: Int = row["in_person"]
+        return MeetingRecord(
+            id: row["id"], createdAt: createdAt, title: row["title"], startedAt: date("started_at"),
+            endedAt: date("ended_at"), state: MeetingState(rawValue: state) ?? .done, sourceApp: row["source_app"],
+            inPerson: inPerson == 1, calendarSeriesKey: row["calendar_series_key"],
+            occurrenceDate: date("occurrence_date"), othersCaptured: OthersCaptured(rawValue: others) ?? .unknown,
+            autoStopReason: row["auto_stop_reason"], trashedAt: date("trashed_at"), language: row["language"],
+            durationMs: row["duration_ms"], finalEngine: row["final_engine"], finalMs: row["final_ms"],
+            finalStoppedMs: row["final_stopped_ms"], speakerOthers: row["speaker_others"], recordings: recordings,
+            spans: spans)
+    }
+}

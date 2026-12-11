@@ -574,14 +574,23 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.pause)
     }
 
+    /// Record Meeting's shortcut (Option-Cmd-R by default): the app's meeting coordinator starts or stops a meeting
+    /// (add-meeting-capture D18). It fires even while dictation is suspended, because meetings are not dictation.
+    @ObservationIgnored public var onRecordMeeting: (@MainActor () -> Void)?
+
     /// A recorded shortcut fired (KeyboardShortcuts' always-on handlers, `DictationShortcuts.live.install`).
     public func shortcutPressed(_ action: ShortcutAction) {
+        if action == .recordMeeting {
+            onRecordMeeting?()
+            return
+        }
         guard !suspended else { return }
         switch action {
         case .toggleDictation: feed(.toggle)
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        case .recordMeeting: break  // handled above
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         }
     }

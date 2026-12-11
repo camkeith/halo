@@ -11,10 +11,16 @@ public struct PaletteContext: Equatable, Sendable {
     public var copyLastTranscriptHint: String?
     /// True while the dictation controller holds a last transcript.
     public var hasLastTranscript: Bool
+    /// True while a meeting records or is paused: the palette offers Stop Recording Meeting.
+    public var meetingOpen: Bool
+    /// The recorded Record Meeting chord as text, or nil when nothing is recorded.
+    public var recordMeetingHint: String?
 
     public init(
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
-        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil
+        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
+        copyLastTranscriptHint: String? = nil,
+        meetingOpen: Bool = false, recordMeetingHint: String? = nil
     ) {
         self.registry = registry
         self.section = section
@@ -22,6 +28,8 @@ public struct PaletteContext: Equatable, Sendable {
         self.availableModes = availableModes ?? LibraryViewMode.modes(for: section)
         self.hasLastTranscript = hasLastTranscript
         self.copyLastTranscriptHint = copyLastTranscriptHint
+        self.meetingOpen = meetingOpen
+        self.recordMeetingHint = recordMeetingHint
     }
 }
 
@@ -40,6 +48,8 @@ public enum PaletteCommand: Hashable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    case recordMeeting
+    case stopRecording
 
     public var title: String {
         switch self {
@@ -54,6 +64,8 @@ public enum PaletteCommand: Hashable, Sendable {
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
         case .copyLastTranscript: "Copy Last Transcript"
+        case .recordMeeting: "Record Meeting"
+        case .stopRecording: "Stop Recording Meeting"
         }
     }
 
@@ -66,6 +78,7 @@ public enum PaletteCommand: Hashable, Sendable {
         case .searchLibrary: LibraryShortcuts.searchLibrary.display
         case .openSettings: LibraryShortcuts.settings.display
         case .copyLastTranscript: context.copyLastTranscriptHint
+        case .recordMeeting, .stopRecording: context.recordMeetingHint
         case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .diagnostics: nil
         }
     }
@@ -77,6 +90,9 @@ public enum PaletteCommand: Hashable, Sendable {
         let modes = context.availableModes
         if modes.count > 1 { commands += modes.map(PaletteCommand.viewAs) }
         commands.append(.searchLibrary)
+        if registry.shipped.contains(.meetings) {
+            commands.append(context.meetingOpen ? .stopRecording : .recordMeeting)
+        }
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
         if registry.shipped.contains(.folders) { commands.append(.newFolder) }
         if context.mode == .calendar && modes.contains(.calendar) {
