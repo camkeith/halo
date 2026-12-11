@@ -802,7 +802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     calendarAccess: { CalendarAccess.current() },
                     requestCalendar: { [weak self] in _ = await self?.meetingCalendar.requestAccess() },
                     setUp: { [weak self] in self?.showMeetingSetup(.setUp) },
-                    recorder: {
+                    recorder: { [weak self] in
                         AnyView(
                             InAppShortcuts.recorder(.recordMeeting) { [weak self] in
                                 self?.updateDictationStatus()
