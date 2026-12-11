@@ -139,7 +139,7 @@ import Testing
                 let prompt = [3, 17, 42, 99, 5, 61, 7]
                 var iterator = try TokenIterator(
                     input: LMInput(tokens: MLXArray(prompt.map(Int32.init))), model: model, processor: nil,
-                    sampler: ArgMaxSampler(), prefillStepSize: 512, maxTokens: 6)
+                    sampler: ArgMaxSampler(), prefill: .init(stepSize: 512, chunking: .remainder), maxTokens: 6)
                 var expected: [Int] = []
                 while let token = iterator.next() { expected.append(token) }
 
