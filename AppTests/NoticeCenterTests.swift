@@ -936,6 +936,26 @@ import Testing
                 .isEmpty)
     }
 
+    @Test func offlineModelFailureExplainsTheSettingAndClearsWithoutRetry() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+
+        rig.notices.readiness([Self.ultra: .failed(.offline)])
+        let shown = try #require(toast.shown)
+        #expect(shown.notice.row == .m3)
+        #expect(shown.notice.accessibilityDetail == ModelDownloadCopy.offlineLine)
+        #expect(shown.notice.action == nil)
+        #expect(rig.announcements.texts == [shown.notice.announce.text])
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(log.calls.isEmpty)
+        #expect(toast.shown == shown)
+
+        rig.notices.readiness([Self.ultra: .missing])
+        #expect(toast.shown == nil)
+    }
+
     @Test func aDownloadSuccessClearsAQueuedM3() {
         let rig = NotchRig()
         let url = URL(fileURLWithPath: "/tmp/model")

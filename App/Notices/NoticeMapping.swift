@@ -170,6 +170,8 @@ enum NoticeMapping {
                 modelID: id, modelName: name, neededGB: Double(required) / 1_000_000_000,
                 freeGB: Double(available) / 1_000_000_000)
         case .integrity: NoticeCatalog.m5(modelID: id, modelName: name)
+        case .offline:
+            NoticeCatalog.m3(modelID: id, modelName: name, failureSentence: failure.sentence, canRetry: false)
         case .download, .fileSystem: NoticeCatalog.m3(modelID: id, modelName: name, failureSentence: failure.sentence)
         }
     }

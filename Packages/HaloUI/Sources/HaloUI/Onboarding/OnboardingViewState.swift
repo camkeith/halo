@@ -392,6 +392,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     /// The Microphone step's picker (add-dictation D12); no devices hides it.
     public var microphoneChoice: MicrophoneChoice
     public var ledger: [LedgerRow]
+    public var modelDownloadsOffline: Bool
     /// Ids that stay checked while the recommendation line is showing. Compared with the checkbox rows.
     public var recommendedIDs: Set<String>
     /// False when `hw.memsize` could not be read.
@@ -423,6 +424,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         dictationKey: String = "Fn",
         microphoneChoice: MicrophoneChoice = MicrophoneChoice(),
         ledger: [LedgerRow] = [],
+        modelDownloadsOffline: Bool = false,
         recommendedIDs: Set<String> = [],
         memoryKnown: Bool = true,
         completion: [CompletionRow] = [],
@@ -449,6 +451,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.dictationKey = dictationKey
         self.microphoneChoice = microphoneChoice
         self.ledger = ledger
+        self.modelDownloadsOffline = modelDownloadsOffline
         self.recommendedIDs = recommendedIDs
         self.memoryKnown = memoryKnown
         self.completion = completion
@@ -954,9 +957,18 @@ public struct OnboardingViewState: Sendable, Equatable {
         return selectedDownloadTitle
     }
 
-    /// False when the title is "Select a model".
     public var ledgerDownloadEnabled: Bool {
-        ledger.contains { $0.showsCheckbox && $0.checked }
+        !modelDownloadsOffline && ledger.contains { $0.showsCheckbox && $0.checked }
+    }
+
+    public var modelDownloadNotice: String? {
+        guard modelDownloadsOffline,
+            ledger.contains(where: { row in
+                if case .failed = row.phase { return true }
+                return row.showsCheckbox
+            })
+        else { return nil }
+        return ModelDownloadCopy.offlineLine
     }
 
     private var selectedDownloadTitle: String {

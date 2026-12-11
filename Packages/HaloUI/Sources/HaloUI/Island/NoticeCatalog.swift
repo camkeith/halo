@@ -257,12 +257,13 @@ public enum NoticeCatalog {
     }
 
     /// M3: a download failed. `failureSentence` is `ModelStoreFailure.sentence`.
-    public static func m3(modelID: String, modelName: String, failureSentence: String) -> HaloNotice {
-        make(
+    public static func m3(
+        modelID: String, modelName: String, failureSentence: String, canRetry: Bool = true
+    ) -> HaloNotice {
+        let retry = Action(symbol: "arrow.clockwise", verb: "Try again", effect: .downloadModel, activates: .none)
+        return make(
             .m3, key: modelKey(modelID), .p2, .warning, .symbol("arrow.down.circle"),
-            "Couldn't download \(modelName).", failureSentence,
-            Action(symbol: "arrow.clockwise", verb: "Try again", effect: .downloadModel, activates: .none),
-            home: .models)
+            "Couldn't download \(modelName).", failureSentence, canRetry ? retry : nil, home: .models)
     }
 
     /// M4: not enough space. Sizes are in GB.

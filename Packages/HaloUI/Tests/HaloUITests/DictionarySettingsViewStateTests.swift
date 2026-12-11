@@ -111,6 +111,12 @@ import Testing
             (.downloading(percent: 42), "Downloading from Hugging Face.", .cancel),
             (.checking, "Checking the download.", nil),
             (
+                .downloadFailed(.offline),
+                "Halo is Offline. Turn off Offline in Settings > Privacy to download."
+                    + " Downloading again from Hugging Face leaves this Mac.",
+                .downloadAgain
+            ),
+            (
                 .downloadFailed(.integrity),
                 "The download did not pass its check. Downloading again from Hugging Face leaves this Mac.",
                 .downloadAgain
