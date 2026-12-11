@@ -162,6 +162,34 @@ import Testing
         #expect(source.requestedPaths == active.files.map(\.path) + [held])
     }
 
+    @MainActor @Test func stalePermitsAreCancelledWhileNewOfflineRequestsAreRefused() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "halo-egress-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spec = TestModels.spec("stale", TestModels.contents("stale", sizes: [10]))
+        let egress = ModelEgressPolicy(isOffline: false)
+        let source = FakeModelFileSource(files: [:])
+        let store = ModelStore(root: root, source: source, egress: egress)
+        let active = egress.permit()
+        egress.setOffline(true)
+        // The worker has seen the new generation before its cancellation handler has run.
+        await #expect(throws: CancellationError.self) {
+            try await store.install(spec, permit: active, shouldPause: { false }, onProgress: { _, _ in })
+        }
+        await #expect(throws: CancellationError.self) {
+            try await egress.request(active) { Issue.record("Stale request dispatched") }
+        }
+        let denied = egress.permit()
+        #expect(throws: CancellationError.self) { try egress.check(denied) }
+        await #expect(throws: ModelEgressPolicy.Refusal.offline) {
+            try await egress.request(denied) { Issue.record("Offline request dispatched") }
+        }
+        await #expect(throws: ModelStoreFailure.offline) {
+            try await store.install(spec) { _, _ in }
+        }
+        #expect(source.requests.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
+    }
+
     @MainActor @Test func goingOfflineBeforePromotionKeepsVerifiedBytesPaused() async throws {
         let name = "halo-egress-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -178,21 +206,17 @@ import Testing
         let settings = ModelEgressSettings(defaults: defaults)
         let (checks, checked) = AsyncStream<Void>.makeStream()
         let release = DispatchSemaphore(value: 0)
-        let shouldBlock = Mutex(false)
-        let store = ModelStore(root: root, source: source, egress: settings.policy) { _ in
-            if shouldBlock.withLock({ $0 }) {
-                checked.yield()
-                guard release.wait(timeout: .now() + .seconds(5)) == .success else {
-                    throw CocoaError(.fileReadUnknown)
-                }
+        var store = ModelStore(root: root, source: source, egress: settings.policy, availableCapacity: { _ in .max })
+        store.createInstallParent = { parent in
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            checked.yield()
+            guard release.wait(timeout: .now() + .seconds(5)) == .success else {
+                throw CocoaError(.fileReadUnknown)
             }
-            return .max
         }
         let coordinator = ResourceCoordinator(store: store, models: [spec], defaults: defaults)
         try #require(coordinator.enqueue(spec.id) == nil)
         let attempt = try #require(coordinator.install(spec.id))
-        // Enqueue checked space synchronously. The install's check comes after hashing the staged file.
-        shouldBlock.withLock { $0 = true }
         Task {
             await attempt.value
             checked.finish()
@@ -201,7 +225,6 @@ import Testing
         try #require(await checkpoints.next() != nil)
         settings.setOffline(true)
         settings.setOffline(false)
-        shouldBlock.withLock { $0 = false }
         release.signal()
         await attempt.value
 
@@ -211,9 +234,41 @@ import Testing
         for (path, bytes) in files { #expect(try Data(contentsOf: staging.appending(path: path)) == bytes) }
         #expect(source.requests.isEmpty)
 
+        release.signal()  // Permit the fresh action's parent-directory preparation.
         try #require(coordinator.resume(spec.id) == nil)
         try await waitUntil { coordinator.readiness[spec.id] == .ready(installed) }
         #expect(source.requests.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func promotionNeverReplacesACompetingInstall(valid: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "halo-egress-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = TestModels.contents("winner", sizes: [10])
+        let spec = TestModels.spec("winner", files)
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        let source = FakeModelFileSource(files: Dictionary(uniqueKeysWithValues: files))
+        var store = ModelStore(
+            root: root, source: source, egress: ModelEgressPolicy(isOffline: false), availableCapacity: { _ in .max })
+        store.createInstallParent = { _ in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if valid {
+                for (path, bytes) in files { try bytes.write(to: directory.appending(path: path)) }
+            }
+        }
+        if valid {
+            #expect(try await store.install(spec) { _, _ in } == directory)
+        } else {
+            do {
+                _ = try await store.install(spec) { _, _ in }
+                Issue.record("A competing empty directory was replaced")
+            } catch ModelStoreFailure.fileSystem {}
+        }
+        // In both cases our verified files remain in staging because the exclusive rename lost.
+        let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
+        for (path, bytes) in files {
+            #expect(try Data(contentsOf: staging.appending(path: path)) == bytes)
+            #expect(FileManager.default.fileExists(atPath: directory.appending(path: path).path) == valid)
+        }
     }
 
     @MainActor @Test func sharingAdmissionDoesNotDisableTheFirstQueue() async throws {
@@ -383,7 +438,8 @@ import Testing
         #expect(source.requestedPaths == spec.files.map(\.path))
     }
 
-    @MainActor @Test func offlineLocalRemoveCanFollowARevokedRedownload() async throws {
+    @MainActor @Test(arguments: [false, true])
+    func freshRemovalCanFollowARevokedRedownload(redownloadOnline: Bool) async throws {
         let name = "halo-egress-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -416,20 +472,30 @@ import Testing
         var cancellation = cancelled.makeAsyncIterator()
         _ = await cancellation.next()
         settings.setOffline(true)
-        let (removing, signalRemove) = AsyncStream<Void>.makeStream()
-        let localRemove = Task {
-            signalRemove.yield(())
+        if redownloadOnline { settings.setOffline(false) }
+        // The call below joins the pending removal before this main-actor task can release the first install.
+        Task { @MainActor in
+            source.release(file.path)
+            release.finish()
+        }
+        if redownloadOnline {
+            await coordinator.redownload(spec.id, permit: settings.policy.permit())
+        } else {
             await coordinator.remove(spec.id)
         }
-        var remove = removing.makeAsyncIterator()
-        _ = await remove.next()
-        release.finish()
 
         await install.value
         await redownload.value
-        await localRemove.value
         #expect(!FileManager.default.fileExists(atPath: staging.path))
-        #expect(coordinator.readiness[spec.id] == .missing)
-        #expect(source.requestedPaths == [file.path])
+        if redownloadOnline {
+            let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+            #expect(coordinator.readiness[spec.id] == .ready(directory))
+            #expect(source.requestedPaths == [file.path, file.path])
+            // Remove discarded the old model first. Promotion discarded its own download cache a second time.
+            #expect(source.discardedRepos == [spec.repo, spec.repo])
+        } else {
+            #expect(coordinator.readiness[spec.id] == .missing)
+            #expect(source.requestedPaths == [file.path])
+        }
     }
 }

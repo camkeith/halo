@@ -377,10 +377,10 @@ private final class GuardState: Sendable {
         guard let spec = models.first(where: { $0.id == id }) else { return }
         if let running = removals[id] {
             let result = await running.value
-            if permit == nil, result == .revoked {
-                // Local Remove is independent of the revoked re-download it waited behind.
+            if result == .revoked, permit.map(store.egress.admits) ?? true {
+                // An independent Remove or a fresh admitted Re-download still needs its own removal.
                 if removals[id] == running { removals[id] = nil }
-                await remove(id, forRedownload: nil)
+                await remove(id, forRedownload: permit)
             }
             return
         }
@@ -434,12 +434,14 @@ private final class GuardState: Sendable {
     @discardableResult public func redownload(_ id: ModelSpec.ID) -> Task<Void, Never>? {
         guard !store.egress.isOffline, models.contains(where: { $0.id == id }) else { return nil }
         let permit = store.egress.permit()
-        return Task {
-            guard store.egress.admits(permit) else { return }
-            await self.remove(id, forRedownload: permit)
-            guard store.egress.admits(permit) else { return }
-            _ = await self.install(id)?.value
-        }
+        return Task { await redownload(id, permit: permit) }
+    }
+
+    func redownload(_ id: ModelSpec.ID, permit: ModelEgressPolicy.Permit) async {
+        guard store.egress.admits(permit) else { return }
+        await remove(id, forRedownload: permit)
+        guard store.egress.admits(permit) else { return }
+        _ = await install(id)?.value
     }
 
     /// Bytes already in staging for `id`, for a partial download that is not currently installing.

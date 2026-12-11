@@ -14,6 +14,11 @@ public final class ModelEgressPolicy: Sendable {
         var offline: Bool
         var generation = UUID()
         var active: [UUID: @Sendable () -> Void] = [:]
+
+        func check(_ permit: Permit) throws {
+            guard generation == permit.generation else { throw CancellationError() }
+            guard !offline else { throw Refusal.offline }
+        }
     }
 
     public final class OfflineObservation {}
@@ -62,8 +67,7 @@ public final class ModelEgressPolicy: Sendable {
         try Task.checkCancellation()
         let id = UUID()
         let task: Task<Value, any Error> = try state.withLock { state in
-            guard !state.offline else { throw Refusal.offline }
-            guard state.generation == permit.generation else { throw CancellationError() }
+            try state.check(permit)
             let task = Task {
                 try Task.checkCancellation()
                 try self.check(permit)
@@ -90,6 +94,19 @@ public final class ModelEgressPolicy: Sendable {
     /// Call immediately before dispatch and again before continuing a network request.
     public func check(_ permit: Permit) throws {
         guard admits(permit) else { throw CancellationError() }
+    }
+
+    func checkAdmission(_ permit: Permit) throws {
+        try state.withLock { try $0.check(permit) }
+    }
+
+    /// Order the one staging rename against Offline revocation. Preparation and verification run outside the lock.
+    func commitPromotion(_ permit: Permit, rename: () throws -> Void) throws {
+        try state.withLock { state in
+            try Task.checkCancellation()
+            try state.check(permit)
+            try rename()
+        }
     }
 }
 

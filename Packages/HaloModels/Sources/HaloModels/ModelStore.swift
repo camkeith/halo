@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import HaloCore
 
@@ -18,6 +19,10 @@ public struct ModelStore: Sendable {
     private let source: any ModelFileSource
     let egress: ModelEgressPolicy
     private let availableCapacity: @Sendable (URL) throws -> Int64
+
+    var createInstallParent: @Sendable (URL) throws -> Void = {
+        try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true)
+    }
 
     private static let spaceMargin: Int64 = 1 << 30
 
@@ -152,9 +157,17 @@ public struct ModelStore: Sendable {
         }
         try checkTransfer(permit)
         do {
-            try manager.createDirectory(
-                at: installDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try manager.moveItem(at: staging, to: installDirectory)
+            try createInstallParent(installDirectory.deletingLastPathComponent())
+            // Both paths are on the store volume. Never copy across volumes or replace another install.
+            try egress.commitPromotion(permit) {
+                guard renamex_np(staging.path, installDirectory.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch ModelEgressPolicy.Refusal.offline {
+            throw ModelStoreFailure.offline
         } catch {
             guard (try? ModelVerifier.verify(spec, in: installDirectory, shouldPause: shouldPause)) != nil else {
                 throw ModelStoreFailure.fileSystem(description: String(describing: error))
@@ -311,8 +324,11 @@ public struct ModelStore: Sendable {
 
     private func checkTransfer(_ permit: ModelEgressPolicy.Permit) throws {
         try Task.checkCancellation()
-        if egress.isOffline { throw ModelStoreFailure.offline }
-        try egress.check(permit)
+        do {
+            try egress.checkAdmission(permit)
+        } catch ModelEgressPolicy.Refusal.offline {
+            throw ModelStoreFailure.offline
+        }
     }
 
     /// `ENOSPC` or Cocoa's out-of-space write error, here or in an underlying error.

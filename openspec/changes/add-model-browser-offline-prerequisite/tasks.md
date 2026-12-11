@@ -2,8 +2,9 @@
 
 - [x] 1.1 Port the Model Browser settings owner and admission policy into the existing HaloModels download path. Verify the policy and Hub redirect behavior with recording and held responses.
 - [x] 1.2 Verify saved Offline, cancellation, persisted pause, staged resume, and zero automatic replay. Exercise interrupted promotion, legacy Install, and explicit Re-download across a revoked grant. Verify installed model selection, verification, and local Remove.
-  - Package and App regressions covered the saved preference, staged resume, promotion, legacy install, local Remove, and selection and verification of an installed model while Offline. A held Re-download proved that revocation after deletion prevents replacement until a fresh action.
+  - Package and App regressions covered the saved preference, staged resume, promotion, legacy install, local Remove, and selection and verification of an installed model while Offline. Revocation during final directory preparation preserved the paused queue entry and verified bytes. A competing install was preserved. Held removal cases covered revocation and an explicit Re-download after returning Online.
 - [x] 1.3 Run the complete HaloModels suite with outbound network opt-ins off.
+  - All 74 enabled tests passed with the App's dependency pins. The two live network suites remained opted out.
 
 ## 2. App ownership and Privacy
 
