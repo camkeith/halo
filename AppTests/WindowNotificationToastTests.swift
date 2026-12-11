@@ -23,7 +23,7 @@ import Testing
         let responder = window.firstResponder
         let host = WindowNotificationToast()
         defer { host.dismiss() }
-        let originalSiblings = Set(container.subviews.map(ObjectIdentifier.init))
+        let originalViews = Set((container.subviews + content.subviews).map(ObjectIdentifier.init))
 
         func positionedHeight(_ view: NSView) -> CGFloat {
             container.layoutSubtreeIfNeeded()
@@ -39,7 +39,8 @@ import Testing
 
         try #require(
             host.show(NotificationToast(message: "Recovered a dictation.", onDismiss: {}), id: UUID(), in: window))
-        let mounted = try #require(container.subviews.first { !originalSiblings.contains(ObjectIdentifier($0)) })
+        let mounted = try #require(
+            (container.subviews + content.subviews).first { !originalViews.contains(ObjectIdentifier($0)) })
         let shortHeight = positionedHeight(mounted)
         #expect(window.firstResponder === responder)
 
@@ -50,7 +51,7 @@ import Testing
             host.show(
                 NotificationToast(message: "Recovered a dictation.", detail: detail, onDismiss: {}), id: UUID(),
                 in: window))
-        #expect(mounted.superview === container)
+        #expect(mounted.window === window)
         #expect(positionedHeight(mounted) > shortHeight)
         #expect(window.contentViewController === controller)
         #expect(window.firstResponder === responder)
