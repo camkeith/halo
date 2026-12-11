@@ -678,6 +678,22 @@ import Testing
         #expect(ended != nil && started != nil && ended! < started!)
     }
 
+    @Test func offlineLedgerExplainsWhyDownloadsAreUnavailable() {
+        let harness = Harness(step: .welcome)
+        defer { harness.cleanUp() }
+
+        #expect(harness.model.state.ledgerDownloadEnabled)
+        #expect(harness.model.state.modelDownloadNotice == nil)
+
+        harness.network.setOffline(true)
+        #expect(!harness.model.state.ledgerDownloadEnabled)
+        #expect(harness.model.state.modelDownloadNotice == ModelDownloadCopy.offlineLine)
+
+        harness.network.setOffline(false)
+        #expect(harness.model.state.ledgerDownloadEnabled)
+        #expect(harness.model.state.modelDownloadNotice == nil)
+    }
+
     @Test func offlineLedgerRetryDoesNotRestoreARemovedModel() async throws {
         let ultra = ModelRegistry.parakeetUltra.id
         let harness = Harness(step: .welcome, readiness: [ultra: .ready(URL(filePath: "/models/ultra"))])

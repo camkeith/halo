@@ -152,35 +152,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         updateStatusItem()
 
-        #if DEBUG
-            let debugInstallPermit = modelEgressSettings.policy.permit()
-        #endif
         Task {
             await coordinator.refresh()
             llm.start()
             producers.resumeSavedChecklist(downloadChoice.installOrder)
             #if DEBUG
-                // Debug trigger: launch arguments only, so a persisted default never starts a download.
-                let arguments = ProcessInfo.processInfo.arguments
-                if let index = arguments.firstIndex(of: "-HaloInstallOnboardingModels"),
-                    arguments.indices.contains(index + 1), arguments[index + 1] == "YES"
-                {
-                    // One at a time, in order, so each install's disk space check sees the one before it.
-                    for spec in ModelRegistry.onboarding {
-                        guard (try? modelEgressSettings.policy.check(debugInstallPermit)) != nil else { break }
-                        await coordinator.install(spec.id)?.value
-                    }
-                }
-                if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1) {
-                    let id = arguments[index + 1]
-                    if (ModelRegistry.all + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
-                        if (try? modelEgressSettings.policy.check(debugInstallPermit)) != nil {
-                            await coordinator.install(id)?.value
-                        }
-                    } else {
-                        HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")
-                    }
-                }
+                await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
             #endif
             // Loads the installed speech models, including one installed just above (add-speech-service D11).
             do {

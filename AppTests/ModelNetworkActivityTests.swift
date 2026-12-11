@@ -114,6 +114,41 @@ import Testing
         #expect(source.repos == [legacy.repo, queued.repo])
     }
 
+    #if DEBUG
+        @Test(arguments: [
+            ["-HaloInstallOnboardingModels", "YES"],
+            ["-HaloInstallModel", ModelRegistry.parakeetUltra.id],
+        ]) func debugInstallRejectsTheOldLaunchGrant(arguments: [String]) async throws {
+            let suite = "halo-network-\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let source = StartupFileSource()
+            let settings = ModelEgressSettings(defaults: defaults)
+            func producers() -> ModelDownloadProducers {
+                ModelDownloadProducers(
+                    settings: settings, defaults: defaults, progress: OnboardingProgress(defaults: defaults),
+                    makeStore: {
+                        ModelStore(root: root, source: source, egress: $0, availableCapacity: { _ in Int64.max })
+                    })
+            }
+
+            let initial = producers()
+            settings.setOffline(true)
+            settings.setOffline(false)
+            await initial.runDebugInstalls(arguments: arguments)
+            #expect(source.repos.isEmpty)
+
+            let fresh = producers()
+            await fresh.runDebugInstalls(arguments: arguments)
+            let expected =
+                arguments.first == "-HaloInstallOnboardingModels"
+                ? ModelRegistry.onboarding.map(\.repo) : [ModelRegistry.parakeetUltra.repo]
+            #expect(source.repos == expected)
+        }
+    #endif
+
     @Test func refusedSettingsDownloadCannotGrantLaunchConsent() throws {
         let suite = "halo-network-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
