@@ -45,11 +45,13 @@ import Testing
         try await requirePickerCondition { rig.window.isKeyWindow && host.startIsFocused && rig.pickerWindow == nil }
         try await rig.press(.returnKey)
         try await requirePickerCondition("a native editor in the key picker (\(rig.report))") {
-            guard let picker = rig.pickerWindow, NSApp.keyWindow === picker else { return false }
-            return editedField(picker) != nil
+            rig.pickerWindow?.isKeyWindow == true && rig.pickerWindow?.firstResponder is NSTextView
         }
-        try await rig.type("tomorrow")
-        try await rig.press(.returnKey)
+        let picker = try #require(rig.pickerWindow)
+        for character in "tomorrow" {
+            picker.sendEvent(Key.character(String(character)).event(in: picker))
+        }
+        picker.sendEvent(Key.returnKey.event(in: picker))
         try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, 0) }
     }
 
@@ -1159,10 +1161,22 @@ import Testing
     }
 
     private var nativeEditingFieldID: String? {
-        guard let picker = pickerWindow, NSApp.keyWindow === picker, let editing = editedField(picker),
-            editing.window === picker
+        guard let picker = pickerWindow, picker.isKeyWindow, let editor = picker.firstResponder as? NSTextView,
+            let content = picker.contentView
         else { return nil }
-        return fieldID(editing)
+        if let field = (allViews(in: content).compactMap { $0 as? NSTextField }).first(where: {
+            $0.currentEditor() === editor
+        }), let id = fieldID(field) {
+            return id
+        }
+        // SwiftUI may own the editor directly. Match its insertion caret to the mounted control's semantic frame.
+        let caret = editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)
+        guard caret.height > 0 else { return nil }
+        let matches = pickerItems.filter {
+            ($0.id == DatePickerIdentifier.typedLine || $0.id == DatePickerIdentifier.time)
+                && $0.frame.contains(NSPoint(x: caret.midX, y: caret.midY))
+        }
+        return Set(matches.map(\.id)).count == 1 ? matches.first?.id : nil
     }
 
     var typedLineIsEditing: Bool {
@@ -1182,8 +1196,14 @@ import Testing
     var report: String {
         let key = NSApp.keyWindow.map { responderReport($0) } ?? "no key window"
         let picker = pickerWindow.map { "window \($0.windowNumber), \(responderReport($0))" } ?? "none"
+        let editor = pickerWindow?.firstResponder as? NSTextView
+        let caret = editor.map { $0.firstRect(forCharacterRange: $0.selectedRange(), actualRange: nil) }
+        let fields = pickerItems.filter {
+            $0.id == DatePickerIdentifier.typedLine || $0.id == DatePickerIdentifier.time
+        }
+        .map { "\($0.id) \($0.frame)" }
         return
-            "\(key); owned picker \(picker); native field \(nativeEditingFieldID ?? "nil"); focused AX \(accessibilityFocusID ?? "nil"); AX trusted \(AXIsProcessTrusted())"
+            "\(key); owned picker \(picker); native field \(nativeEditingFieldID ?? "nil"); caret \(String(describing: caret)); controls \(fields); focused AX \(accessibilityFocusID ?? "nil"); AX trusted \(AXIsProcessTrusted())"
     }
 
     // MARK: Accessibility
