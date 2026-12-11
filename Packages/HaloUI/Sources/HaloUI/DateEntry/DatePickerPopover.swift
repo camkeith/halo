@@ -199,6 +199,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     private var box: DatePickerBox?
     private var popover: NSPopover?
     private var pendingClose: DatePickerClose?
+    private var restoreFocusOnClose = true
     /// The event that closed the popover and the one eligible to suppress its own anchor tap (D6).
     private var closingClick: NSEvent?
     private var anchorClosingClick: NSEvent?
@@ -305,6 +306,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         }
         stopWaitingForKey()
         closeOtherPickers(around: window, sameHostOnly: false)
+        restoreFocusOnClose = true
         refresh()
 
         previousResponder = window.firstResponder
@@ -366,6 +368,8 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
             current = parent.anchor?.window
         }
         for other in others where !parents.contains(where: { $0 === other }) {
+            // The opening picker owns the next focus, even if the old picker already started its close.
+            other.restoreFocusOnClose = false
             other.closeSilently()
         }
     }
@@ -512,7 +516,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
             if config?.isPresented == true { config?.isPresented = false }
         } else if config?.isPresented == true {
             scheduleOpen()
-        } else {
+        } else if restoreFocusOnClose {
             returnFocus()
         }
     }
