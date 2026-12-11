@@ -48,7 +48,8 @@
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input)
-            let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
+            let privacy = PrivacySettingsView(
+                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
             let window = SettingsWindowController.makeWindow(tabs: [

@@ -310,6 +310,7 @@ import Testing
         let capture = FakeCapture()
         let installer = FakeInstaller()
         let installs: OnboardingInstalls
+        let network: ModelEgressSettings
         let speech: FakeSpeech
         let dictation = FakeDictation()
         let suiteName = "OnboardingModelTests.\(UUID().uuidString)"
@@ -343,7 +344,8 @@ import Testing
             let defaults = UserDefaults(suiteName: suiteName)!
             progress = OnboardingProgress(defaults: defaults)
             progress.step = step
-            installs = OnboardingInstalls(installer: installer, progress: progress)
+            network = ModelEgressSettings(defaults: defaults)
+            installs = OnboardingInstalls(installer: installer, egress: network.policy, progress: progress)
             settings = DictationSettings(defaults: defaults, globe: { .doNothing })
             configureDictation(dictation, settings)
             try? FileManager.default.createDirectory(at: noteFolder, withIntermediateDirectories: true)
@@ -644,7 +646,9 @@ import Testing
         #expect(await eventually { harness.installer.installed.contains(s1) })
         #expect(!harness.installer.installed.contains(ultra))
 
-        let resumed = OnboardingInstalls(installer: harness.installer, progress: harness.progress)
+        let resumed = OnboardingInstalls(
+            installer: harness.installer, egress: ModelEgressSettings(defaults: harness.progress.defaults).policy,
+            progress: harness.progress)
         resumed.start()
         for _ in 0..<30 { await Task.yield() }
         #expect(!harness.installer.installed.contains(ultra))
@@ -672,6 +676,53 @@ import Testing
         let ended = harness.installer.log.firstIndex(of: "end \(ultra)")
         let started = harness.installer.log.firstIndex(of: "start \(s1)")
         #expect(ended != nil && started != nil && ended! < started!)
+    }
+
+    @Test func offlineLedgerRetryDoesNotRestoreARemovedModel() async throws {
+        let ultra = ModelRegistry.parakeetUltra.id
+        let harness = Harness(step: .welcome, readiness: [ultra: .ready(URL(filePath: "/models/ultra"))])
+        defer { harness.cleanUp() }
+        harness.progress.downloadConsent = true
+        harness.progress.downloadSelection = [ultra]
+        // Startup has already finished, so a later Offline toggle cannot mask a lost mark by pausing startup.
+        harness.installs.start([])
+        harness.installer.failRemoval = true
+        harness.model.actions.removeModel(ultra)
+        let failed = LedgerRow.Phase.failed(message: "Couldn't save the model.")
+        try #require(await eventually { harness.model.state.ledger.first { $0.id == ultra }?.phase == failed })
+
+        harness.network.setOffline(true)
+        harness.model.actions.retryModel(ultra)
+        #expect(harness.progress.removedModels == [ultra])
+        #expect(harness.installer.installed.isEmpty)
+
+        harness.network.setOffline(false)
+        let defaults = try #require(UserDefaults(suiteName: harness.suiteName))
+        let progress = OnboardingProgress(defaults: defaults)
+        let network = ModelEgressSettings(defaults: defaults)
+        let installer = FakeInstaller()
+        let installs = OnboardingInstalls(installer: installer, egress: network.policy, progress: progress)
+        let choice = DownloadChoice(progress: progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        #expect(progress.removedModels == [ultra])
+        #expect(progress.downloadConsent)
+        #expect(!network.isOffline)
+        try #require(LaunchRoute.decide(progress: progress).resumeInstalls)
+        #expect(choice.installOrder == [ultra])
+        installs.start(choice.installOrder)
+        for _ in 0..<30 { await Task.yield() }
+        #expect(installer.installed.isEmpty)
+        #expect(harness.installer.installed.isEmpty)
+
+        // A ready copy after the failed removal stays withheld until an admitted retry.
+        harness.installer.readiness[ultra] = .ready(URL(filePath: "/models/ultra"))
+        #expect(
+            harness.model.state.ledger.first { $0.id == ultra }?.phase
+                == .notDownloaded(totalBytes: ModelRegistry.parakeetUltra.totalBytes))
+        harness.installer.readiness[ultra] = .failed(.fileSystem(description: "disk"))
+        harness.model.actions.retryModel(ultra)
+        try #require(await eventually { harness.installer.installed.contains(ultra) })
+        #expect(harness.installer.installed == [ultra])
+        #expect(!progress.removedModels.contains(ultra))
     }
 
     /// Removing Parakeet Ultra leaves the ready row alone until the files are gone, and a failed removal's Try

@@ -3,6 +3,7 @@ import HaloCore
 import HaloModels
 import HaloPlatform
 import HaloUI
+import Observation
 
 /// The model store as onboarding sees it (design.md D8); `ResourceCoordinator` is the real one.
 protocol ModelInstalling: AnyObject {
@@ -17,55 +18,70 @@ extension ResourceCoordinator: ModelInstalling {}
 
 /// Installs the onboarding models one at a time, in order, so each install's disk space check sees the one before
 /// it (design.md D8). The app delegate owns it, so a sequence started during onboarding keeps running after Open
-/// Halo, and a launch with download consent resumes it whether or not onboarding is complete. A model the user
-/// removed stays out of that resume until Download Models asks for it again.
-@MainActor final class OnboardingInstalls {
+/// Halo. Saved consent resumes it at launch unless Offline paused it. A removed model stays out until an
+/// admitted Download Models action asks for it again.
+@MainActor @Observable final class OnboardingInstalls {
     let installer: any ModelInstalling
-    private var task: Task<Void, Never>?
+    private let egress: ModelEgressPolicy
+    @ObservationIgnored private var offlineObservation: ModelEgressPolicy.OfflineObservation?
+    private var startupPermit: ModelEgressPolicy.Permit?
+    private(set) var isPaused = false
+    private var task: (work: Task<Void, Never>, permit: ModelEgressPolicy.Permit)?
     /// Bumped each time the sequence task is replaced, so an older pass cannot clear the newer task.
     private var pass = 0
     /// Models a confirmed removal took out of the sequence. Stored on `progress` when one was given.
     private var skipped: Set<ModelSpec.ID>
     private let progress: OnboardingProgress?
 
-    init(installer: any ModelInstalling, progress: OnboardingProgress? = nil) {
+    init(installer: any ModelInstalling, egress: ModelEgressPolicy, progress: OnboardingProgress? = nil) {
         self.installer = installer
+        self.egress = egress
         self.progress = progress
+        startupPermit = egress.permit()
         skipped = progress?.removedModels ?? []
+        isPaused = progress?.downloadInterrupted ?? false
+        if egress.isOffline, progress?.downloadConsent == true { pause() }
+        offlineObservation = egress.observeOffline { [weak self] offline in
+            guard let self, offline else { return }
+            let startupPending = startupPermit != nil && progress?.downloadConsent == true
+            guard task != nil || startupPending else { return }
+            // Persist before the transfer drains: Halo may quit while the task still awaits the installer.
+            pause()
+        }
     }
 
     /// Starts the sequence unless one is already running. `ids` is the checked selection, in registry order.
     /// A model in `skipped` stays out. A ready model is left alone (`install` returns nil). An empty selection
     /// does not start.
     func start(_ ids: [String] = ModelRegistry.onboarding.map(\.id)) {
-        guard task == nil, !ids.isEmpty else { return }
-        run(ids)
+        guard let startupPermit else { return }
+        self.startupPermit = nil
+        guard task == nil, !ids.isEmpty, !isPaused else { return }
+        guard (try? egress.check(startupPermit)) != nil else { return pause() }
+        run(ids, permit: startupPermit)
     }
 
     /// The user asked for these models again. Clears the removed mark for `ids` only. When a sequence is already
-    /// running, those models install after it, so the disk-space checks stay one at a time.
-    func download(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
+    /// running, newly restored models install after it. If Offline revoked that sequence, queue the whole new
+    /// selection instead. In both cases the disk-space checks stay one at a time.
+    @discardableResult func download(_ ids: [String]) -> Bool {
+        let permit = egress.permit()
+        guard !ids.isEmpty, (try? egress.check(permit)) != nil else { return false }
+        startupPermit = nil
+        progress?.downloadConsent = true
+        progress?.downloadInterrupted = false
+        isPaused = false
         let asked = Set(ids)
         let returning = skipped.intersection(asked)
         skipped.subtract(asked)
         storeRemoved()
         guard let running = task else {
-            run(ids)
-            return
+            run(ids, permit: permit)
+            return true
         }
-        guard !returning.isEmpty else { return }
-        pass += 1
-        let token = pass
-        task = Task { [weak self, installer] in
-            await running.value
-            guard let self else { return }
-            for id in ids where returning.contains(id) {
-                if self.skipped.contains(id) { continue }
-                await installer.install(id)?.value
-            }
-            if self.pass == token { self.task = nil }
-        }
+        let pending = (try? egress.check(running.permit)) != nil ? ids.filter { returning.contains($0) } : ids
+        if !pending.isEmpty { run(pending, permit: permit, after: running.work) }
+        return true
     }
 
     /// Leaves `id` out of the running sequence and out of the next launch. The coordinator still deletes the files.
@@ -74,25 +90,44 @@ extension ResourceCoordinator: ModelInstalling {}
         storeRemoved()
     }
 
-    /// Puts `id` back into the sequence after Try Again.
-    func unskip(_ id: ModelSpec.ID) {
+    /// Retries only the failed model, without resuming an interrupted checklist or changing its consent.
+    /// A refused retry must leave the model skipped, including on the next launch.
+    func retry(_ id: ModelSpec.ID) -> Bool {
+        let permit = egress.permit()
+        guard (try? egress.check(permit)) != nil else { return false }
         skipped.remove(id)
         storeRemoved()
+        installer.install(id)
+        return true
     }
 
     private func storeRemoved() {
         progress?.removedModels = skipped
     }
 
-    private func run(_ ids: [ModelSpec.ID]) {
+    private func pause() {
+        progress?.downloadInterrupted = true
+        isPaused = true
+    }
+
+    private func run(
+        _ ids: [ModelSpec.ID], permit: ModelEgressPolicy.Permit, after previous: Task<Void, Never>? = nil
+    ) {
         pass += 1
         let token = pass
-        task = Task { [weak self, installer] in
-            for id in ids {
-                if self?.skipped.contains(id) == true { continue }
-                await installer.install(id)?.value
-            }
-            if self?.pass == token { self?.task = nil }
+        let work = Task { [weak self] in
+            await previous?.value
+            await self?.installInOrder(ids, permit: permit, token: token)
+        }
+        task = (work, permit)
+    }
+
+    private func installInOrder(_ ids: [ModelSpec.ID], permit: ModelEgressPolicy.Permit, token: Int) async {
+        defer { if pass == token { task = nil } }
+        for id in ids where !skipped.contains(id) {
+            // A later model is part of the original action, not a new request after Offline reopens.
+            guard (try? egress.check(permit)) != nil else { return }
+            await installer.install(id)?.value
         }
     }
 }

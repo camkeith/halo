@@ -1,0 +1,268 @@
+import Foundation
+import HaloCore
+import HaloModels
+import Synchronization
+import Testing
+
+@testable import Halo
+
+@Suite @MainActor struct ModelNetworkActivityTests {
+    @Test func appReadsPersistedOfflinePreference() throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "network.offline")
+
+        let app = AppDelegate(networkDefaults: defaults)
+        let policy = app.modelEgressSettings.policy
+        #expect(policy.isOffline)
+        app.modelEgressSettings.setOffline(false)
+        #expect(!policy.isOffline)
+        #expect(!defaults.bool(forKey: "network.offline"))
+    }
+
+    @Test func privacyOfflineControlReadsAndWritesTheAppPolicy() throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "network.offline")
+
+        let app = AppDelegate(networkDefaults: defaults)
+        let policy = app.modelEgressSettings.policy
+        var sources = SettingsWindowTests.sources(.init())
+        sources.network = app.modelEgressSettings
+        let control = try #require(PrivacyHost(sources: sources).offline)
+        #expect(control.wrappedValue)
+
+        control.wrappedValue = false
+        #expect(!policy.isOffline)
+        #expect(!defaults.bool(forKey: "network.offline"))
+        #expect(!control.wrappedValue)
+
+        control.wrappedValue = true
+        #expect(policy.isOffline)
+        #expect(defaults.bool(forKey: "network.offline"))
+        #expect(control.wrappedValue)
+    }
+
+    @Test func savedOfflineBlocksLaunchAndExplicitDownloadsUntilFreshActions() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scratch = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let root = scratch.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let startup = ModelRegistry.parakeetUltra
+        let legacy = ModelRegistry.s1MiniQ4KM
+        let queued = ModelRegistry.qwen35_4B
+        let progress = OnboardingProgress(defaults: defaults)
+        progress.completed = true
+        progress.downloadConsent = true
+        defaults.set(true, forKey: "network.offline")
+        defaults.set(Data("[{\"id\":\"\(queued.id)\",\"paused\":false}]".utf8), forKey: ResourceCoordinator.queueKey)
+        let source = StartupFileSource()
+        func producers(_ defaults: UserDefaults) -> ModelDownloadProducers {
+            ModelDownloadProducers(
+                settings: ModelEgressSettings(defaults: defaults), defaults: defaults,
+                progress: OnboardingProgress(defaults: defaults),
+                makeStore: { ModelStore(root: root, source: source, egress: $0, availableCapacity: { _ in Int64.max }) }
+            )
+        }
+
+        let boot = producers(defaults)
+        boot.resources.register([queued])
+        try #require(boot.settings.isOffline)
+        #expect(boot.launch.route == .mainWindow)
+        #expect(!boot.launch.resumeInstalls)
+        await boot.resources.refresh()
+        boot.resumeSavedChecklist([startup.id])
+        #expect(boot.resources.install(legacy.id) == nil)
+        #expect(boot.resources.readiness[legacy.id] == .failed(.offline))
+        LanguageModelActions.perform(.resume, queued.id, llm: nil, resources: boot.resources)
+        #expect(boot.resources.readiness[queued.id] == .paused(completedBytes: 0, totalBytes: queued.totalBytes))
+        #expect(source.repos.isEmpty)
+        #expect(progress.downloadInterrupted)
+
+        var sources = SettingsWindowTests.sources(.init())
+        sources.network = boot.settings
+        let control = try #require(PrivacyHost(sources: sources).offline)
+        #expect(control.wrappedValue)
+        control.wrappedValue = false
+        #expect(boot.resources.readiness[legacy.id] == .missing)
+        #expect(boot.resources.readiness[queued.id] == .paused(completedBytes: 0, totalBytes: queued.totalBytes))
+        #expect(!defaults.bool(forKey: "network.offline"))
+
+        let reopenedDefaults = try #require(UserDefaults(suiteName: suite))
+        let reopened = producers(reopenedDefaults)
+        reopened.resources.register([queued])
+        try #require(!reopened.settings.isOffline)
+        #expect(!reopened.launch.resumeInstalls)
+        await reopened.resources.refresh()
+        reopened.resumeSavedChecklist([startup.id])
+        #expect(reopened.resources.readiness[startup.id] == .missing)
+        #expect(reopened.resources.readiness[queued.id] == .paused(completedBytes: 0, totalBytes: queued.totalBytes))
+        #expect(source.repos.isEmpty)
+
+        let install = try #require(reopened.resources.install(legacy.id))
+        await install.value
+        LanguageModelActions.perform(.resume, queued.id, llm: nil, resources: reopened.resources)
+        let failed = await eventually {
+            if case .failed = reopened.resources.readiness[queued.id] { return true }
+            return false
+        }
+        try #require(failed)
+        #expect(source.repos == [legacy.repo, queued.repo])
+    }
+
+    @Test func explicitOnboardingDownloadWhileInterruptedInstallDrainsIsNotLost() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let network = ModelEgressSettings(defaults: defaults)
+        let installer = HeldInstall()
+        let installs = OnboardingInstalls(installer: installer, egress: network.policy)
+        let ultra = ModelRegistry.parakeetUltra.id
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+        installs.download([ultra, cleanup])
+        try #require(await eventually { installer.release != nil })
+        defer { installer.finish() }
+
+        network.setOffline(true)
+        network.setOffline(false)
+        installs.download([cleanup])
+        #expect(installer.started == [ultra])
+        installer.finish()
+
+        try #require(await eventually { installer.started.count == 2 })
+        #expect(installer.started == [ultra, cleanup])
+        #expect(!installs.isPaused)
+    }
+
+    @Test func relaunchDoesNotResumeAnOfflineInterruptedChecklist() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let network = ModelEgressSettings(defaults: defaults)
+        let progress = OnboardingProgress(defaults: defaults)
+        progress.downloadConsent = true
+        progress.completed = true
+        let installer = HeldInstall()
+        let installs = OnboardingInstalls(installer: installer, egress: network.policy, progress: progress)
+        let ultra = ModelRegistry.parakeetUltra.id
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+        let selection = [ultra, cleanup]
+        if LaunchRoute.decide(progress: progress).resumeInstalls { installs.start(selection) }
+        try #require(await eventually { installer.release != nil })
+        defer { installer.finish() }
+
+        network.setOffline(true)
+        network.setOffline(false)
+        // Relaunch before the old transfer has even acknowledged cancellation.
+        let relaunchedDefaults = try #require(UserDefaults(suiteName: suite))
+        let saved = OnboardingProgress(defaults: relaunchedDefaults)
+        let online = ModelEgressSettings(defaults: relaunchedDefaults)
+        let relaunchedInstaller = HeldInstall(holdFirst: false)
+        let relaunched = OnboardingInstalls(installer: relaunchedInstaller, egress: online.policy, progress: saved)
+        #expect(saved.downloadConsent)
+        #expect(!online.isOffline)
+        let launch = LaunchRoute.decide(progress: saved)
+        #expect(!launch.resumeInstalls)
+        if launch.resumeInstalls { relaunched.start(selection) }
+        #expect(relaunched.isPaused)
+        for _ in 0..<30 { await Task.yield() }
+        #expect(relaunchedInstaller.started.isEmpty)
+
+        relaunched.download([cleanup])
+        try #require(await eventually { relaunchedInstaller.started.contains(cleanup) })
+        #expect(relaunchedInstaller.started == [cleanup])
+        #expect(!relaunched.isPaused)
+        let nextLaunch = OnboardingInstalls(installer: HeldInstall(), egress: online.policy, progress: saved)
+        #expect(!nextLaunch.isPaused)
+    }
+
+    @Test func offlineChecklistClickKeepsRemovalMarks() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let network = ModelEgressSettings(defaults: defaults)
+        let progress = OnboardingProgress(defaults: defaults)
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+        progress.removedModels = [cleanup]
+        let installer = HeldInstall(holdFirst: false)
+        let installs = OnboardingInstalls(installer: installer, egress: network.policy, progress: progress)
+
+        network.setOffline(true)
+        installs.download([cleanup])
+        #expect(progress.removedModels == [cleanup])
+        network.setOffline(false)
+        for _ in 0..<30 { await Task.yield() }
+        #expect(installer.started.isEmpty)
+
+        installs.download([cleanup])
+        try #require(await eventually { installer.started.contains(cleanup) })
+        #expect(installer.started == [cleanup])
+        #expect(progress.removedModels.isEmpty)
+    }
+
+    @Test func reopeningAdmissionDoesNotContinueAnInterruptedOnboardingSequence() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let network = ModelEgressSettings(defaults: defaults)
+        let installer = HeldInstall()
+        let installs = OnboardingInstalls(installer: installer, egress: network.policy)
+        let ultra = ModelRegistry.parakeetUltra.id
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+        installs.download([ultra, cleanup])
+        try #require(await eventually { installer.release != nil })
+
+        network.setOffline(true)
+        network.setOffline(false)
+        installer.finish()
+        try #require(await eventually { installs.isPaused })
+        #expect(installer.started == [ultra])
+
+        // A fresh explicit action starts the waiting model, rather than replaying the sequence.
+        installs.download([cleanup])
+        try #require(await eventually { installer.started.count == 2 })
+        #expect(installer.started == [ultra, cleanup])
+        #expect(!installs.isPaused)
+    }
+}
+
+private final class StartupFileSource: ModelFileSource {
+    private let requests = Mutex<[String]>([])
+    var repos: [String] { requests.withLock { $0 } }
+
+    func download(
+        repo: String, revision: String, path: String, to destination: URL, progress: Progress,
+        egress: ModelEgressPolicy, permit: ModelEgressPolicy.Permit
+    ) async throws {
+        requests.withLock { $0.append(repo) }
+        throw URLError(.notConnectedToInternet)
+    }
+
+    func discardPartialData(repo: String) throws {}
+}
+
+@MainActor private final class HeldInstall: ModelInstalling {
+    var readiness: [ModelSpec.ID: ModelReadiness] { [:] }
+    private(set) var started: [ModelSpec.ID] = []
+    private(set) var release: CheckedContinuation<Void, Never>?
+    private let holdFirst: Bool
+
+    init(holdFirst: Bool = true) { self.holdFirst = holdFirst }
+
+    func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
+        started.append(id)
+        guard holdFirst, started.count == 1 else { return nil }
+        return Task { await withCheckedContinuation { release = $0 } }
+    }
+
+    func remove(_ id: ModelSpec.ID) async {}
+
+    func finish() {
+        release?.resume()
+        release = nil
+    }
+}
