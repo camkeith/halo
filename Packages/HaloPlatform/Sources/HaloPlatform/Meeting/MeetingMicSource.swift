@@ -9,7 +9,7 @@ public protocol MeetingMicSource: Sendable {
     func timedChunks() -> AsyncStream<TimedChunk>
 }
 
-extension CaptureClient: MeetingMicSource {
+extension CaptureClient {
     public func startInput() throws {
         try start()
     }

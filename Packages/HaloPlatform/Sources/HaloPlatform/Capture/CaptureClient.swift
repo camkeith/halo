@@ -8,7 +8,7 @@ import HaloCore
 /// `stop()` remove it. `level`, `meterReading` and the gate hook follow the hub only while this client
 /// demands input; otherwise they read the floor and the empty reading, as the legacy capture does after a
 /// pause or stop.
-@MainActor public final class CaptureClient: MicrophoneCapturing {
+@MainActor public final class CaptureClient: MicrophoneCapturing, MeetingMicSource {
     public let events: AsyncStream<MicrophoneCaptureEvent>
     let hub: CaptureHub
     /// The hub's key for this client.
