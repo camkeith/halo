@@ -77,6 +77,7 @@ extension LocalStore: DictationRecoveryStore {}
             if await transcribe(id) { transcribed.append(id) }
         }
         guard let newest = transcribed.last else { return }
+        newestRecoveredID = newest
         hasUnseenRecovered = true
         await history.post(.recoveredNotice(count: transcribed.count, newestID: newest))
     }

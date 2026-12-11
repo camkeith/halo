@@ -272,11 +272,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) {
             noticeCenter = center
             let fallback = notice.flatMap { center.homeFallback(for: $0) }
-            guard menuNotice != notice || noticeFallback != fallback else { return }
+            let hideStatusLine = notice == nil || center.usesToasts
+            guard menuNotice != notice || noticeFallback != fallback || noticeItem.isHidden != hideStatusLine
+            else { return }
             menuNotice = notice
             noticeFallback = fallback
             noticeItem.title = notice.map(NoticeMapping.line) ?? ""
-            noticeItem.isHidden = notice == nil
+            noticeItem.isHidden = hideStatusLine
             noticeItem.action = fallback == nil ? nil : #selector(openNoticeHome(_:))
             noticeItem.target = fallback == nil ? nil : self
             noticeItem.isEnabled = fallback != nil

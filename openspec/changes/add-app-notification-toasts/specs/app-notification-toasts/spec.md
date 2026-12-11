@@ -34,7 +34,7 @@ A toast SHALL expose its message, optional action, and dismissal to accessibilit
 
 ### Requirement: Status menu
 
-Halo SHALL present transient outcomes in toasts and remove their duplicate status rows from the menu. The Recovered Dictations entry SHALL remain available until the owner sees the recovered list.
+Halo SHALL present transient outcomes in toasts and remove their duplicate status rows from the menu. When presentation is suppressed, a still-available action MAY remain as a named menu command. The Recovered Dictations entry SHALL remain available until the owner sees the recovered list.
 
 #### Scenario: Returning to recovery after the toast expires
 

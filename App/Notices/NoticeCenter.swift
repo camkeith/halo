@@ -446,7 +446,12 @@ import QuartzCore
     }
 
     private func syncStatusLine() {
-        status?.setNoticeLine(usesToasts ? nil : queue.menuLine(at: deps.clock()), center: self)
+        let line = queue.menuLine(at: deps.clock())
+        if usesToasts {
+            status?.setNoticeLine(queue.visible == nil && line?.action != nil ? line : nil, center: self)
+        } else {
+            status?.setNoticeLine(line, center: self)
+        }
     }
 
     private func armTimer(now: TimeInterval) {
