@@ -59,7 +59,8 @@ final class LibraryWindowModel {
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var copiedTask: Task<Void, Never>?
+    @ObservationIgnored private let copyClock: any Clock<Duration>
+    @ObservationIgnored private var copiedTasks: [String: Task<Void, Never>] = [:]
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
     @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
 
@@ -68,8 +69,9 @@ final class LibraryWindowModel {
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
         defaults: UserDefaults = .standard, pasteboard: any PasteboardStore = NSPasteboard.general,
-        calendar: Calendar = .current
+        calendar: Calendar = .current, copyClock: any Clock<Duration> = ContinuousClock()
     ) {
+        self.copyClock = copyClock
         self.store = store
         self.search =
             search ?? { query, kinds, range, calendar in
@@ -83,6 +85,10 @@ final class LibraryWindowModel {
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar)
+    }
+
+    isolated deinit {
+        for task in copiedTasks.values { task.cancel() }
     }
 
     // MARK: Loading (D20)
@@ -332,12 +338,15 @@ final class LibraryWindowModel {
     }
 
     private func showCopied(_ rowIDs: [String]) {
-        copiedTask?.cancel()
-        state.copied = Set(rowIDs)
-        copiedTask = Task { [weak self] in
-            try? await Task.sleep(for: DictationsCopy.confirmationDuration)
-            guard !Task.isCancelled else { return }
-            self?.state.copied = []
+        state.copied.formUnion(rowIDs)
+        for id in Set(rowIDs) {
+            copiedTasks[id]?.cancel()
+            copiedTasks[id] = Task { [weak self, copyClock] in
+                try? await copyClock.sleep(for: DictationsCopy.confirmationDuration)
+                guard !Task.isCancelled, let self else { return }
+                self.state.copied.remove(id)
+                self.copiedTasks[id] = nil
+            }
         }
     }
 

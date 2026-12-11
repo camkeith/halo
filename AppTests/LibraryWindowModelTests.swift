@@ -238,17 +238,17 @@ import Testing
             rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("io.github.camkeith.halo.tests.\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
+        let copyClock = TestClock()
         let model = LibraryWindowModel(
             store: store.store, defaults: LibraryTestStore.defaults(), pasteboard: pasteboard,
-            calendar: LibraryFixtures.calendar)
+            calendar: LibraryFixtures.calendar, copyClock: copyClock)
         var announced: [String] = []
         model.announce = { announced.append($0) }
         await model.storeOpened()
         #expect(model.state.load == .ready)
 
-        model.state.selection = [
-            LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
-        ]
+        let selected: Set<String> = [LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer)]
+        model.state.selection = selected
         // The Timeline draws newest first, so the newer row comes first.
         #expect(model.state.selectedDictationIDs == [newer, older])
         await model.copyDictations(model.state.selectedDictationIDs)
@@ -259,11 +259,53 @@ import Testing
                 LibraryWindowState.rowID(.dictation, newer), LibraryWindowState.rowID(.dictation, older),
             ])
 
+        try await waitUntil { copyClock.sleepers == 2 }
+        copyClock.advance(by: .seconds(1))
         let missing = UUID().uuidString.lowercased()
         await model.copyDictations([newer, missing])
         #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.")
         #expect(announced == ["Copied 2 dictations", "Copied"])
-        #expect(model.state.copied == [LibraryWindowState.rowID(.dictation, newer)])
+        #expect(model.state.selection == selected && model.state.copied == selected)
+        try await waitUntil { copyClock.sleepers == 2 }
+        await model.copyDictations([missing])
+        #expect(announced == ["Copied 2 dictations", "Copied"])
+        copyClock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied == [LibraryWindowState.rowID(.dictation, newer)] }
+        copyClock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied.isEmpty }
+        #expect(model.state.selection == selected)
+    }
+
+    @Test func copyingAnotherRowKeepsEachConfirmationUntilItsOwnDeadline() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let first = try await fixture.store.insertDictation(
+            rawText: "First", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let second = try await fixture.store.insertDictation(
+            rawText: "Second", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let board = NSPasteboard(name: .init("halo-library-copy-overlap-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let clock = TestClock()
+        let model = LibraryWindowModel(
+            store: fixture.store, defaults: LibraryTestStore.defaults(), pasteboard: board, copyClock: clock)
+        model.announce = { _ in }
+        await model.storeOpened()
+        let firstRow = LibraryWindowState.rowID(.dictation, first)
+        let secondRow = LibraryWindowState.rowID(.dictation, second)
+        model.state.selection = [firstRow]
+        await model.copyDictations([first])
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        await model.copyDictations([second])
+        #expect(model.state.copied == [firstRow, secondRow])
+        #expect(model.state.selection == [firstRow])
+        #expect(board.string(forType: .string) == "Second")
+        try await waitUntil { clock.sleepers == 2 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied == [secondRow] }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied.isEmpty }
+        #expect(model.state.selection == [firstRow])
     }
 
     @Test func homeAndSearchCopyOnlyRowsWithStoredText() async throws {

@@ -174,6 +174,7 @@ import Testing
             fixture.store, speech: ScriptedSpeech([]).transcriber, copyPasteboard: RefusingPasteboard())
         await model.copy(id: id)
         #expect(model.state.detail?.copyTitle == "Copy")
+        #expect(model.state.copiedIDs.isEmpty)
         #expect(spoken.lines.isEmpty)
     }
 
@@ -208,14 +209,28 @@ import Testing
         }
         let older = DictationHistory.key(try await dictate(fixture.store, "copy the older text", minutesAgo: 10))
         let newer = DictationHistory.key(try await dictate(fixture.store, "keep this detail open", minutesAgo: 5))
-        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let copyClock = TestClock()
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, copyClock: copyClock)
         try #require(model.state.selection == newer)
+        await model.copy(id: newer)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
 
         await model.copy(id: older)
         #expect(model.state.copiedID == older)
+        #expect(model.state.copiedIDs == [older, newer])
         #expect(model.state.selection == newer)
-        #expect(model.state.detail?.copyTitle == "Copy")
+        #expect(model.state.detail?.copyTitle == "Copied")
+        try #require(await eventually { copyClock.sleepers == 2 })
         #expect(pasteboard.string(forType: .string) == "copy the older text")
+        copyClock.advance(by: .seconds(1))
+        try #require(await eventually { model.state.detail?.copyTitle == "Copy" })
+        #expect(model.state.copiedID == older)
+        #expect(model.state.copiedIDs == [older])
+        copyClock.advance(by: .seconds(1))
+        try #require(await eventually { model.state.copiedID == nil })
+        #expect(model.state.copiedIDs.isEmpty)
+        #expect(model.state.selection == newer)
     }
 
     @Test func deleteRemovesTheRowAndItsAudio() async throws {
