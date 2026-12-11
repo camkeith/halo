@@ -16,23 +16,25 @@ public enum InstalledState: Sendable, Equatable {
 public struct ModelStore: Sendable {
     private let root: URL
     private let source: any ModelFileSource
+    let egress: ModelEgressPolicy
     private let availableCapacity: @Sendable (URL) throws -> Int64
 
     private static let spaceMargin: Int64 = 1 << 30
 
     public init(
-        root: URL, source: any ModelFileSource,
+        root: URL, source: any ModelFileSource, egress: ModelEgressPolicy,
         availableCapacity: @escaping @Sendable (URL) throws -> Int64 = ModelStore.availableCapacityForImportantUsage
     ) {
         self.root = root
         self.source = source
+        self.egress = egress
         self.availableCapacity = availableCapacity
     }
 
     /// The store at `ModelStoreLocation.defaultRoot()`, downloading from the Hub.
-    public static func live() -> ModelStore {
+    public static func live(egress: ModelEgressPolicy) -> ModelStore {
         let root = ModelStoreLocation.defaultRoot()
-        return ModelStore(root: root, source: HubModelFileSource(root: root))
+        return ModelStore(root: root, source: HubModelFileSource(root: root), egress: egress)
     }
 
     /// The volume's space for important use at `url`, or at its nearest existing parent.
@@ -63,6 +65,14 @@ public struct ModelStore: Sendable {
         _ spec: ModelSpec, shouldPause: @escaping @Sendable () -> Bool = { false },
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws -> URL {
+        try await install(spec, permit: egress.permit(), shouldPause: shouldPause, onProgress: onProgress)
+    }
+
+    @concurrent func install(
+        _ spec: ModelSpec, permit: ModelEgressPolicy.Permit, shouldPause: @escaping @Sendable () -> Bool,
+        onProgress: @escaping @Sendable (Int64, Int64) -> Void
+    ) async throws -> URL {
+        try checkTransfer(permit)
         let manager = FileManager.default
         let installDirectory = ModelStoreLocation.installDirectory(for: spec, root: root)
         let staging = ModelStoreLocation.stagingDirectory(for: spec, root: root)
@@ -90,6 +100,7 @@ public struct ModelStore: Sendable {
         }
 
         // 3. The root, excluded from backup, and the staging directory.
+        try checkTransfer(permit)
         try fileSystem {
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             var values = URLResourceValues()
@@ -104,14 +115,15 @@ public struct ModelStore: Sendable {
         var completed = spec.files.filter { verifiedStaged.contains($0.path) }.reduce(0) { $0 + $1.size }
         onProgress(completed, total)
         for file in spec.files where !verifiedStaged.contains(file.path) {
-            try Task.checkCancellation()
+            try checkTransfer(permit)
             let destination = Self.url(of: file, in: staging)
             try fileSystem {
                 if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
                 try manager.createDirectory(
                     at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             }
-            try await download(file, of: spec, to: destination, completedBefore: completed, onProgress: onProgress)
+            try await download(
+                file, of: spec, to: destination, permit: permit, completedBefore: completed, onProgress: onProgress)
             do {
                 try ModelVerifier.verifyFile(file, at: destination, shouldPause: shouldPause)
             } catch {
@@ -125,6 +137,7 @@ public struct ModelStore: Sendable {
 
         // 5. Drop staged items the manifest does not list (a repaired install may carry some), then one rename
         //    makes the install visible. If another process installed it first, use that one.
+        try checkTransfer(permit)
         var listed: Set<String> = [""]
         for file in spec.files {
             var path = file.path
@@ -137,6 +150,7 @@ public struct ModelStore: Sendable {
                 try manager.removeItem(at: staging.appending(path: entry))
             }
         }
+        try checkTransfer(permit)
         do {
             try manager.createDirectory(
                 at: installDirectory.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -185,6 +199,11 @@ public struct ModelStore: Sendable {
     /// Deletes the install directory, the staging directory and the stamp of `spec`, and drops that repository's Hub
     /// cache. Other models are left in place. An install directory is removed, never edited.
     @concurrent public func remove(_ spec: ModelSpec) async throws {
+        try await remove(spec, forRedownload: nil)
+    }
+
+    @concurrent func remove(_ spec: ModelSpec, forRedownload permit: ModelEgressPolicy.Permit?) async throws {
+        if let permit { try egress.check(permit) }
         let manager = FileManager.default
         let rootPath = root.standardizedFileURL.path
         let directories = [
@@ -255,7 +274,8 @@ public struct ModelStore: Sendable {
 
     /// Runs one source download, sampling its `Progress` every 250 ms into `onProgress`.
     private func download(
-        _ file: ModelFile, of spec: ModelSpec, to destination: URL, completedBefore: Int64,
+        _ file: ModelFile, of spec: ModelSpec, to destination: URL, permit: ModelEgressPolicy.Permit,
+        completedBefore: Int64,
         onProgress: @escaping @Sendable (Int64, Int64) -> Void
     ) async throws {
         let progress = Progress(totalUnitCount: file.size)
@@ -269,11 +289,15 @@ public struct ModelStore: Sendable {
                     }
                 }
                 defer { group.cancelAll() }
-                try await source.download(
-                    repo: spec.repo, revision: spec.revision, path: file.path, to: destination, progress: progress)
+                try await egress.request(permit) {
+                    try await source.download(
+                        repo: spec.repo, revision: spec.revision, path: file.path, to: destination,
+                        progress: progress, egress: egress, permit: permit)
+                }
             }
         } catch {
             if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            if error as? ModelEgressPolicy.Refusal == .offline { throw ModelStoreFailure.offline }
             if let failure = error as? ModelStoreFailure { throw failure }
             // The disk filled up during the download (add-llm-service D12): the rest of this file still needs room.
             if Self.isOutOfSpace(error as NSError) {
@@ -283,6 +307,12 @@ public struct ModelStore: Sendable {
             }
             throw ModelStoreFailure.download(description: String(describing: error))
         }
+    }
+
+    private func checkTransfer(_ permit: ModelEgressPolicy.Permit) throws {
+        try Task.checkCancellation()
+        if egress.isOffline { throw ModelStoreFailure.offline }
+        try egress.check(permit)
     }
 
     /// `ENOSPC` or Cocoa's out-of-space write error, here or in an underlying error.

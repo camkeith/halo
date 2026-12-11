@@ -45,6 +45,8 @@ private final class GuardState: Sendable {
         var paused: Bool
     }
 
+    private enum RemovalResult: Sendable { case finished, revoked }
+
     /// The `UserDefaults` key of the persisted queue (D12, D17).
     public static let queueKey = "models.downloadQueue"
 
@@ -61,13 +63,14 @@ private final class GuardState: Sendable {
     /// Downloads in order; at most one runs at a time, and only while no other install does.
     @ObservationIgnored private var queue: [QueueEntry] = []
     @ObservationIgnored private var queueRunning: ModelSpec.ID?
+    @ObservationIgnored private var offlineObservation: ModelEgressPolicy.OfflineObservation?
     /// At most one store operation runs per id. An install waits for a running verification, a removal, or the
     /// cancelled install it replaces. `refresh` skips an id that is installing or being removed. The token tells a
     /// replaced install apart. `epochs` changes when a removal starts, so an earlier verification cannot publish
     /// over the deleted files.
     @ObservationIgnored private var installs: [ModelSpec.ID: (token: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var verifications: [ModelSpec.ID: Task<InstalledState, Never>] = [:]
-    @ObservationIgnored private var removals: [ModelSpec.ID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var removals: [ModelSpec.ID: Task<RemovalResult, Never>] = [:]
     @ObservationIgnored private var epochs: [ModelSpec.ID: UUID] = [:]
 
     /// `defaults` persists the download queue under `queueKey` (nil keeps it in memory); a saved queue comes back
@@ -89,6 +92,9 @@ private final class GuardState: Sendable {
             queue = saved.map { QueueEntry(id: $0.id, paused: true) }
             saveQueue()
             publishQueue()
+        }
+        offlineObservation = store.egress.observeOffline { [weak self] offline in
+            if offline { self?.parkDownloads() } else { self?.clearOfflineFailures() }
         }
     }
 
@@ -130,6 +136,14 @@ private final class GuardState: Sendable {
     /// for the cancelled one to stop. A removal in progress is waited out first.
     @discardableResult public func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
         guard let spec = models.first(where: { $0.id == id }) else { return nil }
+        if store.egress.isOffline {
+            if readiness[id] == .missing, installs[id] == nil, verifications[id] == nil,
+                removals[id] == nil, !queue.contains(where: { $0.id == id })
+            {
+                set(.failed(.offline), for: id)
+            }
+            return nil
+        }
         let previous = installs[id]?.task
         if let previous, !previous.isCancelled { return previous }
         let removal = removals[id]
@@ -137,6 +151,7 @@ private final class GuardState: Sendable {
         let verification = verifications[id]
         let token = UUID()
         let store = store
+        let permit = store.egress.permit()
         let task = Task {
             _ = await removal?.value
             _ = await previous?.value
@@ -150,7 +165,8 @@ private final class GuardState: Sendable {
             let epoch = self.epochs[id]
             var outcome: ModelReadiness
             do {
-                let directory = try await store.install(spec, shouldPause: shouldPause) { completed, total in
+                let directory = try await store.install(spec, permit: permit, shouldPause: shouldPause) {
+                    completed, total in
                     Task { @MainActor in
                         guard self.epochs[id] == epoch else { return }
                         self.progress(id, token, completedBytes: completed, totalBytes: total)
@@ -194,6 +210,7 @@ private final class GuardState: Sendable {
     @discardableResult public func enqueue(_ id: ModelSpec.ID) -> ModelStoreFailure? {
         guard let spec = models.first(where: { $0.id == id }) else { return nil }
         if case .ready = readiness[id] { return nil }
+        guard !store.egress.isOffline else { return .offline }
         let index = queue.firstIndex(where: { $0.id == id })
         if let index, !queue[index].paused { return nil }
         let remaining = max(spec.totalBytes - store.stagedByteCount(spec), 0)
@@ -225,9 +242,24 @@ private final class GuardState: Sendable {
         enqueue(id)
     }
 
+    private func parkDownloads() {
+        for index in queue.indices { queue[index].paused = true }
+        saveQueue()
+        for install in installs.values { install.task.cancel() }
+        publishQueue()
+    }
+
+    private func clearOfflineFailures() {
+        for (id, state) in readiness where state == .failed(.offline) {
+            set(.missing, for: id)
+        }
+    }
+
     /// Starts the first unpaused entry when no install runs.
     private func pumpQueue() {
-        guard queueRunning == nil, installs.isEmpty, let next = queue.first(where: { !$0.paused })?.id else { return }
+        guard !store.egress.isOffline, queueRunning == nil, installs.isEmpty,
+            let next = queue.first(where: { !$0.paused })?.id
+        else { return }
         queueRunning = next
         if install(next) == nil {
             // Ready already: it leaves the queue.
@@ -338,9 +370,18 @@ private final class GuardState: Sendable {
     /// Deletes the install and any staging for `id`, then sets `.missing`. A running install is cancelled first,
     /// and an in-flight verification cannot publish a ready state after the files are gone.
     public func remove(_ id: ModelSpec.ID) async {
+        await remove(id, forRedownload: nil)
+    }
+
+    private func remove(_ id: ModelSpec.ID, forRedownload permit: ModelEgressPolicy.Permit?) async {
         guard let spec = models.first(where: { $0.id == id }) else { return }
         if let running = removals[id] {
-            await running.value
+            let result = await running.value
+            if permit == nil, result == .revoked {
+                // Local Remove is independent of the revoked re-download it waited behind.
+                if removals[id] == running { removals[id] = nil }
+                await remove(id, forRedownload: nil)
+            }
             return
         }
         let previous = installs[id]?.task
@@ -353,34 +394,50 @@ private final class GuardState: Sendable {
         }
         let epoch = UUID()
         epochs[id] = epoch
-        let task = Task { @MainActor in
+        let task = Task { @MainActor () -> RemovalResult in
             _ = await previous?.value
             _ = await verifications[id]?.value
-            guard self.epochs[id] == epoch else { return }
+            guard self.epochs[id] == epoch else { return .finished }
             do {
-                try await self.store.remove(spec)
+                try await self.store.remove(spec, forRedownload: permit)
+            } catch is CancellationError where permit != nil {
+                if self.epochs[id] == epoch {
+                    switch self.readiness[id] {
+                    case .downloading, .verifying:
+                        if case .verified(let directory)? = self.store.checkStamp(spec) {
+                            self.set(.ready(directory), for: id)
+                        } else {
+                            self.set(.missing, for: id)
+                        }
+                    default: break
+                    }
+                }
+                return .revoked
             } catch let failure as ModelStoreFailure {
                 if self.epochs[id] == epoch { self.set(.failed(failure), for: id) }
-                return
+                return .finished
             } catch {
                 if self.epochs[id] == epoch {
                     self.set(.failed(.fileSystem(description: String(describing: error))), for: id)
                 }
-                return
+                return .finished
             }
-            guard self.epochs[id] == epoch else { return }
-            self.set(.missing, for: id)
+            if self.epochs[id] == epoch { self.set(.missing, for: id) }
+            return .finished
         }
         removals[id] = task
-        await task.value
+        _ = await task.value
         if removals[id] == task { removals[id] = nil }
     }
 
     /// Removes `id` and installs it again. The download leaves this Mac.
     @discardableResult public func redownload(_ id: ModelSpec.ID) -> Task<Void, Never>? {
-        guard models.contains(where: { $0.id == id }) else { return nil }
+        guard !store.egress.isOffline, models.contains(where: { $0.id == id }) else { return nil }
+        let permit = store.egress.permit()
         return Task {
-            await self.remove(id)
+            guard store.egress.admits(permit) else { return }
+            await self.remove(id, forRedownload: permit)
+            guard store.egress.admits(permit) else { return }
             _ = await self.install(id)?.value
         }
     }
@@ -416,7 +473,7 @@ private final class GuardState: Sendable {
 
     /// Drops an update from an install that left the task table or was replaced, so it never overwrites a newer state.
     private func progress(_ id: ModelSpec.ID, _ token: UUID, completedBytes: Int64, totalBytes: Int64) {
-        guard installs[id]?.token == token else { return }
+        guard let install = installs[id], install.token == token, !install.task.isCancelled else { return }
         set(.downloading(completedBytes: completedBytes, totalBytes: totalBytes), for: id)
     }
 
@@ -440,6 +497,7 @@ private final class GuardState: Sendable {
         case .failed(.integrity(let error)): "failed integrity \(error)"
         case .failed(.insufficientSpace(let required, let available)):
             "failed insufficientSpace required \(required) available \(available)"
+        case .failed(.offline): "failed offline"
         case .failed(.download(let description)): "failed download \(homeAbbreviated(description))"
         case .failed(.fileSystem(let description)): "failed fileSystem \(homeAbbreviated(description))"
         }
