@@ -166,6 +166,7 @@ enum MLXCPUCompile {
                 }
             }
         } catch {
+            print("MLX CPU compilation probe failed: \(error)")
             return false
         }
     }()

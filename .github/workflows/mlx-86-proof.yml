@@ -32,6 +32,11 @@ jobs:
           git rev-parse HEAD > proof/commit.txt
           test ! -e .spm
           test ! -e build/DerivedData
+          # CPU JIT launches xcrun from the test host. Match the system default to the selected Xcode.
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          env -u DEVELOPER_DIR xcode-select -p | tee proof/xcode-default.txt
+          grep -Fx "$DEVELOPER_DIR" proof/xcode-default.txt
+          env -u DEVELOPER_DIR xcrun --find g++ | tee proof/cpu-compiler.txt
           xcodebuild -version | tee proof/xcode.txt
           grep -Fx 'Xcode 27.2' proof/xcode.txt
           grep -Fx 'Build version 27B52' proof/xcode.txt
@@ -88,6 +93,7 @@ jobs:
             suite=${id%%/*}
             result="$RUNNER_TEMP/$suite.xcresult"
             if ! HF_HUB_OFFLINE=1 TEST_RUNNER_HF_HUB_OFFLINE=1 \
+              TEST_RUNNER_DEVELOPER_DIR="$DEVELOPER_DIR" \
               xcodebuild test-without-building -project Halo.xcodeproj -scheme Halo \
               -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
               -clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
