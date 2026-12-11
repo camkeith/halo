@@ -159,14 +159,18 @@ import Testing
         let clicked = segment(2)
         let point = root.convert(NSPoint(x: clicked.midX, y: clicked.midY), to: nil)
         try await Task.sleep(for: .milliseconds(200))
-        func click(_ count: Int) async throws {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        func click(
+            _ count: Int, types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp],
+            flags: NSEvent.ModifierFlags = []
+        ) async throws {
+            for type in types {
                 let event = try #require(
                     NSEvent.mouseEvent(
-                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        with: type, location: point, modifierFlags: flags,
+                        timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count,
                         pressure: type == .leftMouseDown ? 1 : 0))
-                window.sendEvent(event)
+                NSApp.postEvent(event, atStart: false)
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
@@ -188,15 +192,27 @@ import Testing
         popovers.dismissEventImmediately()
         model.selection = nil
 
-        try await click(1)
-        try #require(await eventually { model.selection == .event(key) }, "Single click must reach the all-day bar.")
+        try await click(1, types: [.leftMouseDown])
         #expect(model.openPopover == nil)
-        #expect(window.childWindows?.contains(where: \.isVisible) != true)
+        try await click(1, types: [.leftMouseDragged, .leftMouseUp])
+        #expect(model.openPopover == nil)
+        strip.isMoving = true
+        try await click(1)
+        #expect(model.openPopover == nil)
+        strip.isMoving = false
+        try await click(1, flags: [.control])
+        #expect(model.openPopover == nil)
 
         try await click(1)
-        try await click(2)
-        try #require(await eventually { model.openPopover == .event(key) }, "Double-click must open the all-day bar.")
+        try #require(await eventually { model.openPopover == .event(key) })
+        #expect(model.selection == .event(key))
         try expectPopover(at: clicked)
+        let child = try #require(window.childWindows?.first(where: \.isVisible))
+        try await click(2)
+        try expectPopover(at: clicked)
+        #expect(child.isVisible)
+        try await click(1)
+        #expect(await eventually { !child.isVisible && model.openPopover == nil })
     }
 }
 
@@ -268,7 +284,7 @@ extension CalendarPointerTests {
         .enabled(if: AXIsProcessTrusted()),
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
     )
-    func monthPillSelectsOnClickAndOpensAnchoredDetailsOnDoubleClick() async throws {
+    func monthPillOpensCurrentAnchoredDetailsOnCompletedClick() async throws {
         let day = FakeCalendar.date(9)
         let harness = CalendarModelHarness(events: [
             CalendarModelHarness.event("Review", title: "Review", day: 9, hour: 10)
@@ -308,26 +324,37 @@ extension CalendarPointerTests {
         let primary = try #require(NSScreen.screens.first)
         let point = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: primary.frame.maxY - frame.midY))
 
-        func click(_ count: Int) async throws {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        func click(
+            _ count: Int, types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp],
+            flags: NSEvent.ModifierFlags = []
+        ) async throws {
+            for type in types {
                 let event = try #require(
                     NSEvent.mouseEvent(
-                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        with: type, location: point, modifierFlags: flags,
+                        timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: window.windowNumber, context: nil, eventNumber: count, clickCount: count,
                         pressure: type == .leftMouseDown ? 1 : 0))
-                window.sendEvent(event)
+                NSApp.postEvent(event, atStart: false)
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
 
-        try await click(1)
-        try #require(await eventually { model.selection == .event(key) }, "The pill must receive the click.")
+        try await click(1, types: [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
         #expect(model.openPopover == nil)
-        #expect(window.childWindows?.contains(where: \.isVisible) != true)
-
+        try await click(1, flags: [.control])
+        #expect(model.openPopover == nil)
         try await click(1)
+        try #require(await eventually { model.openPopover == .event(key) })
+        #expect(model.selection == .event(key))
+        let firstChild = try #require(window.childWindows?.first(where: \.isVisible))
         try await click(2)
-        try #require(await eventually { model.openPopover == .event(key) }, "Double-click must open details.")
+        #expect(firstChild.isVisible)
+        try await click(1)
+        try #require(await eventually { !firstChild.isVisible && model.openPopover == nil })
+        try #require(section.canGetEventInfo)
+        section.getEventInfo()
+        try #require(await eventually { model.openPopover == .event(key) })
         let children = window.childWindows?.filter(\.isVisible) ?? []
         #expect(children.count == 1)
         let child = try #require(children.first)

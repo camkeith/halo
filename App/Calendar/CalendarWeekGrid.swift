@@ -130,9 +130,12 @@ nonisolated enum CalendarBlockContent {
     }
 
     /// The state at `now`: past, or in progress with how far through and the minutes left.
-    static func state(_ occurrence: CalendarOccurrence, now: Date, selected: Bool, focused: Bool) -> EventBlockState {
+    static func state(_ occurrence: CalendarOccurrence, now: Date, selected: Bool, focused: Bool, hovered: Bool = false)
+        -> EventBlockState
+    {
         var state = EventBlockState(
-            isSelected: selected, isFocused: focused, isPast: occurrence.end <= now, status: status(occurrence))
+            isHovered: hovered, isSelected: selected, isFocused: focused, isPast: occurrence.end <= now,
+            status: status(occurrence))
         let length = occurrence.end.timeIntervalSince(occurrence.start)
         if !occurrence.isAllDay, occurrence.start <= now, now < occurrence.end, length > 0 {
             state.progress = now.timeIntervalSince(occurrence.start) / length

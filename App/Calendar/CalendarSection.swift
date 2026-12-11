@@ -303,11 +303,28 @@ import SwiftUI
         Task { await router.perform(item.action) }
     }
 
+    typealias MonthPillAction = (anchor: CalendarAnchor, open: () -> Void)
+    var monthPills: [OccurrenceKey: [Date: MonthPillAction]] = [:]
+    weak var lastMonthPill: CalendarAnchor?
+
+    private var selectedMonthPill: MonthPillAction? {
+        guard model.period.view == .month, model.service.access == .fullAccess,
+            case .event(let key) = model.selection, model.occurrences[key] != nil,
+            let pills = monthPills[key]
+        else { return nil }
+        let visible = pills.sorted { $0.key < $1.key }.map(\.value).filter {
+            guard let view = $0.anchor.view else { return false }
+            return view.window != nil && !view.visibleRect.isEmpty
+        }
+        return visible.first { $0.anchor === lastMonthPill } ?? visible.first
+    }
+
     var canGetEventInfo: Bool {
         guard !searching else { return false }
         if case .halo(.dictation, let id) = model.openPopover ?? model.selection {
             return settings.haloKinds.contains(.dictation) && popovers.canShowDictation(id, in: model)
         }
+        if model.period.view == .month { return selectedMonthPill != nil }
         return model.period.view == .day ? popovers.canFocusDayLedger(in: model) : canGetWeekEventInfo
     }
 
@@ -317,6 +334,8 @@ import SwiftUI
             popovers.toggleDictation(id, in: model, calendar: calendar)
         } else if model.period.view == .day {
             popovers.focusDayLedger(in: model)
+        } else if let pill = selectedMonthPill {
+            if model.openPopover != nil { popovers.dismissEventImmediately() } else { pill.open() }
         } else {
             getWeekEventInfo()
         }

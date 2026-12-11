@@ -22,7 +22,7 @@ import SwiftUI
 
     func show(
         beside anchor: NSView, reduceMotion: Bool, placementKind: AnchorKind = .block, content: some View,
-        fitContent: Bool = false,
+        fitContent: Bool = false, keepOpeningDoubleClick: Bool = false,
         outsideClick: ((NSEvent) -> Bool)? = nil, afterClose: (() -> Void)? = nil,
         handleKey: ((NSEvent) -> Bool)? = nil,
         keyboardClose: (() -> Void)? = nil,
@@ -84,7 +84,9 @@ import SwiftUI
             if suppressesAnchorActivation {
                 stopMonitoring()
             } else if let window, event.window === window {
-                suppressesAnchorActivation = outsideClick?(event) == true
+                let hitAnchor = outsideClick?(event) == true
+                if keepOpeningDoubleClick, hitAnchor, event.clickCount == 2 { return nil }
+                suppressesAnchorActivation = hitAnchor
                 close(immediately: placementKind == .header || suppressesAnchorActivation)
             }
             return event
@@ -380,6 +382,7 @@ import SwiftUI
         }
         if presenter.show(
             beside: positioning, reduceMotion: model.reduceMotion, content: content, fitContent: fitContent,
+            keepOpeningDoubleClick: period.view == .month || event.isAllDay,
             outsideClick: { [weak self] event in
                 guard event.type == .leftMouseDown, let anchor = self?.eventAnchor else { return false }
                 return anchor.bounds.intersection(anchor.visibleRect).contains(

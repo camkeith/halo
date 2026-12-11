@@ -8,7 +8,7 @@ import Testing
 @testable import Halo
 
 /// Month and Year (add-calendar-views D4): six rows always, two-line pill titles broken at a word, "+N more" counts,
-/// day numbers and Year days opening Day, a month title's double-click opening Month, the neutral Year shading and
+/// day numbers and Year days opening Day, a month title opening Month, the neutral Year shading and
 /// the 4 by 3 or 3 by 4 grid. Fake data only.
 @MainActor @Suite struct CalendarMonthYearViewTests {
     private let calendar = Calendar.current
@@ -142,7 +142,7 @@ import Testing
         #expect(december.filter { $0.shade == 1 }.map(\.dayNumber) == [8, 9, 10])
     }
 
-    @Test func aYearDayOpensDayAndAMonthTitleDoubleClickOpensMonth() {
+    @Test func yearNavigationUsesTheTargetMonthAndDay() {
         let harness = CalendarSectionHarness()
         let section = harness.section
         section.show(.year, containing: FakeCalendar.date(9))
@@ -154,6 +154,54 @@ import Testing
         section.openMonth(FakeCalendar.date(1, month: 6))
         #expect(harness.model.model.period.view == .month)
         #expect(harness.model.model.period.interval.start == FakeCalendar.date(1, month: 6))
+    }
+
+    @Test(
+        .enabled(if: AXIsProcessTrusted()),
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1")
+    )
+    func mountedYearTitleAndDayOpenTheirOwnDates() async throws {
+        let harness = CalendarSectionHarness()
+        let section = harness.section
+        let june = FakeCalendar.date(1, month: 6)
+        section.show(.year, containing: june)
+        let size = NSSize(width: 960, height: 640)
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let identifier = UUID().uuidString
+        window.setAccessibilityIdentifier(identifier)
+        window.contentView = NSHostingView(rootView: CalendarYearView(section: section))
+        window.makeKeyAndOrderFront(nil)
+        let screen = try #require(NSScreen.screens.first)
+        func clickButton(_ label: String) async throws {
+            func frame() -> CGRect? {
+                AXFrames.read(windowIdentifier: identifier).first {
+                    $0.role == "AXButton" && $0.label == label && !$0.frame.isEmpty
+                }?.frame
+            }
+            try #require(await eventually { frame() != nil })
+            let rect = try #require(frame())
+            let point = window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: screen.frame.maxY - rect.midY))
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                        pressure: type == .leftMouseDown ? 1 : 0))
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        try await clickButton(june.formatted(.dateTime.month(.wide)))
+        try #require(await eventually { section.model.period.view == .month })
+        #expect(section.model.period.interval.start == june)
+        section.show(.year, containing: june)
+        let day = FakeCalendar.date(3, month: 6)
+        try await clickButton(day.formatted(.dateTime.month(.wide).day()))
+        try #require(await eventually { section.model.period.view == .day })
+        #expect(section.model.period.interval.start == day)
     }
 
     @Test func yearIsFourByThreeOrThreeByFourUnder900Points() {

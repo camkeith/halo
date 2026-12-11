@@ -27,7 +27,7 @@ nonisolated enum CalendarMonthGrid {
 }
 
 /// Month (D4): the weekday row, then six weeks of cells. A day number opens Day on that date; a pill selects its
-/// event and a double-click opens its details; "+N more" opens the day's list without leaving Month.
+/// event and opens its details; "+N more" opens the day's list without leaving Month.
 struct CalendarMonthView: View {
     static let weekColumnWidth: CGFloat = 24
 
@@ -94,7 +94,7 @@ struct CalendarMonthView: View {
             .frame(height: MonthLayout<OccurrenceKey>.dayHeaderHeight)
             ForEach(day.pills, id: \.key) { pill in
                 if let occurrence = model.occurrences[pill.key] {
-                    CalendarMonthPill(pill: pill, occurrence: occurrence, width: width, section: section)
+                    CalendarMonthPill(day: day.date, pill: pill, occurrence: occurrence, width: width, section: section)
                 }
             }
             if let more = day.moreLabel {
@@ -118,6 +118,7 @@ struct CalendarMonthView: View {
 }
 
 private struct CalendarMonthPill: View {
+    let day: Date
     let pill: MonthPill<OccurrenceKey>
     let occurrence: CalendarOccurrence
     let width: CGFloat
@@ -133,18 +134,30 @@ private struct CalendarMonthPill: View {
             isSelected: model.selection == target, isFocused: focused || model.openPopover == target,
             isPast: occurrence.end <= section.now
         )
-        .background { CalendarAnchorView(anchor: anchor).allowsHitTesting(false) }
-        .gesture(
-            TapGesture(count: 2).onEnded { open(fromPointer: true) }
-                .exclusively(before: TapGesture().onEnded { model.selection = target })
-        )
+        .overlay {
+            CalendarEventPointerView(anchor: anchor, key: pill.key) { count in
+                if count == 1 { open(fromPointer: true) }
+            }
+        }
         .focusable()
         .focused($focused)
+        .onKeyPress(keys: [.return, .space]) { press in
+            guard press.modifiers.isEmpty else { return .ignored }
+            open(fromPointer: false)
+            return .handled
+        }
+        .onAppear {
+            section.monthPills[pill.key, default: [:]][day] = (anchor, { open(fromPointer: false) })
+        }
         .help(occurrence.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([occurrence.title, pill.time].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAction(named: Text("Show Event Details")) { open(fromPointer: false) }
         .onDisappear {
+            if section.monthPills[pill.key]?[day]?.anchor === anchor {
+                section.monthPills[pill.key]?[day] = nil
+                if section.monthPills[pill.key]?.isEmpty == true { section.monthPills[pill.key] = nil }
+            }
             // A sync can remove the pill before resolving the event. Its window anchor survives the read.
             if model.openPopover == target,
                 model.occurrences[pill.key] == nil || model.service.access != .fullAccess
@@ -157,8 +170,12 @@ private struct CalendarMonthPill: View {
 
     private func open(fromPointer: Bool) {
         let target = CalendarObjectKey.event(pill.key)
+        guard section.model.period.view == .month, section.model.service.access == .fullAccess,
+            let occurrence = section.model.occurrences[pill.key], let view = anchor.view,
+            !fromPointer || !section.popovers.dismissedByClick(on: target)
+        else { return }
         section.model.selection = target
-        guard let view = anchor.view, !fromPointer || !section.popovers.dismissedByClick(on: target) else { return }
+        section.lastMonthPill = anchor
         section.popovers.openMonthEvent(occurrence, in: section.model, calendar: section.calendar, at: view) {
             focused = true
         }
@@ -244,7 +261,7 @@ nonisolated enum CalendarYearGrid {
     }
 }
 
-/// Year (D4): twelve small months, 4 by 3, or 3 by 4 under 900 pt. A day opens Day; double-clicking a month's
+/// Year (D4): twelve small months, 4 by 3, or 3 by 4 under 900 pt. A day opens Day; a month's
 /// title opens Month.
 struct CalendarYearView: View {
     @Bindable var section: CalendarSection
@@ -285,13 +302,17 @@ struct CalendarYearView: View {
     private func monthView(_ month: YearMonth, width: CGFloat) -> some View {
         let cell = (width / 7).rounded(.down)
         return VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
-            Text(month.title)
-                .haloTextStyle(HaloTokens.Typography.headline)
-                .foregroundStyle(HaloTokens.Color.ink.color)
-                .onTapGesture(count: 2) { section.openMonth(month.month) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { section.openMonth(month.month) }
-                .help("Double-click to open \(month.title)")
+            Button {
+                section.openMonth(month.month)
+            } label: {
+                Text(month.title).haloTextStyle(HaloTokens.Typography.headline)
+            }
+            .buttonStyle(CalendarMonthTitleStyle())
+            .onKeyPress(.return) {
+                section.openMonth(month.month)
+                return .handled
+            }
+            .help("Open \(month.title)")
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: 0), count: 7), spacing: 2) {
                 ForEach(Array(month.days.enumerated()), id: \.offset) { _, day in
                     if day.isInMonth {
@@ -314,5 +335,19 @@ struct CalendarYearView: View {
                 }
             }
         }
+    }
+}
+
+private struct CalendarMonthTitleStyle: ButtonStyle {
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .background(
+                hovered || configuration.isPressed ? HaloTokens.Color.sidebarSelection.color : .clear,
+                in: RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+            )
+            .onHover { hovered = $0 }
     }
 }
