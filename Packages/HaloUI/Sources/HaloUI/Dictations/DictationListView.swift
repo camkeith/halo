@@ -87,7 +87,10 @@ public struct DictationListView: View {
                                 .frame(width: 1)
                                 .padding(.top, position.ordinal == 1 ? HaloTokens.Spacing.sm : 0)
                                 .padding(.bottom, position.ordinal == position.count ? HaloTokens.Spacing.sm : 0)
-                                .offset(x: HaloTokens.Layout.transcriptTimestampGutter + HaloTokens.Spacing.xs)
+                                .offset(
+                                    x: HaloTokens.Layout.contentInset + HaloTokens.Layout.transcriptTimestampGutter
+                                        + HaloTokens.Spacing.xs
+                                )
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
