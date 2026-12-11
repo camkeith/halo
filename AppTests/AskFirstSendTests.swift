@@ -160,7 +160,9 @@ import Testing
         let modelRoot = URL(filePath: NSTemporaryDirectory()).appending(path: "ask-models-\(UUID())")
         defer { try? FileManager.default.removeItem(at: modelRoot) }
         let fileSource = CountingFileSource()
-        let modelStore = ModelStore(root: modelRoot, source: fileSource, availableCapacity: { _ in Int64.max })
+        let egress = ModelEgressSettings(defaults: LibraryTestStore.defaults()).policy
+        let modelStore = ModelStore(
+            root: modelRoot, source: fileSource, egress: egress, availableCapacity: { _ in Int64.max })
         let resources = ResourceCoordinator(store: modelStore, models: [])
         let models = LanguageModelCoordinator(
             client: UnusedService(), installs: resources,
