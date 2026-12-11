@@ -135,7 +135,7 @@ The Dictations section SHALL list dictations newest first, grouped under day hea
 
 #### Scenario: Home lists dictations by their words
 - **WHEN** Home lists the library and it holds dictations
-- **THEN** each dictation row shows the start of its shown text ("Audio only" before it is transcribed) with its timestamp, a dictation still recording is not listed, and clicking a row opens that dictation in Dictations
+- **THEN** each dictation row shows the start of its shown text ("Audio only" before it is transcribed) with its timestamp, a dictation still recording is not listed, and clicking a Timeline or List row once opens that dictation over Home. Back restores the same Home row and scroll position
 
 ### Requirement: Row context menu
 Each Dictations row SHALL have a context menu with Copy, Play, Retry, Undo AI Edit when it applies, and Delete, offering only actions that can act on that row.

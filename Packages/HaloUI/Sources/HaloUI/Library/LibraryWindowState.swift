@@ -312,11 +312,11 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     mutating func openRow(_ route: LibraryRoute) {
+        guard path.isEmpty else { return }
         if destination == .section(.home), mode != .calendar, !isSearching,
             case .item(.dictation, _) = route
         {
             // Keep the Home collection mounted underneath so Back returns to its reading position.
-            guard path.isEmpty else { return }
             path.append(route)
             return
         }

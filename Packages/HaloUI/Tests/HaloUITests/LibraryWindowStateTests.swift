@@ -274,6 +274,9 @@ import Testing
         state.openRow(route)
         #expect(state.destination == .section(.dictations))
         #expect(state.path == [route])
+
+        state.openRow(.item(.dictation, "d2"))
+        #expect(state.path == [route])
     }
 
     /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root

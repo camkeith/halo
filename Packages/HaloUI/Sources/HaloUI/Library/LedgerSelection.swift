@@ -26,8 +26,8 @@ extension View {
 
     /// One row of a ledger: its words turn `onGraphite` on the focused selection, and it hands its table to the
     /// painter. `selected` is the row's own selection state.
-    func ledgerRow(selected: Bool) -> some View {
-        modifier(LedgerRowModifier(selected: selected))
+    func ledgerRow(selected: Bool, open: (@MainActor () -> Void)? = nil) -> some View {
+        modifier(LedgerRowModifier(selected: selected, open: open))
     }
 }
 
@@ -51,6 +51,7 @@ extension EnvironmentValues {
 
 private struct LedgerRowModifier: ViewModifier {
     let selected: Bool
+    let open: (@MainActor () -> Void)?
     @Environment(\.ledgerFocus) private var focus
     @Environment(\.ledgerHoveredRow) private var hoveredRow
     @Environment(\.ledgerOpenRow) private var openRow
@@ -60,7 +61,8 @@ private struct LedgerRowModifier: ViewModifier {
             .environment(\.ledgerOnGraphite, selected && (focus?.isFocused ?? false))
             .environment(\.ledgerSelected, selected)
             .background(
-                LedgerSelectionAnchor(focus: focus, selected: selected, hoveredRow: hoveredRow, openRow: openRow))
+                LedgerSelectionAnchor(
+                    focus: focus, selected: selected, hoveredRow: hoveredRow, openRow: openRow, open: open))
     }
 }
 
@@ -71,23 +73,31 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     let selected: Bool
     let hoveredRow: Int?
     let openRow: ((Int) -> Void)?
+    let open: (@MainActor () -> Void)?
 
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.focus = focus
         view.hoveredRow = hoveredRow
         view.openRow = openRow
+        view.open = open
         return view
     }
 
     func updateNSView(_ view: AnchorView, context: Context) {
         view.focus = focus
         view.openRow = openRow
-        if view.selected != selected || view.hoveredRow != hoveredRow || openRow != nil {
+        view.open = open
+        if view.selected != selected || view.hoveredRow != hoveredRow || openRow != nil || open != nil {
             view.selected = selected
             view.hoveredRow = hoveredRow
             view.attach()
         }
+    }
+
+    static func dismantleNSView(_ view: AnchorView, coordinator: ()) {
+        view.open = nil
+        view.openRow = nil
     }
 
     final class AnchorView: NSView {
@@ -95,6 +105,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         var selected = false
         var hoveredRow: Int?
         var openRow: ((Int) -> Void)?
+        var open: (@MainActor () -> Void)?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -113,7 +124,8 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
             var view = superview
             while let current = view, !(current is NSTableView) { view = current.superview }
             guard let table = view as? NSTableView else { return }
-            LedgerSelectionPainter.attach(to: table, focus: focus, hoveredRow: hoveredRow, openRow: openRow)
+            LedgerSelectionPainter.attach(
+                to: table, focus: focus, hoveredRow: hoveredRow, openRow: openRow, opensAnchoredRows: open != nil)
         }
     }
 }
@@ -129,7 +141,8 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     private static let painters = NSMapTable<NSTableView, LedgerSelectionPainter>.weakToStrongObjects()
 
     static func attach(
-        to table: NSTableView, focus: LedgerFocus?, hoveredRow: Int?, openRow: ((Int) -> Void)?
+        to table: NSTableView, focus: LedgerFocus?, hoveredRow: Int?, openRow: ((Int) -> Void)?,
+        opensAnchoredRows: Bool
     ) {
         let painter: LedgerSelectionPainter
         if let existing = painters.object(forKey: table) {
@@ -141,7 +154,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         if let focus { painter.focus = focus }
         painter.hoveredRow = hoveredRow
         painter.openRow = openRow
-        if openRow != nil { painter.installClick() }
+        if openRow != nil || opensAnchoredRows { painter.installClick() }
         painter.setNeedsRepaint()
     }
 
@@ -197,13 +210,29 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 
     @objc private func didClick(_ sender: NSTableView) {
+        let clickedRow = sender.clickedRow
+        let open = openRow
+        let event = NSApp.currentEvent
+        let openAnchoredRow =
+            clickedRow >= 0 && open == nil
+            ? sender.rowView(atRow: clickedRow, makeIfNecessary: false).flatMap(Self.rowAction(in:)) : nil
         if let tableAction { NSApp.sendAction(tableAction, to: tableTarget, from: sender) }
-        guard let event = NSApp.currentEvent,
+        guard let event,
             event.type == .leftMouseDown || event.type == .leftMouseUp,
             event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
-            sender.clickedRow >= 0
+            clickedRow >= 0
         else { return }
-        openRow?(sender.clickedRow)
+        open?(clickedRow)
+        openAnchoredRow?()
+    }
+
+    private static func rowAction(in view: NSView) -> (@MainActor () -> Void)? {
+        guard !view.isHidden else { return nil }
+        if let anchor = view as? LedgerSelectionAnchor.AnchorView { return anchor.open }
+        for subview in view.subviews {
+            if let open = rowAction(in: subview) { return open }
+        }
+        return nil
     }
 
     @objc private func didDoubleClick(_ sender: NSTableView) {

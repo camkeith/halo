@@ -17,14 +17,15 @@ struct LibraryTimelineView: View {
             ForEach(state.timelineDays) { day in
                 DayHeaderRow(header: day.header, date: day.date)
                 ForEach(day.rows) { row in
+                    let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
                         copy: copyAction(row.kind, row.itemID, actions: actions),
-                        open: libraryRowOpen(row.id, state: $state, canOpen: canOpen)
+                        open: open
                     )
-                    .ledgerRow(selected: state.selection.contains(row.id))
+                    .ledgerRow(selected: state.selection.contains(row.id), open: open)
                     .tag(row.id)
                     .draggable(row.id)
                 }
@@ -228,20 +229,24 @@ struct TimelineRowView: View {
             Color.clear.frame(width: Self.trailingSlot, height: 0)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
         .background {
             if hovering, !selected, open != nil {
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
                     .fill(HaloTokens.Color.selection.color.opacity(0.6))
-                    .padding(.horizontal, -HaloTokens.Spacing.sm)
+                    .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
                     .allowsHitTesting(false)
             }
         }
-        .ledgerPrimaryClick(open)
-        .overlay(alignment: .trailing) { trailingSlot }
+        .overlay(alignment: .trailing) {
+            trailingSlot
+                .padding(.trailing, HaloTokens.Layout.contentInset)
+        }
         .onHover { hovering = $0 }
-        .listRowInsets(LedgerInsets.row)
+        .listRowInsets(EdgeInsets())
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
-        .ledgerRuleInset()
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + HaloTokens.Layout.contentInset }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - HaloTokens.Layout.contentInset }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityActions {
@@ -326,14 +331,6 @@ enum LedgerInsets {
 }
 
 extension View {
-    func ledgerPrimaryClick(_ action: (@MainActor () -> Void)?) -> some View {
-        contentShape(Rectangle())
-            .gesture(
-                TapGesture().modifiers([]).onEnded { action?() },
-                including: action == nil ? .subviews : .all
-            )
-    }
-
     /// Ends the row's rule at the trailing content inset, as it starts at the leading one, so no rule runs into
     /// the window's edge.
     func ledgerRuleInset() -> some View {
@@ -443,6 +440,7 @@ struct OrganizeMenu: View {
 /// (`RowInk`); the selection is drawn with tokens (`ledgerSelection`), as Timeline's is. The table owns its scroll view; the Lens bar is pinned above its header with a hard scroll edge.
 struct LibraryTableView: View {
     @Binding var state: LibraryWindowState
+    let rows: [ListRow]
     let actions: LibraryActions
     let canOpen: (LibraryRoute) -> Bool
     @State private var hoveredID: String?
@@ -501,7 +499,7 @@ struct LibraryTableView: View {
                 .width(min: 64, ideal: 88)
             }
         } rows: {
-            ForEach(state.listRows) { row in
+            ForEach(rows) { row in
                 TableRow(row)
                     .draggable(row.id)
                     .onHover { inside in
@@ -515,11 +513,10 @@ struct LibraryTableView: View {
         .scrollContentBackground(.hidden)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .ledgerSelection(
-            hoveredRow: state.listRows.firstIndex { row in
+            hoveredRow: rows.firstIndex { row in
                 row.id == hoveredID && canOpen(.item(row.kind, row.itemID))
             },
             openRow: { index in
-                let rows = state.listRows
                 guard rows.indices.contains(index) else { return }
                 libraryRowOpen(rows[index].id, state: $state, canOpen: canOpen)?()
             }
