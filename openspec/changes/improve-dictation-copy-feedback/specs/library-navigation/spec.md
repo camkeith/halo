@@ -20,6 +20,10 @@ Copyable rows SHALL show the Copy icon at the trailing edge on hover or focused 
 - **WHEN** the pointer rests on a dictation row in Home and Copy is clicked
 - **THEN** the dictation's text is on the pasteboard, the trailing copy icon shows a checkmark for two seconds, and the row's time stays visible
 
+#### Scenario: Copy existing text while retrying transcription
+- **WHEN** a row's existing text is successfully copied during a retry
+- **THEN** its trailing slot shows the checkmark for the confirmation interval and resumes the Writing motion if the retry is still running
+
 #### Scenario: Copy repeatedly in dictation detail
 - **WHEN** the user copies the displayed dictation twice before the first confirmation expires
 - **THEN** the detail icon holds the checkmark for two seconds from the second success and then returns to Copy

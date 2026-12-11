@@ -249,10 +249,10 @@ struct TimelineRowView: View {
     /// Copy, or the Writing motion while a transcription runs, in a slot every row reserves.
     @ViewBuilder private var trailingSlot: some View {
         ZStack {
-            if transcribing {
-                TranscribingMark(size: 16)
-            } else if let copy {
+            if let copy, copied || !transcribing {
                 LedgerCopyButton(copied: copied, hovered: hovering, action: copy)
+            } else if transcribing {
+                TranscribingMark(size: 16)
             }
         }
         .frame(width: Self.trailingSlot, alignment: .trailing)
