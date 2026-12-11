@@ -1,3 +1,4 @@
+import Foundation
 import HaloCore
 import Testing
 
@@ -281,7 +282,14 @@ import Testing
         _ = rules(input)
         // The fastest of five runs, so a test scheduled off the CPU while the suite runs in parallel does not fail.
         let clock = ContinuousClock()
-        let elapsed = (0..<5).map { _ in clock.measure { _ = rules(input) } }.min() ?? .zero
+        let samples = (0..<5).map { _ in clock.measure { _ = rules(input) } }
+        let elapsed = samples.min() ?? .zero
+        let nanoseconds = samples.map {
+            $0.components.seconds * 1_000_000_000 + $0.components.attoseconds / 1_000_000_000
+        }
+        let process = ProcessInfo.processInfo
+        let launch = process.environment["HALO_PROOF_LAUNCH"] ?? "unknown"
+        print("PROOF90 HaloCoreTests/CleanupRulesTests/applyIsFast() ns=\(nanoseconds) launch=\(launch) pid=\(process.processIdentifier)")
         #expect(elapsed < .milliseconds(5))
     }
 }

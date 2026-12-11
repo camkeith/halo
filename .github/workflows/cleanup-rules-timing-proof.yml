@@ -1,0 +1,36 @@
+name: Cleanup rules timing proof
+on:
+  push:
+    branches: [codex/proof-90-cleanup-timing]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 160
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Record runner and toolchain
+        run: |
+          mkdir proof
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          test "$(uname -m)" = arm64
+          test "$(xcodebuild -version | head -1)" = 'Xcode 26.0.1'
+          { git rev-parse HEAD; sw_vers; uname -a; xcodebuild -version; swift --version; sysctl hw.ncpu hw.memsize; } | tee proof/runner.txt
+      - name: Measure SwiftPM pairs
+        run: python3 .github/cleanup-timing-proof.py swift
+      - name: Measure Xcode pairs
+        if: '!cancelled()'
+        run: |
+          make bootstrap
+          python3 .github/cleanup-timing-proof.py xcode
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cleanup-timing-proof
+          path: proof/
+          retention-days: 7
