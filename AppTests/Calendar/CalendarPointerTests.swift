@@ -174,6 +174,9 @@ import Testing
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
+        let focusGrid = DayStripScrollView(frame: .zero)
+        root.addSubview(focusGrid)
+        popovers.weekGrid = focusGrid
         let originalSubviews = root.subviews
         func expectPopover(at expectedSegment: NSRect) throws {
             let children = window.childWindows?.filter(\.isVisible) ?? []
@@ -200,6 +203,8 @@ import Testing
         try await click(1)
         #expect(model.openPopover == nil)
         strip.isMoving = false
+        try await click(1, types: [.rightMouseDown, .rightMouseUp])
+        #expect(model.openPopover == nil)
         try await click(1, flags: [.control])
         #expect(model.openPopover == nil)
 
@@ -207,12 +212,49 @@ import Testing
         try #require(await eventually { model.openPopover == .event(key) })
         #expect(model.selection == .event(key))
         try expectPopover(at: clicked)
-        let child = try #require(window.childWindows?.first(where: \.isVisible))
+        let visible = window.childWindows?.first(where: \.isVisible)
+        let child = try #require(visible)
         try await click(2)
         try expectPopover(at: clicked)
         #expect(child.isVisible)
         try await click(1)
         #expect(await eventually { !child.isVisible && model.openPopover == nil })
+        try await click(1)
+        try #require(await eventually { model.openPopover == .event(key) })
+        let reopened = window.childWindows?.first(where: \.isVisible)
+        let detail = try #require(reopened)
+        let escape = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: detail.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        NSApp.sendEvent(escape)
+        try #require(await eventually { model.openPopover == nil && window.firstResponder === focusGrid })
+        #expect(model.selection == .event(key))
+
+        let day = FakeCalendar.date(9)
+        model.show(CalendarPeriod(view: .day, interval: DateInterval(start: day, duration: 86400)))
+        model.setDayLedgerDisplay(calendar: calendar, showDeclined: true)
+        try #require(await harness.drawn(["retreat"]))
+        let ledger = NSTextField(frame: .zero)
+        root.addSubview(ledger)
+        popovers.dayGrid = focusGrid
+        popovers.dayLedgerRoot = ledger
+        try await click(1)
+        #expect(model.dayLedgerEvent?.key == key && window.firstResponder === focusGrid)
+        try await click(2)
+        #expect(window.firstResponder === ledger || window.firstResponder === ledger.currentEditor())
+        try await click(1)
+        #expect(popovers.focusDayLedger(in: model))
+        #expect(model.openPopover == nil)
+
+        try await click(1, types: [.leftMouseDown])
+        harness.database.remove(itemID: "retreat")
+        harness.refetch()
+        try #require(await harness.drawn([]))
+        try await click(1, types: [.leftMouseUp])
+        #expect(model.openPopover == nil)
+
     }
 }
 
@@ -342,12 +384,15 @@ extension CalendarPointerTests {
 
         try await click(1, types: [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
         #expect(model.openPopover == nil)
+        try await click(1, types: [.rightMouseDown, .rightMouseUp])
+        #expect(model.openPopover == nil)
         try await click(1, flags: [.control])
         #expect(model.openPopover == nil)
         try await click(1)
         try #require(await eventually { model.openPopover == .event(key) })
         #expect(model.selection == .event(key))
-        let firstChild = try #require(window.childWindows?.first(where: \.isVisible))
+        let firstVisible = window.childWindows?.first(where: \.isVisible)
+        let firstChild = try #require(firstVisible)
         try await click(2)
         #expect(firstChild.isVisible)
         try await click(1)
@@ -373,6 +418,24 @@ extension CalendarPointerTests {
         try #require(await eventually { !child.isVisible && model.openPopover == nil })
         #expect(model.selection == .event(key))
         #expect(await eventually { window.isKeyWindow && focusedMonthPill() })
+        let accessible = try #require(pillNode())
+        var names: CFArray?
+        try #require(AXUIElementCopyActionNames(accessible.element, &names) == .success)
+        let detailsAction = (names as? [String])?.first { name in
+            var description: CFString?
+            AXUIElementCopyActionDescription(accessible.element, name as CFString, &description)
+            return name == "Show Event Details" || (description as String?) == "Show Event Details"
+        }
+        let action = try #require(detailsAction)
+        try #require(AXUIElementPerformAction(accessible.element, action as CFString) == .success)
+        try #require(await eventually { model.openPopover == .event(key) })
+        section.popovers.dismissEventImmediately()
+        try await click(1, types: [.leftMouseDown])
+        harness.database.setAuthorization(.denied)
+        harness.backend.postChange()
+        try #require(await eventually { model.service.access == .denied && model.occurrences.isEmpty })
+        try await click(1, types: [.leftMouseUp])
+        #expect(model.openPopover == nil)
     }
 
     private func focusedMonthPill() -> Bool {

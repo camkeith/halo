@@ -176,14 +176,17 @@ import Testing
         window.contentView = NSHostingView(rootView: CalendarYearView(section: section))
         window.makeKeyAndOrderFront(nil)
         let screen = try #require(NSScreen.screens.first)
-        func clickButton(_ label: String) async throws {
-            func frame() -> CGRect? {
+        func button(_ label: String) async throws -> AXFrames.Node {
+            func node() -> AXFrames.Node? {
                 AXFrames.read(windowIdentifier: identifier).first {
                     $0.role == "AXButton" && $0.label == label && !$0.frame.isEmpty
-                }?.frame
+                }
             }
-            try #require(await eventually { frame() != nil })
-            let rect = try #require(frame())
+            try #require(await eventually { node() != nil })
+            return try #require(node())
+        }
+        func clickButton(_ label: String) async throws {
+            let rect = try await button(label).frame
             let point = window.convertPoint(fromScreen: NSPoint(x: rect.midX, y: screen.frame.maxY - rect.midY))
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try #require(
@@ -197,6 +200,32 @@ import Testing
         try await clickButton(june.formatted(.dateTime.month(.wide)))
         try #require(await eventually { section.model.period.view == .month })
         #expect(section.model.period.interval.start == june)
+        section.show(.year, containing: june)
+        let title = june.formatted(.dateTime.month(.wide))
+        let axTitle = try await button(title)
+        try #require(AXUIElementPerformAction(axTitle.element, kAXPressAction as CFString) == .success)
+        try #require(await eventually { section.model.period.view == .month })
+        #expect(section.model.period.interval.start == june)
+        for (character, keyCode) in [("\r", UInt16(36)), (" ", UInt16(49))] {
+            section.show(.year, containing: june)
+            let target = try await button(title)
+            let result = AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            try #require(result == .success)
+            let event = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: character,
+                    charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
+            NSApp.sendEvent(event)
+            let release = try #require(
+                NSEvent.keyEvent(
+                    with: .keyUp, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: character,
+                    charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
+            NSApp.sendEvent(release)
+            try #require(await eventually { section.model.period.view == .month })
+            #expect(section.model.period.interval.start == june)
+        }
         section.show(.year, containing: june)
         let day = FakeCalendar.date(3, month: 6)
         try await clickButton(day.formatted(.dateTime.month(.wide).day()))

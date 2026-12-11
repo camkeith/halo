@@ -598,6 +598,7 @@ import Testing
 /// Reads labels, roles and frames of a window's accessibility tree on this process (as `AXTree` does, with frames).
 @MainActor enum AXFrames {
     struct Node {
+        let element: AXUIElement
         let role: String
         let label: String
         let frame: CGRect
@@ -621,7 +622,7 @@ import Testing
         var label = string(element, kAXDescriptionAttribute) ?? ""
         if label.isEmpty { label = string(element, kAXTitleAttribute) ?? "" }
         if label.isEmpty, role == "AXStaticText" { label = string(element, kAXValueAttribute) ?? "" }
-        nodes.append(Node(role: role, label: label, frame: frame(element)))
+        nodes.append(Node(element: element, role: role, label: label, frame: frame(element)))
         for child in children(of: element) { visit(child, depth: depth + 1, into: &nodes) }
     }
 
