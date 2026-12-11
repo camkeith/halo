@@ -957,7 +957,7 @@ import Testing
 
         try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
         try await rig.waitForTypedLine()
-        try await rig.typeDifferentStartDraft()
+        try await rig.typeDifferentStartDraft(phase: "initial nested picker before Escape")
         try await rig.press(.escape)
         try await requirePickerCondition { rig.pickerWindow == nil }
         #expect(parent.isShown, "Esc closed the parent popover too")
@@ -969,7 +969,7 @@ import Testing
         // A click on the parent closes the picker as a click outside and leaves the parent open.
         try await PickerRig.clickInside(parentWindow, at: rig.innerFieldPoint())
         try await rig.waitForTypedLine()
-        try await rig.typeDifferentStartDraft()
+        try await rig.typeDifferentStartDraft(phase: "reopened nested picker before outside click")
         try await rig.click(at: NSPoint(x: 20, y: 12), in: parentWindow)
         try await requirePickerCondition { rig.pickerWindow == nil }
         #expect(parent.isShown)
@@ -1590,10 +1590,17 @@ import Testing
     }
 
     /// Make the draft visibly different from the fields' initial Friday at 3 PM before testing a close path.
-    func typeDifferentStartDraft() async throws {
+    func typeDifferentStartDraft(
+        phase: String = "picker draft", sourceLocation: SourceLocation = #_sourceLocation
+    ) async throws {
         try await type("thu")
-        try await requirePickerCondition {
-            pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label == "Apply Thu, Dec 10, 3:00 PM" }
+        let expected = "Apply Thu, Dec 10, 3:00 PM"
+        try await requirePickerCondition(
+            "\(phase) to show '\(expected)', found \(pickerItems.filter { $0.id == DatePickerIdentifier.apply }.map(\.label)), "
+                + "editor text \(String(reflecting: editedText)), \(report)",
+            sourceLocation: sourceLocation
+        ) {
+            pickerItems.contains { $0.id == DatePickerIdentifier.apply && $0.label == expected }
         }
     }
 
