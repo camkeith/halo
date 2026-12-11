@@ -262,10 +262,11 @@ import Testing
             menu.dictationItem, menu.pauseItem, menu.pasteItem, menu.copyItem, menu.recordItem, menu.modeItem,
             menu.hideItem, menu.insertItem, menu.cancelItem,
         ].compactMap { $0.accessibilityLabel() }
-        let helps = DialCatalog.all(chord: "Fn").map(\.help)
-        for help in helps {
-            #expect(labels.contains(help))
-            #expect(!help.isEmpty)
+        let controls = DialModel().controls + DialModel(layout: .capturing).controls
+        #expect(menu.menu.item(withTitle: "Ask Halo…") == nil)
+        for control in controls {
+            #expect(labels.contains(control.help))
+            #expect(!control.help.isEmpty)
         }
     }
 
