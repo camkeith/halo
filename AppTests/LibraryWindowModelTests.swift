@@ -350,6 +350,10 @@ import Testing
         let erased = try await store.store.insertNote(title: "Old", body: "a", createdAt: LibraryFixtures.now)
         let kept = try await store.store.insertNote(title: "Plan", body: "b", createdAt: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
 
         model.makeActions().tagNotes([erased, kept], "review")
         try await waitUntil { undo.canUndo }
@@ -357,10 +361,9 @@ import Testing
         try await store.store.deleteNoteNow(id: erased)
 
         undo.undo()
-        try await waitUntil { model.state.alert != nil }
-        #expect(model.state.alert == .undoUnavailable("This change can't be undone because a note in it was erased."))
-        #expect(model.state.alert?.isNotice == true)
-        #expect(model.state.copy(for: .undoKeptLaterChange).confirm == "OK")
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["Nothing was undone This change can't be undone because a note in it was erased."])
+        #expect(model.state.alert == nil)
         #expect(!undo.canRedo)
         #expect(try await store.store.tags().first?.noteCount == 1)
     }
@@ -373,14 +376,54 @@ import Testing
         let note = try await store.store.insertNote(title: "Plan", body: "a", createdAt: LibraryFixtures.now)
         try await store.store.tagNotes(ids: [note], path: "project/halo", at: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
         try await store.store.tagNotes(ids: [note], path: "work/halo", at: LibraryFixtures.now)
+        let tagPathsBefore = try await store.store.tags().map(\.path).sorted()
         let project = try #require(try await store.store.tags().first { $0.path == "project/halo" }).id
 
         model.makeActions().renameTag(project, "work/halo")
-        try await waitUntil { model.state.alert != nil }
-        #expect(model.state.alert == .changeNotMade("Another tag already has one of the new names."))
-        #expect(model.state.alert?.isNotice == true)
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["This change wasn't made Another tag already has one of the new names."])
+        #expect(model.state.alert == nil)
+        #expect(try await store.store.tags().map(\.path).sorted() == tagPathsBefore)
         #expect(!undo.canUndo)
+    }
+
+    @Test func undoKeepsALaterMoveAndRedoesOnlyTheRevertedMove() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        for name in ["Work", "Archive"] {
+            try await store.store.createFolder(name: name, parentID: nil, at: LibraryFixtures.now)
+        }
+        let folders = try await store.store.folders()
+        let work = try #require(folders.first { $0.name == "Work" }).id
+        let archive = try #require(folders.first { $0.name == "Archive" }).id
+        let first = try await store.store.insertNote(title: "First", body: "", createdAt: LibraryFixtures.now)
+        let second = try await store.store.insertNote(title: "Second", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        model.makeActions().fileNotes([first, second], work)
+        try await waitUntil { undo.canUndo }
+        try await store.store.fileNotes(ids: [first], folderID: archive, at: Date())
+        undo.undo()
+        try await waitUntil { !announcements.isEmpty }
+        #expect(
+            announcements == [
+                "Part of this change was kept It changed again afterward, so Undo left the newer version."
+            ])
+        try await waitUntil { model.state.snapshot.notes.first { $0.id == first }?.folderID == archive }
+        #expect(model.state.snapshot.notes.first { $0.id == second }?.folderID == nil)
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { model.state.snapshot.notes.first { $0.id == second }?.folderID == work }
+        #expect(model.state.snapshot.notes.first { $0.id == first }?.folderID == archive)
+        #expect(announcements.count == 1)
     }
 
     // MARK: Load states (D20)

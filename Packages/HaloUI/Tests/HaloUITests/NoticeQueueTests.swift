@@ -27,6 +27,26 @@ import Testing
 
     // MARK: The hotkey and dictation
 
+    @Test func operationResultsWaitForDeliveryAndAnnounceOnlyOnce() {
+        var queue = restingQueue { $0.presenting = true }
+        queue.post(C.library(.undoUnavailable(.expired)), at: 10)
+        let newest = C.library(.undoUnavailable(.erased))
+        queue.post(newest, at: 11)
+        queue.hotkeyDown(at: 12)
+        queue.update(with(queue) { $0.presenting = false }, at: 13)
+        #expect(queue.visible == nil)
+        #expect(queue.takeAnnouncements().isEmpty)
+        queue.update(with(queue) { $0.dictationActive = false }, at: 14)
+        #expect(queue.visible?.notice == newest)
+        #expect(queue.takeAnnouncements() == [newest.announce])
+        queue.update(with(queue) { $0.locked = true }, at: 15)
+        queue.update(with(queue) { $0.locked = false }, at: 16)
+        #expect(queue.visible?.notice == newest)
+        #expect(queue.takeAnnouncements().isEmpty)
+        queue.close(at: 17)
+        #expect(queue.statusFigure(at: 17) == nil)
+    }
+
     @Test func theHotkeyRetractsAP1ToTheMenuLineAsUnseen() {
         var queue = restingQueue()
         queue.post(C.d1(app: "Figma"), at: 10)
@@ -612,7 +632,7 @@ import Testing
             queue.post(notice, at: 100)
             #expect(queue.visible?.notice == notice, "\(notice.row)")
             #expect(queue.visible?.deadline == 100 + notice.life, "\(notice.row)")
-            let hasNoHome = notice.row == .c2 || notice.row == .t1 || notice.row == .personal
+            let hasNoHome = [.c2, .t1, .personal, .operationResult].contains(notice.row)
             #expect((notice.home == .none) == hasNoHome, "\(notice.row)")
         }
     }

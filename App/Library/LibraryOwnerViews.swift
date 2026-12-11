@@ -80,8 +80,7 @@ enum LibraryOwnerViews {
         actions.delete = { [weak library, weak dictations] id in
             Task {
                 guard let dictations else { return }
-                let result = await dictations.delete(id: id)
-                if result == .cleanupIncomplete { library?.state.alert = .dictationCleanupIncomplete }
+                await dictations.delete(id: id)
                 guard !dictations.summaries.contains(where: { $0.id == id }) else { return }
                 library?.state.path.removeAll { $0 == .item(.dictation, id) }
             }

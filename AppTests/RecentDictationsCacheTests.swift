@@ -483,6 +483,8 @@ import Testing
         var revoked: Set<String> = []
         var audioAtCommit: [String] = []
         var announcements: [String] = []
+        let resultCenter = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
         let shelfStarted = RetryGate()
         let releaseShelf = RetryGate()
         let shelf = CountingStore(
@@ -532,6 +534,7 @@ import Testing
                     audioAtCommit = fixture.audioFiles().filter { $0.hasPrefix("Audio/") }
                     AppDelegate.revokeDeletedDictations(ids, recent: cache, notices: rig.notices)
                 },
+                postLibraryOutcome: { resultCenter.post(NoticeCatalog.library($0)) },
                 announce: { announcements.append($0) }))
         await model.attach(fixture.store)
         let changes = await history.changes()
@@ -578,7 +581,7 @@ import Testing
         } else {
             #expect(await model.delete(id: id) == expectedResult)
             #expect(model.deleteFailedID == nil)
-            #expect(announcements == (warning.map { [$0] } ?? []))
+            #expect(announcements == (warning.map { ["Erasure incomplete " + $0] } ?? []))
         }
         #expect(try await fixture.store.dictation(id: id) == nil)
         #expect((try await fixture.store.dictation(id: other) == nil) == bulk)

@@ -42,6 +42,44 @@ public enum NoticeCatalog {
         return notice
     }
 
+    public enum LibraryOutcome: Hashable, Sendable {
+        public enum Refusal: String, Sendable {
+            case tagExists = "Another tag already has one of the new names."
+            case invalidFolder = "Another folder in the same place already has that name, or the folder is gone."
+            case invalidTag = "Tags use letters, digits, _ and -, with / between levels."
+            case failed = "Halo couldn't save the change to your library."
+        }
+
+        public enum UndoFailure: String, Sendable {
+            case erased = "This change can't be undone because a note in it was erased."
+            case expired = "This change is too old to undo."
+            case failed = "Halo couldn't undo the change to your library."
+        }
+
+        case changeNotMade(Refusal)
+        case undoUnavailable(UndoFailure)
+        case undoKeptLaterChange
+        case dictationCleanupIncomplete
+    }
+
+    public static func library(_ outcome: LibraryOutcome) -> HaloNotice {
+        let copy: (key: String, title: String, detail: String)
+        switch outcome {
+        case .changeNotMade(let reason):
+            copy = ("library.write", "This change wasn't made", reason.rawValue)
+        case .undoUnavailable(let reason):
+            copy = ("library.undo", "Nothing was undone", reason.rawValue)
+        case .undoKeptLaterChange:
+            copy = (
+                "library.undo", "Part of this change was kept",
+                "It changed again afterward, so Undo left the newer version."
+            )
+        case .dictationCleanupIncomplete:
+            copy = ("library.erasure", "Erasure incomplete", DictationsCopy.deleteCleanupIncomplete)
+        }
+        return make(.operationResult, key: copy.key, .p1, .warning, nil, copy.title, copy.detail, nil, home: .none)
+    }
+
     // MARK: P0, blockers at the hotkey
 
     /// B1: the hotkey with Microphone not granted.

@@ -275,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .idle, .inserted, .failed: false
                     }
                 },
+                postLibraryOutcome: { [weak self] in self?.postLibraryOutcome($0) },
                 glossary: { wiring.vocabulary.glossary },
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
@@ -441,9 +442,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices?.dictationsDeleted(sessions)
     }
 
+    private func postLibraryOutcome(_ outcome: NoticeCatalog.LibraryOutcome) {
+        notices?.post(NoticeCatalog.library(outcome))
+    }
+
     private func makeLibraryModel() -> LibraryWindowModel {
         let model = LibraryWindowModel(store: localStore)
         model.host = LibraryWindowModel.Host(
+            postOutcome: { [weak self] in self?.postLibraryOutcome($0) },
             openSettings: { [weak self] tab in
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
             },

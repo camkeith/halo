@@ -51,6 +51,7 @@ extension LocalStore: DictationsStore {}
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
+        var postLibraryOutcome: @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in }
         /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
@@ -511,7 +512,7 @@ extension LocalStore: DictationsStore {}
         case .failed:
             deleteFailedID = id
             environment.announce(DictationsCopy.deleteFailed)
-        case .cleanupIncomplete: environment.announce(DictationsCopy.deleteCleanupIncomplete)
+        case .cleanupIncomplete: environment.postLibraryOutcome(.dictationCleanupIncomplete)
         case .finished: break
         }
         return result

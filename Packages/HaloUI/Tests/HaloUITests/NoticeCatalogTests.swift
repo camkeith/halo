@@ -27,7 +27,8 @@ enum NoticeFixtures {
             NoticeCatalog.m4(modelID: "parakeet-ultra", modelName: model, neededGB: 1.2, freeGB: 0.4),
             NoticeCatalog.m5(modelID: "parakeet-ultra", modelName: model),
             NoticeCatalog.m2(modelID: "parakeet-ultra", modelName: model), NoticeCatalog.m6(count: 2),
-            NoticeCatalog.c2(), NoticeCatalog.personal(id: UUID(), confirmation: true, actionable: true),
+            NoticeCatalog.library(.dictationCleanupIncomplete), NoticeCatalog.c2(),
+            NoticeCatalog.personal(id: UUID(), confirmation: true, actionable: true),
         ]
     }
 }
@@ -76,7 +77,7 @@ enum NoticeFixtures {
 
     @Test func everyRowButTheConfirmationAndTheTipHasAHome() {
         for notice in all {
-            if notice.row == .c2 || notice.row == .t1 || notice.row == .personal {
+            if notice.row == .c2 || notice.row == .t1 || notice.row == .personal || notice.row == .operationResult {
                 #expect(notice.home == .none, "\(notice.row)")
             } else {
                 #expect(notice.home != .none, "\(notice.row)")
@@ -89,7 +90,7 @@ enum NoticeFixtures {
             .p0: [.b1, .b2, .b4, .b5],
             .p1: [
                 .d1, .d2, .d3, .d4, .d5, .d6, .d7, .d8, .d9, .d10, .d11, .d12, .d13, .noTextFieldUncopied,
-                .pasteboardRejected, .c1, .t1, .personal,
+                .pasteboardRejected, .c1, .t1, .personal, .operationResult,
             ],
             .p2: [.h1, .h2, .h3, .h4, .h5, .l1, .m3, .m4, .m5],
             .p3: [.m2, .m6, .c2],

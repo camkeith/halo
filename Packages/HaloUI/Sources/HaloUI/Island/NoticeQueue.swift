@@ -175,8 +175,10 @@ public struct NoticeQueue: Sendable {
             visible = nil
             retract(shown, at: time)
         }
-        for entry in pending where entry.notice.tier == .p1 { route(entry.notice, at: time, announce: false) }
-        pending.removeAll { $0.notice.tier <= .p1 }
+        for entry in pending where entry.notice.tier == .p1 && entry.notice.row != .operationResult {
+            route(entry.notice, at: time, announce: false)
+        }
+        pending.removeAll { $0.notice.tier <= .p1 && $0.notice.row != .operationResult }
     }
 
     public mutating func update(_ new: Conditions, at time: TimeInterval) {
@@ -188,7 +190,10 @@ public struct NoticeQueue: Sendable {
                 visible = nil
                 retract(shown, at: time)
             }
-            pending.removeAll { $0.notice.tier == .p0 || ($0.notice.tier == .p1 && $0.notice.row != .d8) }
+            pending.removeAll {
+                $0.notice.tier == .p0
+                    || ($0.notice.tier == .p1 && $0.notice.row != .d8 && $0.notice.row != .operationResult)
+            }
         }
         if old.locked && !new.locked { repostAwaiting() }
         if let shown = visible {
@@ -403,6 +408,9 @@ public struct NoticeQueue: Sendable {
         if notice.row == .t1 && (conditions.presenting || conditions.hidden || conditions.fullScreen) {
             return .drop
         }
+        if notice.row == .operationResult && (conditions.locked || conditions.hidden || conditions.presenting) {
+            return .wait
+        }
         if conditions.locked { return tier >= .p2 || notice.row == .d8 ? .wait : .route }
         if conditions.presenting { return .route }
         if conditions.hidden && tier != .p0 { return .route }
@@ -501,6 +509,11 @@ public struct NoticeQueue: Sendable {
         case .p0:
             if shown.notice.home == .menuLine { menu = Held(notice: shown.notice, until: time + Self.menuLineLife) }
         case .p1:
+            if shown.notice.row == .operationResult {
+                list.insert(
+                    Entry(notice: shown.notice, surface: shown.surface, returnShow: false, announced: true), at: 0)
+                return
+            }
             if shown.notice.row == .c1 { return }
             if !conditions.locked {
                 route(shown.notice, at: time, announce: false)
@@ -526,7 +539,9 @@ public struct NoticeQueue: Sendable {
     private mutating func finish(_ shown: Shown, at time: TimeInterval, idleSeconds: TimeInterval) {
         let notice = shown.notice
         if notice.tier <= .p1 { quietSince = max(quietSince, time) }
-        if notice.tier == .p1 && notice.row != .c1 && notice.row != .personal && !shown.interacted {
+        if notice.tier == .p1 && notice.row != .c1 && notice.row != .personal && notice.row != .operationResult
+            && !shown.interacted
+        {
             unseen = Held(notice: notice, until: time + Self.menuLineLife)
         }
         if notice.home == .menuLine { menu = Held(notice: notice, until: time + Self.menuLineLife) }
