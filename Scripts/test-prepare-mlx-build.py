@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -59,10 +60,24 @@ else:
                 Path(arg("-resultBundlePath")).mkdir()
             core = packages / "checkouts/mlx-swift/Source/Cmlx/mlx"
             dd = Path(arg("-derivedDataPath"))
+            architecture = os.environ.get("ARCHS", "arm64")
+            for i, option in enumerate(args):
+                if option == "-destination":
+                    architecture = dict(pair.split("=", 1) for pair in args[i + 1].split(",")).get("arch", "arm64")
+                elif option == "-arch":
+                    architecture = args[i + 1]
+                elif option.startswith("ARCHS="):
+                    architecture = option.split("=", 1)[1]
+            excluded = next((option.split("=", 1)[1] for option in args if option.startswith("EXCLUDED_ARCHS=")),
+                            os.environ.get("EXCLUDED_ARCHS", ""))
+            valid = next((option.split("=", 1)[1] for option in args if option.startswith("VALID_ARCHS=")),
+                         os.environ.get("VALID_ARCHS", "arm64 x86_64"))
+            if architecture in excluded.split() or architecture not in valid.split():
+                sys.exit(0)  # Xcode can succeed with no architecture to compile, leaving old objects intact.
             variant = "Objects-normal-tsan" if "-enableThreadSanitizer" in args else "Objects-normal"
             root = next((Path(arg.split("=", 1)[1]) for arg in args if arg.startswith("OBJROOT=")),
                         dd / "Build/Intermediates.noindex")
-            objects = root / "mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / "arm64"
+            objects = root / "mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / architecture
             objects.mkdir(parents=True, exist_ok=True)
             for stem in ["allocator", "scheduler"]:
                 sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
@@ -251,6 +266,59 @@ class GuardedBuild(unittest.TestCase):
         other = self.root / "supported derived"
         self.command("build", f"DERIVED={other}", "BUILD_SETTINGS=-jobs 2 SWIFT_OPTIMIZATION_LEVEL=-O")
         self.assertTrue((other / "mlx-Debug-build.json").is_file())
+
+    def test_architecture_overrides_cannot_certify_stale_arm64_records(self):
+        self.command("build", "BUILD_SETTINGS=ARCHS=x86_64", success=False)
+        self.assertFalse((self.root / "build").exists())
+        self.assertFalse((self.root / "resolve.log").exists())
+        self.command("build")
+        calls = self.root / "calls"
+        resolve = self.root / "resolve.log"
+        receipt = self.root / "build/DerivedData/mlx-Debug-build.json"
+        previous = {path: path.read_bytes() for path in (calls, resolve, receipt)}
+        for setting in ("ARCHS=x86_64", "ARCHS=", "'ARCHS=arm64 x86_64'", "ARCHS='$$(ARCHS_STANDARD)'",
+                        "ARCHS[sdk=macosx*]=x86_64", "EXCLUDED_ARCHS=arm64",
+                        "EXCLUDED_ARCHS[sdk=macosx*]=arm64", "EXCLUDED_ARCHS='$$(ARCHS)'",
+                        "VALID_ARCHS=x86_64", "VALID_ARCHS=", "VALID_ARCHS[sdk=macosx*]=x86_64",
+                        "-arch x86_64", "-arch arm64", "-arch=x86_64", "-sdk iphonesimulator", "-sdk=macosx",
+                        "SDKROOT=iphoneos", "PLATFORM_NAME=iphoneos", "SUPPORTED_PLATFORMS=iphoneos",
+                        "SDK_VARIANT=macCatalyst", "EFFECTIVE_PLATFORM_NAME=-maccatalyst",
+                        "-destination platform=macOS,arch=x86_64", "-destination platform=macOS,arch=arm64",
+                        "-destination=platform=macOS,arch=x86_64"):
+            with self.subTest(setting=setting):
+                self.command("build", "BUILD_SETTINGS=" + setting, success=False)
+        required = '-project Halo.xcodeproj -scheme Halo -configuration Debug -derivedDataPath "build/DerivedData"'
+        for destination in ("", "-destination platform=macOS,arch=x86_64", "-destination generic/platform=macOS",
+                            "-destination platform=iOS,arch=arm64"):
+            with self.subTest(destination=destination):
+                self.command("build", "XCODEBUILD_FLAGS=" + required + " " + destination, success=False)
+        for name, value in (("ARCHS", "x86_64"), ("ARCHS", ""), ("EXCLUDED_ARCHS", "arm64"),
+                            ("EXCLUDED_ARCHS", "$(ARCHS)"), ("VALID_ARCHS", "x86_64"), ("VALID_ARCHS", ""),
+                            ("SDKROOT", "iphoneos"), ("PLATFORM_NAME", "iphoneos")):
+            with self.subTest(environment=name, value=value):
+                self.command("build", env=dict(self.env, **{name: value}), success=False)
+        for path, contents in previous.items():
+            self.assertEqual(path.read_bytes(), contents)
+
+    def test_supported_options_keep_the_arm64_destination(self):
+        sdk = self.env.get("SDKROOT", "/SDKs/MacOSX.sdk")
+        supported = ["-jobs", "2", "-parallelizeTargets", "-only-testing:HaloLLMEngineTests",
+                     "SWIFT_OPTIMIZATION_LEVEL=-O", "GCC_OPTIMIZATION_LEVEL=s", "COMPILER_INDEX_STORE_ENABLE=NO",
+                     "CODE_SIGNING_ALLOWED=NO", "ONLY_ACTIVE_ARCH=NO", "ARCHS=arm64", "ARCHS[sdk=macosx*]=arm64",
+                     "VALID_ARCHS=arm64 x86_64", "EXCLUDED_ARCHS=x86_64 arm64e", "SDKROOT=macosx",
+                     "SDKROOT=" + sdk,
+                     "PLATFORM_NAME=macosx", "SUPPORTED_PLATFORMS=macosx"]
+        other = self.root / "supported derived"
+        self.command("test", f"DERIVED={other}", "BUILD_SETTINGS=" + shlex.join(supported),
+                     env=dict(self.env, ARCHS="arm64", VALID_ARCHS="arm64 x86_64", EXCLUDED_ARCHS="x86_64"))
+        command = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        self.assertEqual(command.count("-destination"), 1)
+        self.assertEqual(command[command.index("-destination") + 1], "platform=macOS,arch=arm64")
+        start = command.index("-derivedDataPath") + 2
+        self.assertEqual(command[start:command.index("-clonedSourcePackagesDirPath")], supported)
+        self.assertIn("CODE_SIGN_IDENTITY=fixture-signer", command)
+        self.assertTrue((other / "mlx-Debug-test.json").is_file())
+        self.assertTrue((self.root / "build/Test.xcresult").is_dir())
 
     def test_output_lock_and_toolchain(self):
         procs = [subprocess.Popen(["make", "test"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

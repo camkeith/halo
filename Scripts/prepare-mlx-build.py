@@ -16,7 +16,7 @@ LOCKFILE = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package
 PATCH_DIR = Path(__file__).resolve().parent / "patches/mlx-0.31.4"
 CORE = Path("Source/Cmlx/mlx")
 FROZEN = ["-onlyUsePackageVersionsFromResolvedFile", "-disableAutomaticPackageResolution", "-skipPackageUpdates"]
-GUARDED_OPTIONS = {"-clonedSourcePackagesDirPath", "-resultBundlePath", "-xcconfig", "-enableThreadSanitizer",
+GUARDED_OPTIONS = {"-clonedSourcePackagesDirPath", "-resultBundlePath", "-xcconfig", "-arch", "-sdk", "-enableThreadSanitizer",
                    "-enableAddressSanitizer", "-enableUndefinedBehaviorSanitizer", *FROZEN}
 # The signer cleanup and compiler receipts refer to the standard DerivedData layout.
 OUTPUT_SETTINGS = {
@@ -24,7 +24,7 @@ OUTPUT_SETTINGS = {
     "TARGET_TEMP_DIR", "TEMP_ROOT", "TEMP_DIR", "OBJECT_FILE_DIR", "CONFIGURATION_BUILD_DIR",
     "BUILT_PRODUCTS_DIR", "TARGET_BUILD_DIR", "DEPLOYMENT_LOCATION", "BUILD_VARIANTS", "CURRENT_VARIANT",
     "CONFIGURATION", "EFFECTIVE_PLATFORM_NAME", "ENABLE_THREAD_SANITIZER", "ENABLE_ADDRESS_SANITIZER",
-    "ENABLE_UNDEFINED_BEHAVIOR_SANITIZER", "XCODE_XCCONFIG_FILE",
+    "ENABLE_UNDEFINED_BEHAVIOR_SANITIZER", "XCODE_XCCONFIG_FILE", "SDK_VARIANT",
 }
 
 
@@ -181,19 +181,35 @@ def invoke(action, configuration, derived, flags):
     require(action in ("build", "test", "test-tsan"), "unknown Make entry point")
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
             "invalid configuration")
-    environment_settings = (name for name, value in os.environ.items() if value)
+    environment_settings = (name + "=" + value for name, value in os.environ.items()
+                            if value or name in ("ARCHS", "VALID_ARCHS"))
     for arg in (*flags, *environment_settings):
         key = arg.split("[", 1)[0].split("=", 1)[0]
         require(key not in OUTPUT_SETTINGS and not key.startswith("OBJECT_FILE_DIR_"),
                 f"build output override conflicts with guarded DerivedData: {key}")
+        value = arg.rsplit("=", 1)[-1].strip()
+        if key == "ARCHS":
+            require(value == "arm64", "guarded MLX builds require explicit ARCHS=arm64")
+        elif key == "EXCLUDED_ARCHS":
+            require("arm64" not in value.split() and "$" not in value,
+                    "EXCLUDED_ARCHS must not exclude the guarded arm64 architecture")
+        elif key == "VALID_ARCHS":
+            require("arm64" in value.split(), "VALID_ARCHS must include the guarded arm64 architecture")
+        elif key == "SDKROOT":
+            require(value == "macosx" or (Path(value).name.startswith("MacOSX") and Path(value).suffix == ".sdk"),
+                    "guarded MLX builds require a macOS SDKROOT")
+        elif key in ("PLATFORM_NAME", "SUPPORTED_PLATFORMS"):
+            require(value == "macosx", f"guarded MLX builds require {key}=macosx")
     for arg in flags:
         require(arg.split("=", 1)[0] not in GUARDED_OPTIONS,
                 f"guarded xcodebuild option supplied by caller: {arg}")
     # Keep the command's output location consistent with its signer and compiler receipts.
     for flag, expected in [("-derivedDataPath", derived), ("-configuration", configuration),
-                           ("-project", "Halo.xcodeproj"), ("-scheme", "Halo")]:
-        indexes = [i for i, arg in enumerate(flags) if arg == flag]
-        require(len(indexes) == 1 and indexes[0] + 1 < len(flags), f"expected one {flag}")
+                           ("-project", "Halo.xcodeproj"), ("-scheme", "Halo"),
+                           ("-destination", "platform=macOS,arch=arm64")]:
+        indexes = [i for i, arg in enumerate(flags) if arg.split("=", 1)[0] == flag]
+        require(len(indexes) == 1 and flags[indexes[0]] == flag and indexes[0] + 1 < len(flags),
+                f"expected one {flag}")
         value = flags[indexes[0] + 1]
         matches = Path(value).resolve() == derived if flag == "-derivedDataPath" else value == expected
         require(matches, f"unexpected {flag}: {value}")

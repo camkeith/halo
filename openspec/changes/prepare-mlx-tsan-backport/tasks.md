@@ -6,6 +6,8 @@
 
 Local fixtures verified fresh, warm, interrupted, partial and modified source, two toolchain keys sharing outputs, signer and result handling, frozen-option refusal and compiler evidence on a no-op build. Recovery fixtures cover a SwiftPM state file saved before the final checkout, and reject a changed pin or modified source before retry. Output overrides that could reuse stale compiler evidence are rejected before preparation, including alternate object roots and xcconfig files. The exact three-file patch also applied cleanly to the original upstream blobs, matching all six hashes. Task 1.3 still needs an actual hosted build and release-pipeline composition.
 
+Architecture fixtures verify that contradictory architecture and platform overrides, including extra destinations, cannot reuse stale arm64 compiler records or mutate prepared outputs. Supported optimization, test selection, signing, parallelism, arm64 settings and absolute MacOSX SDK paths remain accepted. These are local fixture checks, not hosted build qualification.
+
 ## 2. Qualify the Capture candidate
 
 - [ ] 2.1 Independently review the exact applied files and verify compiler dependency paths and sanitizer linkage. Run the original Generator and Loader CPU regressions twice each with zero skips and zero race reports.
