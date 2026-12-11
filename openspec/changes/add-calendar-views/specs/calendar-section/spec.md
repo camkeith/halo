@@ -234,11 +234,22 @@ Dictations SHALL draw as 2 pt ink-3 ticks in a 6 pt trailing lane per day, 4 pt 
 
 #### Scenario: Find an appointment
 - **WHEN** the user presses ⌘F, types "dentist" and presses Return on the first result
-- **THEN** the grid shows that event's week with the event selected
+- **THEN** the grid shows that event's day with the event selected
 
 #### Scenario: Command-F outside Calendar unchanged
 - **WHEN** a dictation's detail is shown in Dictations and the user presses ⌘F
 - **THEN** it behaves as it did before this change, and the calendar search is not involved
+
+### Requirement: Direct activation of Calendar search results
+A single click anywhere within a visible result row SHALL open that exact item through the same navigation as Return. Hover SHALL show a quiet fill without changing selection. A click whose result is no longer available in the current search SHALL leave the search open.
+
+#### Scenario: Open a search result with one click
+- **WHEN** the user hovers over another visible result and clicks its row once
+- **THEN** hover leaves selection alone and the click opens the clicked result's date with that item selected
+
+#### Scenario: Ignore a stale row activation
+- **WHEN** the clicked result is no longer available in the current search
+- **THEN** the query stays open and the grid does not navigate to a different result
 
 ### Requirement: Calendar shortcuts
 `LibraryShortcuts` SHALL bind, with owner `add-calendar-views`: ⌃⌘1 to ⌃⌘4 (Day, Week, Month, Year in the View menu while Calendar shows), D W M Y and T in the grid, ⇧⌘T Go to Date, ⌘← and ⌘→ Previous and Next Period and ⌥⌘← and ⌥⌘→ Previous and Next Day (all four disabled while a text view is first responder), ⌘+ and ⌘− Zoom In and Out, ⌘I Get Info and ⌘R Refresh Calendars.

@@ -392,10 +392,15 @@ import SwiftUI
         return groups.keys.sorted().map { CalendarSearchGroup(day: $0, rows: groups[$0] ?? []) }
     }
 
-    func openSearchResult(query: String) -> Bool {
-        guard let rows = searchRows(query: query),
-            let row = rows.first(where: { $0.id == selectedSearchResult }) ?? rows.first
-        else { return false }
+    func openSearchResult(query: String, id: CalendarObjectKey? = nil) -> Bool {
+        guard let rows = searchRows(query: query) else { return false }
+        let row =
+            if let id {
+                rows.first { $0.id == id }
+            } else {
+                rows.first { $0.id == selectedSearchResult } ?? rows.first
+            }
+        guard let row else { return false }
         openDay(row.start)
         model.selection = row.id
         let parts = calendar.dateComponents([.hour, .minute], from: row.start)
@@ -619,7 +624,7 @@ struct CalendarSectionView: View {
                 content
             } else {
                 let scope = section.searchScope
-                CalendarSearchResultsView(section: section, query: search) { query = "" }
+                CalendarSearchResultsView(section: section, query: search, open: activateSearchResult) { query = "" }
                     .task(id: scope) {
                         if let scope { await section.loadSearch(scope) }
                     }
@@ -630,6 +635,13 @@ struct CalendarSectionView: View {
         .onAppear { section.setVisible(true) }
         .onDisappear { section.setVisible(false) }
         .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
+    }
+
+    func activateSearchResult(_ id: CalendarObjectKey?) -> Bool {
+        // Read the live query binding in case the action came from an older render.
+        guard section.openSearchResult(query: query, id: id) else { return false }
+        query = ""
+        return true
     }
 
     @ViewBuilder private var accessBanner: some View {
@@ -779,6 +791,7 @@ struct CalendarSearchSnapshot {
 private struct CalendarSearchResultsView: View {
     @Bindable var section: CalendarSection
     let query: String
+    let open: (CalendarObjectKey?) -> Bool
     let clear: () -> Void
 
     var body: some View {
@@ -792,11 +805,7 @@ private struct CalendarSearchResultsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(HaloTokens.Color.ground.color)
-        .onKeyPress(.return) {
-            guard section.openSearchResult(query: query) else { return .ignored }
-            clear()
-            return .handled
-        }
+        .onKeyPress(.return) { open(nil) ? .handled : .ignored }
         .onExitCommand(perform: clear)
         .onChange(of: query) { section.selectedSearchResult = nil }
     }
@@ -812,7 +821,8 @@ private struct CalendarSearchResultsView: View {
     }
 
     private func result(_ row: CalendarSearchRow, calendar: Calendar) -> some View {
-        HStack(spacing: HaloTokens.Spacing.sm) {
+        let activate: @MainActor () -> Void = { _ = open(row.id) }
+        return HStack(spacing: HaloTokens.Spacing.sm) {
             if let color = row.color {
                 CalendarSwatchDot(swatch: CalendarBlockContent.swatch(color))
             } else if case .halo(let kind, _) = row.id {
@@ -829,7 +839,11 @@ private struct CalendarSearchResultsView: View {
                 Text(name).foregroundStyle(HaloTokens.Color.ink2.color)
             }
         }
+        .nativeTableRowAction(activate)
         .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            Button("Open", action: activate)
+        }
     }
 }
 

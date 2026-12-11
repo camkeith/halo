@@ -1,5 +1,6 @@
 import AppKit
 import HaloUI
+import SwiftUI
 import Testing
 
 @testable import Halo
@@ -146,6 +147,123 @@ import Testing
         #expect(calendar.model.model.period.view == .day)
         #expect(calendar.model.model.period.interval.start == Calendar.current.startOfDay(for: date))
         #expect(calendar.model.model.selection == dentist)
+    }
+
+    @Test(
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
+        arguments: [true, false]
+    )
+    func mountedSearchOpensTheExactResultByClickOrReturn(usingPointer: Bool) async throws {
+        let first = CalendarObjectKey.event(CalendarModelHarness.key("first"))
+        let second = CalendarObjectKey.event(CalendarModelHarness.key("second"))
+        let calendar = CalendarSectionHarness(events: [
+            CalendarModelHarness.event("first", title: "Dentist exam", day: 9, hour: 10),
+            CalendarModelHarness.event("second", title: "Dentist follow-up", day: 10, hour: 14),
+        ])
+        let section = calendar.section
+        let model = section.model
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: library, calendar: section)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        library.state.select(.section(.calendar))
+        library.state.lens.query = "dentist"
+        NSApp.activate()
+        controller.show()
+        try #require(
+            await eventually {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return window.isKeyWindow && section.searchRows(query: "dentist")?.map(\.id) == [first, second]
+                    && (collectionTable(in: window)?.numberOfRows ?? 0) >= 2
+            })
+        let table = try #require(collectionTable(in: window))
+        try #require(window.makeFirstResponder(table))
+        window.sendEvent(Key.down.event(in: window))
+        try #require(await eventually { section.selectedSearchResult == first })
+        window.sendEvent(Key.down.event(in: window))
+        try #require(await eventually { section.selectedSearchResult == second })
+
+        if usingPointer {
+            // Use the keyboard selection's stable ID to identify the corresponding native row.
+            let row = table.selectedRow
+            try #require(row >= 0 && table.isRowSelected(row))
+            window.sendEvent(Key.up.event(in: window))
+            try #require(await eventually { section.selectedSearchResult == first && !table.isRowSelected(row) })
+
+            let rect = table.frameOfCell(atColumn: 0, row: row).intersection(table.visibleRect)
+            try #require(!rect.isEmpty)
+            let padding = NSPoint(x: rect.minX + HaloTokens.Spacing.xs, y: rect.midY)
+            try #require(table.row(at: padding) == row)
+            let point = table.convert(padding, to: nil)
+            func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+                try #require(
+                    NSEvent.mouseEvent(
+                        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                        pressure: type == .leftMouseDown ? 1 : 0))
+            }
+            window.acceptsMouseMovedEvents = true
+            window.sendEvent(try mouseEvent(.mouseMoved))
+            await Task.yield()
+            #expect(section.selectedSearchResult == first)
+            #expect(!table.isRowSelected(row))
+            let click = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map(mouseEvent)
+            // The table can track mouse-up inside mouse-down, so queue both before yielding.
+            for event in click { NSApp.postEvent(event, atStart: false) }
+        } else {
+            window.sendEvent(Key.returnKey.event(in: window))
+        }
+
+        try #require(await eventually { library.state.lens.query.isEmpty })
+        #expect(model.period.view == .day)
+        #expect(model.period.interval.start == FakeCalendar.date(10))
+        #expect(model.selection == second)
+        #expect(section.scrollRequest.minute == 13 * 60 + 30)
+    }
+
+    @Test(arguments: [true, false])
+    func aHeldSearchActionCannotOpenAnotherResultAfterAccessOrQueryChanges(revokeAccess: Bool) async throws {
+        let stale = CalendarObjectKey.event(CalendarModelHarness.key("appointment"))
+        let remaining = CalendarObjectKey.halo(.dictation, "reminder")
+        let date = FakeCalendar.date(10, 11)
+        let item = CalendarHaloItem(id: "reminder", kind: .dictation, start: date, end: date, title: "Dentist reminder")
+        let calendar = CalendarSectionHarness(
+            events: [CalendarModelHarness.event("appointment", title: "Dentist appointment", day: 9, hour: 10)],
+            haloSources: [CalendarFixtureSource(kind: .dictation, items: [item])])
+        let section = calendar.section
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
+        try #require(await calendar.model.drawn(["appointment"]))
+        section.beginSearch()
+        await section.loadSearch(try #require(section.searchScope))
+
+        var query = "dentist"
+        let view = CalendarSectionView(section: section, query: Binding(get: { query }, set: { query = $0 }))
+        let activate = view.activateSearchResult
+        try #require(section.searchRows(query: query)?.map(\.id) == [stale, remaining])
+        let period = section.model.period
+        let position = section.model.stripPosition
+        let scroll = section.scrollRequest
+        if revokeAccess {
+            calendar.model.database.setAuthorization(.denied)
+            await section.model.service.checkAccess()
+            #expect(!activate(stale))
+            await section.loadSearch(try #require(section.searchScope))
+        } else {
+            query = "reminder"
+        }
+        try #require(section.searchRows(query: query)?.map(\.id) == [remaining])
+        section.selectedSearchResult = remaining
+
+        #expect(!activate(stale))
+        #expect(query == (revokeAccess ? "dentist" : "reminder"))
+        #expect(section.model.period == period)
+        #expect(section.model.stripPosition == position)
+        #expect(section.scrollRequest == scroll)
+        #expect(section.model.selection == nil)
+        #expect(section.selectedSearchResult == remaining)
     }
 
     @Test func editMenuDoesNotClaimFind() throws {
