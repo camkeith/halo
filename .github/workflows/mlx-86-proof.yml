@@ -1,0 +1,118 @@
+name: MLX upstream CPU race proof
+
+on:
+  push:
+    branches: [codex/proof-86-upstream-mlx]
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-tsan:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      LOCK: Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      GENERATOR: GeneratorTests/mlxRunnerMatchesTheLibraryIterator()
+      LOADER: HaloLoaderTests/matchesLoadWeightsBitForBit()
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify clean checkout and toolchain
+        run: |
+          mkdir proof
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD > proof/commit.txt
+          test ! -e .spm
+          test ! -e build/DerivedData
+          xcodebuild -version | tee proof/xcode.txt
+          grep -Fx 'Xcode 27.2' proof/xcode.txt
+          grep -Fx 'Build version 27B52' proof/xcode.txt
+          xcrun swift --version > proof/swift.txt
+          make bootstrap XCODE_VERSION=27.2
+      - name: Resolve and verify upstream revisions
+        run: |
+          cp "$LOCK" proof/baseline.resolved
+          make resolve 2>&1 | tee proof/resolve.log
+          cp "$LOCK" proof/Package.resolved
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+
+          expected = {
+              "mlx-swift": ("0.33.1", "4838dd67987ffb10bfa75005cdf5f8766171d3e8"),
+              "mlx-swift-lm": ("3.33.0", "ca661dc6885f8603e911746838b60d312439a368"),
+          }
+          pins = json.loads(pathlib.Path("proof/Package.resolved").read_text())["pins"]
+          def git(path, *args):
+              return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
+          for identity, (version, revision) in expected.items():
+              pin, = [p for p in pins if p["identity"] == identity]
+              assert pin["state"] == {"version": version, "revision": revision}, pin
+              assert git(".spm/checkouts/" + identity, "rev-parse", "HEAD") == revision
+          wrapper = ".spm/checkouts/mlx-swift"
+          core = "cfc675e9e59cb6ee29a647cf8fe87ef844eff879"
+          assert git(wrapper, "rev-parse", "HEAD:Source/Cmlx/mlx") == core
+          assert git(wrapper + "/Source/Cmlx/mlx", "rev-parse", "HEAD") == core
+          print("Validated upstream package pins and MLX core", core)
+          PY
+      - name: Build both CPU tests with ThreadSanitizer
+        run: |
+          xcodebuild build-for-testing -project Halo.xcodeproj -scheme Halo \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
+            -clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
+            -enableThreadSanitizer YES -parallel-testing-enabled NO \
+            "-only-testing:HaloLLMEngineTests/$GENERATOR" "-only-testing:HaloLLMEngineTests/$LOADER" \
+            2>&1 | tee proof/build.log
+          bundle=$(find build/DerivedData/Build/Products -type d -name '*HaloLLMEngineTests.xctest' -print -quit)
+          test -n "$bundle"
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+          otool -L "$bundle/Contents/MacOS/$binary" | tee proof/linked-libraries.txt
+          grep -F 'libclang_rt.tsan_osx_dynamic.dylib' proof/linked-libraries.txt
+      - name: Run each synthetic CPU case against the locked build
+        run: |
+          failed=0
+          for id in "$GENERATOR" "$LOADER"; do
+            suite=${id%%/*}
+            result="$RUNNER_TEMP/$suite.xcresult"
+            if ! HF_HUB_OFFLINE=1 TEST_RUNNER_HF_HUB_OFFLINE=1 \
+              xcodebuild test-without-building -project Halo.xcodeproj -scheme Halo \
+              -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
+              -clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
+              -enableThreadSanitizer YES -parallel-testing-enabled NO \
+              "-only-testing:HaloLLMEngineTests/$id" -resultBundlePath "$result" \
+              2>&1 | tee "proof/$suite.log"; then failed=1; fi
+            if grep -Eq '(WARNING|SUMMARY): ThreadSanitizer|ThreadSanitizer: reported' "proof/$suite.log"; then failed=1; fi
+            if ! xcrun xcresulttool get test-results tests --path "$result" > "proof/$suite.json"; then
+              failed=1
+              continue
+            fi
+            python3 - "$id" "proof/$suite.json" <<'PY' || failed=1
+          import json
+          import sys
+
+          def cases(node):
+              if node.get("nodeType") == "Test Case":
+                  yield node["nodeIdentifier"], node["result"]
+              for child in node.get("children", []):
+                  yield from cases(child)
+          with open(sys.argv[2]) as result:
+              ran = [case for node in json.load(result)["testNodes"] for case in cases(node)]
+          assert ran == [(sys.argv[1], "Passed")], ran
+          PY
+          done
+          cmp "$LOCK" proof/Package.resolved
+          exit "$failed"
+      - name: Retain lock and test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mlx-86-proof-${{ github.sha }}
+          path: proof/
+          retention-days: 7
