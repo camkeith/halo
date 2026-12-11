@@ -5,11 +5,12 @@ import SwiftUI
 /// Mounts a toast without replacing the window's content, delegate, or responder chain.
 @MainActor final class WindowNotificationToast {
     private var hostingView: NSHostingView<AnyView>?
+    private weak var anchoredContent: NSView?
 
     @discardableResult func show(_ toast: NotificationToast, id: UUID, in window: NSWindow) -> Bool {
-        guard let content = window.contentView else { return false }
+        guard let content = window.contentView, let container = content.superview else { return false }
         let view = AnyView(toast.id(id))
-        if let hostingView, hostingView.superview === content {
+        if let hostingView, hostingView.superview === container, anchoredContent === content {
             hostingView.rootView = view
             return true
         }
@@ -17,7 +18,9 @@ import SwiftUI
         dismiss()
         let host = NSHostingView(rootView: view)
         host.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(host, positioned: .above, relativeTo: nil)
+        host.safeAreaRegions = []
+        // AppKit lays out this sibling even when SwiftUI owns the window's content view.
+        container.addSubview(host, positioned: .above, relativeTo: content)
         let layout = content.safeAreaLayoutGuide
         let inset = HaloTokens.Layout.contentInset
         let preferredWidth = host.widthAnchor.constraint(equalToConstant: 360)
@@ -29,11 +32,13 @@ import SwiftUI
             host.bottomAnchor.constraint(equalTo: layout.bottomAnchor, constant: -inset),
         ])
         hostingView = host
+        anchoredContent = content
         return true
     }
 
     func dismiss() {
         hostingView?.removeFromSuperview()
         hostingView = nil
+        anchoredContent = nil
     }
 }
