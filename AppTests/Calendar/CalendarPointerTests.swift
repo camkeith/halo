@@ -268,7 +268,10 @@ import Testing
             popovers.dismissEventImmediately()
             model.selection = nil
 
+            let hit = try #require(root.hitTest(point) as? CalendarEventPointerView.HitView)
+            try #require(hit.key == key)
             try await click(1, types: [.leftMouseDown])
+            try #require(await eventually { hit.pressed })
             if revokeAccess {
                 harness.database.setAuthorization(.denied)
                 harness.backend.postChange()
@@ -283,6 +286,7 @@ import Testing
                 try #require(await eventually { Set(model.occurrences.keys) == [sibling] })
             }
             try await click(1, types: [.leftMouseUp])
+            try #require(await eventually { !hit.pressed })
             #expect(model.selection == nil)
             #expect(model.openPopover == nil)
             #expect(window.childWindows?.contains(where: \.isVisible) != true)
