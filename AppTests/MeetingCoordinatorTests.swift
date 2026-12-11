@@ -885,7 +885,9 @@ import Testing
         let id = try await startManual(rig)
         await rig.tick()
         await rig.coordinator.stop(reason: .owner)
-        #expect(await rig.until { rig.coordinator.activity == .idle })
+        // The observation callback samples activity in a separate main-actor task.
+        #expect(await rig.until { log.values.dropFirst().last == .idle })
+        #expect(rig.coordinator.activity == .idle)
         #expect(log.values == [.idle, .recording(id), .processing(id), .idle])
         #expect(rig.announcements.first.map { $0.text == "Recording started" && $0.priority == .medium } == true)
     }
