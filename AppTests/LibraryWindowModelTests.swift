@@ -138,6 +138,51 @@ import Testing
         #expect(shown.value == 1)
     }
 
+    @Test(arguments: [LibraryViewMode.timeline, .list])
+    func homeDictationTableWiresPrimaryClickAndKeepsKeyboardNavigation(mode: LibraryViewMode) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await fixture.store.insertDictation(
+            rawText: "Open this dictation from Home.", cleanedText: nil, bundleID: nil, createdAt: .now)
+        let dictations = await DictationsModelTests().makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let model = LibraryWindowModel(store: fixture.store, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        model.state.setMode(mode)
+        let controller = MainWindowController(model: model, dictations: dictations)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        NSApp.activate()
+        controller.show()
+
+        let rowIndex = mode == .timeline ? 2 : 0
+        let primaryClick = NSSelectorFromString("didClick:")
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
+                table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
+            else { return false }
+            return table.action == primaryClick
+        }
+        let table = try #require(collectionTable(in: window))
+        #expect(table.action == primaryClick)
+        #expect((table.target as? NSObject)?.responds(to: primaryClick) == true)
+        try #require(window.makeFirstResponder(table))
+        let rowID = LibraryWindowState.rowID(.dictation, id)
+        table.selectRowIndexes(IndexSet(integer: rowIndex), byExtendingSelection: false)
+        try await waitUntil { model.state.selection == [rowID] }
+
+        window.sendEvent(Key.returnKey.event(in: window))
+        let openedRoute = LibraryRoute.item(.dictation, id)
+        try await waitUntil { model.state.path == [openedRoute] && dictations.state.detail?.id == id }
+        try #require(model.state.path == [openedRoute])
+        #expect(model.state.destination == .section(.home))
+        controller.perform(.back)
+        #expect(model.state.path.isEmpty)
+        #expect(model.state.destination == .section(.home))
+        #expect(model.state.selection == [rowID])
+    }
+
     @Test func backIsDisabledAtRootAndKeepsPlace() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         model.state = LibraryFixtures.state(registry: LibraryFixtures.shipping)
