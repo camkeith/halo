@@ -128,8 +128,19 @@ import Testing
             return dictations.state.detail?.id == id && mountedTable() == nil
         }
 
+        let openedID = try #require(dictations.state.detail?.id)
         controller.perform(.back)
         try await waitUntil { library.state.path.isEmpty && mountedTable() != nil }
+        if surface == .dictationsPointer {
+            let content = try #require(window.contentView)
+            try await waitUntil {
+                allViews(in: content).compactMap { $0 as? DictationViewportProbe.View }.contains { probe in
+                    probe.viewport?.probe === probe && probe.selection == openedID
+                }
+            }
+            // Let the restoration task sample the installed selection before the next navigation can cancel it.
+            try await Task.sleep(for: .milliseconds(150))
+        }
         try await waitUntil {
             guard let table = mountedTable(), let scroll = table.enclosingScrollView else { return false }
             return table.selectedRow == row && abs(restorationPosition(in: table, scroll: scroll) - position) <= 1
