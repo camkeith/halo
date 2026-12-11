@@ -1251,7 +1251,7 @@ import Testing
     }
 
     func pickerItems(in picker: NSWindow, processItems: [AXItem]) -> [AXItem] {
-        if !processItems.isEmpty { return processItems }
+        if processItems.contains(where: { $0.id == DatePickerIdentifier.apply }) { return processItems }
         // Native and SwiftUI controls can be exposed by different roots on different macOS versions.
         var roots: [Any] = [picker]
         if let content = picker.contentView { roots.append(content) }
@@ -1260,7 +1260,7 @@ import Testing
             let items = AXItem.tree(root, includeNativeSubviews: true, pickerFrame: picker.frame)
             if !items.isEmpty { return items }
         }
-        return []
+        return processItems
     }
     /// Describe each fixture root separately when the real Apply lookup fails.
     func applyLookupReport(in picker: NSWindow, process: (items: [AXItem], focusedWindowStatus: AXError)) -> String {
