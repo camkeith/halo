@@ -80,7 +80,7 @@ A failure to journal or store a dictation SHALL NOT change how the dictation is 
 - **THEN** the dictation is transcribed and inserted exactly as without history, and a log line with a reason code is written
 
 ### Requirement: Crash recovery
-On launch, Halo SHALL treat every dictation still marked `recording` as interrupted: keep every complete frame whose authentication tag verifies, drop a torn tail, mark the dictation untranscribed and recovered, and delete it when no complete frame remains. Halo SHALL transcribe recovered audio in the background once a speech engine for its language is ready, SHALL NOT insert recovered text anywhere, and SHALL NOT make it the last transcript.
+On launch, Halo SHALL mark interrupted dictations untranscribed and recovered. It SHALL keep verified frames and drop a torn tail after a verified frame. A journal with only a valid header SHALL be deleted. An unreadable first frame SHALL preserve the record and its journal. Halo SHALL transcribe readable recovered audio in the background once its speech engine is ready. Recovered text SHALL never be inserted or become the last transcript.
 
 #### Scenario: Force quit mid-dictation
 - **WHEN** Halo is killed with SIGKILL 6.4 seconds into a dictation and relaunched
@@ -105,6 +105,10 @@ On launch, Halo SHALL treat every dictation still marked `recording` as interrup
 #### Scenario: Corruption before the last frame
 - **WHEN** a frame fails authentication and a later frame authenticates
 - **THEN** the dictation is kept as untranscribed and its detail says "Audio can't be read." with no Play, no Retry and no Transcribe
+
+#### Scenario: The first frame cannot be read
+- **WHEN** a recording journal has data after its valid header and its first frame cannot be read or authenticated
+- **THEN** recovery keeps the dictation and its encrypted journal, and the detail reports that the audio cannot be read
 
 #### Scenario: Crash before the first second
 - **WHEN** Halo is killed before the first frame was written
