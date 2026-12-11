@@ -20,9 +20,35 @@ struct CleanupLanguageRules: Sendable {
         let mark: Mark
     }
 
+    struct FillerPatterns: Sendable {
+        private let patternsByInitial: [Character?: [[Character]]]
+
+        init(_ patterns: [String]) {
+            var indexed: [Character?: [[Character]]] = [:]
+            for pattern in patterns.map(Array.init) {
+                var initialCharacters: Set<Character?> = []
+                var position = 0
+                while position < pattern.count {
+                    initialCharacters.insert(pattern[position])
+                    if position + 1 == pattern.count || pattern[position + 1] != "?" { break }
+                    position += 2
+                }
+                if position == pattern.count { initialCharacters.insert(nil) }
+                for initial in initialCharacters { indexed[initial, default: []].append(pattern) }
+            }
+            patternsByInitial = indexed
+        }
+
+        func contains(_ word: String) -> Bool {
+            guard let patterns = patternsByInitial[word.first] else { return false }
+            let characters = Array(word)
+            return patterns.contains { CleanupLanguageRules.matches(characters, pattern: $0) }
+        }
+    }
+
     let coverage: Coverage
     /// Filled-pause patterns, whole words, lowercased. `+` repeats the letter before it, `?` makes it optional.
-    var fillers: [String] = []
+    var fillers = FillerPatterns([])
     /// Words that are fillers only when followed by a comma or by another filler (es "este").
     var conditionalFillers: [String] = []
     /// The multi-word retraction cue ("scratch that").
@@ -83,7 +109,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let english = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["um+", "uh+", "uhm", "erm", "er", "hmm+", "mm+", "ah"],
+        fillers: FillerPatterns(["um+", "uh+", "uhm", "erm", "er", "hmm+", "mm+", "ah"]),
         retraction: ["scratch", "that"],
         retractionExceptNext: ["itch", "off", "out", "surface", "record"],
         phrasesByFirstWord: groupPhrases([
@@ -115,7 +141,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let german = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["äh+m?", "öh+m?", "hm+"],
+        fillers: FillerPatterns(["äh+m?", "öh+m?", "hm+"]),
         retraction: ["streich", "das"],
         phrasesByFirstWord: groupPhrases([
             phrase("neuer absatz", .newParagraph),
@@ -135,7 +161,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let french = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["euh+", "heu+", "hum+", "bah"],
+        fillers: FillerPatterns(["euh+", "heu+", "hum+", "bah"]),
         retraction: ["efface", "ça"],
         phrasesByFirstWord: groupPhrases([
             phrase("point d'interrogation", mark("?")),
@@ -155,7 +181,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let spanish = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["eh+", "em+"],
+        fillers: FillerPatterns(["eh+", "em+"]),
         conditionalFillers: ["este"],
         retraction: ["borra", "eso"],
         phrasesByFirstWord: groupPhrases([
@@ -176,7 +202,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let portuguese = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["hã+", "éh+", "ahn", "hum+"],
+        fillers: FillerPatterns(["hã+", "éh+", "ahn", "hum+"]),
         retraction: ["apaga", "isso"],
         phrasesByFirstWord: groupPhrases([
             phrase("ponto de interrogação", mark("?")),
@@ -196,7 +222,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let italian = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["ehm+", "uhm+", "ehh+"],
+        fillers: FillerPatterns(["ehm+", "uhm+", "ehh+"]),
         retraction: ["cancella", "quello"],
         phrasesByFirstWord: groupPhrases([
             phrase("punto e virgola", mark(";")),
@@ -216,7 +242,7 @@ struct CleanupLanguageRules: Sendable {
 
     static let dutch = CleanupLanguageRules(
         coverage: .full,
-        fillers: ["uh+", "uhm+", "ehm+", "hm+"],
+        fillers: FillerPatterns(["uh+", "uhm+", "ehm+", "hm+"]),
         retraction: ["schrap", "dat"],
         phrasesByFirstWord: groupPhrases([
             phrase("dubbele punt", mark(":")),
@@ -237,8 +263,7 @@ struct CleanupLanguageRules: Sendable {
 
     /// Whether `word` (lowercased) matches one of the filler patterns.
     func isFiller(_ word: String) -> Bool {
-        let characters = Array(word)
-        return fillers.contains { Self.matches(characters, pattern: Array($0)) }
+        fillers.contains(word)
     }
 
     /// A tiny matcher for the filler patterns: a letter, optionally followed by `+` (one or more) or `?` (optional).
