@@ -329,7 +329,7 @@ private struct LibraryDetailRoot: View {
             }
         case .items:
             switch state.mode {
-            case .list: LibraryTableView(state: $state, actions: actions, canOpen: canOpen)
+            case .list: LibraryTableView(state: $state, rows: state.listRows, actions: actions, canOpen: canOpen)
             default: LibraryTimelineView(state: $state, actions: actions, canOpen: canOpen)
             }
         }
