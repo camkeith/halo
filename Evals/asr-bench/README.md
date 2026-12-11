@@ -57,9 +57,9 @@ make bench BENCH_SETS=voxpopuli-cleaned BENCH_VARIANT=split2 BENCH_CLEANUP=0 BEN
 
 `make bench-publish RUN=base WER_ONLY=1` writes aggregate accuracy and provenance to [results.json](../../docs/benchmarks/results.json) with timing deferred. Publication checks completeness, configuration, consistent versions and licenses. Use an uncapped default run with cleanup enabled. This target writes the repository file locally.
 
-For native timing, schedule an idle Mac on AC power with Accessibility permission for the Debug app. Quit the instance of Halo from this build. `make bench-latency` opens a scratch document in TextEdit and inserts three synthesized fixtures, 30 trials each. Inspect `build/bench/latency.json` for inserted counts, routes, p50, p95, maximum, load and power. The protocol requires 30 successful `axWrite` insertions per fixture and evaluates p50 against 300 ms and p95 against 500 ms. For a termination check without inserting, run `make bench-latency LATENCY_REPEAT=1 LATENCY_INSERT=NO`.
+For native timing, schedule an idle Mac on AC power with Accessibility permission for the Debug app. Quit the instance of Halo from this build. `make bench-latency` opens a scratch document in TextEdit and inserts three synthesized fixtures, 30 trials each. Inspect `build/bench/latency.json` for inserted counts, routes, p50, p95, maximum, load and power. The protocol requires 30 successful `axWrite` insertions per fixture and evaluates p50 against 300 ms and p95 against 500 ms. For a termination check without inserting, run `make bench-latency LATENCY_REPEAT=1 LATENCY_INSERT=NO`. That run writes `build/bench/latency-diagnostic.json` and preserves the insertion summary.
 
-For throughput, repeat the four-set loop on the idle machine with `BENCH_RUN=base-idle`. After validating both measurements, use the idle run and its latency file together.
+For throughput, repeat the four-set loop on the idle machine with `BENCH_RUN=base-idle`. After validating both measurements, use the idle run and its latency file together. Publishing timing requires recorded one-minute loads of 50 or less at the start and end of each dataset run. Use `WER_ONLY=1` when load is higher or missing.
 
 ```sh
 make bench-publish RUN=base-idle LATENCY=build/bench/latency.json

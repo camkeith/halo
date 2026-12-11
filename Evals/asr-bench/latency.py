@@ -23,10 +23,10 @@ from typing import Dict, Iterable, List, Optional
 # `python3 -I` leaves the script's directory off sys.path.
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench import ROOT, percentile  # noqa: E402
+from bench import LATENCY_TARGET, ROOT, percentile  # noqa: E402
 
 OUT = ROOT / "build" / "bench" / "latency.json"
-TARGET = "com.apple.TextEdit"
+TARGET = LATENCY_TARGET
 NOTE = ("Audio came from a file through the add-dictation harness, so neither microphone buffering nor the "
         "capture hub is included.")
 FIELD = re.compile(r"(?:^|\s)(outcome|route|endToInsertMs)=(\S+)")
@@ -87,6 +87,10 @@ def power_source() -> str:
 def cmd_summarize(args: argparse.Namespace) -> int:
     entry = summarize(sys.stdin, args.fixture, args.target, parse_load(args.load_start),
                       parse_load(command(["/usr/sbin/sysctl", "-n", "vm.loadavg"])), power_source())
+    if args.expect_trials is not None and entry["count"] != args.expect_trials:
+        print(f"error: {entry['fixture']}: collected {entry['count']} of {args.expect_trials} expected trials",
+              file=sys.stderr)
+        return 1
     merge(Path(args.out), entry)
     print(f"{entry['fixture']}: count={entry['count']} inserted={entry['inserted']} p50={entry['p50']} "
           f"p95={entry['p95']} max={entry['max']} outcomes={entry['outcomes']} routes={entry['routes']}")
@@ -159,6 +163,7 @@ def main(argv: List[str]) -> int:
     summary.add_argument("--fixture", required=True)
     summary.add_argument("--load-start")
     summary.add_argument("--out", default=str(OUT))
+    summary.add_argument("--expect-trials", type=int)
     summary.add_argument("--target", default=TARGET)
     sub.add_parser("selftest")
     args = parser.parse_args(argv)

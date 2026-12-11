@@ -225,12 +225,14 @@ bench-publish:
 LATENCY_REPEAT ?= 30
 LATENCY_INSERT ?= YES
 LATENCY_DIR := build/bench/latency
+LATENCY_OUT = $(if $(filter YES,$(LATENCY_INSERT)),build/bench/latency.json,build/bench/latency-diagnostic.json)
+LATENCY_LOG_CHECK = $(if $(filter YES,$(LATENCY_INSERT)),--expect-trials $(LATENCY_REPEAT))
 LATENCY_EXE = $(CURDIR)/$(APP)/Contents/MacOS/Halo
 bench-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench-latency is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@if pgrep -f "$(LATENCY_EXE)" >/dev/null; then echo "error: Halo from this build is running; quit it" >&2; exit 1; fi
 	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
-	mkdir -p $(LATENCY_DIR) && rm -f $(LATENCY_DIR)/*.txt build/bench/latency.json
+	mkdir -p $(LATENCY_DIR) && rm -f $(LATENCY_DIR)/*.txt $(LATENCY_OUT)
 	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-3s.aiff "Um, please send the final draft to Maya before lunch today."
 	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-6s.aiff \
 		"So I think we should, uh, move the design review to Thursday morning and keep the budget notes for the next team call."
@@ -241,7 +243,7 @@ bench-latency:
 		afconvert -f WAVE -d LEI16@16000 -c 1 $(LATENCY_DIR)/$$name.aiff $(LATENCY_DIR)/$$name.wav || exit 1; \
 	done
 	$(if $(filter YES,$(LATENCY_INSERT)),touch $(LATENCY_DIR)/scratch.txt && open -a TextEdit $(LATENCY_DIR)/scratch.txt)
-	for name in latency-3s latency-6s latency-10s; do \
+	set -o pipefail; for name in latency-3s latency-6s latency-10s; do \
 		wav="$(CURDIR)/$(LATENCY_DIR)/$$name.wav"; start="$$(date '+%Y-%m-%d %H:%M:%S')"; load="$$(sysctl -n vm.loadavg)"; \
 		open -g -n $(APP) --args -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
 			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit || exit 1; \
@@ -254,7 +256,8 @@ bench-latency:
 			sleep 1; tries=$$((tries + 1)); done; \
 		if [ ! -f "$$wav.txt" ]; then echo "error: $$name: no transcript (Halo quit or 30 minutes passed)" >&2; exit 1; fi; \
 		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
-			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" || exit 1; \
+			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" \
+			--out $(LATENCY_OUT) $(LATENCY_LOG_CHECK) || exit 1; \
 		echo "$$name: $${waited}s"; \
 	done
 

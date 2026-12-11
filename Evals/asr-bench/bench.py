@@ -62,6 +62,7 @@ BUCKETS = [("up to 3 s", 0.0, 3.0), ("3 to 6.5 s", 3.0, 6.5), ("6.5 to 15 s", 6.
 ROUTES = ["model", "rules", "none"]
 PRODUCT_DEADLINE_MS = 250
 BENCH_DEADLINE_MS = 10_000
+MAX_TIMING_LOAD = 50
 WORSE_POINTS = 20.0
 BOOTSTRAP_RESAMPLES = 1000
 MEAN_LABEL = "mean of four public sets"
@@ -81,6 +82,9 @@ VENDORED_SHA256 = {
     "LICENSE": "5ee13882fce0975f0ad3c3d5c2042af4896c2a669be2d6df5b3d256811267c85",
 }
 MAC_FIELDS = ["chip", "model", "memoryBytes", "macOS", "macOSBuild"]
+LATENCY_FIXTURES = ("latency-3s", "latency-6s", "latency-10s")
+LATENCY_TRIALS = 30
+LATENCY_TARGET = "com.apple.TextEdit"
 LATENCY_KEYS = ["fixture", "count", "inserted", "p50", "p95", "max", "outcomes", "routes", "target", "loadAverage",
                 "power", "note"]
 
@@ -258,7 +262,12 @@ class Scorer:
 def set_units(scorer: Scorer, set_id: str, records: List[dict], data_dir: Path) -> List[dict]:
     """Scored units of one set: one per clip, or one per call for Earnings-22. Each unit has id, words, seconds,
     the clip records it covers, and per field (raw, cleaned) its normalized hypothesis and counts."""
-    cases = {c["id"]: c for c in read_jsonl(data_dir / set_id / "cases.jsonl")}
+    manifest = read_jsonl(data_dir / set_id / "cases.jsonl")
+    cases = {case["id"]: case for case in manifest}
+    if len(cases) != len(manifest):
+        raise BenchError(f"{set_id}: cases.jsonl has duplicate clip IDs")
+    if len({record["id"] for record in records}) != len(records):
+        raise BenchError(f"{set_id}: the run has duplicate clip IDs")
     unknown = [r["id"] for r in records if r["id"] not in cases]
     if unknown:
         raise BenchError(f"{set_id}: {len(unknown)} records name clips that cases.jsonl does not list")
@@ -625,12 +634,39 @@ def publish_refusal(meta: dict, records: Dict[str, List[dict]], data_dir: Path, 
     if missing:
         return f"a partial run cannot be published: missing {', '.join(missing)}"
     for set_id in DEFAULT_SETS:
-        expected = len(read_jsonl(data_dir / set_id / "cases.jsonl"))
-        if len(records[set_id]) != expected:
-            return (f"a partial run cannot be published: {set_id} has {len(records[set_id])} of {expected} clips")
+        expected = [case["id"] for case in read_jsonl(data_dir / set_id / "cases.jsonl")]
+        observed = [record["id"] for record in records[set_id]]
+        if len(set(expected)) != len(expected):
+            return f"{set_id}: cases.jsonl has duplicate clip IDs"
+        if len(set(observed)) != len(observed):
+            return f"{set_id}: the run has duplicate clip IDs"
+        if set(observed) != set(expected):
+            return f"a partial run cannot be published: {set_id} clip IDs do not match cases.jsonl"
     extra = [s for s in sets if s not in DEFAULT_SETS]
     if extra:
         return f"only the default sets are published; the run also has {', '.join(extra)}"
+    return None
+
+
+def latency_refusal(latency: object) -> Optional[str]:
+    fixtures = latency.get("fixtures") if isinstance(latency, dict) else None
+    if not isinstance(fixtures, list) or len(fixtures) != len(LATENCY_FIXTURES):
+        return "latency must include exactly the three benchmark fixtures"
+    if any(not isinstance(entry, dict) or entry.get("fixture") not in LATENCY_FIXTURES for entry in fixtures):
+        return "latency contains an invalid benchmark fixture"
+    if len({entry["fixture"] for entry in fixtures}) != len(LATENCY_FIXTURES):
+        return "latency repeats a benchmark fixture"
+    for entry in fixtures:
+        name = entry["fixture"]
+        if (entry.get("target") != LATENCY_TARGET or entry.get("count") != LATENCY_TRIALS
+                or entry.get("inserted") != LATENCY_TRIALS or entry.get("outcomes") != {"inserted": LATENCY_TRIALS}
+                or entry.get("routes") != {"axWrite": LATENCY_TRIALS}):
+            return f"{name}: public latency requires {LATENCY_TRIALS} verified TextEdit axWrite trials"
+        p50, p95, maximum = (entry.get(key) for key in ("p50", "p95", "max"))
+        if not all(type(value) in (int, float) and math.isfinite(value) for value in (p50, p95, maximum)):
+            return f"{name}: latency percentiles and maximum must be finite numbers"
+        if not 0 <= p50 <= p95 <= maximum:
+            return f"{name}: latency percentiles and maximum are inconsistent"
     return None
 
 
@@ -709,9 +745,18 @@ def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboa
     refusal = publish_refusal(meta, records, data_dir, pins)
     if refusal:
         return refusal
-    latency = read_json(latency_path) if latency_path is not None else None
-    if latency is not None and not all({"fixture", "count", "p50", "p95"} <= set(e) for e in latency.get("fixtures", [])):
-        return "the latency summary lacks fixture, count, p50 or p95"
+    if not wer_only:
+        for set_id, info in meta["sets"].items():
+            loads = (info.get("loadStart"), info.get("loadEnd"))
+            if any(not isinstance(load, list) or not load or type(load[0]) not in (int, float)
+                   or not 0 <= load[0] <= MAX_TIMING_LOAD for load in loads):
+                return f"{set_id}: timing requires recorded one-minute loads at most {MAX_TIMING_LOAD}; use --wer-only"
+    latency = None
+    if latency_path is not None:
+        latency = read_json(latency_path)
+        refusal = latency_refusal(latency)
+        if refusal:
+            return refusal
     report = score_run(run_dir, data_dir, leaderboard, pins_path)
     board = read_json(leaderboard) if leaderboard.exists() else None
     results = build_results(report, meta, pins, board, latency, wer_only)
@@ -969,9 +1014,9 @@ def selftest_publish(check) -> None:
         out = tmp / "results.json"
         sentinel = '{"sentinel": true}\n'
 
-        def attempt(run: Path, pins_path: Path = PINS) -> Optional[str]:
+        def attempt(run: Path, pins_path: Path = PINS, latency: Optional[Path] = None) -> Optional[str]:
             out.write_text(sentinel)
-            refusal = publish(run, out, TESTDATA / "data", pins_path, TESTDATA / "leaderboard.json", None, False)
+            refusal = publish(run, out, TESTDATA / "data", pins_path, TESTDATA / "leaderboard.json", latency, False)
             check(f"refused publish leaves the file unchanged ({run.name})", refusal is None or
                   out.read_text() == sentinel)
             return refusal
@@ -993,12 +1038,48 @@ def selftest_publish(check) -> None:
         refused("commits", lambda m: m["sets"]["ami-cleaned"].update(commit="1" * 40), "differ in commit")
         refused("no-cleanup", lambda m: m["sets"]["ami-cleaned"].update(cleanup=False), "without cleanup")
         refused("mac", lambda m: m.pop("chip"), "lacks the Mac fields chip")
+        refused("missing-load", lambda m: m["sets"]["ami-cleaned"].pop("loadStart"), "--wer-only")
+        refused("busy-run", lambda m: m["sets"]["ami-cleaned"].update(loadEnd=[51, 22, 12]), "--wer-only")
 
         run = copy_run(tmp, "short-set")
         lines = (run / "ami-cleaned.jsonl").read_text().splitlines(keepends=True)
         (run / "ami-cleaned.jsonl").write_text("".join(lines[:-1]))
         refusal = attempt(run)
         check("publish refuses a set with missing clips", refusal is not None and "partial" in refusal, str(refusal))
+
+        run = copy_run(tmp, "duplicate-with-missing-clip")
+        (run / "ami-cleaned.jsonl").write_text("".join(lines[:-1] + lines[:1]))
+        refusal = attempt(run)
+        check("duplicate clip cannot hide a missing clip", refusal is not None and out.read_text() == sentinel, str(refusal))
+        try:
+            score_run(run, TESTDATA / "data", TESTDATA / "leaderboard.json", PINS)
+        except BenchError as error:
+            check("scorer reports repeated IDs", "duplicate" in str(error), str(error))
+        else:
+            check("scorer refuses repeated IDs", False)
+
+        latency = tmp / "latency.json"
+        fixtures = [
+            {"fixture": name, "count": 30, "inserted": 30, "p50": 120, "p95": 200, "max": 210,
+             "outcomes": {"inserted": 30}, "routes": {"axWrite": 30}, "target": "com.apple.TextEdit"}
+            for name in ("latency-3s", "latency-6s", "latency-10s")
+        ]
+        for name, entries in (
+            ("no fixtures", []),
+            ("repeated fixture", fixtures[:2] + fixtures[:1]),
+            ("dry-run summary", fixtures[:2] + [dict(fixtures[2], count=1, inserted=0)]),
+            ("incomplete trials", fixtures[:2] + [dict(fixtures[2], inserted=29)]),
+            ("alternate route", fixtures[:2] + [dict(fixtures[2], routes={"axWrite": 29, "paste": 1})]),
+            ("incorrect target", fixtures[:2] + [dict(fixtures[2], target="com.example.other")]),
+            ("invalid percentile", fixtures[:2] + [dict(fixtures[2], p95=50)]),
+        ):
+            latency.write_text(json.dumps({"fixtures": entries}))
+            refusal = attempt(TESTDATA / "run", latency=latency)
+            check(f"publish refuses {name} latency", refusal is not None and out.read_text() == sentinel, str(refusal))
+        latency.write_text(json.dumps({"fixtures": fixtures}))
+        refusal = attempt(TESTDATA / "run", latency=latency)
+        check("publish complete direct-insertion timing", refusal is None and len(read_json(out)["latency"]) == 3,
+              str(refusal))
 
         license_pins = tmp / "pins.json"
         changed = json.loads(json.dumps(pins))
@@ -1018,7 +1099,8 @@ def selftest_publish(check) -> None:
             check("published file has no text", forbidden_content(results) is None
                   and not re.search(r'"(raw|cleaned|text)"', out.read_text()))
         out.write_text(sentinel)
-        refusal = publish(TESTDATA / "run", out, TESTDATA / "data", PINS, TESTDATA / "leaderboard.json", None, True)
+        busy = tmp / "busy-run"
+        refusal = publish(busy, out, TESTDATA / "data", PINS, TESTDATA / "leaderboard.json", None, True)
         results = read_json(out) if refusal is None else {}
         check("publish --wer-only", refusal is None and results.get("timingDeferred") is True
               and all(s["rtfx"] is None for s in results["sets"]) and results["cleanup"]["overProductDeadline"] is None,
