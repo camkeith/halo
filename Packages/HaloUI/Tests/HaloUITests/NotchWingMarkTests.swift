@@ -1,18 +1,19 @@
 import AppKit
+@_spi(NotchDiagnostics) @testable import HaloUI
 import SwiftUI
 import Testing
-
-@testable import HaloUI
 
 /// The wing mark is the bar's live mark with the island's ghost (improve-notch-island D11, task 7.1).
 @Suite @MainActor struct NotchWingMarkTests {
     private let listening = FloatingBarModel(kind: .listening(labeled: false), fill: 0.4)
 
-    private func hostedMark(_ view: some View) -> HourglassMarkView? {
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
-        host.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
-        host.layoutSubtreeIfNeeded()
-        return Self.find(in: host)
+    private func hostedMark(_ view: some View, systemReduceMotion: Bool = false) -> HourglassMarkView? {
+        NotchWingMark.withSystemReduceMotionOverride(systemReduceMotion) {
+            let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+            host.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+            host.layoutSubtreeIfNeeded()
+            return Self.find(in: host)
+        }
     }
 
     private static func find(in view: NSView) -> HourglassMarkView? {
@@ -39,6 +40,15 @@ import Testing
         let bar = HourglassMarkView(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
         bar.apply(listening)
         #expect(abs(Double(bar.ghostLayerOpacity) - Double(FloatingBarMotion.ghostOpacity)) < 0.0001)
+    }
+
+    @Test func bothMotionInputsCanChooseTheStillMark() {
+        let view = NotchWingMark(model: listening, level: { -30 })
+        #expect(hostedMark(view, systemReduceMotion: true) == nil)
+        #expect(hostedMark(view, systemReduceMotion: false) != nil)
+        var reduced = listening
+        reduced.reduceMotion = true
+        #expect(hostedMark(NotchWingMark(model: reduced, level: { -30 })) == nil)
     }
 
     @Test func changingTheGhostUpdatesAShownMark() {

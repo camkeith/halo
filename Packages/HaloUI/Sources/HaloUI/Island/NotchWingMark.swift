@@ -23,6 +23,15 @@ import SwiftUI
 /// crossfade. The ribbon is drawn at 18 pt; another `ribbonHeight` scales the same drawing.
 public struct NotchWingMark: View {
     #if DEBUG
+        @TaskLocal private static var systemReduceMotionOverride: Bool?
+
+        /// Selects the system-motion input for a synchronous renderer test without changing machine settings.
+        @_spi(NotchDiagnostics) public static func withSystemReduceMotionOverride<Result>(
+            _ reduced: Bool, perform: () throws -> Result
+        ) rethrows -> Result {
+            try $systemReduceMotionOverride.withValue(reduced, operation: perform)
+        }
+
         @_spi(NotchDiagnostics) public static func hasRunningDisplayLink(in view: NSView) -> Bool {
             if let mark = view as? HourglassMarkView { return mark.hasRunningDisplayLink }
             return view.subviews.contains { hasRunningDisplayLink(in: $0) }
@@ -63,9 +72,16 @@ public struct NotchWingMark: View {
     /// The bar's 18 pt ribbon sits in a 28 pt well; the wing keeps that proportion.
     private var side: CGFloat { 28 * ribbonHeight / HourglassSamples.canvas }
 
+    private var systemReduceMotion: Bool {
+        #if DEBUG
+            if let override = Self.systemReduceMotionOverride { return override }
+        #endif
+        return reduceMotion
+    }
+
     public var body: some View {
         Group {
-            if reduceMotion || model.reduceMotion {
+            if systemReduceMotion || model.reduceMotion {
                 ReducedMotionMark(kind: model.kind, dark: colorScheme == .dark)
             } else {
                 HourglassMark(

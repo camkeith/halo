@@ -33,45 +33,47 @@ import Testing
     }
 
     @Test func listeningMarkPausesOnTheQuietGateAndResumesOnVoice() throws {
-        let meter = MeterFixture()
-        let quiet = [Float](repeating: 0, count: 480)
-        let voice = [Float](repeating: 0.2, count: 480)
-        meter.sample(voice)
-        let activity = NotchMeterActivity { meter.reading.gateOpen }
-        let content = NotchPanelContent(
-            metrics: metrics, level: { -42 }, actions: NotchContentActions(), meterActivity: activity)
-        windows.append(CARenderedView.offscreenWindow(for: content))
-        let state = try fixture("capture-listening-high")
-        show(content, state, target: NotchLayout.target(state.shape, metrics: metrics))
-        content.layoutSubtreeIfNeeded()
-        try #require(NotchWingMark.hasRunningDisplayLink(in: content))
+        try NotchWingMark.withSystemReduceMotionOverride(false) {
+            let meter = MeterFixture()
+            let quiet = [Float](repeating: 0, count: 480)
+            let voice = [Float](repeating: 0.2, count: 480)
+            meter.sample(voice)
+            let activity = NotchMeterActivity { meter.reading.gateOpen }
+            let content = NotchPanelContent(
+                metrics: metrics, level: { -42 }, actions: NotchContentActions(), meterActivity: activity)
+            windows.append(CARenderedView.offscreenWindow(for: content))
+            let state = try fixture("capture-listening-high")
+            show(content, state, target: NotchLayout.target(state.shape, metrics: metrics))
+            content.layoutSubtreeIfNeeded()
+            try #require(NotchWingMark.hasRunningDisplayLink(in: content))
 
-        // The first quiet buffer still contains the low-pass filter's decay from the voice sample.
-        meter.sample(quiet)
-        meter.sample(quiet)
-        try #require(!meter.reading.gateOpen)
-        NotchWingMark.sampleMeterFrame(in: content, at: 0)
-        NotchWingMark.sampleMeterFrame(in: content, at: 0.299)
-        #expect(NotchWingMark.hasRunningDisplayLink(in: content))
-        NotchWingMark.sampleMeterFrame(in: content, at: 0.3)
-        #expect(!NotchWingMark.hasRunningDisplayLink(in: content))
-        #expect(!meter.reading.digitalSilence)
+            // The first quiet buffer still contains the low-pass filter's decay from the voice sample.
+            meter.sample(quiet)
+            meter.sample(quiet)
+            try #require(!meter.reading.gateOpen)
+            NotchWingMark.sampleMeterFrame(in: content, at: 0)
+            NotchWingMark.sampleMeterFrame(in: content, at: 0.299)
+            #expect(NotchWingMark.hasRunningDisplayLink(in: content))
+            NotchWingMark.sampleMeterFrame(in: content, at: 0.3)
+            #expect(!NotchWingMark.hasRunningDisplayLink(in: content))
+            #expect(!meter.reading.digitalSilence)
 
-        meter.sample(voice)
-        try #require(meter.reading.gateOpened)
-        activity.wake()
-        #expect(NotchWingMark.hasRunningDisplayLink(in: content))
-        meter.sample(quiet)
-        meter.sample(quiet)
-        try #require(!meter.reading.gateOpen)
-        NotchWingMark.sampleMeterFrame(in: content, at: 1)
-        #expect(NotchWingMark.hasRunningDisplayLink(in: content), "renewed silence starts a fresh interval")
+            meter.sample(voice)
+            try #require(meter.reading.gateOpened)
+            activity.wake()
+            #expect(NotchWingMark.hasRunningDisplayLink(in: content))
+            meter.sample(quiet)
+            meter.sample(quiet)
+            try #require(!meter.reading.gateOpen)
+            NotchWingMark.sampleMeterFrame(in: content, at: 1)
+            #expect(NotchWingMark.hasRunningDisplayLink(in: content), "renewed silence starts a fresh interval")
 
-        let paused = try fixture("capture-paused")
-        show(content, paused, target: NotchLayout.target(paused.shape, metrics: metrics))
-        content.layoutSubtreeIfNeeded()
-        activity.wake()
-        #expect(!NotchWingMark.hasRunningDisplayLink(in: content), "a gate edge cannot restart paused capture")
+            let paused = try fixture("capture-paused")
+            show(content, paused, target: NotchLayout.target(paused.shape, metrics: metrics))
+            content.layoutSubtreeIfNeeded()
+            activity.wake()
+            #expect(!NotchWingMark.hasRunningDisplayLink(in: content), "a gate edge cannot restart paused capture")
+        }
     }
 
     /// The app's layout call, as a model value with actions off.
