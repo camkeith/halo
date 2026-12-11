@@ -10,14 +10,14 @@ extension EnvironmentValues {
 @MainActor final class DictationTimelineViewport {
     weak var probe: DictationViewportProbe.View?
     private var down: (row: Int, displacement: CGFloat)?
-    private var pending: (id: String, displacement: CGFloat)?
-    private var restoring = false
+    private var pending: (token: UUID, id: String, displacement: CGFloat)?
+    private var restoringToken: UUID?
 
     func observe(_ event: NSEvent) {
         guard let probe, let window = probe.window, event.window === window else { return }
         down = nil
         let table = probe.table(at: event.locationInWindow)
-        if restoring || table != nil { pending = nil }
+        if let pending, restoringToken == pending.token || table != nil { self.pending = nil }
         guard event.type == .leftMouseDown,
             event.modifierFlags.intersection([.command, .shift, .control, .option]).isEmpty,
             let table
@@ -29,7 +29,7 @@ extension EnvironmentValues {
 
     func open(_ id: String) {
         guard let down, let table = probe?.collection, table.selectedRow == down.row else { return }
-        pending = (id, down.displacement)
+        pending = (UUID(), id, down.displacement)
         self.down = nil
     }
 
@@ -39,13 +39,15 @@ extension EnvironmentValues {
             return
         }
         guard let target = pending else { return }
-        restoring = true
-        defer { restoring = false }
+        restoringToken = target.token
+        defer {
+            if restoringToken == target.token { restoringToken = nil }
+        }
         // The list's appearance can precede installation of its native selection and final row geometry.
         // Stop on new user input or when SwiftUI cancels this appearance's task.
         for _ in 0..<60 {
             do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
-            guard pending?.id == target.id else { return }
+            guard pending?.token == target.token else { return }
             guard let probe, probe.selection == target.id, let table = probe.collection,
                 table.selectedRow >= 0, let scroll = table.enclosingScrollView,
                 let current = Self.displacement(of: table.selectedRow, in: table)

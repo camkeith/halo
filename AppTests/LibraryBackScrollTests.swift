@@ -6,7 +6,8 @@ import Testing
 
 @MainActor @Suite(.serialized) struct LibraryBackScrollTests {
     enum Surface: CaseIterable {
-        case dictationsTimeline, dictationsPointer, dictationsList, dictationsSearch, homeSearch, homeSearchMenu
+        case dictationsTimeline, dictationsPointer, dictationsRapidReopen, dictationsList, dictationsSearch, homeSearch,
+            homeSearchMenu
     }
 
     @Test(arguments: Surface.allCases)
@@ -26,7 +27,8 @@ import Testing
         let origin = LibraryDestination.section(fromHome ? .home : .dictations)
         let searching = fromHome || surface == .dictationsSearch
         library.state.select(origin)
-        let ownerTimeline = surface == .dictationsTimeline || surface == .dictationsPointer
+        let pointer = surface == .dictationsPointer || surface == .dictationsRapidReopen
+        let ownerTimeline = surface == .dictationsTimeline || pointer
         library.state.setMode(ownerTimeline ? .timeline : .list)
         if searching { library.state.lens.query = "Cobalt" }
 
@@ -60,7 +62,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(150))
         var offset = clip.bounds.minY
         try #require(offset > 0)
-        if surface == .dictationsPointer {
+        if pointer {
             let expected = try #require(dictations.selection)
             table.selectRowIndexes(IndexSet(integer: row - 1), byExtendingSelection: false)
             try await waitUntil { dictations.selection != expected }
@@ -86,6 +88,11 @@ import Testing
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             clip.scroll(to: NSPoint(x: 0, y: aligned))
             scroll.reflectScrolledClipView(clip)
+            if surface == .dictationsRapidReopen {
+                try await waitUntil { probe.selection == expected }
+                try await checkRapidReopens(probe: probe, table: table, row: row, id: expected, aligned: aligned)
+                return
+            }
             let target = try #require(table.rowView(atRow: row, makeIfNecessary: true))
             let open = try #require(LedgerSelectionPainter.rowAction(in: target))
             open()
@@ -136,6 +143,49 @@ import Testing
                 guard case .item(.dictation, let id)? = library.state.path.last, id != firstID else { return false }
                 return dictations.state.detail?.id == id && mountedTable() == nil
             }
+        }
+    }
+
+    private func checkRapidReopens(
+        probe: DictationViewportProbe.View, table: NSTableView, row: Int, id: String, aligned: CGFloat
+    ) async throws {
+        let viewport = try #require(probe.viewport)
+        let window = try #require(table.window)
+        let scroll = try #require(table.enclosingScrollView)
+        let clip = scroll.contentView
+        func reopen(at offset: CGFloat) throws {
+            clip.scroll(to: NSPoint(x: 0, y: aligned + offset))
+            scroll.reflectScrolledClipView(clip)
+            let rect = table.rect(ofRow: row)
+            let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            let down = try #require(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            viewport.observe(down)
+            viewport.open(id)
+        }
+        for cancelWithInput in [false, true] {
+            try reopen(at: 6.5)
+            let older = Task.immediate { await viewport.restoreOnReturn(showingTimeline: true) }
+            try reopen(at: 10)
+            clip.scroll(to: NSPoint(x: 0, y: aligned))
+            scroll.reflectScrolledClipView(clip)
+            // Keep the new restore waiting for its native selection until the old task has released its claim.
+            probe.selection = nil
+            let newer = Task.immediate { await viewport.restoreOnReturn(showingTimeline: true) }
+            await older.value
+            if cancelWithInput {
+                let key = Key.returnKey.event(in: window)
+                try #require(probe.table(at: key.locationInWindow) == nil)
+                viewport.observe(key)
+            }
+            probe.selection = id
+            await newer.value
+            let expectedOffset = cancelWithInput ? aligned : aligned + 10
+            #expect(
+                abs(clip.bounds.minY - expectedOffset) <= 1, "same row reopened, input cancelled: \(cancelWithInput)")
         }
     }
 }
