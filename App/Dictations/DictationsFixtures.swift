@@ -14,7 +14,7 @@
         enum Sample {
             case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
             case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, searchResults
-            case noMatches
+            case noMatches, fieldGroup
             /// Personalization (add-personalization D19).
             case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
         }
@@ -73,7 +73,7 @@
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
                 .learned, .corrected:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
-            case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
+            case .empty, .historyOff, .historyOffRecovered, .list, .fieldGroup, .searchResults, .noMatches: break
             }
             return window
         }
@@ -100,6 +100,7 @@
             switch sample {
             case .empty, .historyOff, .locked, .loading: []
             case .historyOffRecovered: [recoveredItem]
+            case .fieldGroup: [notesFollowUp] + items
             case .replacements, .changes, .replacementPopover, .correct: [personalized] + items
             case .clipboardMissing: [clipboardItem] + items
             case .learned: [learnedItem] + items
@@ -146,6 +147,15 @@
             case .locked: build(rows: [], selection: nil, availability: .libraryLocked)
             case .loading: build(rows: [], selection: nil, availability: .loading)
             case .list, .searchResults, .noMatches: build(selection: notes.id)
+            case .fieldGroup:
+                build(
+                    rows: listed(.fieldGroup).map { item in
+                        var input = row(item)
+                        if item.id == notes.id || item.id == notesFollowUp.id {
+                            input.fieldGroupID = UUID(uuidString: "00000000-0000-4000-8000-000000000046")
+                        }
+                        return input
+                    }, selection: mail.id)
             case .detail: build(selection: mail.id)
             case .detailCleaned: build(selection: cleaned.id)
             case .playing:
@@ -254,6 +264,10 @@
             notesID, day: 3, hour: 14, minute: 2, app: "Notes", seconds: 12,
             text: "Send the report today, then book the room for the planning review on Thursday and share the "
                 + "agenda with everyone who joined last week.")
+
+        private static let notesFollowUp = item(
+            "fixture-notes-follow-up", day: 3, hour: 14, minute: 3, app: "Notes", seconds: 5,
+            text: "Add ten minutes to the agenda for questions.")
 
         private static let mail = item(
             "fixture-mail", day: 3, hour: 11, minute: 47, app: "Mail", seconds: 38, decode: 340,
