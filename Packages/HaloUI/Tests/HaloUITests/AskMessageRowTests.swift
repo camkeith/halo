@@ -193,7 +193,8 @@ import Testing
             return NSHostingView(rootView: view.fixedSize()).fittingSize
         }
         let hidden = size(last: false)
-        #expect(hidden.width > 128)
+        // Four 32-point action buttons reserve their space even when the icons are hidden.
+        #expect(hidden.width >= 4 * 32)
         #expect(hidden == size(last: true))
     }
 }

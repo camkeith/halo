@@ -181,7 +181,13 @@ import Testing
         let shipping = SearchResultsState(
             query: "x", groups: [SearchGroupValue(kind: .dictation, hits: [], total: 0)], problems: [],
             section: .dictations, registry: .shipping, kinds: [.dictation], range: nil, calendar: enUS, now: now)
-        #expect(shipping.noResult == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: nil))
+        #expect(
+            shipping.noResult
+                == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: .searchEverything))
+        let dictationsOnly = SearchResultsState(
+            query: "x", groups: [], problems: [], section: .dictations, registry: .init(shipped: [.home, .dictations]),
+            kinds: [.dictation], range: nil, calendar: enUS, now: now)
+        #expect(dictationsOnly.noResult?.action == nil)
         let fixture = SearchResultsState(
             query: "x", groups: [], problems: [], section: .dictations, registry: LibraryTestSupport.fixtureRegistry,
             kinds: [.dictation], range: nil, calendar: enUS, now: now)
