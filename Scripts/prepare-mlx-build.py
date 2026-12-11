@@ -88,9 +88,10 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
     require(marker.read_text().strip() == manifest["patch"], "unexpected MLX preparation marker")
 
 
-def compiler_evidence(derived, configuration, core, manifest):
+def compiler_evidence(derived, configuration, core, manifest, action):
+    variant = "Objects-normal-tsan" if action == "test-tsan" else "Objects-normal"
     objects = (derived / "Build/Intermediates.noindex/mlx-swift.build" / configuration
-               / "Cmlx.build/Objects-normal/arm64")
+               / "Cmlx.build" / variant / "arm64")
     records = {}
     seen = set()
     for stem in ("allocator", "scheduler"):
@@ -204,7 +205,7 @@ def invoke(action, configuration, derived, flags):
         check_sources(packages, pins, manifest, must_be_patched=True)
         require(LOCKFILE.read_bytes() == lock_bytes, "build replaced the committed dependency lock")
         run.check_returncode()
-        evidence = compiler_evidence(derived, configuration, packages / "checkouts/mlx-swift" / CORE, manifest)
+        evidence = compiler_evidence(derived, configuration, packages / "checkouts/mlx-swift" / CORE, manifest, action)
         receipt = {"action": action, "toolchain": toolchain, "lockSHA256": digest(lock_bytes),
                    "pins": manifest["pins"], "core": manifest["core"], "patch": manifest["patch"],
                    "source": str(packages), "compiler": evidence}

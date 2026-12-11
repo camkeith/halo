@@ -54,7 +54,8 @@ else:
                 Path(arg("-resultBundlePath")).mkdir()
             core = packages / "checkouts/mlx-swift/Source/Cmlx/mlx"
             dd = Path(arg("-derivedDataPath"))
-            objects = dd / "Build/Intermediates.noindex/mlx-swift.build" / arg("-configuration") / "Cmlx.build/Objects-normal/arm64"
+            variant = "Objects-normal-tsan" if "-enableThreadSanitizer" in args else "Objects-normal"
+            objects = dd / "Build/Intermediates.noindex/mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / "arm64"
             objects.mkdir(parents=True, exist_ok=True)
             for stem in ["allocator", "scheduler"]:
                 sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
@@ -171,8 +172,11 @@ class GuardedBuild(unittest.TestCase):
         self.assertTrue((services / "marker").exists())
         self.command("build", env=dict(self.env, FIXTURE_SIGNER="changed-signer"))
         self.assertFalse(services.exists())
-        for target in ["test-tsan", "test-tsan"]:
-            self.command(target)
+        self.command("test-tsan", success=False)  # Only ordinary objects exist in the warm build.
+        (self.root / "warm").unlink()
+        self.command("test-tsan")
+        (self.root / "warm").touch()
+        self.command("test-tsan")
         self.assertTrue((self.root / "build/TestTSan.xcresult").exists())
         (core / FILES[0]).write_text("before\n")
         self.command("build", success=False)
