@@ -25,6 +25,7 @@ import Testing
             status: SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []), wait: .loading)
         /// False when the model found no usable input device, so it holds no capture.
         var captureRunning = true
+        var voiceOverRunning = false
         let suiteName = "TryItSessionTests.\(UUID().uuidString)"
         let settings: DictationSettings
         let cleanupSettings: CleanupSettings
@@ -43,7 +44,7 @@ import Testing
                 conditions: { [unowned self] in conditions },
                 settings: settings,
                 cleanup: TryItCleanup(settings: cleanupSettings, cleaner: cleaner, lowPower: { false }),
-                clock: clock, voiceOver: { false })
+                clock: clock, voiceOver: { [unowned self] in voiceOverRunning })
         }
 
         deinit {
@@ -211,6 +212,23 @@ import Testing
         harness.settings.key = .controlOption
         flags(kVK_Control, .maskControl, harness)
         #expect(harness.session.phase == .ready)
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
+        harness.clock.advance(by: .milliseconds(400))
+        flags(kVK_Option, .maskControl, harness)
+        #expect(await eventually { harness.speech.finished == 1 })
+    }
+
+    @Test func voiceOverChangesWithinOneSessionRespectTheCurrentFallbackSetting() async {
+        let harness = Harness()
+        harness.settings.key = .fn
+        harness.settings.controlOption = true
+        flags(kVK_Control, .maskControl, harness)
+        harness.voiceOverRunning = true
+        flags(kVK_Option, [.maskControl, .maskAlternate], harness)
+        #expect(harness.session.phase == .ready)
+        flags(kVK_Option, .maskControl, harness)
+        harness.voiceOverRunning = false
         flags(kVK_Option, [.maskControl, .maskAlternate], harness)
         #expect(harness.session.phase == .listening(level: MicrophoneCapture.floor, elapsed: 0, handsFree: false))
         harness.clock.advance(by: .milliseconds(400))

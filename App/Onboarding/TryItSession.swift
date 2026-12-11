@@ -403,9 +403,10 @@ struct TryItCleanup {
             cancel()
             return true
         }
-        var mapper =
-            self.mapper
-            ?? KeyMapper(key: settings.key, controlOption: settings.controlOption, voiceOverRunning: voiceOver())
+        var mapper = self.mapper ?? KeyMapper()
+        mapper.key = settings.key
+        mapper.controlOption = settings.controlOption
+        mapper.voiceOverRunning = voiceOver()
         defer { self.mapper = mapper }
         guard case .input(let input) = mapper.map(read.keyEvent) else { return false }
         switch input {

@@ -112,7 +112,7 @@ enum ShortcutsDemo {
     @ObservationIgnored var onPracticed: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private var settings: DictationSettings
-    @ObservationIgnored private var lookup: ShortcutLookup
+    @ObservationIgnored private var chords: [ShortcutAction: SessionHotkey]
     @ObservationIgnored private let voiceOver: @MainActor () -> Bool
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let elapsed: () -> Duration
@@ -141,7 +141,7 @@ enum ShortcutsDemo {
         date: @escaping @MainActor () -> Date = Date.init
     ) {
         self.settings = settings
-        self.lookup = lookup
+        chords = Self.recordedChords(lookup)
         self.voiceOver = voiceOver
         self.reduceMotion = reduceMotion
         self.clock = clock
@@ -201,13 +201,15 @@ enum ShortcutsDemo {
 
     /// Plays the demonstration from the start: on entry and on Replay.
     func playDemo() {
-        stopDemo()
+        stop()
         let steps = ShortcutsDemo.script(behavior: settings.keyBehavior, reduceMotion: reduceMotion)
         demoTask = Task { [weak self, clock] in
             for step in steps {
+                guard !Task.isCancelled else { return }
                 self?.show(step.phase)
                 do { try await clock.sleep(for: .seconds(step.phase.duration)) } catch { return }
             }
+            guard !Task.isCancelled else { return }
             self?.stopDemo()
         }
     }
@@ -254,10 +256,11 @@ enum ShortcutsDemo {
     /// Halo becomes active. A row whose chord changed loses its practiced mark; a changed key or behavior clears
     /// the hold and lock rows and ends any practice session.
     func reload(lookup: ShortcutLookup, settings: DictationSettings) {
-        for action in ShortcutAction.allCases where self.lookup.chord(action) != lookup.chord(action) {
+        let nextChords = Self.recordedChords(lookup)
+        for action in ShortcutAction.allCases where chords[action] != nextChords[action] {
             practiced.remove(action.rawValue)
         }
-        self.lookup = lookup
+        chords = nextChords
         self.settings = settings
         let configuration = Self.configuration(settings)
         if settings.key != mapper.key || configuration.keyBehavior != machine.configuration.keyBehavior {
@@ -301,7 +304,7 @@ enum ShortcutsDemo {
             (.pauseDictation, .pause), (.toggleDictation, .toggle), (.pasteLastTranscript, nil),
             (.copyLastTranscript, nil),
         ]
-        for (action, input) in actions where lookup.chord(action) == plain {
+        for (action, input) in actions where chords[action] == plain {
             return (action.rawValue, input)
         }
         return nil
@@ -436,6 +439,10 @@ enum ShortcutsDemo {
     private static func withoutFn(_ hotkey: SessionHotkey) -> SessionHotkey {
         let fn = UInt32(kEventKeyModifierFnMask)
         return SessionHotkey(keyCode: hotkey.keyCode, carbonModifiers: hotkey.carbonModifiers & ~fn)
+    }
+
+    private static func recordedChords(_ lookup: ShortcutLookup) -> [ShortcutAction: SessionHotkey] {
+        ShortcutAction.allCases.reduce(into: [:]) { chords, action in chords[action] = lookup.chord(action) }
     }
 
     private static func mapper(_ settings: DictationSettings, voiceOver: Bool) -> KeyMapper {

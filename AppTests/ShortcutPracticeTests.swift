@@ -26,7 +26,7 @@ import Testing
     private static func harness(
         behavior: DictationKeyBehavior = .hold,
         chords: [ShortcutAction: SessionHotkey] = DictationShortcuts.defaultChords,
-        reduceMotion: Bool = false
+        reduceMotion: Bool = false, lookup: ShortcutLookup? = nil
     ) -> Harness {
         let suite = "ShortcutPracticeTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -35,7 +35,8 @@ import Testing
         settings.keyBehavior = behavior
         let clock = TestClock()
         let practice = ShortcutPractice(
-            settings: settings, lookup: .fixed(chords: chords), voiceOver: { false }, reduceMotion: reduceMotion,
+            settings: settings, lookup: lookup ?? .fixed(chords: chords), voiceOver: { false },
+            reduceMotion: reduceMotion,
             clock: clock, date: { Date(timeIntervalSinceReferenceDate: 0) })
         return Harness(practice: practice, clock: clock, settings: settings)
     }
@@ -251,6 +252,41 @@ import Testing
             keyCode: UInt32(kVK_ANSI_B), carbonModifiers: UInt32(controlKey | cmdKey))
         h.practice.reload(lookup: .fixed(chords: chords), settings: h.settings)
         #expect(h.practice.practiced == ["copyLastTranscript"])
+    }
+
+    @Test func changingTheBackingStoreOfTheSameLookupClearsOnlyTheChangedRow() {
+        @MainActor final class Store { var chords = DictationShortcuts.defaultChords }
+        let store = Store()
+        let lookup = ShortcutLookup(menuKey: { _ in nil }, chord: { store.chords[$0] })
+        let h = Self.harness(lookup: lookup)
+        #expect(press(store.chords[.pasteLastTranscript]!, h))
+        #expect(press(store.chords[.copyLastTranscript]!, h))
+        store.chords.removeValue(forKey: .pasteLastTranscript)
+        h.practice.reload(lookup: lookup, settings: h.settings)
+        #expect(h.practice.practiced == ["copyLastTranscript"])
+    }
+
+    @Test func replayOwnsTheBarWhileThePreviousPracticeWouldFinish() async {
+        let h = Self.harness()
+        fn(true, h)
+        h.clock.advance(by: .milliseconds(800))
+        fn(false, h)
+        #expect(await eventually { h.clock.sleepers == 1 })
+        h.practice.playDemo()
+        #expect(await eventually { h.practice.demo == .holdDown })
+        h.clock.advance(by: ShortcutPractice.writing)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(h.practice.bar.kind == .listening(labeled: false))
+        #expect(h.practice.practiced.contains("hold"))
+    }
+
+    @Test func stoppingReplayBeforeItsFirstTurnKeepsTheBarHidden() async {
+        let h = Self.harness()
+        h.practice.playDemo()
+        h.practice.stop()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(h.practice.demo == nil)
+        #expect(h.practice.bar.kind == .hidden)
     }
 
     @Test func aKeyChangeClearsTheHoldAndLockRows() {
