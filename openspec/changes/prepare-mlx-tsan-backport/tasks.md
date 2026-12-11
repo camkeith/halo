@@ -1,8 +1,10 @@
 ## 1. Prepare the pinned source
 
-- [ ] 1.1 Record the two upstream fixes, original and patched hashes, wrapper and LM revisions, and the MLX core gitlink. Verify the committed patch changes only the scheduler and allocator files.
-- [ ] 1.2 Implement frozen resolution and verified application in an isolated package directory. Test fresh, reused, interrupted, partial, tampered and concurrent invocations, including shared output paths and a no-op incremental build. Verify the ordinary cache and lock remain byte-identical.
+- [x] 1.1 Record the two upstream fixes, original and patched hashes, wrapper and LM revisions, and the MLX core gitlink. Verify the committed patch changes only the scheduler and allocator files.
+- [x] 1.2 Implement frozen resolution and verified application in an isolated package directory. Test fresh, reused, interrupted, partial, tampered and concurrent invocations, including shared output paths and a no-op incremental build. Verify the ordinary cache and lock remain byte-identical.
 - [ ] 1.3 Route each supported MLX-bearing Make entry through the same preparation and output-mutation scope. Verify normal build settings and result files, supported overrides, selected Xcode version keying and clean hosted builds. Verify release-pipeline composition before distribution.
+
+Local fixtures verified fresh, warm, interrupted, partial and modified source, two toolchain keys sharing outputs, signer and result handling, frozen-option refusal and compiler evidence on a no-op build. The exact three-file patch also applied cleanly to the original upstream blobs, matching all six hashes. Task 1.3 still needs an actual hosted build and release-pipeline composition.
 
 ## 2. Qualify the Capture candidate
 
