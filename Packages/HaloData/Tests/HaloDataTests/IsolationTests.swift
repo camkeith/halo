@@ -36,7 +36,6 @@ import Testing
         let key = try #require(await fixture.keys.databaseKey())
         var configuration = Configuration()
         configuration.prepareDatabase { db in
-            try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
             try db.useRawKey(key)
         }
         let reader = try DatabasePool(path: fixture.databaseURL.path, configuration: configuration)
