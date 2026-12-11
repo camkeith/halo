@@ -1,0 +1,117 @@
+name: Capture full scheme with upstream MLX
+
+on:
+  push:
+    branches: [codex/proof-86-capture-tsan]
+
+permissions:
+  contents: read
+
+jobs:
+  full-suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: test
+            result: build/Test.xcresult
+          - target: test-tsan
+            result: build/TestTSan.xcresult
+    runs-on: xcode-27
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      LOCK: Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      TEST_RUNNER_DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      TARGET: ${{ matrix.target }}
+      RESULT: ${{ matrix.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify clean checkout and toolchain
+        run: |
+          mkdir proof
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD > proof/commit.txt
+          test ! -e .spm
+          test ! -e build/DerivedData
+          # CPU JIT launches xcrun from the test host. Match the system default to the selected Xcode.
+          sudo xcode-select -s "$DEVELOPER_DIR"
+          env -u DEVELOPER_DIR xcode-select -p | tee proof/xcode-default.txt
+          grep -Fx "$DEVELOPER_DIR" proof/xcode-default.txt
+          env -u DEVELOPER_DIR xcrun --find g++ | tee proof/cpu-compiler.txt
+          xcodebuild -version | tee proof/xcode.txt
+          grep -Fx 'Xcode 27.2' proof/xcode.txt
+          grep -Fx 'Build version 27B52' proof/xcode.txt
+          xcrun swift --version > proof/swift.txt
+          make bootstrap XCODE_VERSION=27.2 2>&1 | tee proof/bootstrap.log
+      - name: Resolve and verify upstream revisions
+        run: |
+          git show "HEAD:$LOCK" > proof/Package.resolved
+          cmp "$LOCK" proof/Package.resolved
+          xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
+            -derivedDataPath build/DerivedData -clonedSourcePackagesDirPath .spm \
+            -onlyUsePackageVersionsFromResolvedFile 2>&1 | tee proof/resolve.log
+          cmp "$LOCK" proof/Package.resolved
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import subprocess
+
+          expected = {
+              "mlx-swift": ("0.33.1", "4838dd67987ffb10bfa75005cdf5f8766171d3e8"),
+              "mlx-swift-lm": ("3.33.0", "ca661dc6885f8603e911746838b60d312439a368"),
+          }
+          pins = json.loads(pathlib.Path("proof/Package.resolved").read_text())["pins"]
+          def git(path, *args):
+              return subprocess.check_output(["git", "-C", path, *args], text=True).strip()
+          checkouts = {p.name.lower(): p for p in pathlib.Path(".spm/checkouts").iterdir()}
+          for pin in pins:
+              revision = pin["state"]["revision"]
+              assert git(checkouts[pin["identity"]], "rev-parse", "HEAD") == revision, pin
+              print(pin["identity"], revision)
+          for identity, (version, revision) in expected.items():
+              pin, = [p for p in pins if p["identity"] == identity]
+              assert pin["state"] == {"version": version, "revision": revision}, pin
+              assert git(".spm/checkouts/" + identity, "rev-parse", "HEAD") == revision
+          wrapper = ".spm/checkouts/mlx-swift"
+          core = "cfc675e9e59cb6ee29a647cf8fe87ef844eff879"
+          assert git(wrapper, "rev-parse", "HEAD:Source/Cmlx/mlx") == core
+          assert git(wrapper + "/Source/Cmlx/mlx", "rev-parse", "HEAD") == core
+          print("Validated upstream package pins and MLX core", core)
+          PY
+      - name: Run the complete default Halo scheme
+        run: |
+          test "$CI" = true
+          make "$TARGET" 2>&1 | tee proof/make.log
+      - name: Collect and check full-suite results
+        if: always()
+        run: |
+          echo "$RESULT" > proof/result-path.txt
+          xcrun xcresulttool get test-results summary --path "$RESULT" > proof/summary.json
+          xcrun xcresulttool get test-results tests --path "$RESULT" > proof/tests.json
+          xcrun xcresulttool get log --path "$RESULT" --type console > proof/console.log
+          python3 .github/scripts/check-capture-proof.py | tee proof/cases.txt
+          cmp "$LOCK" proof/Package.resolved
+          if grep -Ein '(WARNING|SUMMARY): ThreadSanitizer|ThreadSanitizer: (reported|data race)' proof/{make.log,console.log,tests.json,summary.json}; then exit 1; fi
+      - name: Verify sanitizer linkage in the tested product
+        if: always() && matrix.target == 'test-tsan'
+        run: |
+          bundle=$(find build/DerivedData/Build/Products -type d -name '*HaloLLMEngineTests.xctest' -print -quit)
+          test -n "$bundle"
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+          otool -L "$bundle/Contents/MacOS/$binary" | tee proof/linked-libraries.txt
+          grep -F 'libclang_rt.tsan_osx_dynamic.dylib' proof/linked-libraries.txt
+      - name: Retain raw and parsed evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            proof/
+            ${{ matrix.result }}
+          retention-days: 7
