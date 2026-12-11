@@ -1,7 +1,7 @@
 # Privacy Policy
 Effective date: 2026-12-10
 
-This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it, and keeps your dictionary and snippets there until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. There is no recovery-key screen and no Offline switch. Halo and this website are published by CSK Venture Holdings, Inc. ("we", "us").
+This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it, and keeps your dictionary and snippets there until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. There is no recovery-key screen. Halo and this website are published by CSK Venture Holdings, Inc. ("we", "us").
 
 ## Summary
 
@@ -12,7 +12,7 @@ This build of Halo is a Mac app for dictation. It runs on your Mac.
 - We do not receive what you dictate. This build keeps your dictations and their audio in the encrypted library on your Mac, keeps the last transcript in memory, and stores dictation settings in UserDefaults.
 - Speech recognition and cleanup run on your Mac. Cleanup never sends your words anywhere.
 - Your dictionary, your snippets and the spellings Halo learns stay in the encrypted library on your Mac. Names and text Halo reads on screen are used for that dictation only; nothing it reads is kept unless it ends up in your dictated text, you add it, or Halo learns a spelling from it as described below.
-- A model download from huggingface.co can leave your Mac when you choose it. That download is listed in [What leaves your Mac](privacy.md#what-leaves-your-mac). This build has no Offline switch, and nothing in Settings blocks Halo's network.
+- A model download from huggingface.co can leave your Mac when you choose it. That download is listed in [What leaves your Mac](privacy.md#what-leaves-your-mac). Offline in Settings › Privacy pauses managed model downloads.
 
 ## What Halo stores on your Mac
 
@@ -56,7 +56,7 @@ Nothing you record or write is sent to us. These are the only ways data leaves y
 
 ### Update checks
 
-Not in this build. There is no update check and no Offline switch.
+Not in this build.
 
 ### Only when you act
 
@@ -69,7 +69,7 @@ Not in this build. There is no update check and no Offline switch.
 - **Sharing with other assistants.** Not in this build.
 - **Links and remote images.** Halo does not load a web page or a remote image by itself. If you click a link in Halo, your Mac opens that page in your browser, and the control says so.
 
-This build has no Offline switch. Nothing in Settings blocks Halo's network. The network connection this build makes is the model download above, and only when you set Halo up or choose Download or Re-download.
+Offline in Settings › Privacy prevents managed model downloads from starting and pauses active downloads. Halo keeps the downloaded files. After you turn Offline off, choose Resume or Download to continue.
 
 ### Files you write out
 

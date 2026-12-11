@@ -235,6 +235,7 @@ import Testing
         let kept: Int64 = 1_300_000_000
         let total: Int64 = 3_054_400_000
         let cases: [(I.DownloadFailure, String)] = [
+            (.offline, "Halo is Offline. Turn off Offline in Settings > Privacy to download. 1.3 GB of 3.1 GB kept."),
             (.network, "Couldn't reach Hugging Face. 1.3 GB of 3.1 GB kept."),
             (.checksum, "A file didn't match its SHA-256, so Halo deleted it. 1.3 GB of 3.1 GB kept."),
             (.diskFull, "The disk filled up. 1.3 GB of 3.1 GB kept."),

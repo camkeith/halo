@@ -15,7 +15,11 @@ private final class CountingFileSource: ModelFileSource {
 
     var count: Int { requests.withLock { $0 } }
 
-    func download(repo: String, revision: String, path: String, to destination: URL, progress: Progress) async throws {
+    func download(
+        repo: String, revision: String, path: String, to destination: URL, progress: Progress,
+        egress: ModelEgressPolicy, permit: ModelEgressPolicy.Permit
+    ) async throws {
+        try egress.check(permit)
         requests.withLock { $0 += 1 }
         throw URLError(.notConnectedToInternet)
     }
@@ -39,11 +43,13 @@ private final class UnusedService: LanguageModelService {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("catalog-sheet-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let source = CountingFileSource()
-        let store = ModelStore(root: root, source: source, availableCapacity: { _ in 1_000_000_000_000 })
-        let resources = ResourceCoordinator(store: store, models: [])
         let suite = "io.github.camkeith.halo.tests.catalog-sheet"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ModelStore(
+            root: root, source: source, egress: ModelEgressSettings(defaults: defaults).policy,
+            availableCapacity: { _ in 1_000_000_000_000 })
+        let resources = ResourceCoordinator(store: store, models: [], defaults: defaults)
         let llm = LanguageModelCoordinator(client: UnusedService(), installs: resources, defaults: defaults)
 
         var facts = LanguageModelFacts.live(llm, resources: resources)
