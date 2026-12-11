@@ -9,5 +9,6 @@
 ## 2. History presentation
 
 - [ ] 2.1 Keep groups within the existing day buckets and active filters. Verify same-field adjacency, a different field between matches, midnight, filtered members, a singleton, and keyboard navigation into each child. Reconcile navigation with the current Time Views candidate.
+  - A deterministic tie case with the newest grouped member and the next standalone record in the same stored timestamp can sort that standalone between the confirmed pair. Verify adjacency in this case before closing the presentation task.
 - [ ] 2.2 Review light and dark whole-window captures of mixed grouped and individual entries. In synthetic TextEdit or scratch browser pages, verify that two fields in one window stay separate and two inserts in the same field are grouped. Run the touched package and hosted suites and strict OpenSpec validation.
   - The signed snapshot pair at `3b54fd1a` covers the grouped Notes entries and standalone rows in both appearances. The rail position includes the ledger's content inset, keeping it clear of both timestamp glyphs. The separately launched AppKit fixture verified the live insertion path. Per-member actions, the TextEdit or browser walkthrough, and current hosted acceptance remain open.
