@@ -244,7 +244,7 @@ import Testing
     }
 
     @discardableResult
-    private func trackLensRangeMenu(_ range: NSPopUpButton, choosing title: String? = nil) -> [String]? {
+    func trackLensRangeMenu(_ range: NSPopUpButton, choosing title: String? = nil) -> [String]? {
         let selection = MenuSelection()
         // SwiftUI builds the native menu on tracking, not when it creates the pop-up button.
         let tracking = NotificationCenter.default.addObserver(
@@ -276,7 +276,7 @@ import Testing
 
     }
 
-    private func lensRangeButton(in window: NSWindow, titled title: String) -> NSPopUpButton? {
+    func lensRangeButton(in window: NSWindow, titled title: String) -> NSPopUpButton? {
         // The SwiftUI menu has a native button even when the hosting view exposes no AX descendants.
         window.contentView.flatMap { content in
             allViews(in: content).compactMap { $0 as? NSPopUpButton }.first { $0.title == title }
