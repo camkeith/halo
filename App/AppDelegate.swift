@@ -616,6 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 cleanup: dictation.cleanupSettings,
                 personalization: dictation.personalization,
                 personalStore: { [weak self] in self?.personalizationStore },
+                postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
                 commonWords: dictation.commonWords,
                 alwaysOn: alwaysOn,
                 history: historySettingsModel,

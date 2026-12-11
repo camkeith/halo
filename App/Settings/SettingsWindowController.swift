@@ -23,6 +23,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var personalization: PersonalizationSettings
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
+        var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
         var alwaysOn: AlwaysOnSettings
@@ -162,11 +163,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     }
                 },
                 cancelBoosting: { coordinator?.cancel(boosting) },
-                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) }))
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
+                postOutcome: sources.postPaneOutcome))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,
-                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) }))
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) },
+                postOutcome: sources.postPaneOutcome))
         dictionary.undoManager = undoManager
         snippets.undoManager = undoManager
     }

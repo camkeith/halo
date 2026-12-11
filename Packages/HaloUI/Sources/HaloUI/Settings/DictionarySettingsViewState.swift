@@ -169,8 +169,6 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public var duplicate: Row?
     /// The import waiting for its confirmation.
     public var pendingImport: ImportSummary?
-    /// A refused import's message.
-    public var importRefusal: String?
     /// A write that failed, in words.
     public var failure: String?
     /// For the Learned filter's dates.
@@ -182,7 +180,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public init(
         rows: [Row] = [], suggestions: [Suggestion] = [], filter: Filter = .all, search: String = "",
         searchKey: String = "", boosting: Boosting = .missing, boostingBytes: Int64 = 102_802_455,
-        duplicate: Row? = nil, pendingImport: ImportSummary? = nil, importRefusal: String? = nil,
+        duplicate: Row? = nil, pendingImport: ImportSummary? = nil,
         failure: String? = nil, now: Date = Date(), calendar: Calendar = .current, locked: Bool = false
     ) {
         self.rows = rows
@@ -194,7 +192,6 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         self.boostingBytes = boostingBytes
         self.duplicate = duplicate
         self.pendingImport = pendingImport
-        self.importRefusal = importRefusal
         self.failure = failure
         self.now = now
         self.calendar = calendar
@@ -515,16 +512,19 @@ public struct ImportSummary: Sendable, Equatable {
 /// App registers with the window's undo manager.
 public struct DictionarySettingsActions: Sendable {
     /// Adds a word with its sounds-like spellings; true when it was written, false for a duplicate or a failure.
-    public var add: @MainActor @Sendable (_ word: String, _ aliases: [String]) async -> Bool
+    public var add:
+        @MainActor @Sendable (_ word: String, _ aliases: [String], _ editorIsOpen: @MainActor () -> Bool) async -> Bool
     /// Changes an entry's word and sounds-like spellings; true when it was written or nothing changed.
-    public var edit: @MainActor @Sendable (_ id: String, _ word: String, _ aliases: [String]) async -> Bool
+    public var edit:
+        @MainActor @Sendable (_ id: String, _ word: String, _ aliases: [String], _ editorIsOpen: @MainActor () -> Bool)
+            async -> Bool
     public var setStarred: @MainActor @Sendable (_ id: String, _ starred: Bool) -> Void
     public var remove: @MainActor @Sendable (_ ids: [String]) -> Void
     public var setFilter: @MainActor @Sendable (DictionarySettingsViewState.Filter) -> Void
     public var setSearch: @MainActor @Sendable (String) -> Void
     /// Clears the duplicate message (the new row was cancelled or changed).
     public var clearDuplicate: @MainActor @Sendable () -> Void
-    /// Opens the file panel; the App parses the file and sets `pendingImport` or `importRefusal`.
+    /// Opens the file panel; the App parses the file and retains a positive preview until confirmed.
     public var chooseImport: @MainActor @Sendable () -> Void
     public var confirmImport: @MainActor @Sendable () -> Void
     public var cancelImport: @MainActor @Sendable () -> Void
@@ -537,8 +537,11 @@ public struct DictionarySettingsActions: Sendable {
     public var dismissFailure: @MainActor @Sendable () -> Void
 
     public init(
-        add: @escaping @MainActor @Sendable (String, [String]) async -> Bool = { _, _ in true },
-        edit: @escaping @MainActor @Sendable (String, String, [String]) async -> Bool = { _, _, _ in true },
+        add: @escaping @MainActor @Sendable (String, [String], @MainActor () -> Bool) async -> Bool = { _, _, _ in true
+        },
+        edit: @escaping @MainActor @Sendable (String, String, [String], @MainActor () -> Bool) async -> Bool = {
+            _, _, _, _ in true
+        },
         setStarred: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in },
         remove: @escaping @MainActor @Sendable ([String]) -> Void = { _ in },
         setFilter: @escaping @MainActor @Sendable (DictionarySettingsViewState.Filter) -> Void = { _ in },

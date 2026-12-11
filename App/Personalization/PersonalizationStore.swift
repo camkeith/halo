@@ -208,7 +208,8 @@ actor PersonalizationStore {
     /// The journal's Undo of one change set, then a rebuild.
     @discardableResult func undo(_ changeSetID: String) async -> Bool {
         do {
-            _ = try await backend.undoChangeSet(changeSetID)
+            let result = try await backend.undoChangeSet(changeSetID)
+            guard result.state != .tombstone && result.state != .expired else { return false }
             await rebuild()
             return true
         } catch {

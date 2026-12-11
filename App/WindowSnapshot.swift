@@ -233,7 +233,7 @@
             ("settings-dictionary-boost-service-failed", { S.dictionaryWindow(boosting: .serviceFailed) }),
             ("settings-dictionary-import", { S.dictionaryWindow(S.dictionaryImportState) }),
             ("settings-dictionary-import-over-limit", { S.dictionaryWindow(S.dictionaryImportOverLimitState) }),
-            ("settings-dictionary-import-refused", { S.dictionaryWindow(S.dictionaryImportRefusedState) }),
+            ("settings-dictionary-import-refused", { dictionaryRefusalWindow() }),
             ("settings-dictionary-clear-learned", { S.dictionaryWindow(S.dictionaryState, opening: .clearLearned) }),
             ("settings-dictionary-delete-all", { S.dictionaryWindow(S.dictionaryState, opening: .deleteAll) }),
             ("settings-snippets", { S.snippetsWindow() }),
@@ -260,6 +260,15 @@
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
         ]
+
+        private static func dictionaryRefusalWindow() -> NSWindow {
+            let window = SettingsFixtures.dictionaryWindow()
+            let notice = SettingsPaneOutcome.refused(.words, .unsupportedFormat).notice
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
 
         private static func personalToastWindow(_ notice: PersonalNotice.Kind) -> NSWindow {
             let window = MainWindowController.makeWindow()

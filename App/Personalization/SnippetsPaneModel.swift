@@ -13,6 +13,7 @@ import Observation
         var store: @MainActor () -> PersonalizationStore?
         /// The import file the user chose, or nil.
         var chooseFile: @MainActor () async -> URL?
+        var postOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         var now: @MainActor () -> Date = { Date() }
     }
 
@@ -25,7 +26,6 @@ import Observation
     private(set) var snippets: [SnippetRecord] = []
     var search = ""
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
-    private(set) var importRefusal: String?
     private(set) var failure: String?
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
 
@@ -41,7 +41,7 @@ import Observation
                     searchKeys: [$0.key, SnippetFold.key($0.expansion)])
             },
             search: search, searchKey: SnippetFold.key(search), pendingImport: pendingImport?.summary,
-            importRefusal: importRefusal, failure: failure, locked: environment.store() == nil)
+            failure: failure, locked: environment.store() == nil)
     }
 
     var actions: SnippetsSettingsActions {
@@ -50,7 +50,7 @@ import Observation
             editor: { [weak self] id in
                 self?.editor(id) ?? SnippetEditorState(triggerKey: SnippetFold.key, preview: { $0 })
             },
-            save: { [weak self] editor in await self?.save(editor) ?? false },
+            save: { [weak self] editor, open in await self?.save(editor, editorIsOpen: open) ?? false },
             remove: { [weak self] ids in Task { await self?.remove(ids) } },
             chooseImport: { [weak self] in Task { await self?.chooseImport() } },
             confirmImport: { [weak self] in Task { await self?.confirmImport() } },
@@ -85,14 +85,16 @@ import Observation
 
     // MARK: Writing
 
-    func save(_ editor: SnippetEditorState) async -> Bool {
+    func save(_ editor: SnippetEditorState, editorIsOpen: @MainActor () -> Bool = { true }) async -> Bool {
         let trigger = editor.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
         if let id = editor.id {
-            return await write("edited-snippet") {
+            return await write("edited-snippet", editorIsOpen: editorIsOpen) {
                 try await $0.editSnippet(id: id, trigger: trigger, expansion: editor.expansion)
             }
         }
-        return await write("added-snippet") { try await $0.addSnippet(trigger: trigger, expansion: editor.expansion) }
+        return await write("added-snippet", editorIsOpen: editorIsOpen) {
+            try await $0.addSnippet(trigger: trigger, expansion: editor.expansion)
+        }
     }
 
     func remove(_ ids: [String]) async {
@@ -108,11 +110,13 @@ import Observation
     func importFile(at url: URL) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size <= VocabularyImport.maximumBytes else {
-            importRefusal = ImportResult.Refusal.tooLarge.message(for: .snippets)
+            pendingImport = nil
+            environment.postOutcome(.refused(.snippets, .tooLarge))
             return
         }
         guard let data = try? Data(contentsOf: url) else {
-            importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .snippets)
+            pendingImport = nil
+            environment.postOutcome(.refused(.snippets, .unsupportedFormat))
             return
         }
         importData(data)
@@ -121,10 +125,17 @@ import Observation
     func importData(_ data: Data) {
         let result = VocabularyImport.parse(data: data, kind: .snippets, existing: Set(snippets.map(\.key)))
         if let refusal = result.refusal {
-            importRefusal = refusal.message(for: .snippets)
+            pendingImport = nil
+            environment.postOutcome(.refused(.snippets, refusal))
             return
         }
-        pendingImport = (DictionaryPaneModel.summary(result, kind: .snippets), result.rows)
+        let summary = DictionaryPaneModel.summary(result, kind: .snippets)
+        guard summary.canImport else {
+            pendingImport = nil
+            environment.postOutcome(.nothingToImport(summary))
+            return
+        }
+        pendingImport = (summary, result.rows)
     }
 
     func confirmImport() async {
@@ -137,13 +148,12 @@ import Observation
 
     func cancelImport() {
         pendingImport = nil
-        importRefusal = nil
     }
 
     func undo(_ changeSetID: String) {
         undoWork = Task {
             if let store = environment.store() {
-                if await !store.undo(changeSetID) { failure = Self.undoFailure }
+                if await !store.undo(changeSetID) { environment.postOutcome(.undoFailed(.snippets)) }
             } else {
                 failure = Self.lockedFailure
             }
@@ -152,7 +162,8 @@ import Observation
     }
 
     @discardableResult private func write(
-        _ messageKey: String, _ body: @escaping @Sendable (LocalStore) async throws -> String?
+        _ messageKey: String, editorIsOpen: @MainActor () -> Bool = { false },
+        _ body: @escaping @Sendable (LocalStore) async throws -> String?
     ) async -> Bool {
         guard let store = environment.store() else {
             failure = Self.lockedFailure
@@ -164,14 +175,18 @@ import Observation
             }
             await reload()
             return true
-        } catch StoreError.duplicate {
-            failure = SnippetEditorState.duplicateMessage
-            return false
-        } catch StoreError.invalidText {
-            failure = Self.invalidFailure
-            return false
         } catch {
-            failure = Self.writeFailure
+            guard editorIsOpen() else {
+                environment.postOutcome(.saveFailed(.snippets))
+                return false
+            }
+            switch error {
+            case StoreError.duplicate:
+                failure = SnippetEditorState.duplicateMessage
+            case StoreError.invalidText:
+                failure = Self.invalidFailure
+            default: failure = Self.writeFailure
+            }
             return false
         }
     }

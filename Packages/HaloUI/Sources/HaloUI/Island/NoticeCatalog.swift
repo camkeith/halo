@@ -93,7 +93,11 @@ public enum NoticeCatalog {
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", DictationsCopy.deleteCleanupIncomplete)
         }
-        return make(.operationResult, key: copy.key, .p1, .warning, nil, copy.title, copy.detail, nil, home: .none)
+        return operationResult(key: copy.key, title: copy.title, detail: copy.detail)
+    }
+
+    public static func operationResult(key: String, title: String, detail: String?) -> HaloNotice {
+        make(.operationResult, key: key, .p1, .warning, nil, title, detail, nil, home: .none)
     }
 
     // MARK: P0, blockers at the hotkey

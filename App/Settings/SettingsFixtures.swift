@@ -369,12 +369,6 @@
             return state
         }
 
-        static var dictionaryImportRefusedState: DictionarySettingsViewState {
-            var state = dictionaryState
-            state.importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
-            return state
-        }
-
         /// The sheet editing a snippet with a variable, its preview on the fixed day.
         static var snippetEditor: SnippetEditorState {
             snippetEditor(id: "4", trigger: "booked", expansion: "Booked for {date} at {time}. Reply here: {clipboard}")

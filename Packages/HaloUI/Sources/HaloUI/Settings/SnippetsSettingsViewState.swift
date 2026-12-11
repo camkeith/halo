@@ -52,20 +52,18 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
     public var searchKey: String
     /// The import waiting for its confirmation.
     public var pendingImport: ImportSummary?
-    public var importRefusal: String?
     public var failure: String?
     /// The library is not open (locked, or still opening): the pane says so and offers no edit.
     public var locked: Bool
 
     public init(
         rows: [Row] = [], search: String = "", searchKey: String = "", pendingImport: ImportSummary? = nil,
-        importRefusal: String? = nil, failure: String? = nil, locked: Bool = false
+        failure: String? = nil, locked: Bool = false
     ) {
         self.rows = rows
         self.search = search
         self.searchKey = searchKey
         self.pendingImport = pendingImport
-        self.importRefusal = importRefusal
         self.failure = failure
         self.locked = locked
     }
@@ -218,7 +216,7 @@ public struct SnippetsSettingsActions: Sendable {
     /// The sheet for a new snippet, or for the snippet with this id.
     public var editor: @MainActor @Sendable (_ id: String?) -> SnippetEditorState
     /// Saves the sheet; true when it was written (or nothing changed), and the sheet closes.
-    public var save: @MainActor @Sendable (SnippetEditorState) async -> Bool
+    public var save: @MainActor @Sendable (SnippetEditorState, @MainActor () -> Bool) async -> Bool
     public var remove: @MainActor @Sendable (_ ids: [String]) -> Void
     public var chooseImport: @MainActor @Sendable () -> Void
     public var confirmImport: @MainActor @Sendable () -> Void
@@ -230,7 +228,8 @@ public struct SnippetsSettingsActions: Sendable {
         editor: @escaping @MainActor @Sendable (String?) -> SnippetEditorState = { id in
             SnippetEditorState(id: id, triggerKey: { $0.lowercased() }, preview: { $0 })
         },
-        save: @escaping @MainActor @Sendable (SnippetEditorState) async -> Bool = { _ in true },
+        save: @escaping @MainActor @Sendable (SnippetEditorState, @MainActor () -> Bool) async -> Bool = { _, _ in true
+        },
         remove: @escaping @MainActor @Sendable ([String]) -> Void = { _ in },
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
         confirmImport: @escaping @MainActor @Sendable () -> Void = {},

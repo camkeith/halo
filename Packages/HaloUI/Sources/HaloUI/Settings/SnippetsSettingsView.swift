@@ -11,6 +11,7 @@ public struct SnippetsSettingsView: View {
 
     @State private var selection: Set<String> = []
     @State private var editor: SnippetEditorState?
+    @State private var editorSession = UUID()
     @State private var sortOrder = [KeyPathComparator(\SnippetsSettingsViewState.Row.uses, order: .reverse)]
     @State private var userSorted = false
 
@@ -46,26 +47,17 @@ public struct SnippetsSettingsView: View {
         }
         .sheet(isPresented: editing) {
             SnippetEditorSheet(
-                editor: editorBinding, save: save, cancel: { editor = nil },
+                editor: editorBinding, failure: state.failure, save: save, cancel: { closeEditor() },
                 delete: { id in
                     actions.remove([id])
-                    editor = nil
+                    closeEditor()
                 })
         }
         .alert(state.pendingImport?.title ?? "", isPresented: importing, presenting: state.pendingImport) { summary in
-            if summary.canImport {
-                Button(ImportSummary.importTitle) { actions.confirmImport() }
-                Button("Cancel", role: .cancel) { actions.cancelImport() }
-            } else {
-                Button("OK", role: .cancel) { actions.cancelImport() }
-            }
+            Button(ImportSummary.importTitle) { actions.confirmImport() }
+            Button("Cancel", role: .cancel) { actions.cancelImport() }
         } message: { summary in
             Text(summary.message)
-        }
-        .alert(ImportSummary.refusedTitle, isPresented: refused, presenting: state.importRefusal) { _ in
-            Button("OK", role: .cancel) { actions.cancelImport() }
-        } message: { message in
-            Text(message)
         }
         .alert(state.failure ?? "", isPresented: failed) {
             Button("OK", role: .cancel) { actions.dismissFailure() }
@@ -173,18 +165,27 @@ public struct SnippetsSettingsView: View {
 
     private func open(_ id: String?) {
         guard editor == nil else { return }
+        editorSession = UUID()
+        actions.dismissFailure()
         editor = actions.editor(id)
     }
 
     private func save() {
         guard let editor, editor.canSave else { return }
+        let session = editorSession
         Task { @MainActor in
-            if await actions.save(editor) { self.editor = nil }
+            let open = { @MainActor in self.editor != nil && editorSession == session }
+            if await actions.save(editor, open), open() { closeEditor() }
         }
     }
 
+    private func closeEditor() {
+        editor = nil
+        actions.dismissFailure()
+    }
+
     private var editing: Binding<Bool> {
-        Binding(get: { editor != nil }, set: { if !$0 { editor = nil } })
+        Binding(get: { editor != nil }, set: { if !$0 { closeEditor() } })
     }
 
     private var editorBinding: Binding<SnippetEditorState> {
@@ -194,27 +195,14 @@ public struct SnippetsSettingsView: View {
     }
 
     private var importing: Binding<Bool> {
-        let cancel = actions.cancelImport
-        return Binding(
-            get: { state.pendingImport != nil },
-            set: { presented in
-                if !presented { Task { @MainActor in cancel() } }
-            })
-    }
-
-    private var refused: Binding<Bool> {
-        let cancel = actions.cancelImport
-        return Binding(
-            get: { state.importRefusal != nil },
-            set: { presented in
-                if !presented { Task { @MainActor in cancel() } }
-            })
+        // Import and Cancel own the pending rows. AppKit also writes false when either button closes the alert.
+        Binding(get: { state.pendingImport != nil }, set: { _ in })
     }
 
     private var failed: Binding<Bool> {
         let dismiss = actions.dismissFailure
         return Binding(
-            get: { state.failure != nil },
+            get: { state.failure != nil && editor == nil },
             set: { presented in
                 if !presented { Task { @MainActor in dismiss() } }
             })
@@ -227,6 +215,7 @@ struct SnippetEditorSheet: View {
     private typealias E = SnippetEditorState
 
     @Binding var editor: SnippetEditorState
+    var failure: String? = nil
     let save: @MainActor () -> Void
     let cancel: @MainActor () -> Void
     /// Removes the edited snippet (Edit only).
@@ -301,6 +290,7 @@ struct SnippetEditorSheet: View {
                         .accessibilityLabel("\(editor.expansion.count) of \(E.maximumExpansion) characters")
                 }
             }
+            if let failure { SettingsLine(text: failure) }
             HStack {
                 if let id = editor.id {
                     Button(E.deleteTitle, role: .destructive) { delete(id) }

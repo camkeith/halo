@@ -25,18 +25,81 @@ import Testing
         }
     }
 
-    private func rig() async throws -> Rig {
+    private func rig(post: @escaping @MainActor (SettingsPaneOutcome) -> Void = { _ in }) async throws -> Rig {
         let library = try await TemporaryStore()
         let store = PersonalizationStore(
             backend: library.store,
             hooks: PersonalizationStore.Hooks(publish: { _ in }, prepareBoosting: { _ in }, log: { _ in }))
         let model = SnippetsPaneModel(
-            environment: SnippetsPaneModel.Environment(store: { store }, chooseFile: { nil }, now: { Self.date }))
+            environment: SnippetsPaneModel.Environment(
+                store: { store }, chooseFile: { nil }, postOutcome: post, now: { Self.date }))
         let undo = UndoManager()
         undo.groupsByEvent = false
         model.undoManager = undo
         await model.reload()
         return Rig(library: library, model: model, undo: undo)
+    }
+
+    @Test func refusedAndEmptyImportsReleasePendingRowsAndWriteNothing() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let privateFile = folder.appending(path: "private-fixture-name")
+        let valid = Data("Private fixture,Private expansion".utf8)
+        for rejected in [Data(repeating: 65, count: VocabularyImport.maximumBytes + 1), Data([0])] {
+            rig.model.importData(valid)
+            #expect(rig.model.state.pendingImport?.adding == 1)
+            try rejected.write(to: privateFile)
+            rig.model.importFile(at: privateFile)
+            #expect(rig.model.state.pendingImport == nil)
+            await rig.model.confirmImport()
+        }
+        rig.model.importData(valid)
+        rig.model.cancelImport()
+        await rig.model.confirmImport()
+        #expect(try await rig.snippets().isEmpty)
+        #expect(!rig.undo.canUndo)
+        #expect(
+            notices.map(\.detail) == [
+                "Halo imports files up to 3 MB.",
+                "Halo can import plain text, CSV or TSV files, and Text Replacements from System Settings.",
+            ])
+        rig.model.importData(valid)
+        await rig.model.confirmImport()
+        rig.undo.removeAllActions()
+        let tooLong = String(repeating: "q", count: 61)
+        rig.model.importData(Data(("Private fixture,Private expansion\n" + tooLong + ",too long\n!!!,no trigger").utf8))
+        #expect(rig.model.state.pendingImport == nil)
+        await rig.model.confirmImport()
+        #expect(try await rig.snippets().count == 1)
+        #expect(!rig.undo.canUndo)
+        #expect(notices.count == 3)
+        let empty = try #require(notices.last)
+        #expect(empty.title == "Nothing new to import.")
+        #expect(empty.detail == "1 is already in your snippets; 1 is too long; 1 is empty.")
+        #expect(!notices.contains { $0.announce.text.contains("Private") || $0.action != nil })
+    }
+
+    @Test func unsavedDraftKeepsFeedbackAndClosedOperationsPostOnce() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        var draft = rig.model.editor(nil)
+        draft.trigger = "!!!"
+        draft.expansion = "Private fixture text"
+        #expect(!(await rig.model.save(draft)))
+        #expect(rig.model.state.failure == SnippetsPaneModel.invalidFailure)
+        #expect(draft.expansion == "Private fixture text")
+        rig.model.actions.dismissFailure()
+        #expect(!(await rig.model.save(draft, editorIsOpen: { false })))
+        rig.model.undo("private-nonexistent-change")
+        await rig.model.undoWork?.value
+        #expect(notices.map(\.title) == [SnippetsPaneModel.writeFailure, SnippetsPaneModel.undoFailure])
+        #expect(rig.model.state.failure == nil)
+        #expect(!rig.undo.canUndo)
     }
 
     @Test func addEditAndRemoveEachUndo() async throws {
