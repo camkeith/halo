@@ -107,11 +107,14 @@ import Testing
         defer { rig.close() }
         try await rig.click("day")
         try await rig.waitForTypedLine()
+        let window = try #require(rig.pickerWindow)
+        let process = AXItem.picker(in: window)
+        let items = rig.pickerItems(in: window, processItems: process.items)
         let apply = try #require(
-            rig.pickerItems.first { $0.id == DatePickerIdentifier.apply }, "\(rig.applyLookupReport)")
+            items.first { $0.id == DatePickerIdentifier.apply },
+            "\(rig.applyLookupReport(in: window, process: process))")
         #expect(apply.role == "AXButton")
         #expect(apply.label == "Apply Today")
-        let window = try #require(rig.pickerWindow)
         #expect(!apply.frame.isEmpty && window.frame.contains(apply.frame))
     }
 
@@ -661,8 +664,9 @@ import Testing
         try await rig.waitForTypedLine()
         let first = try #require(rig.pickerWindow)
         try await rig.type("tomorrow")
-        try await requirePickerCondition { rig.editedText == "tomorrow" }
-        try #require(first.isKeyWindow && !rig.window.isKeyWindow)
+        try await requirePickerCondition {
+            NSApp.keyWindow === first && rig.typedLineIsEditing && rig.editedText == "tomorrow"
+        }
 
         rig.host.rangeOpen = true
         try await requirePickerCondition {
@@ -1243,7 +1247,11 @@ import Testing
 
     var pickerItems: [AXItem] {
         guard let picker = pickerWindow else { return [] }
-        if AXIsProcessTrusted() { return AXItem.picker(in: picker) }
+        return pickerItems(in: picker, processItems: AXItem.picker(in: picker).items)
+    }
+
+    func pickerItems(in picker: NSWindow, processItems: [AXItem]) -> [AXItem] {
+        if !processItems.isEmpty { return processItems }
         // Native and SwiftUI controls can be exposed by different roots on different macOS versions.
         var roots: [Any] = [picker]
         if let content = picker.contentView { roots.append(content) }
@@ -1255,19 +1263,19 @@ import Testing
         return []
     }
     /// Describe each fixture root separately when the real Apply lookup fails.
-    var applyLookupReport: String {
-        guard let picker = pickerWindow else { return report }
+    func applyLookupReport(in picker: NSWindow, process: (items: [AXItem], focusedWindowStatus: AXError)) -> String {
         func summary(_ items: [AXItem]) -> String {
             let roles = Set(items.map(\.role).filter { !$0.isEmpty }).sorted()
             let ids = Set(items.map(\.id).filter { !$0.isEmpty }).sorted()
             let labels = items.map(\.label).filter { !$0.isEmpty }
+            let buttons = items.filter { $0.role == NSAccessibility.Role.button.rawValue }.map(\.description)
             return
-                "items=\(items.count), roles=\(roles), ids=\(ids), named=\(labels.count), sample=\(Array(labels.prefix(6)))"
+                "items=\(items.count), roles=\(roles), ids=\(ids), named=\(labels.count), sample=\(Array(labels.prefix(6))), buttons=\(buttons)"
         }
         let owned = summary(AXItem.tree(picker, includeNativeSubviews: true))
         let content = picker.contentView.map { summary(AXItem.tree($0, includeNativeSubviews: true)) } ?? "no content"
         let parent = summary(AXItem.tree(picker.parent ?? window, includeNativeSubviews: true))
-        let focused = AXIsProcessTrusted() ? summary(AXItem.picker(in: picker)) : "untrusted"
+        let focused = "AXFocusedWindow status=\(process.focusedWindowStatus.rawValue), \(summary(process.items))"
         return "\(report); picker: \(owned); content: \(content); parent: \(parent); focused AX popover: \(focused)"
     }
 
@@ -1490,11 +1498,13 @@ struct AXItem: CustomStringConvertible {
     }
 
     /// SwiftUI exposes the popover under its host in the process AX tree, not under the native hosting view.
-    @MainActor static func picker(in window: NSWindow) -> [AXItem] {
-        guard let screenTop = NSScreen.screens.first?.frame.maxY,
-            let host = attribute(AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute),
+    @MainActor static func picker(in window: NSWindow) -> (items: [AXItem], focusedWindowStatus: AXError) {
+        var host: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(
+            AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute as CFString, &host)
+        guard status == .success, let host, let screenTop = NSScreen.screens.first?.frame.maxY,
             CFGetTypeID(host) == AXUIElementGetTypeID()
-        else { return [] }
+        else { return ([], status) }
         let root = host as! AXUIElement
         var result: [AXItem] = []
         func visit(_ element: AXUIElement, depth: Int) {
@@ -1529,7 +1539,7 @@ struct AXItem: CustomStringConvertible {
             for kid in kids { visit(kid, depth: depth + 1) }
         }
         visit(root, depth: 0)
-        return result
+        return (result, status)
     }
 
     private static func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
