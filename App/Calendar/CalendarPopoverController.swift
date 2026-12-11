@@ -771,17 +771,19 @@ private struct CalendarOverflowView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
                         ForEach(rows.events, id: \.key) { event in
+                            let selected = rows.selection == event.key
                             Button {
                                 choose(event.key)
                             } label: {
                                 row(CalendarWeekGrid.project(event, to: calendar.timeZone))
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(rows.selection == event.key ? HaloTokens.Color.selection.color : .clear)
+                                    .background(selected ? HaloTokens.Color.selection.color : .clear)
+                                    .modifier(CalendarRowHover(reduceMotion: model.reduceMotion, isSelected: selected))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .focusable(false)
-                            .accessibilityAddTraits(rows.selection == event.key ? .isSelected : [])
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                             .id(event.key)
                         }
                     }

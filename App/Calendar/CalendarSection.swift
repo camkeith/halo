@@ -937,6 +937,9 @@ struct CalendarDayLedgerView: View {
                             Text(event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar))
                                 .foregroundStyle(HaloTokens.Color.ink2.color)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(CalendarRowHover(reduceMotion: model.reduceMotion))
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -965,6 +968,26 @@ struct CalendarDayLedgerView: View {
         case .recording: "record.circle"
         case .dictation: "waveform"
         }
+    }
+}
+
+struct CalendarRowHover: ViewModifier {
+    let reduceMotion: Bool
+    var isSelected = false
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+                    .fill(HaloTokens.Color.sunken.color)
+                    .opacity(hovered && !isSelected ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .onHover { inside in
+                let duration = inside ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.detent
+                withAnimation(reduceMotion ? nil : .easeOut(duration: duration)) { hovered = inside }
+            }
     }
 }
 

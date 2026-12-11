@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloUI
 import SwiftUI
 import Synchronization
 import Testing
@@ -7,6 +8,56 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite(.serialized) struct CalendarDayLedgerTests {
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func clickingAgendaRowPaddingSelectsTheEventInTheLedger() async throws {
+        let day = FakeCalendar.date(9)
+        let calendar = Calendar.current
+        let interval = try #require(calendar.dateInterval(of: .day, for: day))
+        let title = "Project review"
+        let key = CalendarModelHarness.key("review")
+        let harness = CalendarModelHarness(events: [
+            CalendarModelHarness.event("review", title: title, day: 9, hour: 11)
+        ])
+        let model = harness.model
+        model.show(CalendarPeriod(view: .day, interval: interval))
+        model.setDayLedgerDisplay(calendar: calendar, showDeclined: false)
+        try #require(await harness.drawn(["review"]))
+
+        let host = NSHostingView(
+            rootView: CalendarDayLedgerView(model: model, settings: CalendarSettings(), calendar: calendar))
+        let window = NSWindow(
+            contentRect: NSRect(x: 240, y: 240, width: 360, height: 360), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        let identifier = "calendar-agenda-padding-\(UUID())"
+        window.setAccessibilityIdentifier(identifier)
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        func agendaRow() -> AXFrames.Node? {
+            AXFrames.read(windowIdentifier: identifier).first { $0.label.contains(title) && !$0.frame.isEmpty }
+        }
+        try #require(await eventually { window.isKeyWindow && agendaRow() != nil })
+        let row = try #require(agendaRow())
+        let screen = try #require(NSScreen.screens.first)
+        let y = window.convertPoint(fromScreen: NSPoint(x: row.frame.midX, y: screen.frame.maxY - row.frame.midY)).y
+        let x = host.convert(NSPoint(x: host.bounds.maxX - HaloTokens.Spacing.xl, y: host.bounds.midY), to: nil).x
+        #expect(model.selection == nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+        try #require(await eventually { model.dayLedgerEvent?.key == key })
+        #expect(model.selection == .event(key))
+        #expect(model.openPopover == nil)
+        #expect(model.period.interval == interval)
+    }
+
     @Test(
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
         arguments: ["Return", "Space", "Get Info"]

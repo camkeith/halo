@@ -165,7 +165,47 @@ import Testing
         let clickOnScreen = window.convertPoint(toScreen: point)
         #expect(
             child.frame.insetBy(dx: -24, dy: -24).contains(clickOnScreen), "The popover must meet the clicked cell.")
+        try await chooseMonthOverflowRowPadding(model: harness.model, in: child, parent: window)
         try await checkPushAndBack(first: "all", second: "early", model: harness.model, parent: window, child: child)
+    }
+
+    private func chooseMonthOverflowRowPadding(model: CalendarModel, in child: NSWindow, parent: NSWindow) async throws
+    {
+        let parentID = "calendar-overflow-parent-\(UUID())"
+        let childID = "calendar-overflow-child-\(UUID())"
+        parent.setAccessibilityIdentifier(parentID)
+        child.setAccessibilityIdentifier(childID)
+        NSApp.activate()
+        child.makeKey()
+        let screen = try #require(NSScreen.screens.first)
+        func secondRow() -> AXFrames.Node? {
+            [childID, parentID].lazy.flatMap { AXFrames.read(windowIdentifier: $0) }.first {
+                $0.label.contains("Early review") && !$0.frame.isEmpty
+                    && child.frame.contains(NSPoint(x: $0.frame.midX, y: screen.frame.maxY - $0.frame.midY))
+            }
+        }
+        try #require(await eventually { child.isKeyWindow && secondRow() != nil })
+        let row = try #require(secondRow())
+        let content = try #require(child.contentView)
+        let y = child.convertPoint(fromScreen: NSPoint(x: row.frame.midX, y: screen.frame.maxY - row.frame.midY)).y
+        let x = content.convert(
+            NSPoint(x: content.bounds.maxX - HaloTokens.Spacing.xl2, y: content.bounds.midY), to: nil
+        ).x
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: child.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            child.sendEvent(event)
+        }
+        let target = CalendarObjectKey.event(CalendarModelHarness.key("early"))
+        try #require(
+            await eventually { model.openPopover == target && child.isVisible },
+            "One click in the second row's padding must push that event in the existing popover.")
+        try sendKey("\u{f702}", code: 123, to: child)
+        try #require(await eventually { model.openPopover == nil && child.isVisible })
+        try sendKey("\u{f700}", code: 126, to: child)
     }
 
     private func checkPushAndBack(
