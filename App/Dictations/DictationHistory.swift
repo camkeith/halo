@@ -245,11 +245,14 @@ actor DictationHistory {
     private func finish(_ id: UUID, text: DictationHistoryText) async {
         guard let session = sessions[id], session.windows.keep, let store else { return }
         let transcript = text.transcript
+        // The raw text is the snapped text with its snippets expanded; the log says what personalization changed
+        // (add-personalization D10, D23).
         let fields = DictationTextFields(
-            rawText: transcript.text, cleanedText: text.cleanedText ?? transcript.text,
+            rawText: text.rawText ?? transcript.text, cleanedText: text.cleanedText ?? transcript.text,
             cleanupModel: text.cleanupModel, cleanupMilliseconds: text.cleanupMilliseconds,
             engine: transcript.engine.rawValue, language: transcript.language.rawValue,
-            audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds)
+            audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds,
+            replacements: Self.stored(text.replacements))
         guard await run("history journal failed", { try await store.finishDictationJournal(id: id, text: fields) })
         else { return }
         // "Until transcribed": the audio's window ended when the dictation began, so the sweep shreds it now.
@@ -292,4 +295,13 @@ actor DictationHistory {
 
     /// The store's id for a session: its lowercased UUID.
     static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    /// The replacement log as the library stores it (add-personalization D10).
+    static func stored(_ replacements: [LoggedReplacement]) -> [StoredReplacement] {
+        replacements.map {
+            StoredReplacement(
+                original: $0.original, replacement: $0.replacement, occurrence: $0.occurrence, kind: $0.kind,
+                source: $0.source, note: $0.note)
+        }
+    }
 }

@@ -25,6 +25,14 @@ final class DictationWiring {
     let cleanupSettings: CleanupSettings
     /// The speech service's cleanup model host, shared by the controller, Try it and the Debug transcribe run (D9).
     let cleaner: DictationCleaner
+    /// Use names on screen and Learn from my corrections (add-personalization D16).
+    let personalization: PersonalizationSettings
+    /// The dictionary and snippets dictation copies at key-down, and the way back to the store (D3, D12).
+    let vocabulary: PersonalizationSnapshot
+    /// The one spell checker memo, shared by dictation and Teach Halo (D5).
+    let commonWords: SpellCheckerCommonWords
+    /// The Teach Halo shortcut's action, set by the app once Teach Halo is wired (add-personalization D13).
+    var teachHalo: @MainActor () -> Void = {}
     /// The controller's insertion engine and AX client, shared with the Debug insert-after-transcribe run (D16).
     let inserter: TextInserter
     let accessibility: LiveAccessibilityClient
@@ -61,6 +69,12 @@ final class DictationWiring {
         self.cleanupSettings = cleanupSettings
         let cleaner = DictationCleaner.live(speech)
         self.cleaner = cleaner
+        let personalization = PersonalizationSettings(defaults: .standard)
+        self.personalization = personalization
+        let commonWords = SpellCheckerCommonWords()
+        self.commonWords = commonWords
+        let vocabulary = PersonalizationSnapshot(commonWords: commonWords, language: { settings.language })
+        self.vocabulary = vocabulary
         // One client per process: its init sets the AX messaging timeout for every element Halo messages (D8).
         let accessibility = LiveAccessibilityClient()
         self.accessibility = accessibility
@@ -94,10 +108,18 @@ final class DictationWiring {
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
                 announcer: .live(route: route, settings: settings, clock: clock),
                 clock: clock,
-                history: history))
+                history: vocabulary.sink(wrapping: history),
+                personalization: personalization,
+                commonWords: commonWords,
+                glossary: { vocabulary.glossary },
+                snippets: { vocabulary.snippets },
+                snippetClipboard: { inserter.mayReadClipboard ? PasteboardReading.live.read().string : nil },
+                learned: { _, pairs in vocabulary.learned(pairs) }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
-        shortcuts.handlers.dictation = { [weak controller] action in controller?.shortcutPressed(action) }
+        shortcuts.handlers.dictation = { [weak self] action in
+            if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
+        }
         shortcuts.install()
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
@@ -107,6 +129,14 @@ final class DictationWiring {
             wiring.tap.recreate(reason: .wake)
             wiring.hub.systemDidWake()
             wiring.controller.prepareCapture()
+        }
+        // The learning record lives only while its app stays in front, the screen stays unlocked and learning stays on
+        // (add-personalization D12).
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didActivateApplicationNotification) { wiring in
+            wiring.controller.dropInsertionRecord(unlessIn: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        }
+        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { wiring in
+            wiring.controller.dropInsertionRecord()
         }
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification) { wiring in
             wiring.tap.recreate(reason: .session)
@@ -131,6 +161,7 @@ final class DictationWiring {
         healthChanged()
         observeHealth()
         observeMicrophoneSetting()
+        observeLearning()
     }
 
     /// History's Retry and recovery clean with the controller's settings and cleaner (add-dictation-cleanup D11).
@@ -223,6 +254,18 @@ final class DictationWiring {
             Task { @MainActor in
                 self?.controller.prepareCapture()
                 self?.observeMicrophoneSetting()
+            }
+        }
+    }
+
+    private func observeLearning() {
+        withObservationTracking {
+            _ = personalization.learn
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if !self.personalization.learn { self.controller.dropInsertionRecord() }
+                self.observeLearning()
             }
         }
     }

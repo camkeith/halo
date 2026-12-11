@@ -111,6 +111,7 @@ import QuartzCore
         var scheduledTimerCount: Int { [noticeTask, idleTask].compactMap { $0 }.count }
     #endif
     private var barNotice: NoticeQueue.Shown?
+    private var personal: (id: UUID, payload: PersonalNotice)?
     /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
     private var latestSession: UUID?
     private var savedSession: UUID?
@@ -134,6 +135,23 @@ import QuartzCore
         refreshWindows()
         queue.post(notice, at: deps.clock(), surface: surface ?? selectSurface?())
         if redraw { changed() } else { sync() }
+    }
+
+    /// The queue gets an opaque token. The private copy and closure live only while the toast can show.
+    func postPersonal(_ notice: PersonalNotice) {
+        guard usesToasts else { return }
+        let id = UUID()
+        personal = (id, notice)
+        let confirmation: Bool
+        if case .teachHaloConfirm = notice.notice { confirmation = true } else { confirmation = false }
+        post(NoticeCatalog.personal(id: id, confirmation: confirmation, actionable: notice.action != nil))
+    }
+
+    func personalNotice(for notice: HaloNotice) -> PersonalNotice? {
+        guard let personal, notice.personalID == personal.id, let shown = queue.visible,
+            liveCard(presentationID: shown.presentationID, surface: shown.surface)?.notice == notice
+        else { return nil }
+        return personal.payload
     }
 
     /// The notice's condition no longer holds.
@@ -185,7 +203,7 @@ import QuartzCore
         for (id, state) in new {
             switch state {
             case .downloading, .verifying: downloaded.insert(id)
-            case .missing, .ready, .failed: break
+            case .missing, .queued, .paused, .ready, .failed: break
             }
         }
         var diff = NoticeMapping.readiness(
@@ -295,6 +313,14 @@ import QuartzCore
     /// A rendered button belongs to one live presentation on one surface, not to the durable menu home.
     func actOnCard(_ notice: HaloNotice, presentationID: UUID, surface: NoticeQueue.Surface) {
         guard liveCard(presentationID: presentationID, surface: surface)?.notice == notice else { return }
+        if notice.row == .personal {
+            guard let action = personalNotice(for: notice)?.action else { return }
+            personal = nil
+            queue.close(at: deps.clock())
+            changed()
+            action()
+            return
+        }
         act(on: notice)
     }
 
@@ -308,6 +334,7 @@ import QuartzCore
     /// The user chose the notice's action: it closes, then its effect runs.
     func act(on notice: HaloNotice) {
         switch notice.row {
+        case .personal: return
         case .m3, .m4, .m5:
             actOnModelFailure(notice)
             return
@@ -336,8 +363,8 @@ import QuartzCore
             Task { await self.retry(session: session) }
         case .showHalo: deps.effects.showHalo()
         case .quitAndReopen: deps.effects.quitAndReopen()
-        case .downloadModel:
-            break  // Only current model failures can start a download.
+        case .downloadModel, .personal:
+            break  // These actions are handled only by their live presentation.
         }
     }
 
@@ -397,7 +424,7 @@ import QuartzCore
 
     /// More can carry a copied menu item. Revalidate the exact notice and its lifetime at dispatch.
     func actOnMenuLine(_ notice: HaloNotice, openHome: Bool) {
-        guard queue.menuLine(at: deps.clock()) == notice else { return }
+        guard !usesToasts, queue.menuLine(at: deps.clock()) == notice else { return }
         if openHome {
             switch homeFallback(for: notice) {
             case .dictations:
@@ -429,9 +456,11 @@ import QuartzCore
 
     /// Hands the state out: announcements once each, the bar's notice, the menu line, the tip flag and the timers.
     private func sync() {
-        for announcement in queue.takeAnnouncements() { deps.announce(announcement) }
+        let announcements = queue.takeAnnouncements()
         let now = deps.clock()
+        if let personal, !queue.containsPersonalNotice(personal.id) { self.personal = nil }
         toast?.setNotice(queue.visible, center: self)
+        for announcement in announcements { deps.announce(announcement) }
         let forBar = usesToasts ? nil : queue.visible.flatMap { $0.surface == .floatingBar ? $0 : nil }
         if forBar?.presentationID != barNotice?.presentationID || forBar?.notice != barNotice?.notice {
             barNotice = forBar
@@ -446,12 +475,7 @@ import QuartzCore
     }
 
     private func syncStatusLine() {
-        let line = queue.menuLine(at: deps.clock())
-        if usesToasts {
-            status?.setNoticeLine(queue.visible == nil && line?.action != nil ? line : nil, center: self)
-        } else {
-            status?.setNoticeLine(line, center: self)
-        }
+        status?.setNoticeLine(usesToasts ? nil : queue.menuLine(at: deps.clock()), center: self)
     }
 
     private func armTimer(now: TimeInterval) {

@@ -53,7 +53,8 @@ import Testing
         #expect(
             Self.titles(menu)
                 == [
-                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Parakeet Ultra · On this Mac",
+                    "Start Dictation", "Paste Last Transcript", "Copy Last Transcript",
+                    "Teach Halo the Selected Word", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(Dictation())
         #expect(content.imageName == "halo-menubar-18")
@@ -66,7 +67,7 @@ import Testing
             Self.titles(Self.menu(dictation))
                 == [
                     "Insert Now", "Pause Dictation", "Cancel Dictation", "Paste Last Transcript",
-                    "Copy Last Transcript", "Parakeet Ultra · On this Mac",
+                    "Copy Last Transcript", "Teach Halo the Selected Word", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation)
         #expect(content.imageName == "halo-menubar-listening-18")
@@ -115,6 +116,40 @@ import Testing
         center.apply(center.queue.conditions)
         status.update(dictation: .init(state: .failed(.nothingHeard)))
         #expect(status.menu.noticeItem.isHidden && action.isHidden)
+    }
+
+    @Test func toastModeKeepsTransientNoticesOutOfTheMenu() throws {
+        var deps = NoticeCenter.Dependencies()
+        deps.clock = { 10 }
+        deps.announce = { _ in }
+        deps.defaults = NotchRig.scratchDefaults()
+        let center = NoticeCenter(deps)
+        let status = Self.statusController()
+        let toast = NoticeCenterTests.FakeToast()
+        center.status = status
+        center.toast = toast
+
+        var conditions = center.queue.conditions
+        conditions.presenting = true
+        center.apply(conditions)
+        center.post(NoticeCatalog.d3())
+        #expect(status.menu.noticeItem.isHidden)
+        #expect(toast.shown == nil)
+
+        conditions.presenting = false
+        center.apply(conditions)
+        let notice = NoticeCatalog.b2(device: "Synthetic input")
+        center.post(notice)
+        #expect(toast.shown?.notice == notice)
+        #expect(status.menu.noticeItem.isHidden)
+
+        conditions.presenting = true
+        center.apply(conditions)
+        #expect(toast.shown == nil)
+        let menu = status.preparedMenu()
+        menu.update()
+        let verb = try #require(notice.action?.verb)
+        #expect(!menu.items.contains { $0.title == verb && !$0.isHidden })
     }
 
     @Test func buriedStatusItemRoutesDictationAndAttentionThroughTheMenu() {
@@ -178,6 +213,42 @@ import Testing
         let stored = Self.menu(Dictation(transcript: Self.transcript))
         #expect(stored.pasteItem.isEnabled)
         #expect(stored.copyItem.isEnabled)
+    }
+
+    /// add-personalization D13: the item is there with its hint and recorded chord, enabled when there is an app
+    /// to read the word from, and it runs Teach Halo.
+    @Test func teachHaloItemFollowsTheFrontmostApp() {
+        var taught = 0
+        var readable = true
+        let menu = StatusItemController.Menu()
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false }, teachHalo: { taught += 1 },
+            canTeach: { readable })
+        let chords = ShortcutLookup.fixed(menuKeys: [
+            .teachHalo: MenuKeyEquivalent(keyEquivalent: "t", modifierMask: [.control, .option])
+        ])
+        menu.update(
+            layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
+            content: Content.make(Dictation()), shortcuts: chords)
+        menu.menu.update()
+        #expect(!menu.teachItem.isHidden)
+        #expect(menu.teachItem.isEnabled)
+        #expect(menu.teachItem.toolTip == "In apps Halo can't read, copy the word first.")
+        #expect(menu.teachItem.keyEquivalent == "t")
+        readable = false
+        menu.menu.update()
+        #expect(!menu.teachItem.isEnabled)
+        readable = true
+        menu.menu.update()
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.teachItem))
+        #expect(taught == 1)
+        #expect(!TeachHaloWiring.canTeach(nil))
+        let halo = FrontmostApp(
+            pid: ProcessInfo.processInfo.processIdentifier, bundleID: "io.github.camkeith.halo.dev", name: "Halo",
+            bundleURL: nil)
+        #expect(!TeachHaloWiring.canTeach(halo))
+        #expect(
+            TeachHaloWiring.canTeach(FrontmostApp(pid: 1, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)))
     }
 
     /// The "as Spoken" alternates (add-dictation-cleanup D9): each directly after its primary with Option added to

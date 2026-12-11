@@ -56,7 +56,8 @@ import HaloUI
     }
 
     private func render() {
-        guard let shown else {
+        let personal = shown.flatMap { center?.personalNotice(for: $0.notice) }
+        guard let shown, shown.notice.row != .personal || personal != nil else {
             if rendered != nil {
                 inline.dismiss()
                 background.dismiss()
@@ -91,8 +92,8 @@ import HaloUI
         let action = notice.action.flatMap { $0.effect != .pasteLast || pasteTarget != nil ? $0 : nil }
         let actionTitle = action?.effect == .pasteLast ? "Paste into the current app" : action?.verb
         let toast = NotificationToast(
-            message: notice.accessibilityTitle, detail: notice.accessibilityDetail,
-            actionTitle: actionTitle,
+            message: personal?.notice.message ?? notice.accessibilityTitle, detail: notice.accessibilityDetail,
+            actionTitle: actionTitle, actionHint: personal?.notice.actionHint,
             onAction: { [weak self] in
                 guard let self, rendered?.viewID == viewID else { return }
                 if action?.effect == .pasteLast, Self.pasteTarget() != pasteTarget { return }

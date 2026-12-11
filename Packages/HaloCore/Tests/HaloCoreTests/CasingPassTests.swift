@@ -116,4 +116,17 @@ import Testing
                 == "The launch moved.")
         #expect(CasingPass.apply("Vraiment?", context: nil, language: .fr, style: .standard) == "Vraiment\u{202F}?")
     }
+
+    /// A glossary word is never lowercased mid-sentence (add-personalization D7).
+    @Test func aProtectedWordKeepsItsCapital() {
+        let context = CaretContext(before: "Thanks, ", after: "", elementToken: "1")
+        #expect(
+            CasingPass.apply("Just Eat can deliver it.", context: context, language: .en, style: .standard)
+                == "just Eat can deliver it.")
+        #expect(
+            CasingPass.apply(
+                "Just Eat can deliver it.", context: context, language: .en, style: .standard,
+                protected: Glossary(entries: [GlossaryEntry(canonical: "Just Eat")]).casingWords)
+                == "Just Eat can deliver it.")
+    }
 }

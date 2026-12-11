@@ -9,7 +9,7 @@ public struct HaloNotice: Sendable, Equatable {
         case b1, b2, b4, b5
         case d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, d11, d12, d13, noTextFieldUncopied, pasteboardRejected, c1, t1
         case h1, h2, h3, h4, h5, l1, m3, m4, m5
-        case m2, m6, c2
+        case m2, m6, c2, personal
     }
 
     /// P0: the key just pressed cannot work. P1: what happened to the dictation that just ended. P2: Halo needs
@@ -63,6 +63,7 @@ public struct HaloNotice: Sendable, Equatable {
             case quitAndReopen
             /// Download the model again (Try again, Download again).
             case downloadModel
+            case personal
         }
 
         public enum Activation: Sendable, Equatable {
@@ -130,6 +131,8 @@ public struct HaloNotice: Sendable, Equatable {
     public var action: Action?
     /// The source of an outcome action, attached by the app when the dictation settles.
     public var sourceSessionID: UUID?
+    /// An opaque reference to private copy and its action while a personal toast is live.
+    public var personalID: UUID?
     /// Assigned by the app for a particular model failure, even when later failures display identical copy.
     public var modelFailureID: UUID?
     /// True only for a blocker emitted directly in response to the dictation hotkey.

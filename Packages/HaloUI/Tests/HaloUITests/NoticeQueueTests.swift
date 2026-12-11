@@ -612,7 +612,8 @@ import Testing
             queue.post(notice, at: 100)
             #expect(queue.visible?.notice == notice, "\(notice.row)")
             #expect(queue.visible?.deadline == 100 + notice.life, "\(notice.row)")
-            #expect((notice.home == .none) == (notice.row == .c2 || notice.row == .t1), "\(notice.row)")
+            let hasNoHome = notice.row == .c2 || notice.row == .t1 || notice.row == .personal
+            #expect((notice.home == .none) == hasNoHome, "\(notice.row)")
         }
     }
 

@@ -46,6 +46,9 @@ import Testing
                 },
                 lastAIEditChanged: { [unowned tools] session, undone in
                     tools.tools.noteAIEdit(session, undone: undone)
+                },
+                lastCorrectionChanged: { [unowned tools] session, corrected in
+                    tools.tools.noteCorrection(session, corrected: corrected)
                 }))
         await model.attach(store)
         tools.toggle = { id in await model.toggleAIEdit(id: id) }
@@ -94,6 +97,26 @@ import Testing
         #expect(rig.dial?.meta == .aiEdit(undone: false))
         #expect(rig.dial?.meta.text == "Paste and Copy now use Halo's cleanup")
         _ = model
+    }
+
+    @Test func aCorrectionSuspendsAIEditUntilTheCorrectionIsUndone() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = try await dictate(fixture.store)
+        let rig = rig(session: session)
+        let model = await model(fixture.store, rig)
+        let undo = UndoManager()
+        model.undoManager = undo
+        let command = try #require(rig.tools.aiEditCommand)
+
+        await model.correct(id: DictationHistory.key(session), text: "Send the revised report.")
+        #expect(rig.tools.aiEditCommand == nil)
+        #expect(rig.tools.moreMenu().item(withTitle: command.title) == nil)
+        await rig.tools.toggleAIEdit(command)
+        #expect(rig.last?.text == "Send the revised report.")
+
+        undo.undo()
+        #expect(await eventually { rig.tools.aiEditCommand == command && rig.last?.text == Self.cleaned })
     }
 
     @Test func openMoreMenuCannotPasteCopyOrEditASupersedingDictation() async throws {

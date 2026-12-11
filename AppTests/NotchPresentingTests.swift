@@ -879,6 +879,10 @@ import Testing
         func readBack(token: ElementToken) async -> TextState? { nil }
         func readRole(pid: pid_t) async {}
         func caretContext(token: ElementToken) async -> CaretContext? { nil }
+        func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead {
+            .empty
+        }
+        func selectedText(token: ElementToken) async -> String? { nil }
     }
 
     private actor PasswordOnRelease: AccessibilityClient {
@@ -897,6 +901,10 @@ import Testing
         func readBack(token: ElementToken) -> TextState? { nil }
         func readRole(pid: pid_t) {}
         func caretContext(token: ElementToken) -> CaretContext? { nil }
+        func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) -> ContextRead {
+            .empty
+        }
+        func selectedText(token: ElementToken) -> String? { nil }
     }
 
     private final class SwitchablePasteboard: PasteboardStore {
@@ -1000,7 +1008,9 @@ import Testing
                     announcer: DictationAnnouncer(
                         post: { captureAnnouncements?.record($0.text) }, playTone: {},
                         isVoiceOverEnabled: { false }, isHeadphones: { false },
-                        setting: { .headphonesElseTone }, clock: clock), clock: clock, history: history))
+                        setting: { .headphonesElseTone }, clock: clock), clock: clock, history: history,
+                    personalization: PersonalizationSettings(defaults: defaults),
+                    commonWords: rareWords()))
             let announcement = PresentationAnnouncement()
             var deps = NoticeCenter.Dependencies()
             deps.defaults = defaults

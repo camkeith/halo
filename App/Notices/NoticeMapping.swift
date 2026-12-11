@@ -151,7 +151,7 @@ enum NoticeMapping {
                 if downloaded.contains(id) { ready.append(id) }
             case .failed(let failure)?:
                 diff.posts.append(failed(id: id, name: name(id), failure: failure))
-            case .missing?, .downloading?, .verifying?, nil:
+            case .missing?, .queued?, .downloading?, .paused?, .verifying?, nil:
                 if case .failed? = old[id] { diff.resolved.append(NoticeCatalog.modelKey(id)) }
             }
         }

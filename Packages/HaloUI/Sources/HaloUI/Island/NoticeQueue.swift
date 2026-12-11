@@ -383,6 +383,11 @@ public struct NoticeQueue: Sendable {
         return outbox
     }
 
+    /// Private application payloads can be released as soon as the queue drops their token.
+    public func containsPersonalNotice(_ id: UUID) -> Bool {
+        visible?.notice.personalID == id || pending.contains { $0.notice.personalID == id }
+    }
+
     // MARK: Rules
 
     /// Whether a notice may be drawn now, ignoring the quiet and rate gates.
@@ -509,6 +514,7 @@ public struct NoticeQueue: Sendable {
 
     /// Not drawn: the menu line keeps the text and the status figure shows it (an unresolved P2 already does).
     private mutating func route(_ notice: HaloNotice, at time: TimeInterval, announce: Bool) {
+        guard notice.row != .personal else { return }
         menu = Held(notice: notice, until: time + Self.menuLineLife)
         if notice.tier == .p1 { unseen = Held(notice: notice, until: time + Self.menuLineLife) }
         if announce && !conditions.locked { outbox.append(notice.announce) }
@@ -518,7 +524,7 @@ public struct NoticeQueue: Sendable {
     private mutating func finish(_ shown: Shown, at time: TimeInterval, idleSeconds: TimeInterval) {
         let notice = shown.notice
         if notice.tier <= .p1 { quietSince = max(quietSince, time) }
-        if notice.tier == .p1 && notice.row != .c1 && !shown.interacted {
+        if notice.tier == .p1 && notice.row != .c1 && notice.row != .personal && !shown.interacted {
             unseen = Held(notice: notice, until: time + Self.menuLineLife)
         }
         if notice.home == .menuLine { menu = Held(notice: notice, until: time + Self.menuLineLife) }

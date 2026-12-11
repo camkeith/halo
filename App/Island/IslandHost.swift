@@ -248,6 +248,7 @@ struct NotchEnvironment: Equatable {
         if next.locked && !old.locked {
             // Disable the bar before the notice queue can clear its current card and trigger a redraw.
             deps.bar?.setPresentation(.screenUnavailable)
+            if deps.notices.usesToasts { syncConditions() }
             hover.dismiss(at: deps.clock())
             hideAll()
         }
@@ -365,6 +366,7 @@ struct NotchEnvironment: Equatable {
             // Nothing is drawn, P0 included, and no farewell frame (D8).
             deps.bar?.setPresentation(environment.bar)
             hideAll()
+            if deps.notices.usesToasts { syncConditions() }
             deps.notices.announce(Self.presentingOn)
         } else if old == .hiddenWhilePresenting, new == .shown {
             // C2 carries the one "showing again" announcement (D8).
@@ -1582,10 +1584,8 @@ struct NotchEnvironment: Equatable {
         let date = deps.date().timeIntervalSinceReferenceDate
         if downloadSampleAt == nil { sampleDownload() }
         let inputs = dialInputs(now: date)
-        let figure =
-            queue.statusFigure(at: deps.clock()).flatMap { notice in
-                deps.notices.usesToasts && notice.action == nil ? nil : StatusFigure.notice(notice)
-            } ?? download.figure
+        let noticeFigure = deps.notices.usesToasts ? nil : queue.statusFigure(at: deps.clock())
+        let figure = noticeFigure.map(StatusFigure.notice) ?? download.figure
         // The hub keeps the dial's words and hallmark above the shelf (report 17 S13).
         let showsText: Bool =
             switch shape {

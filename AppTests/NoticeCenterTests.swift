@@ -86,6 +86,37 @@ import Testing
         #expect(toast.shown == nil)
     }
 
+    @Test(arguments: [false, true])
+    func pasteToastHasNoDuplicateMenuOrNotchAction(presenting: Bool) throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        if presenting { rig.update { $0.hide = .hiddenWhilePresenting } }
+
+        let outcome = DictationOutcome.failed(.copiedInstead(.couldNotType, appName: "Notes"))
+        rig.notices.dictationEnded(outcome, sessionID: Self.session, context: .init())
+        if presenting {
+            #expect(toast.shown == nil)
+            rig.update { $0.hide = .shown }
+        } else {
+            let shown = try #require(toast.shown)
+            rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        }
+
+        let held = try #require(rig.notices.queue.menuLine(at: 10))
+        rig.notices.actOnMenuLine(held, openHome: false)
+        #expect(log.calls == (presenting ? [] : ["pasteLast"]))
+        #expect(rig.status.noticeLine == nil)
+
+        rig.host.showControls()
+        guard case .dial(let dial)? = rig.canvas.commits.last?.content.body else {
+            Issue.record("the notch controls did not open")
+            return
+        }
+        if case .notice? = dial.statusFigure { Issue.record("the dial displayed a duplicate notice") }
+    }
+
     @Test func interactionCannotPauseAnExpiredToastOrRestoreItsAction() throws {
         final class Clock { var now: TimeInterval = 10 }
         let clock = Clock()
@@ -113,6 +144,99 @@ import Testing
         #expect(toast.shown?.deadline == resumedDeadline)
         rig.notices.actOnCard(shown.notice, presentationID: id, surface: shown.surface)
         #expect(effects.calls.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func personalToastOnlyRunsItsLiveActionOnce(confirmation: Bool) throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        let term = "Private project name"
+        let kind: PersonalNotice.Kind =
+            confirmation ? .teachHaloConfirm(text: term) : .learned(term: term, alias: "private alias")
+        var actionCount = 0
+        rig.notices.postPersonal(
+            .init(kind) {
+                #expect(toast.shown == nil)
+                actionCount += 1
+            })
+
+        let shown = try #require(toast.shown)
+        #expect(shown.notice.action?.verb == kind.actionTitle)
+        #expect(rig.notices.personalNotice(for: shown.notice)?.notice == kind)
+        #expect(!shown.notice.accessibilityTitle.contains(term))
+        #expect(rig.announcements.texts == [shown.notice.announce.text])
+        #expect(!shown.notice.announce.text.contains(term))
+
+        rig.notices.actOnMenuLine(shown.notice, openHome: false)
+        #expect(actionCount == 0)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(actionCount == 1)
+        #expect(rig.notices.personalNotice(for: shown.notice) == nil)
+        #expect(rig.notices.queue.menuLine(at: 10) == nil)
+        #expect(rig.notices.queue.statusFigure(at: 10) == nil)
+        #expect(rig.status.noticeLine == nil)
+    }
+
+    @Test func onlyTheLatestQueuedPersonalToastMountsAfterABlockerCloses() throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.post(NoticeCatalog.b1())
+        var added: [String] = []
+        rig.notices.postPersonal(.init(.teachHaloConfirm(text: "Old selection")) { added.append("old") })
+        rig.notices.postPersonal(.init(.teachHaloConfirm(text: "New selection")) { added.append("new") })
+        #expect(toast.shown?.notice.row == .b1)
+
+        rig.notices.close()
+        let shown = try #require(toast.shown)
+        #expect(rig.notices.personalNotice(for: shown.notice)?.notice == .teachHaloConfirm(text: "New selection"))
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(added == ["new"])
+    }
+
+    enum PersonalToastChange: CaseIterable {
+        case replaced, expired, dismissed, presenting, locked
+    }
+
+    @Test(arguments: PersonalToastChange.allCases)
+    func stalePersonalToastCannotRunOrReplayItsAction(change: PersonalToastChange) throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let rig = NotchRig(clock: { clock.now })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        var actionCount = 0
+        rig.notices.postPersonal(.init(.teachHaloConfirm(text: "Private selection")) { actionCount += 1 })
+        let shown = try #require(toast.shown)
+
+        switch change {
+        case .replaced:
+            rig.notices.postPersonal(.init(.teachHaloConfirm(text: "Updated selection")))
+            #expect(toast.shown?.presentationID != shown.presentationID)
+        case .expired:
+            clock.now = try #require(shown.deadline)
+        case .dismissed:
+            rig.notices.closeCard(presentationID: shown.presentationID, surface: shown.surface)
+            #expect(toast.shown == nil)
+        case .presenting:
+            rig.update { $0.hide = .hiddenWhilePresenting }
+            #expect(toast.shown == nil)
+        case .locked:
+            rig.update { $0.locked = true }
+            #expect(toast.shown == nil)
+        }
+
+        let current = toast.shown
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnMenuLine(shown.notice, openHome: false)
+        #expect(actionCount == 0)
+        #expect(toast.shown == current)
+        #expect(rig.notices.personalNotice(for: shown.notice) == nil)
+        #expect(rig.notices.queue.menuLine(at: clock.now) == nil)
+        #expect(rig.notices.queue.statusFigure(at: clock.now) == nil)
+        #expect(rig.status.noticeLine == nil)
     }
 
     private static let session = UUID()
@@ -787,7 +911,8 @@ import Testing
     }
 
     @Test(arguments: [
-        ModelReadiness.verifying, .downloading(completedBytes: 1, totalBytes: 2), .missing, nil,
+        ModelReadiness.verifying, .downloading(completedBytes: 1, totalBytes: 2),
+        .queued(position: 0), .paused(completedBytes: 1, totalBytes: 2), .missing, nil,
     ])
     func aQueuedModelFailureDoesNotSurviveTheEndOfItsFailure(replacement: ModelReadiness?) {
         let log = EffectLog()

@@ -29,6 +29,19 @@ public enum NoticeCatalog {
         return action
     }
 
+    /// The queue carries only generic copy and an opaque token for Teach Halo and dictionary changes.
+    public static func personal(id: UUID, confirmation: Bool, actionable: Bool) -> HaloNotice {
+        let title = confirmation ? "Teach Halo needs confirmation." : "Dictionary update."
+        let action =
+            actionable
+            ? Action(
+                symbol: confirmation ? "plus" : "arrow.uturn.backward", verb: confirmation ? "Add" : "Undo",
+                effect: .personal, activates: .none) : nil
+        var notice = make(.personal, key: "personal", .p1, .info, nil, title, nil, action, home: .none)
+        notice.personalID = id
+        return notice
+    }
+
     // MARK: P0, blockers at the hotkey
 
     /// B1: the hotkey with Microphone not granted.

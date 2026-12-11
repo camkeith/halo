@@ -40,11 +40,15 @@ extension LocalStore: DictationRecoveryStore {}
     @ObservationIgnored private let clock: any Clock<Duration>
     /// Cleans a recovered dictation's words (add-dictation-cleanup D11); nil keeps them as transcribed.
     @ObservationIgnored private let cleanup: DictationRetryCleanup?
+    /// The current dictionary and snippets applied to a recovered transcript, as Retry applies them
+    /// (add-personalization D23). The default keeps the words as they are.
+    @ObservationIgnored private let vocabulary: @MainActor () -> RetryVocabulary
 
     init(
         store: any DictationRecoveryStore, retry: DictationRetry, history: DictationHistory,
         settings: DictationHistorySettings, clock: any Clock<Duration> = ContinuousClock(),
-        cleanup: DictationRetryCleanup? = nil
+        cleanup: DictationRetryCleanup? = nil,
+        vocabulary: @escaping @MainActor () -> RetryVocabulary = { RetryVocabulary() }
     ) {
         self.store = store
         self.retry = retry
@@ -52,6 +56,7 @@ extension LocalStore: DictationRecoveryStore {}
         self.settings = settings
         self.clock = clock
         self.cleanup = cleanup
+        self.vocabulary = vocabulary
     }
 
     /// The Dictations section was shown.
@@ -113,7 +118,8 @@ extension LocalStore: DictationRecoveryStore {}
             HaloLog.app.notice("history recovery failed reason=noWords")
             return false
         }
-        let fields = await DictationRetryCleanup.fields(transcript, bundleID: record.bundleID, cleanup: cleanup)
+        let fields = await DictationRetryCleanup.fields(
+            transcript, bundleID: record.bundleID, cleanup: cleanup, vocabulary: vocabulary())
         do {
             // False when another pass stored text first; that one stands.
             return try await store.setDictationText(

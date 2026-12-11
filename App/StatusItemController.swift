@@ -105,6 +105,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var copyLastAsSpoken: () -> Bool = { false }
         var insertNow: () -> Void = {}
         var cancelDictation: () -> Void = {}
+        /// Teach Halo the selected word (add-personalization D13), and whether there is an app to read it from.
+        var teachHalo: () -> Void = {}
+        var canTeach: () -> Bool = { false }
     }
 
     /// The notch's tools the status menu shares with the dial and More (improve-notch-island D21), read when the
@@ -137,6 +140,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         private let noticeActionItem = NSMenuItem(title: "", action: #selector(actOnNotice(_:)), keyEquivalent: "")
         let pasteItem = NSMenuItem(title: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "")
         let copyItem = NSMenuItem(title: "Copy Last Transcript", action: #selector(copyLast), keyEquivalent: "")
+        let teachItem = NSMenuItem(
+            title: "Teach Halo the Selected Word", action: #selector(teachHalo), keyEquivalent: "")
         /// Shown in place of its primary while Option is held (add-dictation-cleanup D9).
         let pasteSpokenItem = NSMenuItem(
             title: "Paste Last Transcript as Spoken", action: #selector(pasteLastAsSpoken), keyEquivalent: "")
@@ -193,13 +198,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             aiEditItem.isHidden = true
             let dictationItems = [
                 dictationItem, pauseItem, cancelItem, noticeItem, noticeActionItem, pasteItem, pasteSpokenItem,
-                copyItem,
-                copySpokenItem, aiEditItem,
+                copyItem, copySpokenItem, teachItem, aiEditItem,
             ]
             let toolItems = [
                 toolsSeparator, dictationsItem, microphoneItem, languageItem, cleanUpItem, listeningItem,
                 haloSeparator, controlsItem, presentingItem, hideItem, engineItem,
             ]
+            teachItem.toolTip = "In apps Halo can't read, copy the word first."
             for item in [pasteSpokenItem, copySpokenItem] {
                 item.isAlternate = true
                 item.keyEquivalentModifierMask = .option
@@ -245,7 +250,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
             cancelItem.isHidden = !dictation || !content.cancellable
 
-            for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem] { item.isHidden = !dictation }
+            for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem, teachItem] { item.isHidden = !dictation }
             dictationItem.setAccessibilityLabel(
                 content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
             pauseItem.setAccessibilityLabel(
@@ -256,6 +261,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             DictationShortcuts.apply(shortcuts.menuKey(.pauseDictation), to: pauseItem)
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.teachHalo), to: teachItem)
             DictationShortcuts.apply(shortcuts.menuKey(.undoAIEdit), to: aiEditItem)
             DictationShortcuts.apply(shortcuts.menuKey(.openDictations), to: dictationsItem)
             DictationShortcuts.apply(shortcuts.menuKey(.showHaloControls), to: controlsItem)
@@ -272,7 +278,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter) {
             noticeCenter = center
             let fallback = notice.flatMap { center.homeFallback(for: $0) }
-            let hideStatusLine = notice == nil || center.usesToasts
+            let hideStatusLine = notice == nil
             guard menuNotice != notice || noticeFallback != fallback || noticeItem.isHidden != hideStatusLine
             else { return }
             menuNotice = notice
@@ -355,6 +361,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             switch menuItem {
             case pasteItem, copyItem, pasteSpokenItem, copySpokenItem: content.hasTranscript && actions != nil
             case dictationItem, pauseItem, cancelItem: actions != nil
+            case teachItem: actions?.canTeach() ?? false
             default: true
             }
         }
@@ -385,6 +392,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         @objc private func togglePause() { actions?.togglePause() }
         @objc private func pasteLast() { actions?.pasteLast() }
         @objc private func copyLast() { _ = actions?.copyLast() }
+        @objc private func teachHalo() { actions?.teachHalo() }
         @objc private func pasteLastAsSpoken() { actions?.pasteLastAsSpoken() }
         @objc private func copyLastAsSpoken() { _ = actions?.copyLastAsSpoken() }
         @objc private func cancelDictation() { actions?.cancelDictation() }

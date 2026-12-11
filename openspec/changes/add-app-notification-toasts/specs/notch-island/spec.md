@@ -1,6 +1,6 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: Notices
+### Requirement: Notch cue for a toast
 
 Transient notices SHALL use Halo's toast presentation. The supported notch MAY show a small neutral cue while the toast is active. The cue SHALL preserve the live capture indicator and SHALL leave the island's shape, focus, and input region unchanged.
 

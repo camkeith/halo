@@ -388,7 +388,7 @@ Checked on 2026-12-04. No SwiftPM URL dependency is added.
 | SQLCipher 4.21.0 | not used | BSD-3-Clause | Maintenance release, 2026-12-01. Open question 1 |
 | SQLCipher.swift | not used | BSD-style community license on the Swift package | Dynamic framework. Rejected in D1 |
 
-About-window attribution for these licenses is `add-release-pipeline` (third-party notices). The license files travel in `Vendor/` now.
+About-window attribution for these licenses is `add-release-pipeline` (third-party notices). The license files travel in `Vendor/` now. Resolved 2026-12-07 by `add-license`: Settings › About now lists GRDB (MIT) and SQLCipher (BSD 3-Clause) and LICENSING.md lists them with their license files; bundled notice files stay with `add-release-pipeline`.
 
 ## Risks / Trade-offs
 

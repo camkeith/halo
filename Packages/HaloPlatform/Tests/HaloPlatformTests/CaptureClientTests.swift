@@ -101,7 +101,7 @@ import Testing
         let recording = Recording(client.beginRecording())
         let started = ContinuousClock.now
         await client.finishRecording(through: mach_absolute_time())
-        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(ContinuousClock.now - started < timingBudget(.seconds(1)))
         _ = await recording.all()
         #expect(recording.ended)
     }
@@ -151,7 +151,12 @@ import Testing
         await rig.step(2, hostTimes: HubRig.times(from: base))
         #expect(client.firstBufferHostTime == base)
         client.stop()
+        // The stepped input can deliver samples faster than their host timestamps advance.
+        try #require(await eventually { mach_absolute_time() > base + 2 * HubRig.period })
         try client.start()
         #expect(client.firstBufferHostTime == nil)
+        let restart = mach_absolute_time()
+        await rig.step(1, hostTimes: HubRig.times(from: restart))
+        #expect(client.firstBufferHostTime == restart)
     }
 }

@@ -1,10 +1,14 @@
 import AppKit
+import Carbon.HIToolbox
 import KeyboardShortcuts
 import SwiftUI
 
 /// A Halo action the user can record a shortcut for (add-dictation D4; the last four improve-notch-island D20).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    /// Adds the selected word to the dictionary (add-personalization D13).
+    case teachHalo
+
     case showHaloControls, hideWhilePresenting, undoAIEdit, openDictations
 
     /// The action's name in Settings and in the duplicate refusal (D14).
@@ -14,6 +18,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .teachHalo: "Teach Halo the selected word"
         case .showHaloControls: "Show Halo Controls"
         case .hideWhilePresenting: "Hide While Presenting"
         case .undoAIEdit: "Undo AI Edit"
@@ -22,12 +27,10 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
     }
 }
 
-/// What each recorded shortcut runs (improve-notch-island D20). The dictation actions go to the controller; the
-/// App's four run the same action as their status menu items. Every handler defaults to nothing until the App sets
-/// it.
+/// What each recorded shortcut runs (improve-notch-island D20). Each handler does nothing until the App sets it.
 @MainActor
 public struct ShortcutHandlers {
-    /// Toggle Dictation, Paste Last and Copy Last (`DictationController.shortcutPressed`).
+    /// Dictation shortcuts and Teach Halo.
     public var dictation: @MainActor (ShortcutAction) -> Void = { _ in }
     /// Opens the notch dial pinned; pressed again, the hub or close (D17).
     public var showHaloControls: @MainActor () -> Void = {}
@@ -43,7 +46,7 @@ public struct ShortcutHandlers {
     /// Runs `action`'s handler.
     public func handle(_ action: ShortcutAction) {
         switch action {
-        case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript: dictation(action)
+        case .toggleDictation, .pauseDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo: dictation(action)
         case .showHaloControls: showHaloControls()
         case .hideWhilePresenting: hideWhilePresenting()
         case .undoAIEdit: undoAIEdit()
@@ -215,6 +218,7 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .teachHalo: .teachHalo
         case .showHaloControls: .showHaloControls
         case .hideWhilePresenting: .hideWhilePresenting
         case .undoAIEdit: .undoAIEdit
@@ -227,7 +231,7 @@ extension ShortcutAction {
     /// The one source of the default chords: the names' initials and `defaultChords`.
     fileprivate var defaultShortcut: KeyboardShortcuts.Shortcut? {
         switch self {
-        case .toggleDictation: nil
+        case .toggleDictation, .teachHalo: nil
         // Control-Shift-Space (spike S1: Option-Space is not reliably Halo's to take).
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
@@ -249,6 +253,7 @@ extension KeyboardShortcuts.Name {
         "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.defaultShortcut)
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
+    fileprivate static let teachHalo = Self("teachHalo")
     fileprivate static let showHaloControls = Self(
         "showHaloControls", initial: ShortcutAction.showHaloControls.defaultShortcut)
     fileprivate static let hideWhilePresenting = Self(

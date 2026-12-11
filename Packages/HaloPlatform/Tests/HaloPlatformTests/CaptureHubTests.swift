@@ -97,9 +97,9 @@ import Testing
         var rig: HubRig? = HubRig()
         try rig?.hub.prepare()
         let signal = try #require(rig?.hub.drainSignal)
-        weak var hub = rig?.hub
+        let hubReleased = { [weak hub = rig?.hub] in hub == nil }
         rig = nil
-        #expect(await eventually { hub == nil && signal.exited.load(ordering: .sequentiallyConsistent) })
+        #expect(await eventually { hubReleased() && signal.exited.load(ordering: .sequentiallyConsistent) })
     }
 
     // MARK: Readers (5.2)
@@ -415,7 +415,7 @@ import Testing
         await dictation.finishRecording(through: base + 6 * Self.period)
         let elapsed = ContinuousClock.now - started
         #expect(elapsed >= .milliseconds(100))
-        #expect(elapsed < .seconds(1))
+        #expect(elapsed < timingBudget(.seconds(1)))
         #expect(await recording.all().count >= 5 * 170 - 20)
     }
 
@@ -446,7 +446,7 @@ import Testing
         dictation.pauseInput()
         let started = ContinuousClock.now
         await dictation.finishRecording(through: mach_absolute_time())
-        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(ContinuousClock.now - started < timingBudget(.seconds(1)))
         #expect(await recording.all().count > 0)
     }
 

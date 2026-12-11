@@ -42,6 +42,7 @@ import HaloUI
     private let deps: Dependencies
     /// The last transcript's AI edit state, from the last Undo or Redo of it (D13).
     private(set) var aiEdit: (session: UUID, undone: Bool)?
+    private var correctedSession: UUID?
     /// Keeps the microphone menu's target alive while its pop-up tracks.
     private var microphoneMenu: MicrophoneMenu?
 
@@ -103,7 +104,9 @@ import HaloUI
     }
 
     var aiEditCommand: AIEditCommand? {
-        guard let last = pasteableTranscript, let session = last.sessionID else { return nil }
+        guard let last = pasteableTranscript, let session = last.sessionID, session != correctedSession else {
+            return nil
+        }
         let undone = lastAIEditUndone
         guard
             let title = DialCatalog.aiEditMenuTitle(
@@ -124,6 +127,11 @@ import HaloUI
     /// The last transcript's AI edit changed, here or in Dictations.
     func noteAIEdit(_ session: UUID, undone: Bool) {
         aiEdit = (session, undone)
+    }
+
+    /// A manual correction supersedes AI Edit for the same transcript.
+    func noteCorrection(_ session: UUID, corrected: Bool) {
+        correctedSession = corrected ? session : nil
     }
 
     /// Whether the last transcript's AI edit is undone now.

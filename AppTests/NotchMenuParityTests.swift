@@ -143,8 +143,9 @@ import Testing
         let titles = StatusItemTests.titles(menu)
         #expect(
             titles == [
-                "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Undo AI Edit", "-",
-                "Open Dictations", "Microphone", "Language", "Clean Up Dictation", "Listening Mode", "-",
+                "Start Dictation", "Paste Last Transcript", "Copy Last Transcript", "Teach Halo the Selected Word",
+                "Undo AI Edit", "-", "Open Dictations", "Microphone", "Language", "Clean Up Dictation",
+                "Listening Mode", "-",
                 "Show Halo Controls", "Hide While Presenting", "Hide Halo", "Parakeet Ultra · On this Mac",
             ] + StatusItemTests.tail)
         #expect(!titles.contains("Record a meeting"))

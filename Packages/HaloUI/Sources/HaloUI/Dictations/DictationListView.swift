@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Dictations section root (add-dictation-history D10, add-library-views D18): the library ledger's day headers
 /// and rows in a `List` with the system's selection, `ground` under the sidebar and the toolbar, the row menu, and the
-/// keyboard map from `DictationsKeyCommand`; Return and a double-click open the detail. Empty, locked and history-off
+/// keyboard map from `DictationsKeyCommand`; Return and a click open the detail. Empty, locked and history-off
 /// states replace the rows; loading shows skeleton rows only after 300 ms. Gold appears only in a transcribing row's
 /// Writing motion. Search and the Lens are the library's: the window's toolbar field supplies the query, ⌘F calls
 /// `focusSearch`, and the rows are narrowed to the window's Lens range (`libraryLens`).
@@ -63,14 +63,19 @@ public struct DictationListView: View {
             ForEach(state.sections) { section in
                 DayHeaderRow(header: section.header, date: section.date)
                 ForEach(section.rows) { row in
+                    let open: @MainActor () -> Void = {
+                        actions.select(row.id)
+                        actions.open(row.id)
+                    }
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.preview), caption: row.app.map { .text($0) },
                         ledger: row.ledger, copied: false, label: row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
                         transcribing: row.transcribing,
-                        copy: copyAction(row)
+                        copy: copyAction(row),
+                        open: open
                     )
-                    .ledgerRow(selected: state.selection == row.id)
+                    .ledgerRow(selected: state.selection == row.id, open: open)
                     .tag(row.id)
                 }
             }
@@ -164,6 +169,9 @@ public struct DictationListView: View {
                     }
                 }
             case .toggleAIEdit: Button(item.title) { actions.toggleAIEdit(row.id) }
+            case .correct:
+                Button(item.title) { actions.requestCorrect(row.id) }
+                    .keyboardShortcut("e", modifiers: .command)
             case .delete:
                 Divider()
                 Button(item.title, role: .destructive) { pendingDelete = row.id }

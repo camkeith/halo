@@ -5,7 +5,7 @@ Halo currently presents recovery, learning, and dictation notices through the fl
 ## What Changes
 
 - Put transient notices in a compact toast inside the current Halo window. Give background users a nonactivating toast with the same actions.
-- Retire expanded notch notice cards and transient menu status rows. Keep an understated notch cue available by the existing notch preference.
+- Retire expanded notch notice cards and transient menu status rows. Allow a subtle notch cue that preserves capture and control behavior.
 - Preserve the actions and confirmation rules for recovered dictations, Paste, Teach Halo, and Undo. Keep the durable Recovered Dictations navigation entry until the user has seen the recovered items.
 
 ## Capabilities
@@ -16,7 +16,10 @@ Halo currently presents recovery, learning, and dictation notices through the fl
 
 ### Modified Capabilities
 
-- `notch-island` presents a compact notice cue next to its existing capture and control surfaces.
+- `notch-island` permits a compact cue alongside its existing capture and control surfaces.
+- `halo-notices`, `notch-shape` and `notch-tools` retire the old transient notice surfaces.
+
+The notice changes apply after `improve-notch-island` establishes the affected notch requirements.
 
 ## Impact
 

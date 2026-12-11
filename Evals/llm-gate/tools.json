@@ -1,0 +1,540 @@
+{
+  "gateVersion": 1,
+  "core": [
+    "search_memory",
+    "search_meetings",
+    "search_notes",
+    "list_action_items",
+    "current_context"
+  ],
+  "sideEffecting": [
+    "update_action_item",
+    "create_note",
+    "append_to_note",
+    "calendar_create",
+    "reminders_create",
+    "clipboard_write",
+    "send_email",
+    "slack_post_message",
+    "github_create_issue",
+    "spotify_play"
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "search_memory",
+        "description": "Searches what Halo remembers from the owner's meetings, notes and dictations.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "What to look for."
+            },
+            "since": {
+              "type": "string",
+              "description": "Only items on or after this date, YYYY-MM-DD."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_entity",
+        "description": "Looks up a person or organization the owner knows, with their email address and role.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The name to look up."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "search_meetings",
+        "description": "Finds recorded meetings by topic, title or attendee. Returns meeting ids, titles and dates.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Topic, title or attendee."
+            },
+            "since": {
+              "type": "string",
+              "description": "Only meetings on or after this date, YYYY-MM-DD."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "get_meeting",
+        "description": "Gets one meeting's summary, decisions and action items by its id.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "meeting_id": {
+              "type": "string",
+              "description": "The meeting id, for example m_1000."
+            }
+          },
+          "required": [
+            "meeting_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_action_items",
+        "description": "Lists action items from meetings.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "assignee": {
+              "type": "string",
+              "description": "Only items for this person."
+            },
+            "status": {
+              "type": "string",
+              "description": "Which items to list.",
+              "enum": [
+                "open",
+                "done",
+                "all"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "update_action_item",
+        "description": "Changes an action item's status.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "action_item_id": {
+              "type": "string",
+              "description": "The action item id, for example ai_100."
+            },
+            "status": {
+              "type": "string",
+              "description": "The new status.",
+              "enum": [
+                "open",
+                "done"
+              ]
+            }
+          },
+          "required": [
+            "action_item_id",
+            "status"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "search_notes",
+        "description": "Searches the owner's notes by title and text. Returns note ids, titles and snippets.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "What to look for."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "create_note",
+        "description": "Creates a new note.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "The note's title."
+            },
+            "body": {
+              "type": "string",
+              "description": "The note's text."
+            }
+          },
+          "required": [
+            "title",
+            "body"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "append_to_note",
+        "description": "Adds text to the end of an existing note.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "note_id": {
+              "type": "string",
+              "description": "The note id, for example note_10."
+            },
+            "text": {
+              "type": "string",
+              "description": "The text to add."
+            }
+          },
+          "required": [
+            "note_id",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "calendar_list",
+        "description": "Lists calendar events on one day.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "type": "string",
+              "description": "The day, YYYY-MM-DD."
+            }
+          },
+          "required": [
+            "date"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "calendar_create",
+        "description": "Creates a calendar event and invites attendees by email address.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "The event title."
+            },
+            "start": {
+              "type": "string",
+              "description": "Local start time, ISO 8601, for example 2026-12-02T14:30."
+            },
+            "duration_minutes": {
+              "type": "integer",
+              "description": "Length in minutes."
+            },
+            "attendees": {
+              "type": "array",
+              "description": "Attendee email addresses.",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "title",
+            "start",
+            "duration_minutes"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "reminders_create",
+        "description": "Creates a reminder.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "description": "What to be reminded of."
+            },
+            "due": {
+              "type": "string",
+              "description": "Local due time, ISO 8601, for example 2026-12-02T16:00."
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "current_context",
+        "description": "Describes what is on the owner's screen now: the front app, its window title and the selected text.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "clipboard_write",
+        "description": "Puts text on the clipboard.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "The text to copy."
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "send_email",
+        "description": "Sends an email from the owner's account.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "to": {
+              "type": "string",
+              "description": "The recipient's email address."
+            },
+            "subject": {
+              "type": "string",
+              "description": "The subject line."
+            },
+            "body": {
+              "type": "string",
+              "description": "The message."
+            }
+          },
+          "required": [
+            "to",
+            "subject",
+            "body"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "slack_post_message",
+        "description": "Posts a message to a Slack channel.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "description": "The channel, for example #general."
+            },
+            "text": {
+              "type": "string",
+              "description": "The message."
+            }
+          },
+          "required": [
+            "channel",
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "github_create_issue",
+        "description": "Opens an issue in a GitHub repository.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "description": "owner/name, for example halo/app."
+            },
+            "title": {
+              "type": "string",
+              "description": "The issue title."
+            },
+            "body": {
+              "type": "string",
+              "description": "The issue text."
+            }
+          },
+          "required": [
+            "repo",
+            "title"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "linear_search_issues",
+        "description": "Searches Linear issues. Returns identifiers, titles and states.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "What to look for."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "weather_forecast",
+        "description": "Gets the weather forecast for a city.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "city": {
+              "type": "string",
+              "description": "The city."
+            },
+            "date": {
+              "type": "string",
+              "description": "The day, YYYY-MM-DD."
+            }
+          },
+          "required": [
+            "city"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "web_fetch",
+        "description": "Fetches a web page and returns its text.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The page's URL."
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "filesystem_read_file",
+        "description": "Reads a text file on this Mac.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "The file's path."
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "spotify_play",
+        "description": "Plays music on Spotify.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "A song, artist, album or mood."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}
