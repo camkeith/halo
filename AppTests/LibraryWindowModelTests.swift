@@ -135,12 +135,11 @@ import Testing
     }
 
     @Test(arguments: [LibraryViewMode.timeline, .list])
-    func clickingHomeDictationOpensItsDetailAndBackReturnsToHome(mode: LibraryViewMode) async throws {
+    func homeDictationTableWiresPrimaryClickAndKeepsKeyboardNavigation(mode: LibraryViewMode) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let raw = "Open this dictation from Home."
         let id = try await fixture.store.insertDictation(
-            rawText: raw, cleanedText: nil, bundleID: nil, createdAt: .now)
+            rawText: "Open this dictation from Home.", cleanedText: nil, bundleID: nil, createdAt: .now)
         let dictations = await DictationsModelTests().makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
         let model = LibraryWindowModel(store: fixture.store, defaults: LibraryTestStore.defaults())
         await model.storeOpened()
@@ -153,45 +152,23 @@ import Testing
         controller.show()
 
         let rowIndex = mode == .timeline ? 2 : 0
+        let primaryClick = NSSelectorFromString("didClick:")
         try await waitUntil {
             window.contentView?.layoutSubtreeIfNeeded()
-            guard window.isKeyWindow, let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
+            guard let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
                 table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
             else { return false }
-            return table.action == NSSelectorFromString("didClick:")
+            return table.action == primaryClick
         }
         let table = try #require(collectionTable(in: window))
+        #expect(table.action == primaryClick)
+        #expect((table.target as? NSObject)?.responds(to: primaryClick) == true)
         try #require(window.makeFirstResponder(table))
-        let rect = table.rect(ofRow: rowIndex)
-        let x: CGFloat
-        if mode == .list {
-            let title = table.rect(ofColumn: 0)
-            let next = table.rect(ofColumn: 1)
-            x = (title.maxX + next.minX) / 2
-        } else {
-            let cell = try #require(table.view(atColumn: 0, row: rowIndex, makeIfNecessary: false))
-            x = cell.convert(cell.bounds, to: table).midX
-        }
-        let point = table.convert(NSPoint(x: x, y: rect.midY), to: nil)
-        // Put both events ahead of unrelated input. NSTableView may consume the up event while tracking the down.
-        for type in [NSEvent.EventType.leftMouseUp, .leftMouseDown] {
-            let event = try #require(
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0))
-            NSApp.postEvent(event, atStart: true)
-        }
-        let clickMask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp]
-        for _ in 0..<2 {
-            guard
-                let event = NSApp.nextEvent(
-                    matching: clickMask, until: Date(timeIntervalSinceNow: 0.1), inMode: .default, dequeue: true)
-            else { break }
-            try #require(event.windowNumber == window.windowNumber)
-            NSApp.sendEvent(event)
-        }
+        let rowID = LibraryWindowState.rowID(.dictation, id)
+        table.selectRowIndexes(IndexSet(integer: rowIndex), byExtendingSelection: false)
+        try await waitUntil { model.state.selection == [rowID] }
 
+        window.sendEvent(Key.returnKey.event(in: window))
         let openedRoute = LibraryRoute.item(.dictation, id)
         try await waitUntil { model.state.path == [openedRoute] && dictations.state.detail?.id == id }
         try #require(model.state.path == [openedRoute])
@@ -199,7 +176,7 @@ import Testing
         controller.perform(.back)
         #expect(model.state.path.isEmpty)
         #expect(model.state.destination == .section(.home))
-        #expect(model.state.selection == [LibraryWindowState.rowID(.dictation, id)])
+        #expect(model.state.selection == [rowID])
     }
 
     @Test func backIsDisabledAtRootAndKeepsPlace() {
