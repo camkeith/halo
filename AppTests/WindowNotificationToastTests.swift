@@ -69,4 +69,141 @@ import Testing
         #expect(window.contentView === content)
         #expect(window.firstResponder === responder)
     }
+
+    enum Destination: CaseIterable {
+        case library, dictionary
+
+        @MainActor func window(privateText: String) -> NSWindow {
+            switch self {
+            case .library:
+                var state = LibraryFixtures.state(destination: .section(.notes), mode: .list)
+                state.snapshot.notes = (0..<64).map {
+                    LibraryItem(id: "note-\($0)", title: "\(privateText) \($0)", createdAt: LibraryFixtures.now)
+                }
+                return LibraryFixtures.window(state)
+            case .dictionary:
+                let rows = (0..<64).map {
+                    DictionarySettingsViewState.Row(id: "word-\($0)", word: "\(privateText) \($0)")
+                }
+                return SettingsFixtures.dictionaryWindow(DictionarySettingsViewState(rows: rows))
+            }
+        }
+
+        @MainActor var outcomes: (older: HaloNotice, newer: HaloNotice) {
+            switch self {
+            case .library:
+                (NoticeCatalog.library(.changeNotMade(.invalidTag)), NoticeCatalog.library(.changeNotMade(.tagExists)))
+            case .dictionary:
+                (
+                    SettingsPaneOutcome.refused(.words, .unsupportedFormat).notice,
+                    SettingsPaneOutcome.refused(.words, .tooLarge).notice
+                )
+            }
+        }
+    }
+
+    @Test(arguments: Destination.allCases)
+    func passiveOutcomePreservesMountedSelectionScrollAndTeachAction(destination: Destination) async throws {
+        let privateText = "Private fixture 7C93"
+        let window = destination.window(privateText: privateText)
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let container = try #require(content.superview)
+        func mountedTable() -> NSTableView? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSTableView }.first { $0.numberOfRows == 64 }
+        }
+        try await waitUntil { mountedTable() != nil }
+        let table = try #require(mountedTable())
+        let scroll = try #require(table.enclosingScrollView)
+        try #require(window.makeFirstResponder(table))
+        let selection = IndexSet(integer: 29)
+        table.selectRowIndexes(selection, byExtendingSelection: false)
+        let clip = scroll.contentView
+        clip.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: 24).minY + 5))
+        scroll.reflectScrolledClipView(clip)
+        try #require(clip.bounds.minY > 0 && table.selectedRowIndexes == selection)
+        let origin = clip.bounds.origin
+        let responder = try #require(window.firstResponder)
+        let original = Set(container.subviews.map(ObjectIdentifier.init))
+        func overlay() -> NSView? { container.subviews.first { !original.contains(ObjectIdentifier($0)) } }
+        func checkWindow() {
+            container.layoutSubtreeIfNeeded()
+            #expect(window.contentView === content)
+            #expect(window.firstResponder === responder)
+            #expect(table.selectedRowIndexes == selection)
+            #expect(clip.bounds.origin == origin)
+        }
+
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(keyWindow: { window })
+        center.toast = router
+        var conditions = center.queue.conditions
+        conditions.presenting = true
+        center.apply(conditions)
+        let (older, newer) = destination.outcomes
+        center.post(older)
+        center.hotkeyDown()
+        center.post(newer)
+        conditions.presenting = false
+        conditions.dictationActive = true
+        center.apply(conditions)
+        #expect(overlay() == nil)
+        #expect(announcements.isEmpty)
+        checkWindow()
+
+        conditions.dictationActive = false
+        center.apply(conditions)
+        let first = try #require(center.queue.visible)
+        #expect(first.notice == newer)
+        let mounted = try #require(overlay())
+        try await waitUntil { Self.accessibleText(in: mounted).contains("Dismiss notification") }
+        let text = Self.accessibleText(in: mounted)
+        #expect(text.contains(newer.accessibilityTitle))
+        #expect(text.contains(try #require(newer.accessibilityDetail)))
+        #expect(!text.contains(privateText))
+        #expect(announcements == [newer.announce.text])
+        checkWindow()
+
+        var taught: [String] = []
+        center.postPersonal(.init(.teachHaloConfirm(text: privateText)) { taught.append(privateText) })
+        center.post(older)
+        let replacement = try #require(center.queue.visible)
+        #expect(replacement.notice == older)
+        center.closeCard(presentationID: first.presentationID, surface: first.surface)
+        #expect(center.queue.visible?.presentationID == replacement.presentationID)
+        #expect(overlay() === mounted)
+        checkWindow()
+
+        center.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
+        let teach = try #require(center.queue.visible)
+        #expect(center.personalNotice(for: teach.notice)?.notice == .teachHaloConfirm(text: privateText))
+        #expect(taught.isEmpty)
+        center.actOnCard(teach.notice, presentationID: teach.presentationID, surface: teach.surface)
+        center.actOnCard(teach.notice, presentationID: teach.presentationID, surface: teach.surface)
+        #expect(taught == [privateText])
+        #expect(announcements == [newer.announce.text, older.announce.text, teach.notice.announce.text])
+        #expect(announcements.allSatisfy { !$0.contains(privateText) })
+        #expect(overlay() == nil)
+        checkWindow()
+    }
+
+    /// Read the mounted card's AppKit accessibility subtree without changing the user's VoiceOver setting.
+    private static func accessibleText(in view: NSView) -> String {
+        var pending: [Any] = [view]
+        var visited: Set<ObjectIdentifier> = []
+        var result: [String] = []
+        while let element = pending.popLast() {
+            guard let node = element as? any NSAccessibilityProtocol,
+                visited.insert(ObjectIdentifier(node)).inserted
+            else { continue }
+            result += [node.accessibilityLabel(), node.accessibilityTitle(), node.accessibilityValue() as? String]
+                .compactMap { $0 }
+            pending.append(contentsOf: node.accessibilityChildren() ?? [])
+        }
+        return result.joined(separator: " ")
+    }
+
 }
