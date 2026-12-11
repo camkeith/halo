@@ -906,17 +906,6 @@ import Testing
         try click(in: window, at: point)
     }
 
-    private func click(in window: NSWindow, at point: NSPoint) throws {
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
-        }
-    }
-
     @MainActor private final class KeyWindow {
         weak var window: NSWindow?
     }
@@ -1657,6 +1646,9 @@ import Testing
         let controller = MainWindowController(model: library, ask: session)
         let window = controller.window
         window.setFrameAutosaveName("")
+        // Order the window offscreen so its SwiftUI controls receive mouse events.
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
         defer { window.close() }
         let content = try #require(window.contentView)
         func field() -> AskComposerTextView? {
@@ -1670,22 +1662,15 @@ import Testing
         try await waitForStore { await service.isHeld }
         await service.emit("Accepted partial")
         try await waitForAsk { session.preview?.text == "Accepted partial" }
-        func stopButton() -> (any NSAccessibilityProtocol)? {
-            content.layoutSubtreeIfNeeded()
-            var queue: [Any] = [content]
-            var visited = Set<ObjectIdentifier>()
-            while let next = queue.popLast() {
-                guard let element = next as? any NSAccessibilityProtocol else { continue }
-                guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-                if element.accessibilityLabel() == "Stop reply" { return element }
-                queue.append(contentsOf: element.accessibilityChildren() ?? [])
-                if let view = element as? NSView { queue.append(contentsOf: view.subviews) }
-            }
-            return nil
-        }
-        try await waitForAsk { stopButton() != nil }
-        let stop = try #require(stopButton())
-        #expect(stop.accessibilityPerformPress())
+        content.layoutSubtreeIfNeeded()
+        let scroll = try #require(field()?.enclosingScrollView)
+        let bounds = scroll.convert(scroll.bounds, to: nil)
+        let metrics = AskComposerMetrics.self
+        try click(
+            in: window,
+            at: NSPoint(
+                x: bounds.maxX + metrics.fieldInset - metrics.inset - metrics.control / 2,
+                y: bounds.minY - metrics.fieldToRow - metrics.control / 2))
         let settled = try await askIsReady {
             session.transcript?.thread.selectedPath().first?.reply?.state == .stopped
         }
@@ -1875,5 +1860,16 @@ import Testing
         }
 
         func cancel(requestID: UUID) async {}
+    }
+}
+
+@MainActor private func click(in window: NSWindow, at point: NSPoint) throws {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(
+            NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0))
+        window.sendEvent(event)
     }
 }
