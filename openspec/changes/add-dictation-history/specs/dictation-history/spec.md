@@ -87,7 +87,7 @@ On launch, Halo SHALL mark interrupted dictations untranscribed and recovered. I
 - **THEN** Dictations lists one item marked "Recovered" whose detail says "Recovered after Halo quit unexpectedly", with at least 6 seconds of audio, its text is transcribed in the background, and nothing is typed into any app
 
 #### Scenario: Torn last frame
-- **WHEN** a journal file ends in the middle of a frame
+- **WHEN** a journal file ends in the middle of a frame after at least one earlier frame authenticates
 - **THEN** recovery keeps every earlier frame, the samples equal the input up to the last complete frame, and the file is rewritten to exactly its header and complete frames
 
 #### Scenario: Power loss leaves several unwritten frames
@@ -111,7 +111,7 @@ On launch, Halo SHALL mark interrupted dictations untranscribed and recovered. I
 - **THEN** recovery keeps the dictation and its encrypted journal, and the detail reports that the audio cannot be read
 
 #### Scenario: Crash before the first second
-- **WHEN** Halo is killed before the first frame was written
+- **WHEN** Halo is killed and the journal contains only its valid header
 - **THEN** the empty dictation is deleted and the launch log line counts it as empty
 
 #### Scenario: Recovery and the user do not overwrite each other
