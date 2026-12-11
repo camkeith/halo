@@ -44,6 +44,24 @@ func eventually(
     Issue.record(comment, sourceLocation: sourceLocation)
 }
 
+/// Observes a low-priority job's result after it finishes so the test cannot donate its priority to the job.
+func atLowPriority<T: Sendable>(
+    _ operation: @escaping @Sendable () async throws -> T, sourceLocation: SourceLocation = #_sourceLocation
+) async throws -> T {
+    let finished = Mutex(false)
+    let job = Task.detached(priority: .low) {
+        defer { finished.withLock { $0 = true } }
+        return try await operation()
+    }
+    defer { job.cancel() }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !finished.withLock({ $0 }), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(finished.withLock { $0 }, "Low-priority job did not finish", sourceLocation: sourceLocation)
+    return try await job.value
+}
+
 /// A clock that moves only when the test says so.
 final class ManualClock: Sendable {
     private let start = ContinuousClock.now
