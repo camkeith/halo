@@ -1302,10 +1302,6 @@ public actor LocalStore {
     }
 
     private static func prepare(_ db: Database, key: Data) throws {
-        try db.execute(sql: "PRAGMA cipher_log_level = NONE")
-        // 4.20 applies cipher_hmac_algorithm only after a codec context exists, which is the key.
-        // The default has to be set first or the context is created with HMAC_SHA512.
-        try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
         try db.useRawKey(key)
         let version = try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         let provider = try String.fetchOne(db, sql: "PRAGMA cipher_provider") ?? ""
