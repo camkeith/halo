@@ -61,7 +61,7 @@ for pair in range(1, (8 if lane == "swift" else 2) + 1):
         log = folder / "run.log"
         if lane == "swift":
             events = folder / "events.jsonl"
-            command = swift + ["--skip-build", "--event-stream-output-path", str(events)]
+            command = swift + ["--skip-build", "--event-stream-output-path", str(events.resolve())]
             if isolated:
                 command += ["--filter", selector]
         else:
