@@ -130,6 +130,9 @@ import Testing
         func checkWindow() {
             container.layoutSubtreeIfNeeded()
             #expect(window.contentView === content)
+            #expect(mountedTable() === table)
+            #expect(table.enclosingScrollView?.contentView === clip)
+            #expect(table.window === window)
             #expect(window.firstResponder === responder)
             #expect(table.selectedRowIndexes == selection)
             #expect(clip.bounds.origin == origin)
