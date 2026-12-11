@@ -73,7 +73,8 @@ import Testing
                 // Keep the reference load inside the task's CPU device scope.
                 let loadReference: () throws -> Void = {
                     try loadWeights(
-                        modelDirectory: directory, model: reference, perLayerQuantization: base.perLayerQuantization)
+                        modelDirectory: self.directory, model: reference,
+                        perLayerQuantization: base.perLayerQuantization)
                 }
                 try loadReference()
 
