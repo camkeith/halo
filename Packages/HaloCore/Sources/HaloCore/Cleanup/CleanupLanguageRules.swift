@@ -233,13 +233,15 @@ struct CleanupLanguageRules: Sendable {
 
     /// Whether `word` (lowercased) matches one of the filler patterns.
     func isFiller(_ word: String) -> Bool {
-        fillers.contains { Self.matches(Array(word), pattern: Array($0)) }
+        let characters = Array(word)
+        return fillers.contains { Self.matches(characters, pattern: Array($0)) }
     }
 
     /// A tiny matcher for the filler patterns: a letter, optionally followed by `+` (one or more) or `?` (optional).
     static func matches(_ word: [Character], pattern: [Character]) -> Bool {
         guard let letter = pattern.first else { return word.isEmpty }
         let quantifier = pattern.count > 1 && (pattern[1] == "+" || pattern[1] == "?") ? pattern[1] : nil
+        if quantifier != "?", word.first != letter { return false }
         let rest = Array(pattern.dropFirst(quantifier == nil ? 1 : 2))
         switch quantifier {
         case "+":
