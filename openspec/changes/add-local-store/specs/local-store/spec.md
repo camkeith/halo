@@ -56,7 +56,7 @@ The library SHALL live under one store root: `~/Library/Application Support/<bun
 - **THEN** the open fails with a recovery-required error and no new key is generated
 
 ### Requirement: Login-keychain keys
-The database key and the audio key SHALL be stored in the login keychain. The item SHALL NOT be synchronizable and SHALL NOT use the data protection keychain. The query SHALL omit `kSecAttrAccessible`, because a file keychain does not store that attribute unless the item is synchronizable or the data protection keychain is on, and ThisDeviceOnly cannot be synchronizable. The stored bytes SHALL be an envelope sealed to the host UUID, so those bytes do not open with a different device id. Debug and Release SHALL use different keychain service names so one build cannot read the other's keys.
+The database and audio keys SHALL be stored in the login keychain. Key items SHALL NOT be synchronizable or use the data protection keychain. Key queries SHALL omit `kSecAttrAccessible`. Each key SHALL be stored in an envelope sealed to the host UUID and valid only for that device. Debug and Release SHALL use different keychain service names so one build cannot read the other's keys.
 
 #### Scenario: Key attributes
 - **WHEN** the store builds a key item query
