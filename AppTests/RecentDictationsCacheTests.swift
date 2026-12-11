@@ -571,8 +571,8 @@ import Testing
         shelf.summaries.withLock { $0 = [] }
 
         let expectedResult: DictationDeletion = cleanup == .succeeds ? .finished : .cleanupIncomplete
-        let warning = cleanup == .succeeds ? nil : DictationsCopy.deleteCleanupIncomplete
         if bulk {
+            let warning = cleanup == .succeeds ? nil : DictationsCopy.deleteCleanupIncomplete
             let privacy = HistorySettingsModel(settings: settings, deleteAll: { await model.deleteAll() })
             privacy.store = fixture.store
             await privacy.deleteAll()
@@ -581,7 +581,10 @@ import Testing
         } else {
             #expect(await model.delete(id: id) == expectedResult)
             #expect(model.deleteFailedID == nil)
-            #expect(announcements == (warning.map { ["Erasure incomplete " + $0] } ?? []))
+            #expect(
+                announcements
+                    == (cleanup == .succeeds
+                        ? [] : ["Erasure incomplete Dictation removed. Some data could not be erased."]))
         }
         #expect(try await fixture.store.dictation(id: id) == nil)
         #expect((try await fixture.store.dictation(id: other) == nil) == bulk)

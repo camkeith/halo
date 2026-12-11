@@ -91,7 +91,7 @@ public enum NoticeCatalog {
                 "It changed again afterward, so \(operation.rawValue) left the newer version."
             )
         case .dictationCleanupIncomplete:
-            copy = ("library.erasure", "Erasure incomplete", DictationsCopy.deleteCleanupIncomplete)
+            copy = ("library.erasure", "Erasure incomplete", "Dictation removed. Some data could not be erased.")
         }
         return operationResult(key: copy.key, title: copy.title, detail: copy.detail)
     }
