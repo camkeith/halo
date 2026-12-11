@@ -247,7 +247,9 @@ import Testing
         await model.storeOpened()
         #expect(model.state.load == .ready)
 
-        let selected: Set<String> = [LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer)]
+        let selected: Set<String> = [
+            LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
+        ]
         model.state.selection = selected
         // The Timeline draws newest first, so the newer row comes first.
         #expect(model.state.selectedDictationIDs == [newer, older])
