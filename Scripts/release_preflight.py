@@ -275,10 +275,8 @@ def compiler_inputs(commit):
     if output("/usr/bin/git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *inputs):
         raise ValueError("Xcode inputs differ from the requested commit")
     # Check the bytes used by this process, even when the index hides working tree changes.
-    for name in ("Scripts/prepare-mlx-build.py", "Scripts/mlx_backport.py",
-                 "Scripts/patches/mlx-0.31.4/provenance.json", "Scripts/patches/mlx-0.31.4/paired.patch"):
-        if local_path(ROOT / name).read_bytes() != output("/usr/bin/git", "show", f"{commit}:{name}"):
-            raise ValueError(f"MLX build input differs from the requested commit: {name}")
+    from mlx_backport import check_committed_inputs
+    check_committed_inputs(ROOT, commit)
     return lock_bytes
 
 

@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mlx_backport import (FROZEN, LOCKFILE, apply_backport, atomic_write, backport_inputs, build_receipt,
-                          check_sources, digest, require)
+                          check_committed_inputs, check_sources, digest, require)
 
 
 def prepare(directory, resolver, pins, manifest, patch, descriptors):
@@ -38,7 +38,7 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
 
 
 @contextlib.contextmanager
-def output_locks(derived):
+def output_locks(derived, archive=None):
     # A supported clean removes build/, including the default DerivedData. Lock files must
     # survive it. Include the worktree itself so unlinking a build symlink cannot split its lock.
     directory = Path("/private/tmp") / f"halo-mlx-build-locks-{os.getuid()}"
@@ -48,6 +48,8 @@ def output_locks(derived):
             "expected private build lock directory")
     resources = {Path.cwd().resolve(), Path("build").resolve(), derived,
                  (derived.parent / ".halo-mlx").resolve(), LOCKFILE.resolve()}
+    if archive is not None:
+        resources.add(archive)
     with contextlib.ExitStack() as stack:
         descriptors = []
         for path in sorted(resources):
@@ -75,8 +77,9 @@ def validate_fixture(action, configuration, flags):
     require(not os.environ.get("XCODE_XCCONFIG_FILE"), "unset XCODE_XCCONFIG_FILE before building fixtures")
     archive = action == "release-lane-archive"
     hosted = action == "build-for-testing"
-    require(configuration in (("Distribution",) if archive else ("Debug",) if hosted else ("Debug", "Release")),
-            "unexpected release fixture configuration")
+    configurations = {"release-lane-archive": ("Distribution",), "build-for-testing": ("Debug",),
+                      "release-lane-build": ("Debug", "Release")}
+    require(configuration in configurations[action], "unexpected release fixture configuration")
     required = {"CODE_SIGN_IDENTITY": "-", "CODE_SIGN_STYLE": "Manual"} if hosted else {"CODE_SIGNING_ALLOWED": "NO"}
     if archive:
         required.update(ARCHS="arm64", OTHER_SWIFT_FLAGS="$(inherited) -DHALO_DISTRIBUTION")
@@ -127,7 +130,10 @@ def invoke(action, configuration, derived, flags):
         matches = Path(value).resolve() == derived if flag == "-derivedDataPath" else value == expected
         require(matches, f"unexpected {flag}: {value}")
 
-    with output_locks(derived) as descriptors:
+    archive_path = Path(flags[flags.index("-archivePath") + 1]).resolve() if archive else None
+    with output_locks(derived, archive_path) as descriptors:
+        if fixture:
+            check_committed_inputs(Path.cwd().resolve(), "HEAD")
         require(Path(flags[flags.index("-derivedDataPath") + 1]).resolve() == derived,
                 "DerivedData path changed while waiting for the build lock; retry")
         lock_bytes = LOCKFILE.read_bytes()
@@ -144,9 +150,17 @@ def invoke(action, configuration, derived, flags):
         prepare(staging, resolver, pins, manifest, patch, descriptors)
         require(LOCKFILE.read_bytes() == lock_bytes, "resolver replaced the committed dependency lock")
         print(f"MLX preparation: {packages} ({toolchain!r}, patch {manifest['patch']})", flush=True)
-        signer = "" if fixture else subprocess.check_output(["Scripts/dev-signing.sh", "identity", configuration]).decode().strip()
+        signer = ""
+        if not fixture:
+            signer = subprocess.check_output(["Scripts/dev-signing.sh", "identity", configuration]).decode().strip()
         stamp = derived / ("signer-" + configuration)
         services = derived / "Build/Products" / configuration / "Halo.app/Contents/XPCServices"
+        if fixture and not archive:
+            # Reusing a normal build directory must not carry signed resources into an unsigned fixture.
+            stamp.unlink(missing_ok=True)
+            app = services.parents[1]
+            if app.exists():
+                shutil.rmtree(app)
         if not fixture and (not stamp.exists() or stamp.read_text().strip() != (signer or "adhoc")) and services.exists():
             shutil.rmtree(services)
         receipt_path = derived / f"mlx-{configuration}-{action}.json"

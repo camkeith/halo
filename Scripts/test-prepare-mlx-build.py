@@ -144,6 +144,11 @@ class GuardedBuild(unittest.TestCase):
         write_file(self.lock, json.dumps({"pins": [{"identity": k, "state": {"revision": v}} for k, v in pins.items()]}))
         write_file(folder / "provenance.json", json.dumps(
             {"pins": pins, "core": core_head, "patch": sha(patch), "before": before, "after": after}))
+        git(self.root, "init", "-q")
+        git(self.root, "config", "user.email", "test@example.invalid")
+        git(self.root, "config", "user.name", "Fixture")
+        git(self.root, "add", "Scripts/prepare-mlx-build.py", "Scripts/mlx_backport.py", "Scripts/patches")
+        git(self.root, "commit", "-qm", "pin build inputs")
         self.original_lock = sha(self.lock)
 
     def command(self, *args, success=True, env=None):
@@ -228,7 +233,11 @@ class GuardedBuild(unittest.TestCase):
         self.assertFalse(receipt.exists())
         patch = self.root / "Scripts/patches/mlx-0.31.4/paired.patch"
         patch.write_bytes(patch.read_bytes() + b"\n")
-        self.assertIn("incorrect MLX backport patch digest", self.command(*archive, success=False))
+        manifest = patch.with_name("provenance.json")
+        data = json.loads(manifest.read_bytes())
+        data["patch"] = sha(patch)
+        manifest.write_text(json.dumps(data))
+        self.assertIn("MLX build input differs from the requested commit", self.command(*archive, success=False))
 
     def test_hosted_build_for_testing_keeps_manual_ad_hoc_signing(self):
         write_file(self.root / "Scripts/dev-signing.sh", "#!/bin/sh\nexit 99\n")

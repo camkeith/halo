@@ -22,7 +22,7 @@ def digest(data):
 
 
 def git(repo, *args):
-    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(repo), *args]).decode()
+    return subprocess.check_output(["git", "--no-replace-objects", "--no-optional-locks", "-C", str(repo), *args]).decode()
 
 
 def atomic_write(path, text):
@@ -85,6 +85,15 @@ def compiler_evidence(derived, configuration, core, manifest, action):
         records[stem] = {"directory": str(objects.relative_to(derived)), "dependencies": digest(raw), "object": digest(obj.read_bytes())}
     require(seen == manifest["after"].keys(), "compiler did not record every patched MLX source")
     return records
+
+
+def check_committed_inputs(root, commit):
+    for name in ("Scripts/prepare-mlx-build.py", "Scripts/mlx_backport.py",
+                 "Scripts/patches/mlx-0.31.4/provenance.json", "Scripts/patches/mlx-0.31.4/paired.patch"):
+        path = root / name
+        expected = subprocess.check_output(["/usr/bin/git", "--no-replace-objects", "show", f"{commit}:{name}"], cwd=root)
+        require(path.resolve() == path and path.read_bytes() == expected,
+                f"MLX build input differs from the requested commit: {name}")
 
 
 def backport_inputs(lock_bytes):
