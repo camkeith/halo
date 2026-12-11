@@ -236,7 +236,7 @@ import Testing
         #expect(state.path == [.item(.dictation, "d1"), .item(.dictation, "d2")])
     }
 
-    @Test func homeTimelineDictationOpensOverHome() {
+    @Test func homeTimelineAndSearchDictationsOpenOverHome() {
         var state = state(.shipping)
         state.ownedSections = [.dictations]
         state.setMode(.timeline)
@@ -254,11 +254,16 @@ import Testing
 
         state.lens.query = "demo"
         state.openRow(route)
-        #expect(state.destination == .section(.dictations))
+        #expect(state.destination == .section(.home))
         #expect(state.path == [route])
 
         state.openRow(.item(.dictation, "d2"))
         #expect(state.path == [route])
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.lens.query == "demo")
+        #expect(state.selection == ["dictation:d1"])
     }
 
     /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root
