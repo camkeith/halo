@@ -193,6 +193,49 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func fourDictationClusterDownAndReturnKeepTheExactID(deleteBeforeOpen: Bool) async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let start = FakeCalendar.date(9, 2)
+        var ids: [String] = []
+        for minute in (0..<4).reversed() {
+            let id = try await temporary.store.insertDictation(
+                rawText: "Cluster row \(minute)\nSecond line", cleanedText: nil, bundleID: nil,
+                createdAt: start.addingTimeInterval(TimeInterval(minute * 60)))
+            ids.insert(id, at: 0)
+        }
+        let source = DictationCalendarSource(store: temporary.store, history: nil)
+        let harness = CalendarModelHarness(haloSources: [source])
+        try #require(await eventually { harness.model.haloItems.count == 4 })
+        let library = LibraryWindowModel(store: temporary.store, defaults: LibraryTestStore.defaults())
+        library.state.select(.section(.calendar))
+        let rows = CalendarDictationCluster(
+            anchorID: ids[0], model: harness.model, calendar: .current,
+            router: CalendarDefaultRouter(workspace: FakeCalendarWorkspace(), library: library))
+        try #require(rows.items.map(\.id) == ids && rows.selectedID == ids[0] && rows.stop == .list)
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var requested: [String] = []
+        #expect(rows.handle(Key.down.event(in: window), keyboardNavigation: true) { requested.append($0) })
+        #expect(rows.selectedID == ids[1] && requested.isEmpty)
+        #expect(rows.handle(Key.returnKey.event(in: window), keyboardNavigation: true) { requested.append($0) })
+        try #require(requested == [ids[1]])
+
+        if deleteBeforeOpen {
+            try await temporary.store.deleteDictation(id: ids[1])
+            await harness.model.reloadHaloItems()
+            try #require(rows.items.map(\.id) == [ids[0], ids[2], ids[3]])
+            #expect(await !rows.open(requested[0]))
+            #expect(library.state.destination == .section(.calendar) && library.state.path.isEmpty)
+        } else {
+            #expect(await rows.open(requested[0]))
+            #expect(
+                library.state.destination == .section(.dictations) && library.state.path == [.item(.dictation, ids[1])])
+        }
+    }
+
     @Test func aSuspendedClusterRouteOnlyDispatchesOnce() async throws {
         let start = FakeCalendar.date(9, 2)
         let items = ["first", "second"].map {
