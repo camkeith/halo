@@ -1,6 +1,7 @@
 import Foundation
 import HaloCore
 import HaloModels
+import HaloPlatform
 import Synchronization
 import Testing
 
@@ -112,6 +113,54 @@ import Testing
         }
         try #require(failed)
         #expect(source.repos == [legacy.repo, queued.repo])
+    }
+
+    @Test func diagnosticsDownloadRequiresAFreshActionAfterOffline() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "network.offline")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = StartupFileSource()
+        let settings = ModelEgressSettings(defaults: defaults)
+        let producers = ModelDownloadProducers(
+            settings: settings, defaults: defaults, progress: OnboardingProgress(defaults: defaults),
+            makeStore: { ModelStore(root: root, source: source, egress: $0, availableCapacity: { _ in Int64.max }) })
+        let monitor = HealthMonitor(
+            probes: OnboardingModelTests.FakeSystem().probes,
+            facts: SystemFacts(
+                osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
+                signature: .certificate))
+        let diagnostics = DiagnosticsWindowController(
+            monitor: monitor, coordinator: producers.resources, speech: nil, dictation: nil)
+        let model = ModelRegistry.s1MiniQ4KM
+        func inputs() -> DiagnosticsInputs {
+            DiagnosticsInputs(
+                report: monitor.report, readiness: producers.resources.readiness, checkedAt: monitor.checkedAt)
+        }
+
+        #expect(producers.settings.isOffline)
+        let offlineFix = try #require(DiagnosticsReportTests.row("model.\(model.id)", inputs())?.fix)
+        #expect(offlineFix.title == "Download")
+        diagnostics.actions.fix(offlineFix.id)
+        #expect(producers.resources.readiness[model.id] == .failed(.offline))
+        #expect(source.repos.isEmpty)
+        #expect(DiagnosticsReportTests.row("model.\(model.id)", inputs())?.fix?.title == "Try Again")
+
+        producers.settings.setOffline(false)
+        for _ in 0..<30 { await Task.yield() }
+        #expect(producers.resources.readiness[model.id] == .missing)
+        #expect(source.repos.isEmpty)
+        let onlineFix = try #require(DiagnosticsReportTests.row("model.\(model.id)", inputs())?.fix)
+        #expect(onlineFix.title == "Download")
+        diagnostics.actions.fix(onlineFix.id)
+        let attempted = await eventually {
+            if case .failed(.download) = producers.resources.readiness[model.id] { return true }
+            return false
+        }
+        try #require(attempted)
+        #expect(source.repos == [model.repo])
     }
 
     #if DEBUG
