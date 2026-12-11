@@ -398,10 +398,14 @@ import Testing
         let offset = SyntheticInput.ticks(seconds: (512 - 72) / 48_000)
         let finishing = Task { await dictation.finishRecording(through: base + 15 * Self.period + offset) }
         #expect(await eventually { rig.hub.diagnostics.finishing == 1 })
-        await rig.step(2, hostTimes: { times(15 + $0) })
+        // Feed past the cutoff so the converter can release buffered samples through the instant.
+        await rig.step(12, hostTimes: { times(15 + $0) })
         await finishing.value
         let samples = await recording.all()
-        #expect(samples.count == Int((15 * 512 / 3.0).rounded()) + 147)
+        let expected = Int((15 * 512 / 3.0).rounded()) + 147
+        #expect(rig.hub.diagnostics.historyEndIndex >= expected)
+        #expect(rig.hub.stagingRing?.overruns == 0)
+        #expect(samples.count == expected)
     }
 
     @Test func aFinishWithNoFurtherCyclesEndsAtTheDeadline() async throws {
