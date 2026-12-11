@@ -492,3 +492,131 @@ extension CalendarPointerTests {
     window.contentView?.layoutSubtreeIfNeeded()
     return window
 }
+
+@MainActor @Suite(.serialized) struct CalendarMountedHoverTests {
+    @Test(arguments: [false, true])
+    func monthPillHoverRestoresItsFill(dark: Bool) async throws {
+        let day = FakeCalendar.date(9)
+        let harness = CalendarModelHarness(events: [
+            CalendarModelHarness.event("review", day: 9, hour: 10),
+            CalendarModelHarness.event("selected", day: 10, hour: 12),
+        ])
+        let suite = "CalendarMountedHoverTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let section = CalendarSection(
+            model: harness.model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: FakeCalendarClock(now: day), router: CalendarFixtureRouter(),
+            datePicker: SystemCalendarDatePickerProvider())
+        section.openMonth(day)
+        try #require(await harness.drawn(["review", "selected"]))
+        try await checkHover(
+            CalendarMonthView(section: section), model: harness.model, dark: dark,
+            size: CGSize(width: 980, height: 540), targetKey: CalendarModelHarness.key("review"),
+            expectedHover: BlockRGB(HaloTokens.Color.sunken, dark ? .dark : .light))
+    }
+
+    @Test(arguments: [false, true])
+    func weekAllDaySegmentHoverRestoresItsFill(dark: Bool) async throws {
+        let harness = CalendarModelHarness(events: [
+            FakeCalendar.event(
+                FakeCalendar.fields(
+                    "retreat", title: "Retreat", start: FakeCalendar.date(6), end: FakeCalendar.date(12), allDay: true)),
+            CalendarModelHarness.event("selected", day: 10, hour: 12),
+        ])
+        try #require(await harness.drawn(["retreat", "selected"]))
+        let strip = CalendarStripState(
+            window: DayStripWindow(around: FakeCalendar.date(7), weekdaysOnly: false, calendar: .current))
+        let grid = CalendarWeekGrid(
+            days: strip.realizedDays, occurrences: Array(harness.model.occurrences.values), calendar: .current,
+            settings: CalendarSettings(), dayWidth: strip.columnWidth - 8, allDayOpen: false)
+        let context = CalendarGridContext(
+            grid: grid, model: harness.model, selection: .event(CalendarModelHarness.key("selected")), isFocused: true,
+            now: FakeCalendar.date(5), increaseContrast: false, select: { harness.model.selection = $0 },
+            openDay: { _ in }, popovers: CalendarPopoverCoordinator(), beforeOpenEvent: {})
+        let key = CalendarModelHarness.key("retreat")
+        let retreat = try #require(harness.model.occurrences[key])
+        let style = EventBlockStyle(
+            color: CalendarBlockContent.swatch(retreat.color).rgb(dark: dark), appearance: dark ? .dark : .light)
+        try await checkHover(
+            CalendarDayHeaderView(context: context, strip: strip, allDayOpen: .constant(false)),
+            model: harness.model, dark: dark,
+            size: CGSize(
+                width: strip.viewport,
+                height: CalendarDayHeaderView.dayRowHeight + CalendarDayHeaderView.allDayRowHeight + 1),
+            targetKey: key, expectedHover: style.hoverFill)
+    }
+
+    private func checkHover(
+        _ view: some View, model: CalendarModel, dark: Bool, size: CGSize, targetKey: OccurrenceKey,
+        expectedHover: BlockRGB
+    ) async throws {
+        let selection = CalendarObjectKey.event(CalendarModelHarness.key("selected"))
+        model.selection = selection
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
+        window.contentView = host
+        let focus = DayStripScrollView(frame: .zero)
+        focus.openSelection = { false }
+        host.addSubview(focus)
+        try #require(window.makeFirstResponder(focus))
+        try #require(window.firstResponder === focus)
+
+        func targets(in view: NSView) -> [CalendarEventPointerView.HitView] {
+            if let hit = view as? CalendarEventPointerView.HitView, hit.key == targetKey, !hit.visibleRect.isEmpty {
+                return [hit]
+            }
+            return view.subviews.flatMap { targets(in: $0) }
+        }
+        try #require(
+            await eventually {
+                host.layoutSubtreeIfNeeded()
+                return !targets(in: host).isEmpty
+            })
+        let visible = targets(in: host).sorted {
+            $0.convert($0.bounds, to: host).minX < $1.convert($1.bounds, to: host).minX
+        }
+        let hit = visible[visible.count / 2]
+        hit.updateTrackingAreas()
+        try #require(hit.trackingAreas.contains { $0.owner === hit && $0.options.contains(.mouseEnteredAndExited) })
+        let rect = hit.convert(hit.visibleRect.intersection(hit.bounds), to: host)
+        // Sample the empty padding below the text baseline, inside the rounded face.
+        let sample = NSRect(x: rect.midX - 2, y: host.isFlipped ? rect.maxY - 3 : rect.minY + 1, width: 4, height: 2)
+        func fill() -> BlockRGB? {
+            host.displayIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: sample) else { return nil }
+            host.cacheDisplay(in: sample, to: bitmap)
+            // Normalize the bitmap's embedded display profile before reading channel values.
+            guard let srgb = bitmap.converting(to: .sRGB, renderingIntent: .default),
+                let color = srgb.colorAt(x: srgb.pixelsWide / 2, y: srgb.pixelsHigh / 2)
+            else { return nil }
+            return BlockRGB(red: color.redComponent, green: color.greenComponent, blue: color.blueComponent)
+        }
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(
+                NSEvent.enterExitEvent(
+                    with: type, location: hit.convert(NSPoint(x: hit.bounds.midX, y: hit.bounds.midY), to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 1, trackingNumber: 0, userData: nil))
+        }
+        try #require(!window.isVisible)
+        let baseline = try #require(fill())
+        hit.mouseEntered(with: try event(.mouseEntered))
+        try #require(await eventually { fill().map { $0 != baseline } == true })
+        let hovered = try #require(fill())
+        #expect(hovered.distance(to: expectedHover) <= 3.0 / 255.0)
+        #expect(model.selection == selection)
+        #expect(window.firstResponder === focus)
+        #expect(model.openPopover == nil)
+        hit.mouseExited(with: try event(.mouseExited))
+        #expect(await eventually { fill() == baseline })
+        #expect(model.selection == selection)
+        #expect(window.firstResponder === focus)
+        #expect(model.openPopover == nil)
+        #expect(!window.isVisible)
+    }
+}
