@@ -86,6 +86,7 @@ public struct PlateView: View {
             LedgerView(
                 rows: state.ledger, recommendationLine: state.recommendationLine,
                 downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
+                downloadNotice: state.modelDownloadNotice,
                 actions: actions)
         }
         .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
@@ -211,6 +212,7 @@ private struct LedgerView: View {
     let recommendationLine: String?
     let downloadTitle: String?
     let downloadEnabled: Bool
+    let downloadNotice: String?
     let actions: OnboardingActions
 
     var body: some View {
@@ -223,6 +225,12 @@ private struct LedgerView: View {
             }
             ForEach(rows) { row in
                 LedgerRowView(row: row, actions: actions)
+            }
+            if let downloadNotice {
+                Text(downloadNotice)
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let downloadTitle {
                 Button(downloadTitle) { actions.downloadModels() }

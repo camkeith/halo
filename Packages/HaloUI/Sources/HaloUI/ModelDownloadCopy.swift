@@ -6,6 +6,7 @@ public enum ModelDownloadCopy {
     public static let recommendationLine = "Recommended for this Mac."
     /// Above the list when `hw.memsize` cannot be read and the checks still match the fallback.
     public static let unavailableLine = "A model recommendation is unavailable on this Mac."
+    public static let offlineLine = "Halo is Offline. Turn off Offline in Settings > Privacy to download."
 
     /// "Download 2 models (1.1 GB)", "Download 1 model (632.2 MB)", or "Select a model" when nothing is checked.
     public static func title(count: Int, bytes: Int64) -> String {

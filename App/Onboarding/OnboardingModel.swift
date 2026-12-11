@@ -190,6 +190,7 @@ import Observation
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
             microphoneName: dictation.settings.microphoneName, ledger: ledger,
+            modelDownloadsOffline: installs.isOffline,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
     }
 
@@ -295,13 +296,11 @@ import Observation
     /// and installs the checked models. A removed model that is still checked comes back (D8).
     func downloadModels() {
         let ids = choice.installOrder
-        guard !ids.isEmpty else { return }
+        guard installs.download(ids) else { return }
         consent = true
-        progress.downloadConsent = true
         let ultra = ModelRegistry.parakeetUltra.id
         if ids.contains(ultra), removedModels.contains(ultra) { noteUltraWillReturn() }
         removedModels.subtract(ids)
-        installs.download(ids)
     }
 
     private func toggleModel(_ id: String) {
@@ -334,16 +333,15 @@ import Observation
 
     /// Consent for `id`, unless the user removed it and has not asked for it again.
     private func consented(_ id: ModelSpec.ID) -> Bool {
-        consent && !removedModels.contains(id)
+        consent && !installs.isPaused && !removedModels.contains(id)
     }
 
     /// Try Again on a ledger row: the install again after a store failure, or the engine polling again after
     /// Parakeet Ultra couldn't start (D8).
     private func retryModel(_ id: ModelSpec.ID) {
         if case .failed = installer.readiness[id] {
+            guard installs.retry(id) else { return }
             if removedModels.remove(id) != nil, id == ModelRegistry.parakeetUltra.id { noteUltraWillReturn() }
-            installs.unskip(id)
-            installer.install(id)
         } else if id == ModelRegistry.parakeetUltra.id, ultraEngine == .failed {
             pollEngine()
         }

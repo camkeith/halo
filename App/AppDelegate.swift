@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
+    let modelEgressSettings: ModelEgressSettings
     private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
     /// The encrypted library; nil for a test host and a snapshot run, which never open it (add-local-store D10).
     private var localStore: LocalStore?
@@ -57,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
+
+    init(networkDefaults: UserDefaults = .standard) {
+        modelEgressSettings = ModelEgressSettings(defaults: networkDefaults)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -99,9 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
         healthMonitor = monitor
         HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
-        let coordinator = ResourceCoordinator(store: .live(), defaults: .standard)
+        let producers = ModelDownloadProducers(settings: modelEgressSettings, defaults: .standard, progress: progress)
+        let coordinator = producers.resources
         resourceCoordinator = coordinator
-        let installs = OnboardingInstalls(installer: coordinator, progress: progress)
+        let installs = producers.installs
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
         let speech = SpeechServiceClient.embedded()
@@ -137,8 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         languageModels = llm
 
         // Onboarding replaces the main window until it is complete, at the saved step (D12).
-        let launch = LaunchRoute.decide(progress: progress)
-        switch launch.route {
+        switch producers.launch.route {
         case .mainWindow:
             showMainWindow()
         case .onboarding:
@@ -150,26 +155,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await coordinator.refresh()
             llm.start()
-            // Consent was given in an earlier run, before or after Open Halo: the models not ready install again,
-            // resuming from the bytes kept in staging (D8). A model the user removed stays out.
-            if launch.resumeInstalls { installs.start(downloadChoice.installOrder) }
+            producers.resumeSavedChecklist(downloadChoice.installOrder)
             #if DEBUG
-                // Debug trigger: launch arguments only, so a persisted default never starts a download.
-                let arguments = ProcessInfo.processInfo.arguments
-                if let index = arguments.firstIndex(of: "-HaloInstallOnboardingModels"),
-                    arguments.indices.contains(index + 1), arguments[index + 1] == "YES"
-                {
-                    // One at a time, in order, so each install's disk space check sees the one before it.
-                    for spec in ModelRegistry.onboarding { await coordinator.install(spec.id)?.value }
-                }
-                if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1) {
-                    let id = arguments[index + 1]
-                    if (ModelRegistry.all + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
-                        await coordinator.install(id)?.value
-                    } else {
-                        HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")
-                    }
-                }
+                await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
             #endif
             // Loads the installed speech models, including one installed just above (add-speech-service D11).
             do {
@@ -553,6 +541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: dictation.commonWords,
                 alwaysOn: alwaysOn,
                 history: historySettingsModel,
+                network: modelEgressSettings,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },
@@ -574,10 +563,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 makeCapture: { hub.client() },
                 loginItem: .live,
-                recorder: { shortcut in
+                recorder: { [weak self] shortcut in
                     guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
                     return AnyView(
-                        InAppShortcuts.recorder(action) { [weak self] in
+                        InAppShortcuts.recorder(action) {
                             self?.updateDictationStatus()
                             self?.applyLibraryInputs()
                         })
@@ -595,7 +584,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     let ids = downloadChoice.installOrder
                     guard !ids.isEmpty else { return }
-                    progress.downloadConsent = true
                     onboardingInstalls?.download(ids)
                 },
                 downloadModel: { [weak self] id in
@@ -606,8 +594,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         _ = coordinator?.redownload(id)
                         return
                     }
-                    progress.downloadConsent = true
-                    onboardingInstalls?.download([id])
+                    onboardingInstalls?.download([id], resumesChecklist: false)
                 },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
