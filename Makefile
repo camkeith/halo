@@ -54,9 +54,8 @@ generate:
 	fi
 
 # Creates or updates the pins; every other xcodebuild call resolves only from Package.resolved.
-resolve:
-	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
-		-derivedDataPath "$(DERIVED)" -clonedSourcePackagesDirPath .spm
+resolve clean:
+	$(PYTHON) -I Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)"
 
 # The driver verifies the pinned MLX sources and keeps signer cleanup and build outputs under one lock.
 build test test-tsan:
@@ -68,10 +67,6 @@ run: build
 # Run on a plain `make build` product, before `make test` turns the app into a test host (D12).
 smoke:
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
-
-# Keeps .spm and .tools.
-clean:
-	rm -rf build
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
 # Launched through LaunchServices so the app is activated and its windows are key; `open` hides the exit status,

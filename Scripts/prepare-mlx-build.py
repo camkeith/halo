@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -109,6 +110,40 @@ def compiler_evidence(derived, configuration, core, manifest):
     return records
 
 
+@contextlib.contextmanager
+def output_locks(derived):
+    # A supported clean removes build/, including the default DerivedData. Lock files must
+    # survive it. Include the worktree itself so unlinking a build symlink cannot split its lock.
+    directory = Path("/private/tmp") / f"halo-mlx-build-locks-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+            "expected private build lock directory")
+    resources = {Path.cwd().resolve(), Path("build").resolve(), derived,
+                 (derived.parent / ".halo-mlx").resolve(), LOCKFILE.resolve()}
+    with contextlib.ExitStack() as stack:
+        descriptors = []
+        for path in sorted(resources):
+            lock = stack.enter_context((directory / digest(os.fsencode(path))).open("a"))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            descriptors.append(lock.fileno())
+        yield descriptors
+
+
+def maintain(action, derived):
+    with output_locks(derived) as descriptors:
+        if action == "clean":
+            build = Path("build")
+            if build.is_symlink() or build.is_file():
+                build.unlink()
+            elif build.is_dir():
+                shutil.rmtree(build)
+        else:
+            subprocess.run(["xcodebuild", "-resolvePackageDependencies", "-project", "Halo.xcodeproj",
+                            "-scheme", "Halo", "-derivedDataPath", str(derived),
+                            "-clonedSourcePackagesDirPath", ".spm"], check=True, pass_fds=descriptors)
+
+
 def invoke(action, configuration, derived, flags):
     require(action in ("build", "test", "test-tsan"), "unknown Make entry point")
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
@@ -125,27 +160,24 @@ def invoke(action, configuration, derived, flags):
         matches = Path(value).resolve() == derived if flag == "-derivedDataPath" else value == expected
         require(matches, f"unexpected {flag}: {value}")
 
-    lock_bytes = LOCKFILE.read_bytes()
-    pins = {p["identity"]: p["state"]["revision"] for p in json.loads(lock_bytes)["pins"]}
-    manifest = json.loads((PATCH_DIR / "provenance.json").read_text())
-    patch = PATCH_DIR / "paired.patch"
-    require(digest(patch.read_bytes()) == manifest["patch"], "incorrect MLX backport patch digest")
-    require(all(pins.get(name) == rev for name, rev in manifest["pins"].items()), "unexpected MLX pins")
-    toolchain = subprocess.check_output(["xcodebuild", "-version"]).decode().strip()
-    key = digest(lock_bytes + patch.read_bytes() + toolchain.encode())
-    staging = derived.parent / ".halo-mlx" / key
-    packages = staging / "SourcePackages"
-    frozen = ["-clonedSourcePackagesDirPath", str(packages), *FROZEN]
-    resolver = ["xcodebuild", "-resolvePackageDependencies", "-project", "Halo.xcodeproj", "-scheme", "Halo",
-                "-derivedDataPath", str(derived), *frozen]
-    build = Path("build").resolve()
-    with contextlib.ExitStack() as locks:
-        descriptors = []
-        for path in sorted({derived, staging, build}):
-            path.mkdir(parents=True, exist_ok=True)
-            lock = locks.enter_context((path / ".halo-mlx.lock").open("a"))
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            descriptors.append(lock.fileno())
+    with output_locks(derived) as descriptors:
+        require(Path(flags[flags.index("-derivedDataPath") + 1]).resolve() == derived,
+                "DerivedData path changed while waiting for the build lock; retry")
+        lock_bytes = LOCKFILE.read_bytes()
+        pins = {p["identity"]: p["state"]["revision"] for p in json.loads(lock_bytes)["pins"]}
+        manifest = json.loads((PATCH_DIR / "provenance.json").read_text())
+        patch = PATCH_DIR / "paired.patch"
+        require(digest(patch.read_bytes()) == manifest["patch"], "incorrect MLX backport patch digest")
+        require(all(pins.get(name) == rev for name, rev in manifest["pins"].items()), "unexpected MLX pins")
+        toolchain = subprocess.check_output(["xcodebuild", "-version"]).decode().strip()
+        key = digest(lock_bytes + patch.read_bytes() + toolchain.encode())
+        staging = derived.parent / ".halo-mlx" / key
+        packages = staging / "SourcePackages"
+        frozen = ["-clonedSourcePackagesDirPath", str(packages), *FROZEN]
+        resolver = ["xcodebuild", "-resolvePackageDependencies", "-project", "Halo.xcodeproj", "-scheme", "Halo",
+                    "-derivedDataPath", str(derived), *frozen]
+        build = Path("build").resolve()
+        staging.mkdir(parents=True, exist_ok=True)
         prepare(staging, resolver, pins, manifest, patch, descriptors)
         require(LOCKFILE.read_bytes() == lock_bytes, "resolver replaced the committed dependency lock")
         print(f"MLX preparation: {packages} ({toolchain!r}, patch {manifest['patch']})", flush=True)
@@ -158,6 +190,7 @@ def invoke(action, configuration, derived, flags):
         receipt_path.unlink(missing_ok=True)
         cmd = ["xcodebuild", "build" if action == "build" else "test", *flags, *frozen]
         if action != "build":
+            build.mkdir(parents=True, exist_ok=True)
             result = build / ("TestTSan.xcresult" if action == "test-tsan" else "Test.xcresult")
             if result.exists():
                 shutil.rmtree(result)
@@ -181,6 +214,10 @@ def invoke(action, configuration, derived, flags):
 
 if __name__ == "__main__":
     try:
-        invoke(sys.argv[1], sys.argv[2], Path(sys.argv[3]).resolve(), sys.argv[4:])
+        derived = Path(sys.argv[3]).resolve()
+        if sys.argv[1] in ("clean", "resolve"):
+            maintain(sys.argv[1], derived)
+        else:
+            invoke(sys.argv[1], sys.argv[2], derived, sys.argv[4:])
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"MLX build failed: {error}")

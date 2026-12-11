@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -21,6 +22,11 @@ if args == ["-version"]:
     print(os.environ.get("FAKE_XCODE_VERSION", "Xcode 26.0.1\nBuild version 17A400"))
     sys.exit()
 packages = Path(arg("-clonedSourcePackagesDirPath"))
+if packages == Path(".spm"):
+    assert args[0] == "-resolvePackageDependencies" and "-onlyUsePackageVersionsFromResolvedFile" not in args
+    assert not Path("active").exists()
+    Path("maintained").touch()
+    sys.exit()
 assert args.count("-clonedSourcePackagesDirPath") == 1 and "-onlyUsePackageVersionsFromResolvedFile" in args
 if args[0] == "-resolvePackageDependencies":
     with open("resolve.log", "a") as log:
@@ -36,6 +42,11 @@ else:
     # Concurrent users of the same output would collide here.
     with open("active", "x"):
         try:
+            deadline = time.monotonic() + 8
+            while Path("hold").exists():
+                if time.monotonic() > deadline:
+                    sys.exit(18)
+                time.sleep(0.01)
             time.sleep(0.08)
             with open("calls", "a") as log:
                 print(json.dumps(args), file=log)
@@ -184,6 +195,30 @@ class GuardedBuild(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, out)
         self.assertEqual(len(set((self.root / "resolve.log").read_text().splitlines())), 2)
         self.assertEqual(sha(self.lock), self.original_lock)
+
+    def test_maintenance_waits_for_build(self):
+        self.command("build")
+        for action in ("resolve", "clean"):
+            (self.root / "hold").touch()
+            building = subprocess.Popen(["make", "test"], cwd=self.root, env=self.env,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + 5
+            while not (self.root / "active").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue((self.root / "active").exists())
+            maintenance = subprocess.Popen(["make", action], cwd=self.root, env=self.env,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                time.sleep(0.2)
+                self.assertIsNone(maintenance.poll())
+            finally:
+                (self.root / "hold").unlink()
+            for proc in (building, maintenance):
+                out, _ = proc.communicate(timeout=20)
+                self.assertEqual(proc.returncode, 0, out)
+        self.assertTrue((self.root / "maintained").exists())
+        self.assertFalse((self.root / "build").exists())
+        self.command("build")
 
 
 if __name__ == "__main__":
