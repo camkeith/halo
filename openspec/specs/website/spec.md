@@ -250,7 +250,7 @@ At the end of the meetings demo a user edit SHALL change a next step's due date 
 - **THEN** the next step reads "Write up the data-residency answer, due Thursday." in the system sans serif and the other summary lines stay in the serif
 
 ### Requirement: Second brain demonstration
-The second brain demo SHALL show a link typed in a note with an autocomplete popover, a new graph edge, a selection with neighbors in ink and others dimmed to 0.3, a Connections row ending in a gold-ink anchor (non-interactive text), and a timeline strip whose presets, During and As of modes and two range thumbs filter nodes and edges by their validity months, read from the HTML. The graph canvas SHALL contain no gold.
+The second brain demo SHALL show a link typed in a note with an autocomplete popover, a new graph edge, a selection with neighbors in ink and others dimmed to 0.3, a Connections row ending in a gold-ink anchor (non-interactive text), and a timeline strip whose presets, During and As of modes and two range thumbs filter nodes and edges by inclusive validity dates in the graph data model. The graph canvas SHALL contain no gold.
 
 #### Scenario: As of
 - **WHEN** the visitor selects As of with the end at Sep 30
