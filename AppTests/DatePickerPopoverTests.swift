@@ -632,8 +632,36 @@ import Testing
         try await rig.click("start")
         try await rig.waitForTypedLine()
         try await rig.typeDifferentStartDraft()
+        let firstPicker = try #require(rig.pickerWindow)
+        let firstPickerFrame = firstPicker.frame
+        let anchorFrame = try rig.screenFrame("start")
+        let content = try #require(rig.pickerContent)
+        let trace = PickerClickTrace()
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
+            trace.mouse.append(PickerClickTrace.describe(event))
+            return event
+        }
+        let center = NotificationCenter.default
+        let tokens = [NSPopover.willCloseNotification, NSPopover.didCloseNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated {
+                    guard (notification.object as? NSPopover)?.contentViewController?.view === content else { return }
+                    trace.close.append("\(name.rawValue): \(PickerClickTrace.describe(NSApp.currentEvent))")
+                }
+            }
+        }
+        defer {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            for token in tokens { center.removeObserver(token) }
+        }
         try await rig.click("start")
-        try await requirePickerCondition { rig.pickerWindow == nil }
+        try await requirePickerCondition(
+            """
+            the second click to close the picker (host=\(rig.window.windowNumber), anchor=\(anchorFrame),
+            first picker=\(firstPicker.windowNumber) \(firstPickerFrame), remaining=\(rig.pickerWindows.map(\.windowNumber)),
+            mouse=\(trace.mouse), close=\(trace.close))
+            """
+        ) { rig.pickerWindow == nil }
         try await Task.sleep(for: .milliseconds(600))
         #expect(rig.pickerWindow == nil, "the click's own tap reopened it")
         #expect(rig.host.start == D.date(2026, 12, 11, 15, 0))
@@ -663,9 +691,14 @@ import Testing
         try await rig.click("start")
         try await rig.waitForTypedLine()
         let first = try #require(rig.pickerWindow)
-        try await rig.type("tomorrow")
-        try await requirePickerCondition {
-            NSApp.keyWindow === first && rig.typedLineIsEditing && rig.editedText == "tomorrow"
+        try #require(first.isKeyWindow && rig.typedLineIsEditing, "\(rig.report)")
+        // AppKit can report key status on both a transient child and its host. The child owns this editor.
+        for character in "tomorrow" {
+            first.sendEvent(Key.character(String(character)).event(in: first))
+        }
+        try await requirePickerCondition("the first picker to retain its typed draft (\(rig.report))") {
+            rig.pickerWindow === first && first.isKeyWindow && rig.typedLineIsEditing
+                && (first.firstResponder as? NSTextView)?.string == "tomorrow"
         }
 
         rig.host.rangeOpen = true
@@ -719,7 +752,9 @@ import Testing
         try await rig.waitForTypedLine()
         let frame = try #require(rig.pickerWindow?.frame)
         try await rig.press(.down)
-        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await requirePickerCondition("the mounted calendar grid to take focus (\(rig.report))") {
+            rig.focusedIdentifier == DatePickerIdentifier.grid
+        }
         for _ in 0..<12 {
             try await rig.press(.pageDown)
             #expect(rig.pickerWindow?.frame == frame)
@@ -808,7 +843,9 @@ import Testing
         #expect(rig.pickerWindow?.frame == frame)
 
         try await rig.press(.down)
-        try await requirePickerCondition { rig.focusedIdentifier == DatePickerIdentifier.grid }
+        try await requirePickerCondition("the mounted range grid to take focus (\(rig.report))") {
+            rig.focusedIdentifier == DatePickerIdentifier.grid
+        }
         try await rig.press(.pageDown)
         let januaryLead = west.date(from: DateComponents(year: 2026, month: 12, day: 27))
         try await requirePickerCondition { host.rangeMarkRequests.last?.start == januaryLead }
@@ -857,7 +894,9 @@ import Testing
         try await rig.press(.escape)
         try await requirePickerCondition { rig.pickerWindow == nil }
         #expect(parent.isShown, "Esc closed the parent popover too")
-        try await requirePickerCondition { parentWindow.isKeyWindow && rig.focusedIdentifier == "field-inner" }
+        try await requirePickerCondition("the Inner field in its parent popover to regain focus (\(rig.report))") {
+            parentWindow.isKeyWindow && rig.focusedIdentifier(in: parentWindow) == "field-inner"
+        }
         #expect(rig.host.inner == D.date(2026, 12, 11, 15, 0))
 
         // A click on the parent closes the picker as a click outside and leaves the parent open.
@@ -1187,8 +1226,8 @@ import Testing
     }
 
     var typedLineIsEditing: Bool {
-        nativeEditingFieldID == DatePickerIdentifier.typedLine
-            && (!AXIsProcessTrusted() || accessibilityFocusID == DatePickerIdentifier.typedLine)
+        guard let picker = pickerWindow, nativeEditingFieldID == DatePickerIdentifier.typedLine else { return false }
+        return !AXIsProcessTrusted() || accessibilityFocusID(in: picker) == DatePickerIdentifier.typedLine
     }
 
     func waitForTypedLine(sourceLocation: SourceLocation = #_sourceLocation) async throws {
@@ -1209,40 +1248,62 @@ import Testing
             $0.id == DatePickerIdentifier.typedLine || $0.id == DatePickerIdentifier.time
         }
         .map { "\($0.id) \($0.frame)" }
+        let focusWindow = pickerWindow ?? parentWindow ?? window
+        let processFocus = AXItem.focusedControl(in: focusWindow)
+        let nativeFocus = nativeAccessibilityFocusID(in: focusWindow)
         return
-            "\(key); owned picker \(picker); native field \(nativeEditingFieldID ?? "nil"); caret \(String(describing: caret)); controls \(fields); focused AX \(accessibilityFocusID ?? "nil"); AX trusted \(AXIsProcessTrusted())"
+            """
+            \(key); owned picker \(picker); native field \(nativeEditingFieldID ?? "nil"); caret \(String(describing: caret));
+            controls \(fields); focus window \(focusWindow.windowNumber) \(focusWindow.frame);
+            self AX focus status \(processFocus.status.rawValue), id \(processFocus.id ?? "nil"), path \(processFocus.path);
+            AppKit AX focus \(nativeFocus ?? "nil"); AX trusted \(AXIsProcessTrusted())
+            """
     }
 
     // MARK: Accessibility
 
-    /// The accessibility identifier of the focused element, or of its nearest ancestor that has one.
-    private var accessibilityFocusID: String? {
-        identifier(of: NSApp.accessibilityFocusedUIElement)
+    /// The focused accessibility control in the owned window, including SwiftUI's key-view proxies.
+    private func accessibilityFocusID(in window: NSWindow) -> String? {
+        AXItem.focusedControl(in: window).id ?? nativeAccessibilityFocusID(in: window)
     }
 
-    private func identifier(of focused: Any?) -> String? {
+    private func nativeAccessibilityFocusID(in window: NSWindow) -> String? {
+        identifier(of: window.accessibilityFocusedUIElement, in: window)
+            ?? identifier(of: NSApp.accessibilityFocusedUIElement, in: window)
+    }
+
+    private func identifier(of focused: Any?, in window: NSWindow) -> String? {
         var element = focused as? any NSAccessibilityProtocol
         for _ in 0..<8 {
             guard let current = element else { return nil }
-            if let id = current.accessibilityIdentifier(), !id.isEmpty { return id }
+            let frame = current.accessibilityFrame()
+            let hasWindow = current.accessibilityWindow() as? NSWindow === window
+            if let id = current.accessibilityIdentifier(), !id.isEmpty,
+                hasWindow || (!frame.isEmpty && window.frame.contains(frame))
+            {
+                return id
+            }
             element = current.accessibilityParent() as? any NSAccessibilityProtocol
         }
         return nil
     }
 
     var focusedIdentifier: String? {
-        if AXIsProcessTrusted() { return accessibilityFocusID }
-        if let nativeEditingFieldID { return nativeEditingFieldID }
-        if let picker = pickerWindow, picker.isKeyWindow, let id = identifier(of: picker.accessibilityFocusedUIElement)
-        {
-            return id
-        }
-        if window.isKeyWindow, pickerWindow == nil {
+        focusedIdentifier(in: pickerWindow ?? parentWindow ?? window)
+    }
+
+    func focusedIdentifier(in target: NSWindow) -> String? {
+        guard target.isKeyWindow else { return nil }
+        let trusted = AXIsProcessTrusted()
+        if !trusted, target === pickerWindow, let nativeEditingFieldID { return nativeEditingFieldID }
+        if let id = accessibilityFocusID(in: target) { return id }
+        guard !trusted else { return nil }
+        if target === window, pickerWindow == nil {
             if host.startIsFocused { return "field-start" }
             if host.dueIsFocused { return "field-due" }
             if let field = editedField(window), field.placeholderString == "Outside picker" { return "outside-target" }
         }
-        return accessibilityFocusID
+        return nil
     }
 
     var pickerItems: [AXItem] {
@@ -1284,23 +1345,17 @@ import Testing
     /// Presses Tab until focus comes back to the typed line, recording each focused element.
     func tabCycle() async throws -> [String] {
         let picker = try #require(pickerWindow)
-        let first = try #require(tabFocus(in: picker), "Unidentified opening focus: \(report)")
+        let first = try #require(focusedIdentifier(in: picker), "Unidentified opening focus: \(report)")
         try #require(first == DatePickerIdentifier.typedLine, "Tab must start on the typed line: \(first)")
         var order = [first]
         for _ in 0..<16 {
             try await press(.tab)
-            let id = try #require(tabFocus(in: picker), "Unidentified Tab stop after \(order): \(report)")
+            let id = try #require(focusedIdentifier(in: picker), "Unidentified Tab stop after \(order): \(report)")
             if id == first { return order }
             order.append(id)
         }
         Issue.record("Tab did not wrap to the typed line: \(order)")
         return order
-    }
-
-    private func tabFocus(in picker: NSWindow) -> String? {
-        guard picker.isKeyWindow else { return nil }
-        if AXIsProcessTrusted() { return AXItem.focusedPickerControl(in: picker) ?? focusedIdentifier }
-        return focusedIdentifier
     }
 
     func leaveTypedLineWithDownArrow() async throws {
@@ -1473,28 +1528,33 @@ struct AXItem: CustomStringConvertible {
 
     var description: String { "\(role) [\(label)] {\(id)} = \(value)" }
 
-    @MainActor static func focusedPickerControl(in window: NSWindow) -> String? {
-        guard let screenTop = NSScreen.screens.first?.frame.maxY else { return nil }
-        var focused = attribute(AXUIElementCreateApplication(getpid()), kAXFocusedUIElementAttribute)
-        var buttonName: String?
+    /// Self-process AX queries can expose the focused SwiftUI control even without system-wide AX trust.
+    @MainActor static func focusedControl(in window: NSWindow) -> (id: String?, status: AXError, path: [String]) {
+        let pid = getpid()
+        var focused: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(
+            AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString, &focused)
+        guard status == .success, let screenTop = NSScreen.screens.first?.frame.maxY else { return (nil, status, []) }
+        var path: [String] = []
         for _ in 0..<8 {
             guard let current = focused, CFGetTypeID(current) == AXUIElementGetTypeID() else { break }
             let element = current as! AXUIElement
             let id = string(element, kAXIdentifierAttribute)
             let bounds = frame(element, screenTop: screenTop)
-            if !bounds.isEmpty, window.frame.contains(bounds) {
-                if id == DatePickerIdentifier.grid { return id }
-                if buttonName == nil, !id.isEmpty { return id }
-                // Name an unexpected button even if SwiftUI did not give it an identifier.
-                if buttonName == nil, string(element, kAXRoleAttribute) == "AXButton" {
-                    let label = string(element, kAXDescriptionAttribute)
-                    let title = string(element, kAXTitleAttribute)
-                    if !label.isEmpty || !title.isEmpty { buttonName = "AXButton: \(label.isEmpty ? title : label)" }
-                }
+            let role = string(element, kAXRoleAttribute)
+            let label = string(element, kAXDescriptionAttribute)
+            let title = string(element, kAXTitleAttribute)
+            var owner: pid_t = 0
+            let ownerStatus = AXUIElementGetPid(element, &owner)
+            path.append("\(role) \(id) \(label.isEmpty ? title : label) \(bounds) pid=\(owner)/\(ownerStatus.rawValue)")
+            if !id.isEmpty, !bounds.isEmpty, window.frame.contains(bounds),
+                ownerStatus == .success, owner == pid
+            {
+                return (id, status, path)
             }
             focused = attribute(element, kAXParentAttribute)
         }
-        return buttonName
+        return (nil, status, path)
     }
 
     /// SwiftUI exposes the popover under its host in the process AX tree, not under the native hosting view.
@@ -1620,6 +1680,26 @@ struct AXItem: CustomStringConvertible {
         guard pickerFrame != nil else { return items }
         guard matchingBranches.count == 1, let branch = matchingBranches.first else { return [] }
         return Array(items[branch])
+    }
+}
+
+@MainActor private final class PickerClickTrace {
+    var mouse: [String] = []
+    var close: [String] = []
+
+    static func describe(_ event: NSEvent?) -> String {
+        guard let event else { return "no event" }
+        guard event.type == .leftMouseDown || event.type == .leftMouseUp else {
+            return "event type \(event.type.rawValue)"
+        }
+        let point = event.locationInWindow
+        let screen = event.window?.convertPoint(toScreen: point)
+        let cgNumber = event.cgEvent?.getIntegerValueField(.mouseEventNumber)
+        return
+            """
+            type=\(event.type.rawValue) window=\(event.windowNumber) event=\(event.eventNumber)
+            cgEvent=\(String(describing: cgNumber)) point=\(point) screen=\(String(describing: screen))
+            """
     }
 }
 
