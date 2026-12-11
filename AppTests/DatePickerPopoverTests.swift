@@ -1340,21 +1340,29 @@ import Testing
         firstQuery = "status \(initial.status.rawValue), id \(initial.id ?? "nil"), path \(initial.path)"
         guard !trusted else { return recordUnresolved("trusted native and self AX unresolved") }
 
+        func canRetry(ownedPicker: NSWindow?, appKey: NSWindow?) -> Bool {
+            guard target === ownedPicker, target.isKeyWindow, let appKey else { return false }
+            // AppKit can report the host as the application key window while its popover still owns focus.
+            return appKey === target || appKey.childWindows?.contains { $0 === target } == true
+        }
+
         let retryPicker = pickerWindow
         let retryKey = target === retryPicker ? NSApp.keyWindow : nil
-        if retryKey === target {
+        if canRetry(ownedPicker: retryPicker, appKey: retryKey) {
             // Reading the mounted controls can expose SwiftUI's focused key-view proxy in the process AX tree.
             _ = pickerItems
             let refreshedPicker = pickerWindow
             let refreshedKey = target === refreshedPicker ? NSApp.keyWindow : nil
-            guard refreshedKey === target else {
+            guard canRetry(ownedPicker: refreshedPicker, appKey: refreshedKey) else {
                 retryQuery =
                     "mounted, then owned=\(refreshedPicker?.windowNumber ?? -1) appKey=\(refreshedKey?.windowNumber ?? -1)"
                 return recordUnresolved("window identity changed during materialization")
             }
             let retry = AXItem.focusedControl(in: target)
             if let id = retry.id {
-                print("Date Picker AX focus resolved after reading mounted controls: \(id)")
+                print(
+                    "Date Picker AX focus resolved after reading mounted controls: \(id), "
+                        + "owned=\(target.windowNumber) appKey=\(refreshedKey?.windowNumber ?? -1)")
                 return id
             }
             retryQuery = "status \(retry.status.rawValue), id \(retry.id ?? "nil"), path \(retry.path)"
