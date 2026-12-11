@@ -257,7 +257,16 @@ import Testing
         panel.newChat()
         panel.hide()
         release.continuation.finish()
-        await runner.waitForReply(in: chat)
+        try #require(
+            await eventuallyAsync {
+                (try? await fixture.store.conversation(id: chat)?.selectedPath().last?.reply?.state) == .done
+            }, "The released Quick Ask reply never reached the stored done state.")
+        try #require(
+            await eventually { notices.notice?.chatID == chat },
+            "The saved Quick Ask reply did not publish its completion notice.")
+        try #require(
+            await eventuallyAsync { await !runner.hasPendingReply(in: chat) },
+            "The runner still has a pending Quick Ask reply after publishing the notice.")
         let notice = try #require(notices.notice)
         #expect(notice.destination == (usesIsland ? .island : .floatingBar))
         #expect(notices.unread == [chat])

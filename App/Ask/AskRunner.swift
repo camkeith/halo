@@ -485,8 +485,9 @@ actor AskRunner: AskQuitWork {
 
     private func notifyReplyCompleted(chatID: String, title: String) async {
         await withCheckedContinuation { continuation in
-            AskQuit.onTerminationRunLoop { [replyCompleted] in
-                replyCompleted(chatID, title)
+            // A saved reply can finish during normal use, input tracking, or AppKit's deferred quit.
+            RunLoop.main.perform(inModes: [.default, .eventTracking, .modalPanel]) { [replyCompleted] in
+                MainActor.assumeIsolated { replyCompleted(chatID, title) }
                 continuation.resume()
             }
         }

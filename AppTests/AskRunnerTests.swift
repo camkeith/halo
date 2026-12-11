@@ -109,6 +109,25 @@ import Testing
         #expect(try await store.conversation(id: chatID)?.version(id: followUp.id)?.text == followUp.text)
     }
 
+    @Test @MainActor func completedReplyPublishesWhileAppKitTracksInput() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let gate = AppendGate()
+        var completed: [String] = []
+        let runner = AskRunner(
+            store: fixture.store, service: Service(finalText: "Completed answer"), tier: .essentials,
+            beforeSavingReply: { if $0 == .finish { await gate.hold() } },
+            replyCompleted: { chat, _ in completed.append(chat) })
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        try #require(try await eventually { await gate.isHeld })
+        Task.detached { await gate.release() }
+        pumpRunLoop(in: .eventTracking, until: { !completed.isEmpty })
+        #expect(completed == [chatID])
+        #expect(try await eventually { await !runner.hasPendingReply(in: chatID) })
+        #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .done)
+    }
+
     @Test @MainActor func quitSavesACompletedReplyInTerminationMode() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -130,7 +149,7 @@ import Testing
             })
         var result: Bool?
         #expect(quit.request { result = $0 } == .terminateLater)
-        pumpTerminationMode(until: { result != nil })
+        pumpRunLoop(in: .modalPanel, until: { result != nil })
         #expect(result == true)
         let stored = try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
         #expect(stored?.state == .done)
@@ -162,20 +181,20 @@ import Testing
             })
         var result: Bool?
         #expect(quit.request { result = $0 } == .terminateLater)
-        pumpTerminationMode(until: { result != nil })
+        pumpRunLoop(in: .modalPanel, until: { result != nil })
         #expect(result == true)
         #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .stopped)
         #expect(await service.requests.isEmpty)
     }
 
-    /// Match the run loop AppKit pumps while waiting for the termination reply.
-    @MainActor private func pumpTerminationMode(until done: () -> Bool) {
+    /// Service just the AppKit mode under test.
+    @MainActor private func pumpRunLoop(in mode: RunLoop.Mode, until done: () -> Bool) {
         let timer = Timer(timeInterval: 0.025, repeats: true) { _ in }
-        RunLoop.main.add(timer, forMode: .modalPanel)
+        RunLoop.main.add(timer, forMode: mode)
         defer { timer.invalidate() }
         let deadline = ContinuousClock.now + .seconds(3)
         while !done(), ContinuousClock.now < deadline {
-            RunLoop.main.run(mode: .modalPanel, before: Date(timeIntervalSinceNow: 0.025))
+            RunLoop.main.run(mode: mode, before: Date(timeIntervalSinceNow: 0.025))
         }
     }
 
