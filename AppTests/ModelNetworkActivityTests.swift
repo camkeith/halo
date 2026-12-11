@@ -198,6 +198,33 @@ import Testing
         #expect(!installs.isPaused)
     }
 
+    @Test func resumingChecklistQueuesRemainingModelsBehindSingleInstall() async throws {
+        let suite = "halo-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ModelEgressSettings(defaults: defaults)
+        let progress = OnboardingProgress(defaults: defaults)
+        progress.downloadConsent = true
+        progress.downloadInterrupted = true
+        let installer = HeldInstall()
+        let installs = OnboardingInstalls(installer: installer, egress: settings.policy, progress: progress)
+        let ultra = ModelRegistry.parakeetUltra.id
+        let cleanup = ModelRegistry.s1MiniQ4KM.id
+
+        #expect(installs.download([ultra], resumesChecklist: false))
+        try #require(await eventually { installer.release != nil })
+        defer { installer.finish() }
+        #expect(installs.isPaused)
+
+        #expect(installs.download([ultra, cleanup]))
+        #expect(installer.started == [ultra])
+        installer.finish()
+
+        try #require(await eventually { installer.started.contains(cleanup) })
+        #expect(installer.started == [ultra, cleanup])
+        #expect(!progress.downloadInterrupted)
+    }
+
     @Test func relaunchDoesNotResumeAnOfflineInterruptedChecklist() async throws {
         let suite = "halo-network-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

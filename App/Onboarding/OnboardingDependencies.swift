@@ -27,7 +27,10 @@ extension ResourceCoordinator: ModelInstalling {}
     private var startupPermit: ModelEgressPolicy.Permit?
     private(set) var isPaused = false
     private(set) var isOffline: Bool
-    private var task: (work: Task<Void, Never>, permit: ModelEgressPolicy.Permit)?
+    private var task:
+        (
+            work: Task<Void, Never>, permit: ModelEgressPolicy.Permit, requested: Set<ModelSpec.ID>
+        )?
     /// Bumped each time the sequence task is replaced, so an older pass cannot clear the newer task.
     private var pass = 0
     /// Models a confirmed removal took out of the sequence. Stored on `progress` when one was given.
@@ -85,13 +88,11 @@ extension ResourceCoordinator: ModelInstalling {}
             run(ids, permit: permit)
             return true
         }
-        let pending: [String]
-        if resumesChecklist, (try? egress.check(running.permit)) != nil {
-            pending = ids.filter { returning.contains($0) }
-        } else {
-            pending = ids
+        let earlier = (try? egress.check(running.permit)) != nil ? running.requested : []
+        let pending = ids.filter { !earlier.contains($0) || returning.contains($0) }
+        if !pending.isEmpty {
+            run(pending, permit: permit, after: running.work, earlier: earlier)
         }
-        if !pending.isEmpty { run(pending, permit: permit, after: running.work) }
         return true
     }
 
@@ -122,7 +123,8 @@ extension ResourceCoordinator: ModelInstalling {}
     }
 
     private func run(
-        _ ids: [ModelSpec.ID], permit: ModelEgressPolicy.Permit, after previous: Task<Void, Never>? = nil
+        _ ids: [ModelSpec.ID], permit: ModelEgressPolicy.Permit,
+        after previous: Task<Void, Never>? = nil, earlier: Set<ModelSpec.ID> = []
     ) {
         pass += 1
         let token = pass
@@ -130,7 +132,7 @@ extension ResourceCoordinator: ModelInstalling {}
             await previous?.value
             await self?.installInOrder(ids, permit: permit, token: token)
         }
-        task = (work, permit)
+        task = (work, permit, earlier.union(ids))
     }
 
     private func installInOrder(_ ids: [ModelSpec.ID], permit: ModelEgressPolicy.Permit, token: Int) async {
