@@ -123,7 +123,7 @@ Total about 7,360 px. Each band runs full bleed with a 1 px `rule` hairline at e
 - Body: Dictation works in the apps you already type in. Halo hears you on this Mac and types clean text where your cursor is. (Not "any app": password fields are refused, synthesis 2.8.)
 - Step 1, **Hold**: Hold Fn and talk. The gold mark moves only while Halo is listening, and nothing is typed until you let go.
 - Step 2, **Let go**: When you release the key, Halo types the text. With cleanup on, Halo removes fillers and false starts. Undo AI Edit in Dictations restores the original transcript.
-- Step 3, **Lands**: Lists come out as lists. In a terminal the text is pasted and Return is never pressed. If there is no text field, Halo saves the text to Dictations when history is on or copies it when it is off.
+- Step 3, **Lands**: Lists come out as lists. In a terminal the text is pasted and Return is never pressed. If there is no text field, Halo copies the text so you can paste it. With history on, Halo also saves it to Dictations.
 - Demo strings: window title "Message"; lane label "Said"; said words "um so let's move the pricing review to Thursday no scratch that Friday and uh send the deck tonight"; typed text "Let's move the pricing review to Friday and send the deck tonight."; hallmark "on this Mac · Parakeet · 0.38 s · 09:02"; Lands step Said lane (spoken form of the list): "agenda for friday one pricing two launch dates"; tiles: "Document" with "Agenda for Friday:" then "1. Pricing" and "2. Launch dates"; "Terminal" with "rename the login handler and add a test for the redirect" and the note "Pasted. Return not pressed."; "No text field" with the notice "No text field. Saved to Dictations."
 
 **Section 2, Meetings**
