@@ -111,7 +111,7 @@ import Testing
             if case .escape = key {
                 for character in "Dec 2 to 4" { NSApp.sendEvent(Key.character(String(character)).event(in: picker)) }
                 try await requirePickerCondition("the edited range preview") {
-                    AXItem.picker(in: picker).contains {
+                    AXItem.picker(in: picker).items.contains {
                         $0.id == DatePickerIdentifier.apply && $0.label == "Apply Dec 2 to 4"
                     }
                 }
@@ -146,7 +146,7 @@ import Testing
         let typedPicker = try await openCustomLensRange(in: window, model: model, label: "Last 7 days")
         for character in fixedLabel { NSApp.sendEvent(Key.character(String(character)).event(in: typedPicker)) }
         try await requirePickerCondition("the typed fixed range preview") {
-            AXItem.picker(in: typedPicker).contains {
+            AXItem.picker(in: typedPicker).items.contains {
                 $0.id == DatePickerIdentifier.apply && $0.label == "Apply Dec 2 to 4"
             }
         }
@@ -164,9 +164,9 @@ import Testing
         let picker = try await openCustomLensRange(in: window, model: model, label: fixedLabel, marked: "Custom…")
         let chipID = "date-picker-chip-last-30-days"
         try await requirePickerCondition("a visible Last 30 days chip") {
-            AXItem.picker(in: picker).contains { $0.id == chipID && !$0.frame.isEmpty }
+            AXItem.picker(in: picker).items.contains { $0.id == chipID && !$0.frame.isEmpty }
         }
-        let chip = try #require(AXItem.picker(in: picker).first { $0.id == chipID && !$0.frame.isEmpty })
+        let chip = try #require(AXItem.picker(in: picker).items.first { $0.id == chipID && !$0.frame.isEmpty })
         let point = picker.convertPoint(fromScreen: NSPoint(x: chip.frame.midX, y: chip.frame.midY))
         try await PickerRig.clickInside(picker, at: point)
         try await requirePickerCondition("the chip click to close the picker") {
