@@ -51,8 +51,10 @@ import Testing
         for character in "tomorrow" {
             picker.sendEvent(Key.character(String(character)).event(in: picker))
         }
+        #expect(host.startWrites == 0)
         picker.sendEvent(Key.returnKey.event(in: picker))
         try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, 0) }
+        #expect(host.startWrites == 1)
     }
 
     @Test func gridStartsOnTheSelectedDay() async throws {
@@ -105,7 +107,8 @@ import Testing
         defer { rig.close() }
         try await rig.click("day")
         try await rig.waitForTypedLine()
-        let apply = try #require(rig.pickerItems.first { $0.id == DatePickerIdentifier.apply })
+        let apply = try #require(
+            rig.pickerItems.first { $0.id == DatePickerIdentifier.apply }, "\(rig.applyLookupReport)")
         #expect(apply.role == "AXButton")
         #expect(apply.label == "Apply Today")
         let window = try #require(rig.pickerWindow)
@@ -1247,6 +1250,22 @@ import Testing
         if items.contains(where: { $0.id == DatePickerIdentifier.apply }) { return items }
         return items + AXItem.tree(window, pickerFrame: picker.frame)
     }
+    /// Describe each fixture root separately when the real Apply lookup fails.
+    var applyLookupReport: String {
+        guard let picker = pickerWindow else { return report }
+        func summary(_ items: [AXItem]) -> String {
+            let roles = Set(items.map(\.role).filter { !$0.isEmpty }).sorted()
+            let ids = Set(items.map(\.id).filter { !$0.isEmpty }).sorted()
+            let labels = items.map(\.label).filter { !$0.isEmpty }
+            return
+                "items=\(items.count), roles=\(roles), ids=\(ids), named=\(labels.count), sample=\(Array(labels.prefix(6)))"
+        }
+        let content = pickerContent.map { summary(AXItem.tree($0, includeNativeSubviews: true)) } ?? "no content"
+        let parent = summary(AXItem.tree(window, pickerFrame: picker.frame))
+        let focused = AXIsProcessTrusted() ? summary(AXItem.picker(in: picker)) : "untrusted"
+        return "\(report); picker content: \(content); parent popover: \(parent); focused AX popover: \(focused)"
+    }
+
     var windowItems: [AXItem] { AXItem.tree(hosting) }
 
     /// Presses Tab until focus comes back to the typed line, recording each focused element.
@@ -1572,7 +1591,10 @@ private final class PickerWindowWithoutUndo: NSWindow {
 }
 
 @MainActor @Observable final class PickerHost {
-    var start = PickerRig.date(2026, 12, 11, 15, 0)
+    @ObservationIgnored private(set) var startWrites = 0
+    var start = PickerRig.date(2026, 12, 11, 15, 0) {
+        didSet { startWrites += 1 }
+    }
     var focusStartOnOpen = false
     var requestsDueFocus = false
     var startIsFocused = false
