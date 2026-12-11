@@ -161,6 +161,27 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: staging.path))
     }
 
+    @Test func aCorruptOnlyFrameIsKeptUnreadable() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let id = UUID()
+        let (staging, recordingID) = try await interrupted(
+            fixture, id: id, samples: sineSamples(AudioFile.samplesPerFrame))
+        #expect(fileSize(staging) == AudioFile.headerLength + fullFrame)
+        try flipByte(staging, at: AudioFile.headerLength + fullFrame - 1)
+        let before = try Data(contentsOf: staging)
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(await store.lastRecoveryCounts == DictationRecoveryCounts(recovered: 1, empty: 0))
+        let record = try #require(try await store.dictation(id: LocalStore.key(id)))
+        #expect(record.state == .untranscribed)
+        #expect(record.recovered)
+        #expect(record.audioUnreadable)
+        #expect(try await wrappedKey(store, recordingID: recordingID) != nil)
+        #expect(try Data(contentsOf: staging) == before)
+    }
+
     @Test func aCorruptEarlierFrameIsKeptUnreadable() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
