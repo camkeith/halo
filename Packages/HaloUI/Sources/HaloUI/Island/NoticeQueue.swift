@@ -144,13 +144,15 @@ public struct NoticeQueue: Sendable {
         let entry = Entry(notice: notice, surface: surface ?? conditions.surface, returnShow: false)
         if var shown = visible, shown.notice.key == notice.key {
             if gate(notice, fromStatusFigure: shown.openedFromStatusFigure) == .draw {
+                let replacesPersonalAction = notice.personalID != nil && shown.notice.personalID != notice.personalID
                 shown.presentationID = UUID()
                 shown.notice = notice
                 if notice.tier <= .p1 { shown.form = .expanded }
                 if notice.neverExpands { shown.form = .compact }
                 let renewed = deadline(for: notice, form: shown.form, from: time)
-                // A copy update must not restart a countdown under the pointer.
-                if renewed == nil { shown.pausedRemaining = nil }
+                // Copy updates preserve a paused countdown. A new personal action gets its full lifetime.
+                if renewed == nil || replacesPersonalAction { shown.pausedRemaining = nil }
+                if replacesPersonalAction { shown.interacted = false }
                 shown.deadline = shown.pausedRemaining == nil ? renewed : nil
                 visible = shown
                 outbox.append(notice.announce)
@@ -311,18 +313,18 @@ public struct NoticeQueue: Sendable {
 
     /// A newer dictation supersedes actions from older sessions, including the status figure and menu line.
     public mutating func retireDictationActions(except session: UUID, at time: TimeInterval) {
-        retireDictationActions(at: time) { $0 != session }
+        retireDictationActions(at: time) { notice, source in notice.row != .l1 && source != session }
     }
 
     /// Retire the exact deleted sources across every notice home, without touching another dictation's notice.
     public mutating func retireDictationActions(for sessions: Set<UUID>, at time: TimeInterval) {
-        retireDictationActions(at: time) { sessions.contains($0) }
+        retireDictationActions(at: time) { _, source in sessions.contains(source) }
     }
 
-    private mutating func retireDictationActions(at time: TimeInterval, matching: (UUID) -> Bool) {
+    private mutating func retireDictationActions(at time: TimeInterval, matching: (HaloNotice, UUID) -> Bool) {
         func retired(_ notice: HaloNotice) -> Bool {
             guard let source = notice.sourceSessionID else { return false }
-            return matching(source)
+            return matching(notice, source)
         }
         pending.removeAll { retired($0.notice) }
         awaitingReturn.removeAll { retired($0.notice) }

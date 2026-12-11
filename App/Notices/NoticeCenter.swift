@@ -180,6 +180,9 @@ import QuartzCore
         if let latestSession, sessions.contains(latestSession) { self.latestSession = nil }
         if let savedSession, sessions.contains(savedSession) { self.savedSession = nil }
         if let failedSession, sessions.contains(failedSession) { self.failedSession = nil }
+        if let recoveredID, let session = UUID(uuidString: recoveredID), sessions.contains(session) {
+            self.recoveredID = nil
+        }
         queue.retireDictationActions(for: sessions, at: deps.clock())
         changed()
     }
@@ -222,7 +225,9 @@ import QuartzCore
     /// Launch recovery finished (L1); its Open selects the newest recovered dictation.
     func recovered(count: Int, newestID: String) {
         recoveredID = newestID
-        post(NoticeCatalog.l1(count: count))
+        var notice = NoticeCatalog.l1(count: count)
+        notice.sourceSessionID = UUID(uuidString: newestID)
+        post(notice)
     }
 
     /// The library opened (H5 resolves) or could not open (H5).
@@ -357,7 +362,8 @@ import QuartzCore
             guard let session = notice.sourceSessionID, session == latestSession else { return }
             deps.effects.openDictations(DictationHistory.key(session))
         case .openDictations: deps.effects.openDictations(nil)
-        case .openRecovered: deps.effects.openDictations(recoveredID)
+        case .openRecovered:
+            if let recoveredID { deps.effects.openDictations(recoveredID) }
         case .retryTranscription:
             guard let session = notice.sourceSessionID else { return }
             Task { await self.retry(session: session) }

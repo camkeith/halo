@@ -38,6 +38,8 @@ extension LocalStore: DictationRecoveryStore {}
     @ObservationIgnored private let history: DictationHistory
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private var deletedDuringRecovery: Set<String>? = []
+    @ObservationIgnored private var recoveredIDs: [String] = []
     /// Cleans a recovered dictation's words (add-dictation-cleanup D11); nil keeps them as transcribed.
     @ObservationIgnored private let cleanup: DictationRetryCleanup?
     /// The current dictionary and snippets applied to a recovered transcript, as Retry applies them
@@ -64,27 +66,40 @@ extension LocalStore: DictationRecoveryStore {}
         hasUnseenRecovered = false
     }
 
+    func dictationsDeleted(_ ids: Set<String>) {
+        deletedDuringRecovery?.formUnion(ids)
+        recoveredIDs.removeAll { ids.contains($0) }
+        if let newestRecoveredID, ids.contains(newestRecoveredID) {
+            self.newestRecoveredID = recoveredIDs.last
+            if recoveredIDs.isEmpty { hasUnseenRecovered = false }
+        }
+    }
+
     /// Transcribes every recovered dictation still waiting for text. Returns when the batch ends or the task is
     /// cancelled.
     func run() async {
+        defer { deletedDuringRecovery = nil }
         if await store.lastRecoveryCounts.recovered > 0 { hasUnseenRecovered = true }
         let ids: [String]
         do {
-            ids = try await store.recoveredDictationIDs()
+            ids = try await store.recoveredDictationIDs().filter { deletedDuringRecovery?.contains($0) != true }
         } catch {
             HaloLog.app.notice("history recovery failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
+        recoveredIDs = ids
         newestRecoveredID = ids.last
+        if ids.isEmpty { hasUnseenRecovered = false }
         var transcribed: [String] = []
         for id in ids {
             guard !Task.isCancelled else { return }
             if await transcribe(id) { transcribed.append(id) }
         }
-        guard let newest = transcribed.last else { return }
+        let surviving = transcribed.filter { deletedDuringRecovery?.contains($0) != true }
+        guard let newest = surviving.last else { return }
         newestRecoveredID = newest
         hasUnseenRecovered = true
-        await history.post(.recoveredNotice(count: transcribed.count, newestID: newest))
+        await history.post(.recoveredNotice(count: surviving.count, newestID: newest))
     }
 
     /// One recovered dictation; false leaves it as it is (Transcribe stays offered while it is untranscribed).

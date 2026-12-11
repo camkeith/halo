@@ -86,6 +86,25 @@ import Testing
         #expect(toast.shown == nil)
     }
 
+    @Test func deletingTheRecoveredItemRevokesOnlyItsToast() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects, clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        let session = UUID()
+        rig.notices.recovered(count: 1, newestID: DictationHistory.key(session))
+        let shown = try #require(toast.shown)
+
+        let otherSession = UUID()
+        rig.notices.dictationEnded(.inserted(.verified), sessionID: otherSession, context: .init())
+        rig.notices.dictationsDeleted([otherSession])
+        #expect(toast.shown == shown)
+        rig.notices.dictationsDeleted([session])
+        #expect(toast.shown == nil)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(log.calls.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func pasteToastHasNoDuplicateMenuOrNotchAction(presenting: Bool) throws {
         let log = EffectLog()
@@ -177,6 +196,25 @@ import Testing
         #expect(rig.notices.queue.menuLine(at: 10) == nil)
         #expect(rig.notices.queue.statusFigure(at: 10) == nil)
         #expect(rig.status.noticeLine == nil)
+    }
+
+    @Test func replacingAHoveredPersonalToastGivesTheNewActionItsFullLifetime() throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let rig = NotchRig(clock: { clock.now })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.postPersonal(.init(.teachHaloConfirm(text: "First selection")) {})
+        let first = try #require(toast.shown)
+        clock.now = try #require(first.deadline) - 0.25
+        rig.notices.setToastInteraction(true, presentationID: first.presentationID)
+        #expect(toast.shown?.pausedRemaining != nil)
+
+        rig.notices.postPersonal(.init(.teachHaloConfirm(text: "Second selection")) {})
+        let second = try #require(toast.shown)
+        #expect(second.presentationID != first.presentationID)
+        #expect(second.pausedRemaining == nil)
+        #expect(second.deadline == clock.now + second.notice.life)
     }
 
     @Test func onlyTheLatestQueuedPersonalToastMountsAfterABlockerCloses() throws {

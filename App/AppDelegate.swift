@@ -24,10 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandLiveLink?
     /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
     private var notices: NoticeCenter?
-    private lazy var notificationToasts = AppNotificationToasts { [weak self] in
-        guard let self, NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow,
-            window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
-            window === mainWindowController?.window || window === settingsWindowController?.window
+    private lazy var notificationToasts = AppNotificationToasts {
+        guard NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow,
+            window.isVisible, !window.isMiniaturized, window.attachedSheet == nil, window.sheetParent == nil,
+            window.styleMask.contains(.titled), !(window is NSPanel), window.contentViewController != nil
         else { return nil }
         return window
     }
@@ -274,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 dictationsDeleted: { [weak self] ids in
                     AppDelegate.revokeDeletedDictations(
                         ids, recent: self?.recentDictations, notices: self?.notices, controller: controller)
+                    self?.recovery?.dictationsDeleted(ids)
                     self?.updateDictationStatus()
                 },
                 lastAIEditChanged: { [weak self] in self?.notchTools?.noteAIEdit($0, undone: $1) },
@@ -296,11 +297,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dictations = model
         // Showing Dictations by any path clears the recovered flag (D4).
         libraryModel.host.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
-        statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
+        statusItemController?.menu.openRecovered = { [weak self] id in
+            guard self?.recovery?.newestRecoveredID == id else { return }
+            self?.openDictations(selecting: id)
+        }
     }
 
     /// The one recovered notice of this launch (D4), on whichever surface `NoticeCenter` posts it for.
     private func showRecovered(count: Int, newestID: String) {
+        guard recovery?.newestRecoveredID == newestID else { return }
         notices?.recovered(count: count, newestID: newestID)
     }
 

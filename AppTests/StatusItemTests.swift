@@ -418,6 +418,25 @@ import Testing
         #expect(!recovery.hasUnseenRecovered)
     }
 
+    @Test func deletingRecoveredMenuTargetsSelectsASurvivorUntilNoneRemain() async {
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let recovery = DictationRecovery(
+            store: OneRecovered(), retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { nil }),
+            history: history, settings: temporaryHistorySettings())
+        await recovery.run()
+        recovery.dictationsDeleted(["unrelated"])
+        #expect(recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == "newest")
+
+        recovery.dictationsDeleted(["newest"])
+        #expect(recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == "older")
+
+        recovery.dictationsDeleted(["older"])
+        #expect(!recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == nil)
+    }
+
     @Test func choosingDictationsInTheSidebarClearsTheFlag() async {
         let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
         let recovery = DictationRecovery(
