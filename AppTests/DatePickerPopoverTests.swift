@@ -1244,11 +1244,15 @@ import Testing
     var pickerItems: [AXItem] {
         guard let picker = pickerWindow else { return [] }
         if AXIsProcessTrusted() { return AXItem.picker(in: picker) }
-        guard let content = pickerContent else { return [] }
-        // AppKit may expose a transient popover under the parent window's accessibility tree.
-        let items = AXItem.tree(content, includeNativeSubviews: true)
-        if items.contains(where: { $0.id == DatePickerIdentifier.apply }) { return items }
-        return items + AXItem.tree(window, pickerFrame: picker.frame)
+        // Native and SwiftUI controls can be exposed by different roots on different macOS versions.
+        var roots: [Any] = [picker]
+        if let content = picker.contentView { roots.append(content) }
+        roots.append(picker.parent ?? window)
+        for root in roots {
+            let items = AXItem.tree(root, includeNativeSubviews: true, pickerFrame: picker.frame)
+            if !items.isEmpty { return items }
+        }
+        return []
     }
     /// Describe each fixture root separately when the real Apply lookup fails.
     var applyLookupReport: String {
@@ -1260,10 +1264,11 @@ import Testing
             return
                 "items=\(items.count), roles=\(roles), ids=\(ids), named=\(labels.count), sample=\(Array(labels.prefix(6)))"
         }
-        let content = pickerContent.map { summary(AXItem.tree($0, includeNativeSubviews: true)) } ?? "no content"
-        let parent = summary(AXItem.tree(window, pickerFrame: picker.frame))
+        let owned = summary(AXItem.tree(picker, includeNativeSubviews: true))
+        let content = picker.contentView.map { summary(AXItem.tree($0, includeNativeSubviews: true)) } ?? "no content"
+        let parent = summary(AXItem.tree(picker.parent ?? window, includeNativeSubviews: true))
         let focused = AXIsProcessTrusted() ? summary(AXItem.picker(in: picker)) : "untrusted"
-        return "\(report); picker content: \(content); parent popover: \(parent); focused AX popover: \(focused)"
+        return "\(report); picker: \(owned); content: \(content); parent: \(parent); focused AX popover: \(focused)"
     }
 
     var windowItems: [AXItem] { AXItem.tree(hosting) }
@@ -1558,31 +1563,53 @@ struct AXItem: CustomStringConvertible {
     {
         var items: [AXItem] = []
         var visited: Set<ObjectIdentifier> = []
-        func walk(_ element: Any, depth: Int, inPopover: Bool = false) {
-            guard depth < 40, let object = element as? any NSAccessibilityProtocol,
-                visited.insert(ObjectIdentifier(object as AnyObject)).inserted
-            else { return }
-            let children = object.accessibilityChildren() ?? []
-            let isPopover = inPopover || object.accessibilityRole()?.rawValue == "AXPopover"
-            if pickerFrame == nil
-                || (isPopover && !object.accessibilityFrame().isEmpty
-                    && pickerFrame?.contains(object.accessibilityFrame()) == true)
-            {
-                items.append(
-                    AXItem(
-                        role: object.accessibilityRole()?.rawValue ?? "", label: object.accessibilityLabel() ?? "",
-                        id: object.accessibilityIdentifier() ?? "",
-                        value: object.accessibilityValue().map { "\($0)" } ?? "",
-                        hint: object.accessibilityHelp() ?? "",
-                        frame: object.accessibilityFrame(), children: children.count))
+        var matchingBranches: [Range<Int>] = []
+        func walk(_ element: Any, depth: Int) {
+            guard depth < 40, visited.insert(ObjectIdentifier(element as AnyObject)).inserted else { return }
+            let start = items.count
+            let branchesBefore = matchingBranches.count
+            if let object = element as? any NSAccessibilityProtocol {
+                let children = object.accessibilityChildren() ?? []
+                let frame = object.accessibilityFrame()
+                if pickerFrame == nil || (!frame.isEmpty && pickerFrame?.contains(frame) == true) {
+                    items.append(
+                        AXItem(
+                            role: object.accessibilityRole()?.rawValue ?? "", label: object.accessibilityLabel() ?? "",
+                            id: object.accessibilityIdentifier() ?? "",
+                            value: object.accessibilityValue().map { "\($0)" } ?? "",
+                            hint: object.accessibilityHelp() ?? "",
+                            frame: frame, children: children.count))
+                }
+                for child in children { walk(child, depth: depth + 1) }
+                if includeNativeSubviews {
+                    // AppKit's navigation-order array can contain accessibility objects outside Swift's typed protocol.
+                    if let native = element as? NSObject,
+                        native.responds(to: #selector(NSAccessibilityProtocol.accessibilityChildrenInNavigationOrder)),
+                        let ordered = native.perform(
+                            #selector(NSAccessibilityProtocol.accessibilityChildrenInNavigationOrder))?
+                            .takeUnretainedValue() as? NSArray
+                    {
+                        for child in ordered { walk(child, depth: depth + 1) }
+                    }
+                    for child in object.accessibilityVisibleChildren() ?? [] { walk(child, depth: depth + 1) }
+                }
             }
-            for child in children { walk(child, depth: depth + 1, inPopover: isPopover) }
             if includeNativeSubviews, let view = element as? NSView {
                 for child in view.subviews where !child.isHiddenOrHasHiddenAncestor { walk(child, depth: depth + 1) }
             }
+            guard pickerFrame != nil, matchingBranches.count == branchesBefore else { return }
+            let branch = start..<items.count
+            let apply = items[branch].filter {
+                $0.id == DatePickerIdentifier.apply && $0.role == NSAccessibility.Role.button.rawValue
+                    && !$0.label.isEmpty
+            }
+            let typed = items[branch].filter { $0.id == DatePickerIdentifier.typedLine }
+            if apply.count == 1 && typed.count == 1 { matchingBranches.append(branch) }
         }
         walk(root, depth: 0)
-        return items
+        guard pickerFrame != nil else { return items }
+        guard matchingBranches.count == 1, let branch = matchingBranches.first else { return [] }
+        return Array(items[branch])
     }
 }
 
