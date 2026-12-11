@@ -94,6 +94,8 @@ Add `useRawKey(_ key: Data)` on `Database` next to `usePassphrase`. It requires 
 
 2026-12-04: `PRAGMA kdf_iter` stays `256000` for a raw key. It is the configured iteration count, not evidence that derivation ran. The raw-key branch still derives the HMAC key with `fast_kdf_iter` (2). That is not the passphrase KDF. The proof is a reopen: an independently built 67-byte literal opens the file, and a 66-byte buffer, the bare 32 bytes, and the 64 hex digits alone do not. `GRDBSQLite` includes `Vendor/SQLCipher/include/halo_sqlite3.h` by a relative path. A `headerSearchPath` outside the package root is rejected by SwiftPM. Four upstream comment em dashes in the GRDB drop were replaced so the repo hygiene check can pass.
 
+At the first call to `Database.openConnection`, a lazy Swift static constant runs `sqlite3_initialize()` once. All GRDB connections check its stored result before `sqlite3_open_v2`. This lets callers configure `Database.logError` before the first open and ensures concurrent first opens observe completed initialization. An initialization failure propagates as the same `DatabaseError` result code for all opens in that process.
+
 The fork tracks GRDB security fixes by re-vendoring a tag and re-applying this diff. It does not drift from a live branch. No newer tag exists as of 2026-12-04.
 
 `HaloData` depends on `HaloCore` and on this fork's `GRDB` product. Only the app target links `HaloData`. `HaloAppTests` imports it with `link: false`, matching the other packages. Services do not list it.
