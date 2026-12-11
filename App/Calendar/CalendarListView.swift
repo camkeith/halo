@@ -137,31 +137,54 @@ struct CalendarListView: View {
         return order.compactMap { groups[$0] }
     }
 
-    @ViewBuilder private func calendarRow(_ calendar: CalendarInfo, shown: Bool) -> some View {
+    private func calendarRow(_ calendar: CalendarInfo, shown: Bool) -> some View {
         let swatch = CalendarBlockContent.swatch(calendar.color)
-        HStack(spacing: HaloTokens.Spacing.sm) {
-            CalendarVisibilityCheckbox(title: calendar.title, isOn: shown) {
-                let click = inSidebar ? CalendarVisibility.click(for: NSApp.currentEvent) : .plain
-                CalendarVisibility.click(calendar, click, in: section)
-            }
-            .fixedSize()
+        return nativeRow(title: calendar.title, isOn: shown) {
+            let click = inSidebar ? CalendarVisibility.click(for: NSApp.currentEvent) : .plain
+            CalendarVisibility.click(calendar, click, in: section)
+        } mark: {
             CalendarSwatchDot(swatch: swatch)
         }
     }
 
     @ViewBuilder private func kindRow(_ kind: CalendarHaloKind) -> some View {
         if !inSidebar {
-            HStack(spacing: HaloTokens.Spacing.sm) {
-                CalendarVisibilityCheckbox(title: kind.pluralTitle, isOn: section.settings.haloKinds.contains(kind)) {
-                    CalendarVisibility.toggle(kind, in: section)
-                }
-                .fixedSize()
+            nativeRow(title: kind.pluralTitle, isOn: section.settings.haloKinds.contains(kind)) {
+                CalendarVisibility.toggle(kind, in: section)
+            } mark: {
                 Image(systemName: kind.symbol)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
                     .accessibilityHidden(true)
             }
         } else {
             sidebarKindRow(kind)
+        }
+    }
+
+    @ViewBuilder private func nativeRow(
+        title: String, isOn: Bool, toggle: @escaping () -> Void, @ViewBuilder mark: () -> some View
+    ) -> some View {
+        let row = HStack(spacing: HaloTokens.Spacing.sm) {
+            CalendarVisibilityCheckbox(title: title, isOn: isOn, toggle: toggle)
+                .fixedSize()
+            mark()
+                .allowsHitTesting(inSidebar)
+        }
+        if inSidebar {
+            row
+        } else {
+            row
+                .padding(.vertical, 3)
+                .padding(.horizontal, HaloTokens.Spacing.xs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    // The native checkbox receives its own clicks. The background covers the rest of the row.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: toggle)
+                        .accessibilityHidden(true)
+                }
+                .modifier(CalendarRowHover(reduceMotion: section.model.reduceMotion))
         }
     }
 
