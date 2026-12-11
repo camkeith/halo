@@ -102,11 +102,9 @@ import Testing
         }
     }
 
-    @Test(arguments: Destination.allCases)
-    func passiveOutcomePreservesMountedSelectionScrollAndTeachAction(destination: Destination) async throws {
-        let privateText = "Private fixture 7C93"
-        let window = destination.window(privateText: privateText)
-        defer { window.close() }
+    private func captureTable(in window: NSWindow, selectedRow: Int = 29) async throws
+        -> (overlays: () -> [NSView], check: () -> Void)
+    {
         let content = try #require(window.contentView)
         let container = try #require(content.superview)
         func mountedTable() -> NSTableView? {
@@ -117,16 +115,16 @@ import Testing
         let table = try #require(mountedTable())
         let scroll = try #require(table.enclosingScrollView)
         try #require(window.makeFirstResponder(table))
-        let selection = IndexSet(integer: 29)
+        let selection = IndexSet(integer: selectedRow)
         table.selectRowIndexes(selection, byExtendingSelection: false)
         let clip = scroll.contentView
-        clip.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: 24).minY + 5))
+        clip.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: selectedRow - 5).minY + 5))
         scroll.reflectScrolledClipView(clip)
         try #require(clip.bounds.minY > 0 && table.selectedRowIndexes == selection)
         let origin = clip.bounds.origin
         let responder = try #require(window.firstResponder)
         let original = Set(container.subviews.map(ObjectIdentifier.init))
-        func overlay() -> NSView? { container.subviews.first { !original.contains(ObjectIdentifier($0)) } }
+        func overlays() -> [NSView] { container.subviews.filter { !original.contains(ObjectIdentifier($0)) } }
         func checkWindow() {
             container.layoutSubtreeIfNeeded()
             #expect(window.contentView === content)
@@ -138,6 +136,15 @@ import Testing
             #expect(clip.bounds.origin == origin)
         }
 
+        return (overlays, checkWindow)
+    }
+
+    @Test(arguments: Destination.allCases)
+    func passiveOutcomePreservesMountedSelectionScrollAndTeachAction(destination: Destination) async throws {
+        let privateText = "Private fixture 7C93"
+        let window = destination.window(privateText: privateText)
+        defer { window.close() }
+        let state = try await captureTable(in: window)
         var announcements: [String] = []
         let center = NoticeCenter(
             .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
@@ -153,17 +160,17 @@ import Testing
         conditions.presenting = false
         conditions.dictationActive = true
         center.apply(conditions)
-        #expect(overlay() == nil)
+        #expect(state.overlays().isEmpty)
         #expect(announcements.isEmpty)
-        checkWindow()
+        state.check()
 
         conditions.dictationActive = false
         center.apply(conditions)
         let first = try #require(center.queue.visible)
         #expect(first.notice == newer)
-        let mounted = try #require(overlay())
+        let mounted = try #require(state.overlays().first)
         #expect(announcements == [newer.announce.text])
-        checkWindow()
+        state.check()
 
         var taught: [String] = []
         center.postPersonal(.init(.teachHaloConfirm(text: privateText)) { taught.append(privateText) })
@@ -172,8 +179,8 @@ import Testing
         #expect(replacement.notice == older)
         center.closeCard(presentationID: first.presentationID, surface: first.surface)
         #expect(center.queue.visible?.presentationID == replacement.presentationID)
-        #expect(overlay() === mounted)
-        checkWindow()
+        #expect(state.overlays().first === mounted)
+        state.check()
 
         center.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
         let teach = try #require(center.queue.visible)
@@ -184,8 +191,55 @@ import Testing
         #expect(taught == [privateText])
         #expect(announcements == [newer.announce.text, older.announce.text, teach.notice.announce.text])
         #expect(announcements.allSatisfy { !$0.contains(privateText) })
-        #expect(overlay() == nil)
-        checkWindow()
+        #expect(state.overlays().isEmpty)
+        state.check()
+    }
+
+    @Test func sameToastMovesFromLibraryToDictionaryWhenTheKeyWindowChanges() async throws {
+        let word = "Private fixture 7C93"
+        let library = Destination.library.window(privateText: word)
+        let dictionary = Destination.dictionary.window(privateText: word)
+        defer {
+            library.close()
+            dictionary.close()
+        }
+        let source = try await captureTable(in: library)
+        let destination = try await captureTable(in: dictionary, selectedRow: 41)
+        @MainActor final class KeyWindow { var current: NSWindow? }
+        let keyWindow = KeyWindow()
+        keyWindow.current = library
+        let router = AppNotificationToasts(keyWindow: { keyWindow.current })
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        center.toast = router
+        var taught: [String] = []
+        center.postPersonal(.init(.teachHaloConfirm(text: word)) { taught.append(word) })
+        let shown = try #require(center.queue.visible)
+        try #require(source.overlays().count == 1 && destination.overlays().isEmpty)
+        let oldHost = try #require(source.overlays().first)
+        center.setToastInteraction(true, presentationID: shown.presentationID)
+        try #require(center.queue.visible?.pausedRemaining != nil)
+
+        // The app-level observer reads the newly key window on its next main-actor turn.
+        keyWindow.current = dictionary
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: library)
+        try await waitUntil { oldHost.superview == nil && destination.overlays().count == 1 }
+        try #require(source.overlays().isEmpty && destination.overlays().count == 1)
+        #expect(destination.overlays().first?.window === dictionary)
+        #expect(center.queue.visible?.presentationID == shown.presentationID)
+        #expect(center.queue.visible?.pausedRemaining == nil && center.queue.visible?.deadline != nil)
+        #expect(announcements == [shown.notice.announce.text] && taught.isEmpty)
+        source.check()
+        destination.check()
+
+        center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(taught == [word] && announcements == [shown.notice.announce.text])
+        #expect(source.overlays().isEmpty && destination.overlays().isEmpty)
+        #expect(!library.isVisible && !dictionary.isVisible)
+        source.check()
+        destination.check()
     }
 
     @Test(
