@@ -68,6 +68,21 @@ Settings SHALL have a Snippets pane with the same header, table and footer layou
 - **WHEN** the expansion passes 4,000 characters
 - **THEN** the count shows the overflow and Save is disabled
 
+### Requirement: Editable settings rows support one-click editing
+An eligible Dictionary or Snippets entry SHALL show a neutral hover highlight. One plain click on the row or Return on one selected entry SHALL open its existing editor. Dictionary editing SHALL stay inline and Snippets editing SHALL open in a sheet. Modifier selection, context actions and embedded controls SHALL retain their own behavior. Merely opening an editor SHALL make no storage write.
+
+#### Scenario: Open the correct editor after sorting or filtering
+- **WHEN** the user sorts or filters the table, hovers over an editable entry and clicks it once
+- **THEN** the visible row highlights and the existing editor opens with that entry's values
+
+#### Scenario: Selection and row controls remain independent
+- **WHEN** the user uses Command-click or Shift-click, opens a context menu, or clicks Star, Add or Dismiss
+- **THEN** the requested selection, menu or button action occurs without opening an editor
+
+#### Scenario: Click while a dictionary edit is in progress
+- **WHEN** a dictionary draft or inline edit is open and the user clicks another entry
+- **THEN** the open draft remains available with its current text until it is saved or cancelled
+
 ### Requirement: Import from plain text, CSV, TSV and Text Replacements
 The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of at most 3 MB and 1,000 rows, and the Snippets pane SHALL also import the Text Replacements property list from System Settings. Any other format SHALL be refused with a message naming the formats Halo can import.
 

@@ -80,10 +80,11 @@ public struct CommandOverlay: View {
 }
 
 /// One 32 pt row: the title in ink, optional secondary text in ink-2, and the shortcut hint in Martian Mono 11 on
-/// the trailing edge. The selected row takes the neutral selection fill.
+/// the trailing edge. Hover uses a lighter neutral selection fill than keyboard selection.
 private struct OverlayRowView: View {
     let row: OverlayRow
     let selected: Bool
+    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: HaloTokens.Spacing.sm) {
@@ -107,13 +108,14 @@ private struct OverlayRowView: View {
         .padding(.horizontal, HaloTokens.Spacing.lg)
         .frame(height: HaloTokens.Layout.compactRow)
         .background {
-            if selected {
+            if selected || hovering {
                 RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
-                    .fill(HaloTokens.Color.selection.color)
+                    .fill(HaloTokens.Color.selection.color.opacity(selected ? 1 : 0.6))
                     .padding(.horizontal, HaloTokens.Spacing.xs)
             }
         }
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
