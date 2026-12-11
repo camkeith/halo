@@ -163,7 +163,7 @@ import Testing
         try await withCluster { child in
             try await focused("calendar-cluster-list", in: child)
             let root = try #require(child.contentView)
-            func visibleRow(_ id: String) -> AXItem? {
+            @MainActor func visibleRow(_ id: String) -> AXItem? {
                 let nodes = AXItem.tree(root, includeNativeSubviews: true)
                 guard let list = nodes.first(where: { $0.id == "calendar-cluster-list" }) else { return nil }
                 return nodes.first {
