@@ -24,6 +24,13 @@ extension View {
         modifier(LedgerSelectionScope(hoveredRow: hoveredRow, openRow: openRow))
     }
 
+    /// A Settings entry keeps the table's native selection and adds an action for its mounted row.
+    func settingsRowAction(_ open: (@MainActor () -> Void)?) -> some View {
+        background(
+            LedgerSelectionAnchor(
+                focus: nil, selected: false, hoveredRow: nil, openRow: nil, open: open, nativeSelection: true))
+    }
+
     /// One row of a ledger: its words turn `onGraphite` on the focused selection, and it hands its table to the
     /// painter. `selected` is the row's own selection state.
     func ledgerRow(selected: Bool, open: (@MainActor () -> Void)? = nil) -> some View {
@@ -82,8 +89,11 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     let openRow: ((Int) -> Void)?
     let open: (@MainActor () -> Void)?
 
+    var nativeSelection = false
+
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
+        view.nativeSelection = nativeSelection
         view.focus = focus
         view.hoveredRow = hoveredRow
         view.openRow = openRow
@@ -95,7 +105,9 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         view.focus = focus
         view.openRow = openRow
         view.open = open
-        if view.selected != selected || view.hoveredRow != hoveredRow || openRow != nil || open != nil {
+        if view.selected != selected || view.hoveredRow != hoveredRow || openRow != nil || open != nil
+            || nativeSelection
+        {
             view.selected = selected
             view.hoveredRow = hoveredRow
             view.attach()
@@ -108,6 +120,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     }
 
     final class AnchorView: NSView {
+        var nativeSelection = false
         weak var focus: LedgerFocus?
         var selected = false
         var hoveredRow: Int?
@@ -132,7 +145,8 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
             while let current = view, !(current is NSTableView) { view = current.superview }
             guard let table = view as? NSTableView else { return }
             LedgerSelectionPainter.attach(
-                to: table, focus: focus, hoveredRow: hoveredRow, openRow: openRow, opensAnchoredRows: open != nil)
+                to: table, focus: focus, hoveredRow: hoveredRow, openRow: openRow, opensAnchoredRows: open != nil,
+                nativeSelection: nativeSelection)
         }
     }
 }
@@ -149,13 +163,13 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
 
     static func attach(
         to table: NSTableView, focus: LedgerFocus?, hoveredRow: Int?, openRow: ((Int) -> Void)?,
-        opensAnchoredRows: Bool
+        opensAnchoredRows: Bool, nativeSelection: Bool = false
     ) {
         let painter: LedgerSelectionPainter
         if let existing = painters.object(forKey: table) {
             painter = existing
         } else {
-            painter = LedgerSelectionPainter(table: table)
+            painter = LedgerSelectionPainter(table: table, nativeSelection: nativeSelection)
             painters.setObject(painter, forKey: table)
         }
         if let focus { painter.focus = focus }
@@ -165,6 +179,8 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         painter.setNeedsRepaint()
     }
 
+    private let nativeSelection: Bool
+    private var hoverPointInWindow: NSPoint?
     private weak var table: NSTableView?
     private weak var focus: LedgerFocus?
     private weak var observedWindow: NSWindow?
@@ -178,9 +194,16 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
     private var tableAction: Selector?
     private var tableDoubleAction: Selector?
 
-    private init(table: NSTableView) {
+    private init(table: NSTableView, nativeSelection: Bool) {
         self.table = table
+        self.nativeSelection = nativeSelection
         super.init()
+        if nativeSelection {
+            table.addTrackingArea(
+                NSTrackingArea(
+                    rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
+                    owner: self, userInfo: nil))
+        }
         let center = NotificationCenter.default
         let repaint: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated { self?.setNeedsRepaint() }
@@ -233,7 +256,7 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         openAnchoredRow?()
     }
 
-    private static func rowAction(in view: NSView) -> (@MainActor () -> Void)? {
+    static func rowAction(in view: NSView) -> (@MainActor () -> Void)? {
         guard !view.isHidden else { return nil }
         if let anchor = view as? LedgerSelectionAnchor.AnchorView { return anchor.open }
         for subview in view.subviews {
@@ -246,6 +269,22 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         if let tableDoubleAction { NSApp.sendAction(tableDoubleAction, to: tableTarget, from: sender) }
     }
 
+    @objc(mouseEntered:) private func mouseEntered(with event: NSEvent) {
+        mouseMoved(with: event)
+    }
+
+    @objc(mouseMoved:) private func mouseMoved(with event: NSEvent) {
+        guard let table else { return }
+        let oldRow = hoverPointInWindow.map { table.row(at: table.convert($0, from: nil)) }
+        hoverPointInWindow = event.locationInWindow
+        if oldRow != table.row(at: table.convert(event.locationInWindow, from: nil)) { setNeedsRepaint() }
+    }
+
+    @objc(mouseExited:) private func mouseExited(with event: NSEvent) {
+        hoverPointInWindow = nil
+        setNeedsRepaint()
+    }
+
     func setNeedsRepaint() {
         guard !repaintPending else { return }
         repaintPending = true
@@ -256,6 +295,19 @@ private struct LedgerSelectionAnchor: NSViewRepresentable {
         repaintPending = false
         guard let table else { return }
         observe(table.window)
+        if nativeSelection {
+            let hovered = hoverPointInWindow.map { table.row(at: table.convert($0, from: nil)) }
+            let active = table.window?.isKeyWindow == true
+            table.enumerateAvailableRowViews { view, index in
+                let highlight =
+                    active && index == hovered && !table.isRowSelected(index) && Self.rowAction(in: view) != nil
+                guard highlight || view.layer?.sublayers?.contains(where: { $0.name == Self.layerName }) == true else {
+                    return
+                }
+                Self.paint(view, selected: false, focused: false, hovered: highlight)
+            }
+            return
+        }
         if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
         let focused = Self.isFocused(table)
         if let focus, focus.isFocused != focused { focus.isFocused = focused }

@@ -281,7 +281,7 @@ import Testing
             cancel: { _ in })
         let model = await makeModel(fixture.store, speech: speech)
         let run = Task { await model.retry(id: id, engine: "appleSpeech") }
-        #expect(await eventually { model.state.detail?.progress != nil })
+        #expect(await eventually { model.state.detail?.progress != nil && !spoken.lines.isEmpty })
         #expect(model.state.detail?.progress == "Transcribing")
         // Retry and Delete stay in place, dimmed, so focus does not leave the footer.
         #expect(model.state.detail?.retry == [DictationEngineOption(id: "appleSpeech", name: "Apple Speech")])

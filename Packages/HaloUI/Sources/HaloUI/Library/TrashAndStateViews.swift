@@ -8,6 +8,7 @@ import SwiftUI
 struct TrashView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    @State private var hoveredNoteID: String?
 
     var body: some View {
         let rows = state.trashRows
@@ -19,11 +20,15 @@ struct TrashView: View {
                 ForEach(rows) { row in
                     let id = LibraryWindowState.rowID(row.kind, row.id)
                     TrashRow(row: row)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside { hoveredNoteID = row.id } else if hoveredNoteID == row.id { hoveredNoteID = nil }
+                        }
                         .ledgerRow(selected: state.selection.contains(id))
                         .tag(id)
                 }
             }
-            .libraryListChrome()
+            .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredNoteID })
             .contextMenu(forSelectionType: String.self) { ids in
                 let trashed = Self.trashIDs(Array(ids))
                 Button("Restore") { restore(trashed) }
