@@ -18,11 +18,16 @@ Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictat
 
 ### Requirement: Row Copy and Command-F
 
-Copyable rows SHALL show the Copy icon at the trailing edge on hover or focused selection and expose Copy to VoiceOver. Dictation detail SHALL use the same icon. Successful copies SHALL cross-fade the icon to a checkmark for two seconds from the latest success while retaining the row's time. Command-F in collections, search results and the Dictations list SHALL focus toolbar search. Item views SHALL leave Command-F to Find in Note (add-notes-editor).
+Copyable rows SHALL show the Copy icon at the trailing edge on hover or focused selection and expose Copy to VoiceOver. Dictation detail SHALL use the same icon. The icon SHALL cross-fade to a checkmark for two seconds from that dictation's latest successful copy while retaining the row's time. Command-F in collections, search results and the Dictations list SHALL focus toolbar search. Item views SHALL leave Command-F to Find in Note (add-notes-editor).
 
 #### Scenario: Copy on hover
 - **WHEN** the pointer rests on a dictation row in Home and Copy is clicked
 - **THEN** the dictation's text is on the pasteboard, the trailing copy icon shows a checkmark for two seconds, and the row's time stays visible
+
+#### Scenario: Copy different rows in quick succession
+- **WHEN** the user successfully copies a dictation row and copies another row one second later
+- **THEN** the first row's checkmark remains visible for the rest of its own two-second interval
+- **AND** the second row's checkmark remains visible for two seconds from the second copy
 
 #### Scenario: Copy existing text while retrying transcription
 - **WHEN** a row's existing text is successfully copied during a retry
