@@ -97,9 +97,9 @@ import Testing
         var rig: HubRig? = HubRig()
         try rig?.hub.prepare()
         let signal = try #require(rig?.hub.drainSignal)
-        weak var hub = rig?.hub
+        let hubReleased = { [weak hub = rig?.hub] in hub == nil }
         rig = nil
-        #expect(await eventually { hub == nil && signal.exited.load(ordering: .sequentiallyConsistent) })
+        #expect(await eventually { hubReleased() && signal.exited.load(ordering: .sequentiallyConsistent) })
     }
 
     // MARK: Readers (5.2)

@@ -44,14 +44,10 @@ import Testing
         let scheduler = AneScheduler()
         // Submitted from a low-priority task, as a low-QoS XPC call or CI's test runner would: the final still runs
         // at .userInitiated.
-        // Nothing awaits the low task, so nothing escalates it.
-        let finalPriority = Mutex<TaskPriority?>(nil)
-        Task.detached(priority: .low) {
-            let priority = try await scheduler.run(.dictationFinal, engine: .ultra) { Task.currentPriority }
-            finalPriority.withLock { $0 = priority }
+        let finalPriority = try await atLowPriority {
+            try await scheduler.run(.dictationFinal, engine: .ultra) { Task.currentPriority }
         }
-        await eventually("final ran") { finalPriority.withLock { $0 } != nil }
-        #expect(try #require(finalPriority.withLock { $0 }) >= .userInitiated)
+        #expect(finalPriority >= .userInitiated)
 
         let backgroundPriority = Mutex<TaskPriority?>(nil)
         let submitted = await scheduler.submitBackground(engine: .parakeetV2) {
@@ -151,14 +147,10 @@ import Testing
 
     @Test func alwaysOnLiveRunsAtUtility() async throws {
         let scheduler = AneScheduler()
-        let priority = Mutex<TaskPriority?>(nil)
-        // Detached low, like jobsRunAtThePriorityOfTheirKind: awaiting from the suite would escalate the job.
-        Task.detached(priority: .low) {
-            let observed = try await scheduler.run(.alwaysOnLive, engine: .ultra) { Task.currentPriority }
-            priority.withLock { $0 = observed }
+        let priority = try await atLowPriority {
+            try await scheduler.run(.alwaysOnLive, engine: .ultra) { Task.currentPriority }
         }
-        await eventually("always-on live ran") { priority.withLock { $0 } != nil }
-        #expect(priority.withLock { $0 } == .utility)
+        #expect(priority == .utility)
     }
 
     @Test func historyPassRunsAfterALaterFinalAndBeforePost() async throws {
@@ -216,14 +208,10 @@ import Testing
 
     @Test func historyPassRunsAtUtility() async throws {
         let scheduler = AneScheduler()
-        let priority = Mutex<TaskPriority?>(nil)
-        // Detached low, like alwaysOnLiveRunsAtUtility: awaiting from the suite would escalate the job.
-        Task.detached(priority: .low) {
-            let observed = try await scheduler.run(.historyPass, engine: .ultra) { Task.currentPriority }
-            priority.withLock { $0 = observed }
+        let priority = try await atLowPriority {
+            try await scheduler.run(.historyPass, engine: .ultra) { Task.currentPriority }
         }
-        await eventually("history pass ran") { priority.withLock { $0 } != nil }
-        #expect(priority.withLock { $0 } == .utility)
+        #expect(priority == .utility)
     }
 
     // MARK: Meeting classes (add-meeting-capture D8)
