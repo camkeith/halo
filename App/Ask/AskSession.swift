@@ -419,6 +419,8 @@ import Observation
     }
 
     func watchChat(_ id: String, revealing versionID: String? = nil) async {
+        // A replaced SwiftUI task can first run after its successor has claimed the chat.
+        guard !Task.isCancelled else { return }
         let read = UUID()
         chatRead = read
         edit = nil
