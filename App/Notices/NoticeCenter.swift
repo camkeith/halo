@@ -253,7 +253,9 @@ import QuartzCore
     }
 
     func setToastInteraction(_ interacting: Bool, presentationID: UUID) {
-        guard queue.visible?.presentationID == presentationID else { return }
+        guard let surface = queue.visible?.surface,
+            liveCard(presentationID: presentationID, surface: surface) != nil
+        else { return }
         setHovering(interacting)
     }
 

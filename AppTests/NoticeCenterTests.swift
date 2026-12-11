@@ -86,6 +86,35 @@ import Testing
         #expect(toast.shown == nil)
     }
 
+    @Test func interactionCannotPauseAnExpiredToastOrRestoreItsAction() throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let effects = EffectLog()
+        let rig = NotchRig(effects: effects.effects, clock: { clock.now })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.post(NoticeCatalog.b1())
+        let shown = try #require(toast.shown)
+        let deadline = try #require(shown.deadline)
+        let id = shown.presentationID
+
+        clock.now = deadline - 1
+        rig.notices.setToastInteraction(true, presentationID: id)
+        #expect(toast.shown?.deadline == nil)
+        #expect(toast.shown?.pausedRemaining == 1)
+        clock.now = deadline + 1
+        rig.notices.setToastInteraction(false, presentationID: id)
+        let resumedDeadline = try #require(toast.shown?.deadline)
+        #expect(resumedDeadline > clock.now)
+
+        // The injected clock can pass the deadline before the scheduled timer handles it.
+        clock.now = resumedDeadline + 1
+        rig.notices.setToastInteraction(true, presentationID: id)
+        #expect(toast.shown?.deadline == resumedDeadline)
+        rig.notices.actOnCard(shown.notice, presentationID: id, surface: shown.surface)
+        #expect(effects.calls.isEmpty)
+    }
+
     private static let session = UUID()
 
     /// The visible notice's action button, as the dial sends it.
