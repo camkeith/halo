@@ -132,9 +132,28 @@ import Testing
         #expect(folder.message == "Its notes move to 'Work'.")
         #expect(!folder.isDestructive)
         #expect(state.copy(for: .deleteFolder(id: "f0")).message == "Its notes move to the top level.")
-        #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
-        #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
+        #expect(state.copy(for: .deleteNow(rowID: "note:x")).title == "Delete 'Q1 planning' now?")
+        #expect(state.copy(for: .deleteNow(rowID: "note:x")).isDestructive)
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+    }
+
+    @Test func trashActionsDistinguishKindsWithTheSameIdentifier() {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let id = "same:id"
+        let note = LibraryWindowState.rowID(.note, id)
+        let meeting = LibraryWindowState.rowID(.meeting, id)
+        state.trash = [
+            LibraryTrashItem(id: id, title: "Call", trashedAt: now, eraseAt: now, kind: .meeting),
+            LibraryTrashItem(id: id, title: "Notes", trashedAt: now.addingTimeInterval(-1), eraseAt: now),
+        ]
+        #expect(state.trashRows.map(\.id) == [meeting, note])
+        state.selection = [note, meeting]
+        #expect(state.selectedTrashIDs == [meeting, note])
+        #expect(state.copy(for: .deleteNow(rowID: meeting)).title == "Delete 'Call' now?")
+        #expect(state.copy(for: .deleteNow(rowID: note)).title == "Delete 'Notes' now?")
+        state.trash.removeFirst()
+        state.selection = [meeting, id]
+        #expect(state.selectedTrashIDs.isEmpty)
     }
 
     /// Trash's subtitle counts what it holds: meetings, notes, or items for both (add-meeting-capture D16).

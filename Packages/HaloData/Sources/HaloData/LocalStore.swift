@@ -298,6 +298,36 @@ public actor LocalStore {
         }
     }
 
+    /// Confirms one Library Trash row against current storage inside the purge transaction.
+    @discardableResult
+    public func deleteTrashedItem(id: String, kind: SearchScope) async throws -> Bool {
+        let handlers = derivedHandlers
+        return try await exclusive {
+            let paths = try await self.write { db -> [String]? in
+                switch kind {
+                case .note:
+                    guard
+                        try String.fetchOne(db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [id])
+                            != nil
+                    else { return nil }
+                    try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+                    return []
+                case .meeting:
+                    guard
+                        try String.fetchOne(db, sql: "SELECT trashed_at FROM meeting WHERE id = ?", arguments: [id])
+                            != nil
+                    else { return nil }
+                    return try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
+                case .dictation: return nil
+                }
+            }
+            guard let paths else { return false }
+            try await self.requireFullTruncate()
+            for path in paths { try self.removeRelative(path) }
+            return true
+        }
+    }
+
     /// Trashed notes and meetings, newest trash first. An empty title is Note or Meeting. The body and the
     /// transcript are not read.
     public func trashRows() async throws -> [TrashRow] {

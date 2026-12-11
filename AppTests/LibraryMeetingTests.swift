@@ -1,13 +1,13 @@
 import AppKit
 import Foundation
 import HaloCore
-import HaloData
 import HaloUI
 import SwiftUI
 import Synchronization
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// Meetings in the main window (add-meeting-capture D16, task 10.6) over a temporary store: the owner seam pushes the
 /// meeting page once the library opens meetings, the empty state's Record Now, meetings in the lists, search and
@@ -95,7 +95,7 @@ import Testing
         #expect(model.state.trash.map(\.kind) == [.meeting])
         let undo = UndoManager()
         model.undoManager = { undo }
-        model.makeActions().restore([id])
+        model.makeActions().restore([LibraryWindowState.rowID(.meeting, id)])
         #expect(await eventually { model.state.snapshot.meetings.map(\.id) == [id] })
         #expect(model.state.trash.isEmpty)
         #expect(undo.canUndo)
@@ -109,8 +109,87 @@ import Testing
         // Delete Now erases it.
         try await store.trashMeeting(id: id, at: Date())
         await model.reload()
-        model.makeActions().deleteNow(id)
+        model.makeActions().deleteNow(LibraryWindowState.rowID(.meeting, id))
         #expect(await until { (try? await store.meeting(id: id)) == nil })
+    }
+
+    @Test func trashActionsKeepSameIDNoteAndMeetingSeparate() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id = try await meeting(store)
+        try await store.write { db in
+            try db.execute(
+                sql: "INSERT INTO note (id, created_at, title, body) VALUES (?, ?, 'Note', 'Body')",
+                arguments: [id, StoreTime.string(from: Date())])
+        }
+        let now = Date()
+        try await store.trashNote(id: id, at: now)
+        try await store.trashMeeting(id: id, at: now)
+        let model = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        let undo = UndoManager()
+        model.undoManager = { undo }
+        let note = LibraryWindowState.rowID(.note, id)
+        let meeting = LibraryWindowState.rowID(.meeting, id)
+        let actions = model.makeActions()
+        try #require(Set(model.state.trashRows.map(\.id)) == [meeting, note])
+        actions.restore([meeting, note])
+        try #require(
+            await eventually { model.state.trash.isEmpty && undo.canUndo },
+            "Loaded state: \(model.state.load), alert: \(String(describing: model.state.alert))")
+        undo.undo()
+        try #require(await eventually { model.state.trash.count == 2 })
+        actions.deleteNow(meeting)
+        try #require(await eventually { model.state.trash.map(\.kind) == [.note] })
+        #expect(try await store.meeting(id: id) == nil)
+        #expect(try await store.trashRows().map(\.id) == [id])
+
+        model.state.selection = [note]
+        actions.deleteNow(meeting)
+        actions.deleteNow(id)
+        actions.restore([meeting, id])
+        #expect(model.state.selection == [note])
+        actions.restore([note])
+        try #require(await eventually { model.state.snapshot.notes.map(\.id) == [id] })
+        #expect(model.state.alert == nil)
+    }
+
+    @Test(arguments: [ItemKind.note, .meeting])
+    func aSecondOwnerCanRestoreBeforeTrashConfirmation(kind: ItemKind) async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let store = temporary.store
+        let id: String
+        if kind == .meeting {
+            id = try await meeting(store)
+            try await store.trashMeeting(id: id, at: Date())
+        } else {
+            id = try await store.insertNote(title: "Note", body: "Body", createdAt: Date())
+            try await store.trashNote(id: id, at: Date())
+        }
+        let model = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        let key = LibraryWindowState.rowID(kind, id)
+        let undo = UndoManager()
+        model.undoManager = { undo }
+        let other = try await temporary.reopened()
+        if kind == .meeting {
+            try await other.restoreMeeting(id: id, at: Date())
+        } else {
+            try await other.restoreNote(id: id, at: Date())
+        }
+        try #require(model.state.trash.map(\.id) == [id])
+        let unrelated = LibraryWindowState.rowID(.note, "another-id")
+        model.state.selection = [unrelated]
+        model.makeActions().deleteNow(key)
+        try #require(await eventually { model.state.trash.isEmpty })
+        #expect(model.state.selection == [unrelated])
+        #expect(model.state.snapshot.items(of: [kind]).map(\.id) == [id])
+        #expect(!undo.canUndo)
+        #expect(model.state.alert == nil)
     }
 
     // MARK: The page

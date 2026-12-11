@@ -286,7 +286,7 @@ import Testing
         let (model, undo) = await notesModel(store)
         #expect(model.state.trash.map(\.id) == [note])
 
-        model.restore([note])
+        model.restore([LibraryWindowState.rowID(.note, note)])
         try await waitUntil { undo.canUndo }
         #expect(undo.undoActionName == "Restore")
         #expect(try await store.store.trashRows().isEmpty)
