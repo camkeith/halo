@@ -125,6 +125,7 @@ public actor LocalStore {
     static let meetingMigrationFormerNames: Set<String> = ["v4-meeting-capture", "v5-meeting-capture"]
     private static let migrationMeetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private static let fieldGroupsDigest = "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"
+    private static let dictationPrecisionDigest = "8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -710,21 +711,31 @@ public actor LocalStore {
         }
     }
 
+    nonisolated func dictationStartInsert(
+        in db: Database, start: (second: String, fraction: TimeInterval)
+    ) throws -> (columns: SQL, values: SQL) {
+        // Only migration fixtures open a capped schema. Keep the original writer available to populate those stores.
+        if migrationTarget != nil,
+            try !db.columns(in: "dictation").contains(where: { $0.name == "created_at_fraction" })
+        {
+            return ("created_at", "\(start.second)")
+        }
+        return ("created_at, created_at_fraction", "\(start.second), \(start.fraction)")
+    }
+
     private func insertDictationNow(
         rawText: String, cleanedText: String?, bundleID: String?, createdAt: Date
     ) async throws -> String {
         let id = Self.newID()
+        let start = StoreTime.dictationStart(createdAt)
+        let expires = StoreTime.expires(after: createdAt)
         try await write { db in
+            let time = try self.dictationStartInsert(in: db, start: start)
             try db.execute(
-                sql: """
-                    INSERT INTO dictation (id, created_at, expires_at, bundle_id, raw_text, cleaned_text)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    id, StoreTime.string(from: createdAt), StoreTime.expires(after: createdAt), bundleID, rawText,
-                    cleanedText,
-                ]
-            )
+                literal: """
+                    INSERT INTO dictation (id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text)
+                    VALUES (\(id), \(time.values), \(expires), \(bundleID), \(rawText), \(cleanedText))
+                    """)
         }
         return id
     }
@@ -1343,6 +1354,7 @@ public actor LocalStore {
         let v5 = try migrationSQL(name: "v5-personalization")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
+        let precision = try migrationSQL(name: "v11-dictation-start-precision")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1350,11 +1362,12 @@ public actor LocalStore {
         let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
+        let precisionDigest = SHA256.hash(data: Data(precision.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
             v5Digest == Self.migrationV5Digest, meetingDigest == Self.migrationMeetingDigest,
-            fieldGroupsDigest == Self.fieldGroupsDigest
+            fieldGroupsDigest == Self.fieldGroupsDigest, precisionDigest == Self.dictationPrecisionDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1382,6 +1395,9 @@ public actor LocalStore {
         }
         migrator.registerMigration("v10-dictation-field-groups") { db in
             try db.execute(sql: fieldGroups)
+        }
+        migrator.registerMigration("v11-dictation-start-precision") { db in
+            try db.execute(sql: precision)
         }
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)

@@ -14,7 +14,7 @@ import Testing
     private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
     private let migrationOrder = [
         "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-meeting-capture",
-        "v10-dictation-field-groups",
+        "v10-dictation-field-groups", "v11-dictation-start-precision",
     ]
     private var identifiers: [String] { migrationOrder.sorted() }
     private let personalizationTables = [
@@ -51,6 +51,63 @@ import Testing
         #expect(hash == meetingDigest)
     }
 
+    @Test func dictationGroupingAndPrecisionMigrationsMatchTheirPins() throws {
+        let files = [
+            ("v10-dictation-field-groups", "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"),
+            ("v11-dictation-start-precision", "8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116"),
+        ]
+        for (name, pin) in files {
+            let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/\(name).sql")
+            let hash = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+            #expect(hash == pin)
+        }
+    }
+
+    @Test func v10TiesKeepTheirOrderAlongsidePreciseNewStarts() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v10-dictation-field-groups")
+        try await old.open()
+        let second = floor(Date().timeIntervalSinceReferenceDate)
+        let base = Date(timeIntervalSinceReferenceDate: second)
+        var oldIDs: [String] = []
+        for offset in [0.2, 0.8] {
+            let id = try await old.insertDictation(
+                rawText: "original", cleanedText: nil, bundleID: nil, createdAt: base.addingTimeInterval(offset))
+            oldIDs.append(id)
+        }
+        let group = UUID()
+        for id in oldIDs {
+            try await old.setDictationOutcome(id: try #require(UUID(uuidString: id)), .inserted, fieldGroupID: group)
+        }
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let exact = try await store.insertDictation(rawText: "exact", cleanedText: nil, bundleID: nil, createdAt: base)
+        // The largest representable instant in this second must still use its original whole-second bucket.
+        let lastInstant = Date(timeIntervalSinceReferenceDate: (second + 1).nextDown)
+        let newest = try await store.insertDictation(
+            rawText: "precise", cleanedText: nil, bundleID: nil, createdAt: lastInstant)
+        let stamp = try await store.withDatabase { db in
+            try String.fetchOne(db, sql: "SELECT created_at FROM dictation WHERE id = ?", arguments: [newest])
+        }
+        #expect(stamp == StoreTime.string(from: base))
+        await store.close()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let rows = try await store.dictationSummaries(before: nil, limit: 10)
+        let expectedIDs = [newest] + (oldIDs + [exact]).sorted(by: >)
+        #expect(rows.map(\.id) == expectedIDs)
+        #expect(rows.map(\.createdAt) == [lastInstant, base, base, base])
+        #expect(try await store.dictation(id: newest)?.createdAt == lastInstant)
+        #expect(rows.filter { oldIDs.contains($0.id) }.allSatisfy { $0.fieldGroupID == group })
+        for (index, row) in rows.enumerated() {
+            let next = try await store.dictationSummaries(before: row, limit: 1)
+            #expect(next == Array(rows.dropFirst(index + 1).prefix(1)))
+        }
+    }
+
     @Test func aV3StoreWithDictationsMigratesOnce() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -73,11 +130,11 @@ import Testing
             try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
                 .map { row in row.databaseValues.map(\.description) }
         }
-        // Personalization and field grouping append nullable columns. Every v3 column is unchanged.
+        // Later migrations append two nullable fields and a zero timestamp fraction.
         let v3Row = try #require(before)
         let migratedRow = try #require(after)
         #expect(Array(migratedRow.prefix(v3Row.count)) == v3Row)
-        #expect(Array(migratedRow.dropFirst(v3Row.count)) == ["NULL", "NULL"])
+        #expect(Array(migratedRow.dropFirst(v3Row.count)) == ["NULL", "NULL", "0.0"])
         let record = try #require(try await store.meeting(id: meeting))
         #expect(record.state == .done)
         #expect(record.title == "Before meetings")

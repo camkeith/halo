@@ -9,6 +9,13 @@ enum StoreTime {
         formatter().string(from: date)
     }
 
+    /// The Dictations cursor compares the stored UTC second, its fraction and the session ID.
+    static func dictationStart(_ date: Date) -> (second: String, fraction: TimeInterval) {
+        let time = date.timeIntervalSinceReferenceDate
+        let whole = floor(time)
+        return (string(from: Date(timeIntervalSinceReferenceDate: whole)), time - whole)
+    }
+
     static func date(from string: String) -> Date? {
         formatter().date(from: string)
     }

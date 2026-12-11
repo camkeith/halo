@@ -72,6 +72,18 @@ import Testing
         #expect(state.emptyKind == .none)
     }
 
+    @Test func sameSecondFieldChangeKeepsTheConfirmedPairTogether() {
+        let group = UUID()
+        var a1 = row("a", Self.at1402.addingTimeInterval(-0.1))
+        var a2 = row("z", Self.at1402.addingTimeInterval(0.1))
+        let other = row("b", Self.at1402.addingTimeInterval(0.8))
+        a1.fieldGroupID = group
+        a2.fieldGroupID = group
+        let state = DictationsViewState.build(rows: [a2, a1, other], selection: nil, detail: nil, clock: Self.clockGB)
+        #expect(state.orderedIDs == ["b", "z", "a"])
+        #expect(state.sections[0].fieldGroupPositions.map { $0?.ordinal } == [nil, 1, 2])
+    }
+
     @Test func fieldRulesFollowVisibleNeighborsWithoutReplacingRows() {
         let a = UUID()
         let b = UUID()
