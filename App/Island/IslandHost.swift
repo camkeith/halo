@@ -401,7 +401,7 @@ struct NotchEnvironment: Equatable {
         conditions.hidden = env.hiddenByUser
         conditions.fullScreen = snapshot.fullScreen
         conditions.fullScreenUnconfirmed = snapshot.fullScreenUnconfirmed
-        conditions.dialOpen = hover.phase == .open || hover.phase == .hub
+        conditions.dialOpen = !deps.notices.usesToasts && (hover.phase == .open || hover.phase == .hub)
         conditions.surface = selectedNoticeSurface
         conditions.notchAvailable = snapshot.metrics != nil
         snapshot.settings.apply(to: &conditions)
