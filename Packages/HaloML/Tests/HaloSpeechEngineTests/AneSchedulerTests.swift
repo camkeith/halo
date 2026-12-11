@@ -331,22 +331,17 @@ import Testing
 
     @Test func meetingClassesRunAtTheirPriorities() async throws {
         let scheduler = AneScheduler()
-        let live = Mutex<TaskPriority?>(nil)
-        let repass = Mutex<TaskPriority?>(nil)
         // Each job reads its base priority, which a waiter's escalation never changes, so a `.low` caller still
-        // tells `.utility` from `.background`. A `.background` caller is not used: under heavy load macOS may not
-        // schedule it within `eventually`'s 5 s.
-        Task.detached(priority: .low) {
-            let observed = try await scheduler.run(.meetingLive, engine: .ultra) { Task.basePriority }
-            live.withLock { $0 = observed }
+        // tells `.utility` from `.background`. The bounded helper also reports any thrown job error.
+        async let live = atLowPriority {
+            try await scheduler.run(.meetingLive, engine: .ultra) { Task.basePriority }
         }
-        Task.detached(priority: .low) {
-            let observed = try await scheduler.run(.meetingRepass, engine: .ultra) { Task.basePriority }
-            repass.withLock { $0 = observed }
+        async let repass = atLowPriority {
+            try await scheduler.run(.meetingRepass, engine: .ultra) { Task.basePriority }
         }
-        await eventually("both ran") { live.withLock { $0 } != nil && repass.withLock { $0 } != nil }
-        #expect(live.withLock { $0 } == .utility)
-        #expect(repass.withLock { $0 } == .utility)
+        let (livePriority, repassPriority) = try await (live, repass)
+        #expect(livePriority == .utility)
+        #expect(repassPriority == .utility)
     }
 
     @Test func jobsSeeTheirSlotKind() async throws {
