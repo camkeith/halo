@@ -166,17 +166,16 @@ First-run and failure rules:
 
 `Configuration.maximumReaderCount = 1` (one writer and one reader). In `prepareDatabase`, in this order:
 
-1. `PRAGMA cipher_log_level = NONE`.
-2. `PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256` (a keying parameter, before the key).
-3. `useRawKey` with `K_db`.
-4. Read `cipher_version`, `cipher_provider`, and `cipher_hmac_algorithm`. A mismatch throws `cipherMismatch` and closes.
-5. `PRAGMA secure_delete = ON`, `PRAGMA temp_store = MEMORY`, `PRAGMA cache_size = -131072` (128 MB per connection), `PRAGMA mmap_size = 0`. Read them back. `secure_delete` must be 1, `temp_store` must be 2, and `mmap_size` must be 0, or the open throws `cipherMismatch`.
+1. `PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256` (a keying parameter, before the key).
+2. `useRawKey` with `K_db`.
+3. Read `cipher_version`, `cipher_provider`, and `cipher_hmac_algorithm`. A mismatch throws `cipherMismatch` and closes.
+4. `PRAGMA secure_delete = ON`, `PRAGMA temp_store = MEMORY`, `PRAGMA cache_size = -131072` (128 MB per connection), `PRAGMA mmap_size = 0`. Read them back. `secure_delete` must be 1, `temp_store` must be 2, and `mmap_size` must be 0, or the open throws `cipherMismatch`.
 
 Two connections at 128 MB are the 256 MB cap. D15's figure is the cap for the pool, not an allocation of 256 MB on every connection. `prepareDatabase` sets `PRAGMA cache_size = -131072` and reads it back; a mismatch throws `cipherMismatch`. The open log builds `cacheCapKiB` from that read-back times the connection count (`readerCount + 1`), which is 262144 for this pool. It does not hardcode the cap. GRDB's own `validateSQLCipher` runs `PRAGMA cipher_version` before `prepareDatabase`; that pragma does not set keying parameters. `busyMode` stays `.immediateError`. A `SQLITE_BUSY` from `wal_checkpoint(TRUNCATE)` throws `checkpointIncomplete`, not `fileSystem`.
 
 Public store methods take one exclusive turn. `close`, a second `open`, and a delete cannot run in the gap where the actor is suspended on `pool.write`, `pool.read`, or the key store. GRDB still serializes SQL on one pool. An outside pool can hold a reader, and that is the `SQLITE_BUSY` case above.
 
-`PRAGMA cipher_log` is never enabled. SQLCipher trace logs can include key material. SQLCipher 4.6 and later also writes to the unified log at WARN by default, on Apple platforms, without that pragma. `PRAGMA cipher_log_level = NONE` turns that logger off. The guard test greps Swift sources under `Packages/HaloData/Sources` for `enableCipherLogging` and `cipher_log`. `cipher_log_level = NONE` is the one allowed hit. The amalgamation and the GRDB fork are not part of that grep: they contain the logger implementation. `SQLCIPHER_OMIT_DEFAULT_LOGGING` keeps the process-wide default at NONE before the first pragma runs.
+SQLCipher trace logs can include key material. The vendored SQLCipher build defines `SQLCIPHER_OMIT_DEFAULT_LOGGING`, so the process-wide log level starts at NONE. Each connection leaves that global alone because changing it can race with other connections reading it. The source guard rejects SQLCipher logging pragmas and GRDB logging methods under `Packages/HaloData/Sources`. OpenTests reads back NONE.
 
 2026-12-04: `PRAGMA cipher_hmac_algorithm` is applied only when a codec context already exists, and the context is created by the key. Setting it before `useRawKey` is ignored and the readback stays `HMAC_SHA512`. `PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256` is the statement that runs first. The readback is still `PRAGMA cipher_hmac_algorithm`.
 
@@ -426,7 +425,7 @@ All five findings were confirmed and applied. None was rejected.
 1. **Secure delete (blocking).** D7 and `SecureDeleteTests` now walk every decrypted page, including freelist pages, after a truncate checkpoint whose frame counts are both 0, and fail unless `secure_delete` is 1. A second database with `secure_delete` off still contains the token, so the walk is not a ciphertext scan. `OpenTests` reads back `secure_delete`, `temp_store`, and `mmap_size`.
 2. **Crypto-shred checkpoint (important).** The delete commits, then `TRUNCATE` must report both frame counts as 0, and only then is the audio file unlinked. `CryptoShredTests` searches decrypted pages for the wrapped-key bytes.
 3. **Raw key length (important).** `useRawKey` builds a 67-byte buffer, passes it to `sqlite3_key`, and wipes it. `kdf_iter` stays 256000 either way, so the proof is the independent reopen described in D2.
-4. **Cipher log level (nit).** Connections run `PRAGMA cipher_log_level = NONE`, and the source grep allows that statement. `SQLCIPHER_OMIT_DEFAULT_LOGGING` keeps the library default off before the pragma.
+4. **Cipher log level (nit).** D5 uses the build-time default and guards against per-connection setters.
 5. **Smoke binding (blocking).** Check 15 and task 11.1 `nm` `Halo.debug.dylib`, require a non-undefined `_sqlite3_open_v2`, and reject `libsqlite3` and `SQLCipher.framework` with `otool -L` and `find`. A missing symbol fails the command.
 
 Schema v1 SHA-256, recorded 2026-12-04: `f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7`. Pin re-check the same day: GRDB `v7.12.1` is still the latest tag; SQLCipher tags newer than `v4.20.0` are `v4.21.0` and the `v5.0.0` betas and rc, already listed above and not adopted. The recovery-key screen remains an open owner decision. This change does not build it.

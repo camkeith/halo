@@ -192,7 +192,6 @@ import Testing
         let v2 = try String(contentsOf: folder.appending(path: "v2.sql"), encoding: .utf8)
         var configuration = Configuration()
         configuration.prepareDatabase { db in
-            try db.execute(sql: "PRAGMA cipher_log_level = NONE")
             try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
             try db.useRawKey(key)
         }

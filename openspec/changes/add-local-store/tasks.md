@@ -45,7 +45,7 @@ Conventions for every task:
 ## 7. Writes and search
 
 - [x] 7.1 Implement dictation, meeting, and note inserts and deletes through the actor, including FTS triggers and `secure-delete` on all three FTS tables (D6). `WriteSearchTests` inserts one of each, finds a dictation by a unique token, treats `"` as `invalidQuery`, and then runs a valid search. Verify: `mkdir -p build && swift test --package-path Packages/HaloData --filter WriteSearchTests 2>&1 | tee build/WriteSearchTests.log; grep -E 'Suite "?WriteSearchTests"? passed' build/WriteSearchTests.log && ! grep -E '(Test|Suite) .* failed' build/WriteSearchTests.log`.
-- [x] 7.2 Logging on the open path uses `HaloLog.store` at `.notice` with `privacy: .public`, and silences SQLCipher with `PRAGMA cipher_log_level = NONE` (D5). Verify: `test -z "$(grep -RIn --include='*.swift' enableCipherLogging Packages/HaloData/Sources || true)"`; `bad=$(grep -RIn --include='*.swift' cipher_log Packages/HaloData/Sources | grep -v 'cipher_log_level = NONE' || true); test -z "$bad"`; `grep -n 'HaloLog.store' Packages/HaloData/Sources/HaloData/*.swift | grep -E '\\(' | grep -v 'privacy: .public'` prints nothing.
+- [x] 7.2 Logging on the open path uses `HaloLog.store` at `.notice` with `privacy: .public`, and uses the build-time SQLCipher logging default (D5). Verify the source guard and runtime readback with `swift test --package-path Packages/HaloData --filter 'cipherLogStaysOff|newDatabaseIsCiphertextAndPragmasStick'`; `grep -n 'HaloLog.store' Packages/HaloData/Sources/HaloData/*.swift | grep -E '\\(' | grep -v 'privacy: .public'` prints nothing.
 
 ## 8. Secure-delete
 
