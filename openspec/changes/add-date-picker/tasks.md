@@ -99,6 +99,7 @@ Task 4.2 follow-up (2026-12-10): In range mode, T shows the month containing tod
 
 - [ ] 10.2 Real-app keyboard-only and VoiceOver walkthrough of the Lens Custom… popover and the fixture fields in the running Debug app (Esc, Return, click outside, a second click on the field, focus return with Full Keyboard Access on and off, Tab order with it on, VoiceOver day labels and announcements, Increase Contrast and Reduce Motion switched on in System Settings, midnight or a time zone change while open), recording results under "Review notes".
   Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.
+  - Signed fixture `38e01706` used the product sources from `85e99706`. With the Lens popup focused, Space opened its menu, arrow keys and Return selected Custom…, the typed field gained accessibility focus, and Escape restored the original range and focus. The case used keys addressed to its own native window. Spoken VoiceOver, Tab with Keyboard Navigation enabled, and the remaining settings walkthrough are pending. [Native keyboard evidence](https://github.com/camkeith/halo/issues/45#issuecomment-7622726178)
 
 ## 11. Docs
 
