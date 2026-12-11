@@ -16,6 +16,16 @@ LOCKFILE = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package
 PATCH_DIR = Path(__file__).resolve().parent / "patches/mlx-0.31.4"
 CORE = Path("Source/Cmlx/mlx")
 FROZEN = ["-onlyUsePackageVersionsFromResolvedFile", "-disableAutomaticPackageResolution", "-skipPackageUpdates"]
+GUARDED_OPTIONS = {"-clonedSourcePackagesDirPath", "-resultBundlePath", "-xcconfig", "-enableThreadSanitizer",
+                   "-enableAddressSanitizer", "-enableUndefinedBehaviorSanitizer", *FROZEN}
+# The signer cleanup and compiler receipts refer to the standard DerivedData layout.
+OUTPUT_SETTINGS = {
+    "OBJROOT", "SYMROOT", "BUILD_ROOT", "BUILD_DIR", "PROJECT_TEMP_ROOT", "PROJECT_TEMP_DIR", "CONFIGURATION_TEMP_DIR",
+    "TARGET_TEMP_DIR", "TEMP_ROOT", "TEMP_DIR", "OBJECT_FILE_DIR", "CONFIGURATION_BUILD_DIR",
+    "BUILT_PRODUCTS_DIR", "TARGET_BUILD_DIR", "DEPLOYMENT_LOCATION", "BUILD_VARIANTS", "CURRENT_VARIANT",
+    "CONFIGURATION", "EFFECTIVE_PLATFORM_NAME", "ENABLE_THREAD_SANITIZER", "ENABLE_ADDRESS_SANITIZER",
+    "ENABLE_UNDEFINED_BEHAVIOR_SANITIZER", "XCODE_XCCONFIG_FILE",
+}
 
 
 def require(condition, message):
@@ -42,11 +52,20 @@ def statuses(repo):
                    "--ignore-submodules=none").rstrip("\0").split("\0")) - {""}
 
 
-def check_sources(packages, pins, manifest, *, must_be_patched):
-    checkouts = {p.name.lower(): p for p in (packages / "checkouts").iterdir() if p.is_dir()}
-    require(checkouts.keys() == pins.keys(), "resolved checkouts differ from Package.resolved")
+def checkout_inventory(packages):
+    directory = packages / "checkouts"
+    require(directory.resolve() == directory, "unexpected linked checkouts directory")
+    if not directory.exists():
+        return {}
+    checkouts = {p.name.lower(): p for p in directory.iterdir() if p.is_dir()}
     for checkout in checkouts.values():
         require(checkout.resolve() == checkout, f"unexpected linked checkout: {checkout}")
+    return checkouts
+
+
+def check_sources(packages, pins, manifest, *, must_be_patched):
+    checkouts = checkout_inventory(packages)
+    require(checkouts.keys() == pins.keys(), "resolved checkouts differ from Package.resolved")
     wrapper = checkouts["mlx-swift"]
     core = wrapper / CORE
     require(core.resolve() == core, "unexpected linked MLX core")
@@ -71,12 +90,25 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
     require(packages.resolve() == packages, "prepared packages must have their own directory")
     require(packages != Path(".spm").resolve(), "cannot prepare the ordinary package cache")
     marker = directory / "prepared"
-    if not marker.exists():
-        if packages.exists() and not (directory / "resolving").exists():
-            raise ValueError(f"unrecognized preparation at {directory}")
-        if not packages.exists() or not (packages / "workspace-state.json").exists():
-            (directory / "resolving").touch()
+    resolving = directory / "resolving"
+    patching = directory / "patching"
+    if not marker.exists() and not patching.exists():
+        require(not packages.exists() or resolving.exists(), f"unrecognized preparation at {directory}")
+        checkouts = checkout_inventory(packages)
+        if checkouts.keys() != pins.keys() or not (packages / "workspace-state.json").is_file():
+            # A failed resolver may already have written workspace state and several checkouts.
+            # Only resume a pristine subset of the requested graph; resolving can reset local changes.
+            require(checkouts.keys() <= pins.keys(), "unexpected checkouts in interrupted resolution")
+            for identity, repo in checkouts.items():
+                require(git(repo, "rev-parse", "HEAD").strip() == pins[identity], "unexpected pin: " + identity)
+                require(not statuses(repo), "unexpected checkout changes: " + identity)
+            resolving.touch()
             subprocess.run(resolver, check=True, pass_fds=descriptors)
+            require((packages / "workspace-state.json").is_file(), "resolver did not write workspace state")
+            require(checkout_inventory(packages).keys() == pins.keys(), "resolver left an incomplete checkout inventory")
+        # From here the worktree may be patched, including after an interruption. Never re-resolve it.
+        resolving.replace(patching)
+    require((packages / "workspace-state.json").is_file(), "missing SwiftPM workspace state")
     patched = check_sources(packages, pins, manifest, must_be_patched=marker.exists())
     if not patched:
         subprocess.run(["git", "-C", packages / "checkouts/mlx-swift" / CORE,
@@ -84,7 +116,7 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
         check_sources(packages, pins, manifest, must_be_patched=True)
     if not marker.exists():
         atomic_write(marker, manifest["patch"] + "\n")
-        (directory / "resolving").unlink(missing_ok=True)
+        patching.unlink(missing_ok=True)
     require(marker.read_text().strip() == manifest["patch"], "unexpected MLX preparation marker")
 
 
@@ -149,8 +181,13 @@ def invoke(action, configuration, derived, flags):
     require(action in ("build", "test", "test-tsan"), "unknown Make entry point")
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
             "invalid configuration")
+    environment_settings = (name for name, value in os.environ.items() if value)
+    for arg in (*flags, *environment_settings):
+        key = arg.split("[", 1)[0].split("=", 1)[0]
+        require(key not in OUTPUT_SETTINGS and not key.startswith("OBJECT_FILE_DIR_"),
+                f"build output override conflicts with guarded DerivedData: {key}")
     for arg in flags:
-        require(arg.split("=")[0] not in ["-clonedSourcePackagesDirPath", "-resultBundlePath", *FROZEN],
+        require(arg.split("=", 1)[0] not in GUARDED_OPTIONS,
                 f"guarded xcodebuild option supplied by caller: {arg}")
     # Keep the command's output location consistent with its signer and compiler receipts.
     for flag, expected in [("-derivedDataPath", derived), ("-configuration", configuration),

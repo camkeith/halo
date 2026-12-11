@@ -35,8 +35,13 @@ if args[0] == "-resolvePackageDependencies":
     if Path("interrupt").exists():
         sys.exit(17)
     for name in ["mlx-swift", "mlx-swift-lm"]:
-        subprocess.run(["git", "-c", "protocol.file.allow=always", "clone", "-q", "--recurse-submodules",
-                        str(Path("upstream", name).resolve()), packages / "checkouts" / name], check=True)
+        checkout = packages / "checkouts" / name
+        if not checkout.exists():
+            subprocess.run(["git", "-c", "protocol.file.allow=always", "clone", "-q", "--recurse-submodules",
+                            str(Path("upstream", name).resolve()), checkout], check=True)
+        if Path("interrupt-with-state").exists():
+            (packages / "workspace-state.json").write_text("{}")
+            sys.exit(17)
     (packages / "workspace-state.json").write_text("{}")
 else:
     # Concurrent users of the same output would collide here.
@@ -55,7 +60,9 @@ else:
             core = packages / "checkouts/mlx-swift/Source/Cmlx/mlx"
             dd = Path(arg("-derivedDataPath"))
             variant = "Objects-normal-tsan" if "-enableThreadSanitizer" in args else "Objects-normal"
-            objects = dd / "Build/Intermediates.noindex/mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / "arm64"
+            root = next((Path(arg.split("=", 1)[1]) for arg in args if arg.startswith("OBJROOT=")),
+                        dd / "Build/Intermediates.noindex")
+            objects = root / "mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / "arm64"
             objects.mkdir(parents=True, exist_ok=True)
             for stem in ["allocator", "scheduler"]:
                 sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
@@ -189,6 +196,61 @@ class GuardedBuild(unittest.TestCase):
         self.command("build", "BUILD_SETTINGS=-skipPackageUpdates=NO", success=False)
         (self.root / "reset-in-build").touch()
         self.command("build", success=False)
+
+    def test_interrupted_checkout_resumes_without_resetting_modified_sources(self):
+        interrupt = self.root / "interrupt-with-state"
+        interrupt.touch()
+        self.command("build", success=False)
+        interrupt.unlink()
+        log = self.root / "resolve.log"
+        packages = Path(log.read_text().strip())
+        wrapper = packages / "checkouts/mlx-swift"
+        core = wrapper / "Source/Cmlx/mlx"
+        self.assertTrue((packages / "workspace-state.json").exists())
+        self.assertFalse((packages / "checkouts/mlx-swift-lm").exists())
+        git(wrapper, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+            "commit", "-qm", "wrong pin", "--allow-empty")
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        git(wrapper, "reset", "--hard", "HEAD~1")
+        target = core / FILES[0]
+        target.write_text("after\n")
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        target.write_text("before\n")
+        self.command("build")
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+        shutil.rmtree(packages / "checkouts/mlx-swift-lm")
+        self.command("build", success=False)
+        # Simulate interruption after git apply but before publishing the verification marker.
+        (packages.parent / "prepared").rename(packages.parent / "patching")
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+
+    def test_output_overrides_cannot_certify_stale_compiler_records(self):
+        self.command("build", "BUILD_SETTINGS=OBJROOT=other-intermediates", success=False)
+        self.assertFalse((self.root / "build").exists())
+        self.assertFalse((self.root / "resolve.log").exists())
+        self.command("build")
+        calls = self.root / "calls"
+        previous = calls.read_bytes()
+        derived = self.root / "build/DerivedData"
+        receipt = derived / "mlx-Debug-build.json"
+        previous_receipt = receipt.read_bytes()
+        config = self.root / "other.xcconfig"
+        write_file(config, "OBJROOT = /different-intermediates\n")
+        for setting in ("OBJROOT=other-intermediates", "SYMROOT=other-products", "-xcconfig other.xcconfig",
+                        "OBJECT_FILE_DIR_normal=other-objects", "BUILD_VARIANTS=other", "-enableThreadSanitizer YES",
+                        "OBJROOT[sdk=macosx*]=other-intermediates"):
+            with self.subTest(setting=setting):
+                self.command("build", "BUILD_SETTINGS=" + setting, success=False)
+        self.command("build", env=dict(self.env, XCODE_XCCONFIG_FILE=str(config)), success=False)
+        self.assertEqual(calls.read_bytes(), previous)
+        self.assertEqual(receipt.read_bytes(), previous_receipt)
+        self.assertFalse((self.root / "other-intermediates").exists())
+        other = self.root / "supported derived"
+        self.command("build", f"DERIVED={other}", "BUILD_SETTINGS=-jobs 2 SWIFT_OPTIMIZATION_LEVEL=-O")
+        self.assertTrue((other / "mlx-Debug-build.json").is_file())
 
     def test_output_lock_and_toolchain(self):
         procs = [subprocess.Popen(["make", "test"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
