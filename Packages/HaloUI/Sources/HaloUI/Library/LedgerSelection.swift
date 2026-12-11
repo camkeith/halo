@@ -44,9 +44,16 @@ private struct LedgerSelectionScope: ViewModifier {
     }
 }
 
+private enum LedgerOpenRowKey: EnvironmentKey {
+    static var defaultValue: ((Int) -> Void)? { nil }
+}
+
 extension EnvironmentValues {
     @Entry fileprivate var ledgerHoveredRow: Int? = nil
-    @Entry fileprivate var ledgerOpenRow: ((Int) -> Void)? = nil
+    fileprivate var ledgerOpenRow: ((Int) -> Void)? {
+        get { self[LedgerOpenRowKey.self] }
+        set { self[LedgerOpenRowKey.self] = newValue }
+    }
 }
 
 private struct LedgerRowModifier: ViewModifier {
