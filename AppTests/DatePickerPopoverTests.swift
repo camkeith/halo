@@ -1322,6 +1322,15 @@ import Testing
         if !trusted, target === pickerWindow, let nativeEditingFieldID { return nativeEditingFieldID }
         if let id = accessibilityFocusID(in: target) { return id }
         guard !trusted else { return nil }
+        if target === pickerWindow, NSApp.keyWindow === target {
+            // Reading the mounted controls can expose SwiftUI's focused key-view proxy in the process AX tree.
+            _ = pickerItems
+            guard target === pickerWindow, NSApp.keyWindow === target else { return nil }
+            if let id = AXItem.focusedControl(in: target).id {
+                print("Date Picker AX focus resolved after reading mounted controls: \(id)")
+                return id
+            }
+        }
         if target === window, pickerWindow == nil {
             if host.startIsFocused { return "field-start" }
             if host.dueIsFocused { return "field-due" }
