@@ -14,6 +14,7 @@ public struct DictationListView: View {
     @Environment(\.libraryLens) private var lens
     @State private var pendingDelete: String?
     @State private var showSkeleton = false
+    @Environment(\.dictationTimelineViewport) private var viewport
 
     /// The rows inside the Lens range.
     private var state: DictationsViewState { allRows.within(lens.range) }
@@ -64,6 +65,7 @@ public struct DictationListView: View {
                 DayHeaderRow(header: section.header, date: section.date)
                 ForEach(section.rows) { row in
                     let open: @MainActor () -> Void = {
+                        viewport?.open(row.id)
                         actions.select(row.id)
                         actions.open(row.id)
                     }
@@ -81,6 +83,9 @@ public struct DictationListView: View {
             }
         }
         .libraryListChrome()
+        .background {
+            if let viewport { DictationViewportProbe(viewport: viewport, selection: state.selection) }
+        }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = row(id) { menu(row) }
         } primaryAction: { ids in
