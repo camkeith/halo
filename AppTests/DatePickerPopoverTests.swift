@@ -1263,8 +1263,11 @@ import Testing
     /// The text in the field being edited in the key window.
     var editedText: String? { (NSApp.keyWindow?.firstResponder as? NSTextView)?.string }
 
+    private var unresolvedFocusLookup: String?
+
     var report: String {
-        let key = NSApp.keyWindow.map { responderReport($0) } ?? "no key window"
+        let unresolvedLookup = unresolvedFocusLookup ?? "no unresolved focus lookup"
+        let key = NSApp.keyWindow.map { "window \($0.windowNumber), \(responderReport($0))" } ?? "no key window"
         let picker = pickerWindow.map { "window \($0.windowNumber), \(responderReport($0))" } ?? "none"
         let editor = pickerWindow?.firstResponder as? NSTextView
         let caret = editor.map { $0.firstRect(forCharacterRange: $0.selectedRange(), actualRange: nil) }
@@ -1278,6 +1281,7 @@ import Testing
         return
             """
             \(key); owned picker \(picker); native field \(nativeEditingFieldID ?? "nil"); caret \(String(describing: caret));
+            assertion focus lookup \(unresolvedLookup);
             controls \(fields); focus window \(focusWindow.windowNumber) \(focusWindow.frame);
             self AX focus status \(processFocus.status.rawValue), id \(processFocus.id ?? "nil"), path \(processFocus.path);
             AppKit AX focus \(nativeFocus ?? "nil"); AX trusted \(AXIsProcessTrusted())
@@ -1317,26 +1321,54 @@ import Testing
     }
 
     func focusedIdentifier(in target: NSWindow) -> String? {
-        guard target.isKeyWindow else { return nil }
+        unresolvedFocusLookup = nil
+        let targetIsKey = target.isKeyWindow
+        var firstQuery = "not read"
+        var retryQuery = "not attempted"
+
+        func recordUnresolved(_ reason: String) -> String? {
+            unresolvedFocusLookup =
+                "target=\(target.windowNumber) isKey=\(targetIsKey), reason=\(reason), first AX=\(firstQuery), retry=\(retryQuery)"
+            return nil
+        }
+
+        guard targetIsKey else { return recordUnresolved("target was not key") }
         let trusted = AXIsProcessTrusted()
         if !trusted, target === pickerWindow, let nativeEditingFieldID { return nativeEditingFieldID }
-        if let id = accessibilityFocusID(in: target) { return id }
-        guard !trusted else { return nil }
-        if target === pickerWindow, NSApp.keyWindow === target {
+        let initial = AXItem.focusedControl(in: target)
+        if let id = initial.id ?? nativeAccessibilityFocusID(in: target) { return id }
+        firstQuery = "status \(initial.status.rawValue), id \(initial.id ?? "nil"), path \(initial.path)"
+        guard !trusted else { return recordUnresolved("trusted native and self AX unresolved") }
+
+        let retryPicker = pickerWindow
+        let retryKey = target === retryPicker ? NSApp.keyWindow : nil
+        if retryKey === target {
             // Reading the mounted controls can expose SwiftUI's focused key-view proxy in the process AX tree.
             _ = pickerItems
-            guard target === pickerWindow, NSApp.keyWindow === target else { return nil }
-            if let id = AXItem.focusedControl(in: target).id {
+            let refreshedPicker = pickerWindow
+            let refreshedKey = target === refreshedPicker ? NSApp.keyWindow : nil
+            guard refreshedKey === target else {
+                retryQuery =
+                    "mounted, then owned=\(refreshedPicker?.windowNumber ?? -1) appKey=\(refreshedKey?.windowNumber ?? -1)"
+                return recordUnresolved("window identity changed during materialization")
+            }
+            let retry = AXItem.focusedControl(in: target)
+            if let id = retry.id {
                 print("Date Picker AX focus resolved after reading mounted controls: \(id)")
                 return id
             }
+            retryQuery = "status \(retry.status.rawValue), id \(retry.id ?? "nil"), path \(retry.path)"
+        } else {
+            retryQuery =
+                "guard blocked, owned=\(retryPicker?.windowNumber ?? -1) appKey=\(retryKey?.windowNumber ?? -1)"
         }
+
         if target === window, pickerWindow == nil {
             if host.startIsFocused { return "field-start" }
             if host.dueIsFocused { return "field-due" }
             if let field = editedField(window), field.placeholderString == "Outside picker" { return "outside-target" }
         }
-        return nil
+        return recordUnresolved("native and self AX unresolved")
     }
 
     var pickerItems: [AXItem] {
