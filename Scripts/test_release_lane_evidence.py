@@ -38,7 +38,9 @@ class LaneEvidenceTests(unittest.TestCase):
         app = stage / "Halo.app"
         app.mkdir()
         (app / "asset").write_text(lane)
-        return app
+        compiler = stage / "compiler.json"
+        compiler.write_text(lane)
+        return app, compiler
 
     def evidence(self, lane):
         from release_lane_evidence import build_lane_evidence, verify_lane_evidence

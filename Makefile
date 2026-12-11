@@ -9,13 +9,9 @@ SCHEME ?= Halo
 BUILD_SETTINGS ?=
 DERIVED := build/DerivedData
 APP := $(DERIVED)/Build/Products/$(CONFIG)/Halo.app
-# The signer of the last successful build or test of $(CONFIG): a SHA-1 or adhoc (add-dev-signing D4).
-SIGNER_STAMP := $(DERIVED)/signer-$(CONFIG)
-
 # GitHub Actions sets CI=true; nothing reads the index store there.
 XCODEBUILD_FLAGS = -project Halo.xcodeproj -scheme Halo -configuration $(CONFIG) \
-	-destination 'platform=macOS,arch=arm64' -derivedDataPath $(DERIVED) \
-	-clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
+	-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(DERIVED)" \
 	$(if $(CI),COMPILER_INDEX_STORE_ENABLE=NO) $(BUILD_SETTINGS)
 
 PBXPROJ := Halo.xcodeproj/project.pbxproj
@@ -29,7 +25,7 @@ TERRAFORM ?= $(TERRAFORM_PINNED)
 # Astro runs from website/ with its telemetry off, never through npx (add-website D29).
 ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
-.PHONY: bootstrap generate resolve build run clean test test-tsan test-core lint format design docs-check smoke \
+.PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
 	g0 g0-check personalization-eval-data release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
@@ -63,19 +59,17 @@ generate:
 # Creates or updates the pins; every other xcodebuild call resolves only from Package.resolved.
 # Sparkle's public binary download must not prompt for Keychain access in the headless lane.
 resolve:
-	xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme "$(SCHEME)" \
-		-derivedDataPath $(DERIVED) -clonedSourcePackagesDirPath .spm \
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py resolve "$(CONFIG)" "$(DERIVED)" -scheme "$(SCHEME)" \
 		$(if $(filter Distribution,$(SCHEME)),-packageAuthorizationProvider netrc)
 
-# Debug signs with the local identity when `make dev-signing` has run, ad hoc otherwise (add-dev-signing D4).
-# Xcode does not re-copy an embedded service whose only change is its signature, so a build whose
-# signer differs from the last one removes the embedded services first.
-build:
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; xcodebuild build $(XCODEBUILD_FLAGS) $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
-		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
+clean:
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py clean "$(CONFIG)" "$(DERIVED)"
+
+build test test-tsan:
+	$(if $(and $(CI),$(filter test test-tsan,$@)),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )$(PYTHON) -I -B Scripts/prepare-mlx-build.py $@ "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS)
+
+test-mlx-preparation:
+	$(PYTHON) -I -B Scripts/test-prepare-mlx-build.py
 
 run: build
 	open $(APP)
@@ -83,29 +77,6 @@ run: build
 # Run on a plain `make build` product, before `make test` turns the app into a test host (D12).
 smoke:
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
-
-# Keeps .spm and .tools.
-clean:
-	rm -rf build
-
-# The capture tests are skipped on CI runners (fix-main-window-chrome D8).
-test:
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; rm -rf build/Test.xcresult; \
-	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild test $(XCODEBUILD_FLAGS) -resultBundlePath build/Test.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
-		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
-
-# Same suite as `make test`, with ThreadSanitizer (add-notch-island task 4.3).
-test-tsan:
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; rm -rf build/TestTSan.xcresult; \
-	$(if $(CI),TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 TEST_RUNNER_HALO_TIMING_SLACK=1000 )xcodebuild test $(XCODEBUILD_FLAGS) -enableThreadSanitizer YES \
-		-resultBundlePath build/TestTSan.xcresult $${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} \
-		&& echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
 # Launched through LaunchServices so the app is activated and its windows are key; `open` hides the exit status,
@@ -183,10 +154,9 @@ release-plan:
 LANE_DERIVED := build/release-lanes/DerivedData
 LANE_ARCHIVE := build/release-lanes/Distribution.xcarchive
 release-lane-archive:
-	xcodebuild archive -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-archive Distribution "$(LANE_DERIVED)" -project Halo.xcodeproj -scheme Distribution -configuration Distribution \
 		-destination 'platform=macOS,arch=arm64' -derivedDataPath "$(LANE_DERIVED)" \
-		-archivePath "$(LANE_ARCHIVE)" -clonedSourcePackagesDirPath .spm \
-		-onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates -packageAuthorizationProvider netrc \
+		-archivePath "$(LANE_ARCHIVE)" -packageAuthorizationProvider netrc \
 		$(BUILD_SETTINGS) 'OTHER_SWIFT_FLAGS=$$(inherited) -DHALO_DISTRIBUTION' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 
 # Fresh unsigned layout product for the current clean commit, with no launch or promotion.
@@ -195,7 +165,7 @@ release-lane-evidence:
 
 # Unlike build, this never invokes the development signing identity lookup.
 release-lane-build:
-	xcodebuild build $(XCODEBUILD_FLAGS) -skipPackageUpdates -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
+	$(PYTHON) -I -B Scripts/prepare-mlx-build.py release-lane-build "$(CONFIG)" "$(DERIVED)" $(XCODEBUILD_FLAGS) -packageAuthorizationProvider netrc CODE_SIGNING_ALLOWED=NO
 
 # Maintainers only, never in CI or during a latency or G0 measurement (add-llm-service D15): an optimized Debug
 # build, then HaloLLM's headless gate runner over every installed tier default in Halo's store (the runner's

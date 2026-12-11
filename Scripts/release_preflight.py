@@ -237,17 +237,23 @@ def stage_cache(destination):
     # Preserve the framework's relative links. Never dereference warmed cache links while copying.
     shutil.copytree(source, destination, symlinks=True)
     for link in destination.rglob("*"):
+        if link.name == ".git" and link.is_file() and not link.is_symlink():
+            prefix, _, target = link.read_text().strip().partition(": ")
+            checked = (link.parent / target).resolve()
+            if prefix != "gitdir" or not checked.is_relative_to(destination) or not checked.is_dir():
+                raise ValueError("SwiftPM Git directory escapes the private cache")
         if link.is_symlink():
             target = Path(os.readlink(link))
             if (not link.is_relative_to(destination / "artifacts") or target.is_absolute()
                     or not link.resolve().is_relative_to(destination / "artifacts")):
                 raise ValueError(f"symlinked release cache input: {link.relative_to(destination)}")
     # SwiftPM's shared Git clones reference their cache repository by absolute path.
-    for alternates in destination.glob("checkouts/*/.git/objects/info/alternates"):
+    for alternates in destination.rglob("objects/info/alternates"):
         paths = []
         for line in alternates.read_text().splitlines():
             path = Path(line)
-            if path.parent.parent != source / "repositories" or path.name != "objects":
+            if (path.parent.parent != source / "repositories" or path.name != "objects"
+                    or path.resolve() != path or not (destination / path.relative_to(source)).is_dir()):
                 raise ValueError("SwiftPM checkout alternates escape the warmed cache")
             paths.append(str(destination / path.relative_to(source)))
         alternates.unlink()
@@ -268,6 +274,11 @@ def compiler_inputs(commit):
     inputs = ["project.yml", ".xcode-version", "App", "AppTests", "Services", "Packages", "Design"]
     if output("/usr/bin/git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--", *inputs):
         raise ValueError("Xcode inputs differ from the requested commit")
+    # Check the bytes used by this process, even when the index hides working tree changes.
+    for name in ("Scripts/prepare-mlx-build.py", "Scripts/mlx_backport.py",
+                 "Scripts/patches/mlx-0.31.4/provenance.json", "Scripts/patches/mlx-0.31.4/paired.patch"):
+        if local_path(ROOT / name).read_bytes() != output("/usr/bin/git", "show", f"{commit}:{name}"):
+            raise ValueError(f"MLX build input differs from the requested commit: {name}")
     return lock_bytes
 
 
@@ -327,7 +338,17 @@ def build_fixture(action, inputs, lock_bytes, receipt, stage, cache, *, version_
                     settings.get("CURRENT_PROJECT_VERSION"))
         if action == "release-offline":
             archive = stage / "OfflineFixture.xcarchive"
-            subprocess.run([*command, "-jobs", "6", "archive", "-archivePath", archive], cwd=source, check=True)
+            from mlx_backport import apply_backport, backport_inputs, build_receipt, check_sources
+
+            pins, manifest, patch = backport_inputs(lock_bytes)
+            if cache != stage / "SourcePackages" or cache.resolve() != cache:
+                raise ValueError("MLX overlay requires the private staged cache")
+            if check_sources(cache, pins, manifest, must_be_patched=False):
+                raise ValueError("offline package cache must be pristine before preparation")
+            apply_backport(cache, pins, manifest, patch)
+            subprocess.run([*command, "-jobs", "2", "archive", "-archivePath", archive], cwd=source, check=True)
+            receipt["mlx"] = build_receipt(stage / "DerivedData", "Distribution", cache, pins, manifest,
+                                           lock_bytes, receipt["xcode"], "release-lane-archive")
             app = archive / "Products/Applications/Halo.app"
             metadata, nested, images = inspect_lane(app)
             problems = lane_problems("Distribution", metadata, nested, images, updater_profile="offline")

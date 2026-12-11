@@ -498,7 +498,8 @@ def hosted_products(stage):
     ):
         raise ValueError("test plan does not select the built HaloLLMEngineTests bundle")
     app = products / HOSTED_APP
-    return {"plan": str(plan.relative_to(stage)), "plan_sha256": sha256(plan),
+    compiler = stage / "DerivedData/mlx-Debug-build-for-testing.json"
+    return {"mlx_sha256": sha256(compiler), "plan": str(plan.relative_to(stage)), "plan_sha256": sha256(plan),
             "host_sha256": app_fingerprint(app), "test_bundle_sha256": app_fingerprint(app / HOSTED_BUNDLE),
             "engine_bundle_sha256": app_fingerprint(products / ENGINE_BUNDLE)}
 
@@ -509,11 +510,11 @@ def build_hosted(stage):
     commit = clean_source()
     stage.mkdir()
     subprocess.run(["make", "generate"], check=True)
-    subprocess.run(["xcodebuild", "build-for-testing", "-project", "Halo.xcodeproj", "-scheme", "Halo",
-                    "-configuration", "Debug", "-destination", "platform=macOS,arch=arm64",
-                    "-derivedDataPath", str(stage / "DerivedData"), "-clonedSourcePackagesDirPath", ".spm",
-                    "-onlyUsePackageVersionsFromResolvedFile", "-disableAutomaticPackageResolution",
-                    "-skipPackageUpdates", "-packageAuthorizationProvider", "netrc", "-jobs", "6",
+    derived = str(stage / "DerivedData")
+    subprocess.run([sys.executable, "-I", "-B", "Scripts/prepare-mlx-build.py", "build-for-testing", "Debug", derived,
+                    "-project", "Halo.xcodeproj", "-scheme", "Halo", "-configuration", "Debug",
+                    "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", derived,
+                    "-packageAuthorizationProvider", "netrc", "-jobs", "2",
                     "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual"], check=True)
     products = hosted_products(stage)
     if clean_source() != commit:

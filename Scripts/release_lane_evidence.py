@@ -11,7 +11,7 @@ import tempfile
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from release_package import app_fingerprint
+from release_package import app_fingerprint, sha256
 
 
 LANES = {"Debug", "Release", "Distribution"}
@@ -34,7 +34,7 @@ def evidence_directory(root, lane, commit):
 
 def build_product(root, lane, stage):
     derived = stage / "DerivedData"
-    settings = "BUILD_SETTINGS=-jobs 6 -disableAutomaticPackageResolution"
+    settings = "BUILD_SETTINGS=-jobs 2"
     if lane == "Distribution":
         archive = stage / "Distribution.xcarchive"
         command = ["release-lane-archive", f"LANE_ARCHIVE={archive}", f"LANE_DERIVED={derived}"]
@@ -45,7 +45,7 @@ def build_product(root, lane, stage):
     # Use the checked-in project graph rather than any previously generated project.
     subprocess.run(["make", "generate"], cwd=root, check=True)
     subprocess.run(["make", *command, settings], cwd=root, check=True)
-    return app
+    return app, derived / f"mlx-{lane}-{command[0]}.json"
 
 
 def build_lane_evidence(root, lane):
@@ -56,14 +56,15 @@ def build_lane_evidence(root, lane):
     result.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f"{lane}-", dir=result.parent) as temporary:
         stage = Path(temporary)
-        app = build_product(root, lane, stage)
+        app, compiler = build_product(root, lane, stage)
         fingerprint = app_fingerprint(app)
         if clean_commit(root) != commit:
             raise ValueError("source changed during the layout build")
         retained = stage / "evidence"
         retained.mkdir()
         shutil.move(app, retained / "Halo.app")
-        receipt = {"commit": commit, "configuration": lane, "mode": "unsigned-layout", "app_sha256": fingerprint}
+        shutil.move(compiler, retained / "mlx.json")
+        receipt = {"mlx_sha256": sha256(retained / "mlx.json"), "commit": commit, "configuration": lane, "mode": "unsigned-layout", "app_sha256": fingerprint}
         (retained / "lane-receipt.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
         retained.rename(result)
     return result
@@ -79,6 +80,8 @@ def verify_lane_evidence(root, lane):
     if receipt.get("commit") != commit or receipt.get("configuration") != lane or receipt.get("mode") != "unsigned-layout":
         raise ValueError("lane receipt does not match the source, configuration or unsigned layout mode")
     app = result / "Halo.app"
+    if sha256(result / "mlx.json") != receipt.get("mlx_sha256"):
+        raise ValueError(f"{lane} compiler evidence does not match its receipt")
     if app_fingerprint(app) != receipt.get("app_sha256"):
         raise ValueError(f"{lane} app does not match its receipt")
     return app
