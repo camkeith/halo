@@ -148,6 +148,41 @@ import Testing
         #expect(state.destination == .section(.calendar))
     }
 
+    @Test(arguments: [Calendar.Identifier.gregorian, .hebrew])
+    func homeCollectionModesKeepARollingLensAcrossMonths(_ identifier: Calendar.Identifier) throws {
+        var civilCalendar = Calendar(identifier: identifier)
+        civilCalendar.timeZone = calendar.timeZone
+        civilCalendar.firstWeekday = 1
+        let monthStart = try #require(civilCalendar.dateInterval(of: .month, for: december(7))?.start)
+        func day(_ offset: Int) throws -> Date {
+            try #require(civilCalendar.date(byAdding: .day, value: offset, to: monthStart))
+        }
+        let first = try day(-4)
+        let last = try day(2)
+        let next = try day(3)
+        let snapshot = LibrarySnapshot(dictations: [
+            LibraryItem(id: "before", title: "Earlier dictation", createdAt: try day(-5)),
+            LibraryItem(id: "first", title: "First dictation in the range", createdAt: first),
+            LibraryItem(id: "last", title: "Last dictation in the range", createdAt: last),
+            LibraryItem(id: "next", title: "Next dictation", createdAt: next),
+        ])
+        var state = LibraryWindowState(registry: .shipping, snapshot: snapshot, calendar: civilCalendar, fixedNow: last)
+        state.setMode(.timeline)
+        state.chooseLensRangePreset(.last7Days)
+        #expect(first < monthStart && monthStart < last)
+        #expect(state.effectiveLens.range == DateInterval(start: first, end: next))
+        #expect(state.timelineDays.flatMap(\.rows).map(\.itemID) == ["last", "first"])
+
+        state.setMode(.list)
+        #expect(state.lens.rangePreset == .last7Days)
+        #expect(state.listRows.map(\.itemID) == ["last", "first"])
+        state.fixedNow = next
+        #expect(state.listRows.map(\.itemID) == ["next", "last"])
+        state.setMode(.timeline)
+        #expect(state.timelineDays.flatMap(\.rows).map(\.itemID) == ["next", "last"])
+        #expect(state.lens.rangePreset == .last7Days)
+    }
+
     @Test func aFixedRangeCanMatchAPresetWithoutBecomingRelative() {
         var state = state()
         state.fixedNow = december(7)

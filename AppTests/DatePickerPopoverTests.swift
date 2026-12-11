@@ -773,6 +773,29 @@ import Testing
         #expect(rig.pickerWindow?.frame == frame)
     }
 
+    @Test func rangePickerTodayKeyReturnsFromAnotherMonthWithoutApplying() async throws {
+        let host = PickerHost()
+        let march = DateInterval(start: D.date(2027, 3, 8), end: D.date(2027, 3, 11))
+        host.rangeState = DatePickerState(range: march, now: D.now, calendar: D.calendar)
+        let rig = try await PickerRig(host: host)
+        defer { rig.close() }
+        host.rangeOpen = true
+        try await rig.waitForTypedLine()
+        try await requirePickerCondition("the opening month to be March 2027") {
+            rig.pickerItems.contains { $0.label == "March 2027" }
+        }
+
+        try await rig.leaveTypedLineWithDownArrow()
+        try await rig.press(.character("t"))
+        let expected = DateInterval(start: D.date(2026, 12, 7), end: D.date(2026, 12, 8))
+        try await requirePickerCondition("T to show December and select only today") {
+            rig.pickerItems.contains { $0.label == "December 2026" } && host.rangeState.range == expected
+        }
+        #expect(host.range == nil)
+        try await rig.press(.returnKey)
+        try await rig.waitForCommit { host.range == expected }
+    }
+
     @Test func releasingARangeDragOutsideKeepsTheHighlightedDays() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }

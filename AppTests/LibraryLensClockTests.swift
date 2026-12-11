@@ -51,6 +51,14 @@ import Testing
         #expect(priorRow.excerpt != nil)
         model.state.selection = [priorRow.id]
         #expect(model.state.selectedDictationIDs == ["first"])
+        let controller = MainWindowController(model: model)
+        let window = controller.window
+        defer { window.close() }
+        window.orderFront(nil)
+        try await waitFor {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return (collectionTable(in: window)?.numberOfRows ?? 0) > 0
+        }
 
         clock.now = dec8
         // A read can happen before macOS delivers its day-change notification.
@@ -68,8 +76,17 @@ import Testing
         #expect(model.state.search == nil)
         #expect(model.state.visibleRowIDs.isEmpty)
         #expect(model.state.selectedDictationIDs.isEmpty)
+        // The old excerpt's row owns its Open and Copy controls. It must unmount while the new reply is held.
+        try await waitFor {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return collectionTable(in: window) == nil
+        }
         await stub.releaseReplacement()
         try await waitFor { model.state.search?.groups.first?.rows.first?.createdAt == dec2 }
+        try await waitFor {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return (collectionTable(in: window)?.numberOfRows ?? 0) > 0
+        }
         #expect(await stub.requests.map(\.range) == [previous, previous, expected])
 
         await stub.releaseOldReply()
