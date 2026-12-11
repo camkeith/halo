@@ -45,7 +45,15 @@ The section SHALL offer Day (one wide column with a 280 pt day ledger pane listi
 
 #### Scenario: Year shading
 - **WHEN** Year view shows a year with busy and empty days
-- **THEN** each day is shaded in one of four neutral steps by its event count, never in a calendar color or gold, today has the graphite tab, a click on a day opens Day and a double-click on a month opens Month
+- **THEN** each day is shaded in one of four neutral steps by its event count, never in a calendar color or gold, today has the graphite tab, and a click on a day opens Day on that date
+
+#### Scenario: Year month title
+- **WHEN** the user hovers over a Year month title
+- **THEN** a neutral fill appears on the title and clears on exit, with the current view, focus and selection preserved
+- **WHEN** the user clicks the title once or activates the focused title button with Return, Space or its accessibility action
+- **THEN** Month opens once on the year and month named by the button
+- **WHEN** the user drags or scrolls across the title
+- **THEN** Year stays open
 
 ### Requirement: Calendar header
 A pinned header SHALL show, in order: the previous chevron, Today and the next chevron as one fixed-width group; the period title in Archivo 20 pt (wdth 112) as a button that opens Go to Date; and on the trailing edge the hidden button when anything is hidden (named as in calendar-popovers), the time zone menu when Time zone support is on, and the Day, Week, Month, Year segmented control at small size with text segments whose tooltips name both chords.
@@ -387,13 +395,19 @@ No event column in Day or Week SHALL be narrower than 60 pt. When a cluster need
 - **WHEN** five events overlap from 2:00 to 4:00 PM in a 150 pt wide day
 - **THEN** one event column and a "+4 more" block are drawn, each at least 60 pt wide, and clicking "+4 more" opens a popover listing all five events
 
-### Requirement: Click selects and opens timed event details in Day and Week
-A single click or double-click on a timed event block SHALL select it and show its details in Day's ledger or Week's anchored popover.
+### Requirement: Select and open event details in Day, Week and Month
+A single primary click or double-click on a timed event or all-day/multi-day bar SHALL select the occurrence and show it in Day's ledger or Week's anchored popover. A completed primary click on a Month event pill SHALL select its current occurrence and open its detail popover at that pill. A Week bar or Month pill SHALL open on the first completed click without waiting for a second click. An opening double-click SHALL show exactly one popover.
 
-#### Scenario: Select a bar, Month pill, meeting or recording
-- **WHEN** the user clicks an all-day or multi-day bar segment, a Month pill, or a meeting or recording block once
+#### Scenario: Select a meeting or recording
+- **WHEN** the user clicks a meeting or recording block once
 - **THEN** the object is selected
 - **AND** its details fill the ledger in Day view, while in other views the click opens nothing
+
+#### Scenario: Day bar keeps focus in the grid
+- **WHEN** the user clicks a Day all-day or multi-day bar once
+- **THEN** the occurrence fills the ledger and focus stays in the grid
+- **WHEN** the user double-clicks it or activates its details by keyboard
+- **THEN** focus moves into the ledger and no event popover opens
 
 #### Scenario: Open details by double-click or keyboard
 - **WHEN** the user double-clicks an object or presses Return, Space or ⌘I with it selected
@@ -409,9 +423,29 @@ A single click or double-click on a timed event block SHALL select it and show i
 - **WHEN** the user clicks a timed event block once in Week
 - **THEN** the block is selected with the graphite outline and its anchored detail popover opens
 
-#### Scenario: Double-click a Month pill
-- **WHEN** the user double-clicks a pill in Month
-- **THEN** that event's popover opens with its arrow on the pill
+#### Scenario: Open a Month pill
+- **WHEN** the user clicks a pill once in Month
+- **THEN** that exact occurrence is selected and one popover opens with its arrow on the clicked pill
+- **WHEN** the user presses Esc
+- **THEN** the popover closes and focus returns to that same pill
+- **WHEN** the user presses Return or Space on the focused pill, invokes its Show Event Details accessibility action, or invokes ⌘I or Event › Get Info for the selected pill
+- **THEN** one popover opens for that occurrence at that pill
+
+#### Scenario: Open the visible Week bar segment
+- **WHEN** the user completes a primary click on the Wednesday segment of a multi-day Week bar
+- **THEN** the occurrence is selected and one detail popover opens at Wednesday
+- **WHEN** the user opens the selected bar by keyboard after dismissal
+- **THEN** the popover opens at the first visible day segment
+- **WHEN** the user presses without releasing, drags, moves the strip, right-clicks or Control-clicks the bar
+- **THEN** the gesture does not open event details
+
+#### Scenario: Hover on event anchors
+- **WHEN** the pointer enters or leaves a Month pill or a Week all-day or multi-day bar in either appearance
+- **THEN** the target's hover fill appears or clears without changing focus or selection or opening details, and the bar loses its hover fill while the strip moves
+
+#### Scenario: Stale occurrence activation
+- **WHEN** the targeted Month pill or Week bar occurrence key disappears, or calendar access is lost before activation completes
+- **THEN** no event details open for that occurrence or another occurrence in its series
 
 #### Scenario: Tick and "+N more"
 - **WHEN** the user clicks a dictation tick once, then clicks a "+2 more" block once

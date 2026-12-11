@@ -20,9 +20,11 @@ Every calendar popover except Go to Date SHALL be shown by one `CalendarPopoverC
 ### Requirement: Anchor rect
 The positioning rect SHALL be the anchor clipped to the visible area: an event block's visible rect; the clicked segment of a multi-day or all-day bar, or its first visible segment when opened by keyboard; a 44 pt band at the top of the visible part of a block taller than the viewport; or the frame of a Month pill, a Month "+N more" label, a cluster's "+N more" block, a dictation tick, the period title or the hidden-calendars button.
 
-#### Scenario: Multi-day bar
-- **WHEN** the user clicks the Wednesday segment of a Monday-to-Friday all-day bar and presses Return
+#### Scenario: Multi-day bar pointer and keyboard anchors
+- **WHEN** the user clicks the Wednesday segment of a Monday-to-Friday all-day bar once in Week
 - **THEN** the popover's arrow points at the Wednesday segment
+- **WHEN** the user dismisses it, then presses Return with the bar selected and Tuesday the first visible segment
+- **THEN** the arrow points at Tuesday
 
 #### Scenario: Tall block
 - **WHEN** the user opens a block taller than the visible grid
@@ -82,8 +84,8 @@ A popover SHALL open at its final size whenever its data is available. The event
 - **WHEN** the detail arrives in 20 ms
 - **THEN** the popover appears once with all rows and never resizes
 
-#### Scenario: Detail ready by the double-click
-- **WHEN** the user clicks an event once and double-clicks it 300 ms later while the detail takes 150 ms
+#### Scenario: Detail ready before keyboard activation
+- **WHEN** keyboard navigation selects an event and the user presses Return 300 ms later while the detail takes 150 ms
 - **THEN** the popover opens with every row filled and no skeleton line
 
 ### Requirement: Late detail changes the height once
@@ -112,17 +114,23 @@ Popovers SHALL use application-defined behavior with one local mouse-down monito
 
 #### Scenario: Click another block
 - **WHEN** an event popover is open and the user clicks a different block once
-- **THEN** the popover closes and the clicked block is selected; if it is a timed event in Week, its detail popover opens
+- **THEN** the popover closes and the clicked block is selected. A Week event block, a Week all-day or multi-day bar segment or a Month event pill opens the newly clicked occurrence on that same completed click
 
 #### Scenario: Click the floating bar
 - **WHEN** an event popover is open and the user clicks the floating bar's pause button
 - **THEN** the popover stays open
 
 ### Requirement: Clicks on anchors while open
-A double-click on another block SHALL close the popover on its first click and open that block's popover on its second, both without animation. A click on a header anchor while its popover is open SHALL close it without reopening it.
+A primary click on another Week event or Month pill SHALL open details on the clicked anchor. An opening double-click on a Week bar or Month pill SHALL open once. A later click on its own anchor SHALL close the popover, preserve selection and leave it closed. A double-click on a different meeting or recording block SHALL close on the first click and open on the second without animation. A click on an open header anchor SHALL close its popover without reopening it.
 
-#### Scenario: Double-click another block
-- **WHEN** an event popover is open and the user double-clicks a different block
+#### Scenario: Double-click a Week bar or Month pill
+- **WHEN** the user double-clicks a Week bar segment or Month pill with its popover closed
+- **THEN** the first completed click opens its details and the second leaves the same popover visible once at the same anchor
+- **WHEN** the user later clicks that anchor once
+- **THEN** the popover closes and stays closed, with the occurrence still selected
+
+#### Scenario: Double-click another meeting or recording block
+- **WHEN** an event popover is open and the user double-clicks a different meeting or recording block
 - **THEN** the popover closes on the first click without animation and opens on the second click at that block, without animation, showing that block's content
 
 #### Scenario: Click the period title while Go to Date is open
