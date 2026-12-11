@@ -37,6 +37,22 @@ import Testing
         #expect(rig.editedText == "")
     }
 
+    @Test func returnOpensStartAndTypingTomorrowCommitsWithItsTime() async throws {
+        let host = PickerHost()
+        host.focusStartOnOpen = true
+        let rig = try await PickerRig(host: host)
+        defer { rig.close() }
+        try await requirePickerCondition { rig.window.isKeyWindow && host.startIsFocused && rig.pickerWindow == nil }
+        try await rig.press(.returnKey)
+        try await requirePickerCondition("a native editor in the key picker (\(rig.report))") {
+            guard let picker = rig.pickerWindow, NSApp.keyWindow === picker else { return false }
+            return editedField(picker) != nil
+        }
+        try await rig.type("tomorrow")
+        try await rig.press(.returnKey)
+        try await rig.waitForCommit { host.start == D.date(2026, 12, 8, 15, 0) }
+    }
+
     @Test func gridStartsOnTheSelectedDay() async throws {
         let rig = try await PickerRig()
         defer { rig.close() }
@@ -1117,34 +1133,36 @@ import Testing
     }
 
     var mode: DatePickerState.Mode? {
-        guard let content = pickerContent else { return nil }
-        return switch content.frame.height {
-        case DatePickerLayout.contentHeight(for: .range): .range
-        case DatePickerLayout.contentHeight(for: .date): .date
-        default: .dateAndTime
+        guard let content = pickerWindow?.contentView,
+            let line = textField(DatePickerIdentifier.typedLine, in: content)
+        else { return nil }
+        if (line.placeholderString ?? line.placeholderAttributedString?.string) == DatePickerState.rangePlaceholder {
+            return .range
         }
+        return textField(DatePickerIdentifier.time, in: content) == nil ? .date : .dateAndTime
     }
 
-    /// The typed line sits above the month grid; the optional time editor sits below it.
-    private func textField(_ id: String, in content: NSView) -> NSTextField? {
-        let fields = allViews(in: content).compactMap { $0 as? NSTextField }.filter {
-            $0.isEditable && !$0.isHiddenOrHasHiddenAncestor && !$0.bounds.isEmpty
-        }.sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
-        guard fields.count == (mode == .dateAndTime ? 2 : 1) else { return nil }
-        switch id {
-        case DatePickerIdentifier.typedLine: return fields.first
-        case DatePickerIdentifier.time: return fields.count == 2 ? fields.last : nil
+    private func fieldID(_ field: NSTextField) -> String? {
+        let id = field.accessibilityIdentifier()
+        if id == DatePickerIdentifier.typedLine || id == DatePickerIdentifier.time { return id }
+        switch field.placeholderString ?? field.placeholderAttributedString?.string {
+        case DatePickerState.datePlaceholder, DatePickerState.rangePlaceholder: return DatePickerIdentifier.typedLine
+        case "Time": return DatePickerIdentifier.time
         default: return nil
         }
     }
 
+    private func textField(_ id: String, in content: NSView) -> NSTextField? {
+        allViews(in: content).compactMap { $0 as? NSTextField }.first {
+            $0.isEditable && !$0.isHiddenOrHasHiddenAncestor && fieldID($0) == id
+        }
+    }
+
     private var nativeEditingFieldID: String? {
-        guard let picker = pickerWindow, picker.isKeyWindow, NSApp.keyWindow === picker, let content = pickerContent,
-            let editing = editedField(picker)
+        guard let picker = pickerWindow, NSApp.keyWindow === picker, let editing = editedField(picker),
+            editing.window === picker
         else { return nil }
-        if editing === textField(DatePickerIdentifier.typedLine, in: content) { return DatePickerIdentifier.typedLine }
-        if editing === textField(DatePickerIdentifier.time, in: content) { return DatePickerIdentifier.time }
-        return nil
+        return fieldID(editing)
     }
 
     var typedLineIsEditing: Bool {
@@ -1385,7 +1403,10 @@ import Testing
     while !condition(), clock.now < deadline {
         try await Task.sleep(for: .milliseconds(20))
     }
-    try #require(condition(), "Timed out waiting for \(expectation())", sourceLocation: sourceLocation)
+    let satisfied = condition()
+    guard !satisfied else { return }
+    let failure = "Timed out waiting for \(expectation())"
+    try #require(satisfied, "\(failure)", sourceLocation: sourceLocation)
 }
 
 /// One element of the accessibility tree as VoiceOver reads it.
