@@ -68,6 +68,8 @@ The vendor script (task 2.1) downloads the `v4.20.0` tag archive, checks that `C
 
 2026-12-04: the upstream `VERSION` file is the SQLite version `3.54.1`, not the SQLCipher version. `CIPHER_VERSION_NUMBER` is `4.20.0`, and that is what `PRAGMA cipher_version` reports. The working amalgamation command is `./configure --with-tempstore=yes --fts5` then `make sqlite3.c`. Autosetup's flag is `--fts5`; it does not offer `--enable-fts5`, and this configure does not probe `-lcrypto`. `SQLITE_ENABLE_DBPAGE_VTAB` is in the list because the secure-delete proof walks decrypted pages, including freelist pages, through `sqlite_dbpage`. `SQLCIPHER_OMIT_DEFAULT_LOGGING` keeps `sqlcipher_extra_init` from installing the default WARN logger before any connection can run a pragma. CommonCrypto's symbols come from libSystem; `-lcommonCrypto` does not resolve. The public `sqlite3.h` defines `SQLITE_HAS_CODEC` itself, because Swift rebuilds the clang module without the target's `cSettings` and would otherwise hide `sqlite3_key`.
 
+To regenerate the Halo amalgamation, first reproduce the unpatched SHA-256 `8cd2347d18886fee4651153fabeeeffb7cec008700987dab1c00261febc4220f` using the pinned tag and configure command above. Then apply both Halo edits to the generated `sqlite3.c`. Initialize `default_hmac_algorithm` to `SQLCIPHER_HMAC_SHA256` so each codec inherits the on-disk profile at attachment. In `unixOpen`, obtain the PID once, compare it with `AtomicLoad(&randomnessPid)`, and on change use `AtomicStore` before the existing PRNG reset. In `unixRandomness`, publish the local PID with `AtomicStore` and use the local value and size in the time/PID fallback. Check the resulting SHA-256 against the dependency pin below.
+
 Runtime proof, after the key is applied: `PRAGMA cipher_version` has prefix `4.20.0` (the community build reports `4.20.0 community`), `PRAGMA cipher_provider` is `commoncrypto`, and `PRAGMA compile_options` contains `HAS_CODEC`, `ENABLE_FTS5`, `TEMP_STORE=2`, and `OMIT_LOAD_EXTENSION`.
 
 Alternative rejected: depend on `SQLCipher.swift` 4.20.0 and uncomment GRDB's stock fork lines. That embeds `SQLCipher.framework`. gap-swift-stack-parity-integration section 10.2 shows dyld refusing that framework in an ad hoc hardened app. Release stays ad hoc until row 24 (add-dev-signing D8). A static library has no separate Team ID, so library validation does not apply to it. Debug keeps the existing library-validation exception for `Halo.debug.dylib` (add-dev-signing D7). This change does not add another reason for that exception.
@@ -91,6 +93,8 @@ Replace the system library with a C target still named `GRDBSQLite`, so the exis
 Add `useRawKey(_ key: Data)` on `Database` next to `usePassphrase`. It requires `key.count == 32`. It builds a 67-byte buffer: `x'`, 64 lowercase hex digits, and a closing `'`. That is `key_sz * 2 + 3` in `sqlcipher_cipher_ctx_key_derive` (SQLCipher 4.20.0). A 66-byte buffer has no closing quote, so SQLCipher does not treat it as a raw key and runs PBKDF2 on the text. The helper passes that buffer to `sqlite3_key` and `resetBytes` the buffer before return. It does not build a `String`, and it does not call `usePassphrase`: the `String` overload only wipes the `Data` copy it allocates, and `usePassphrase(_ data: Data)` does not wipe the caller's buffer. Passing the raw 32 bytes to `sqlite3_key` would run PBKDF2 (about 102 ms per connection in the gap report). `Packages/HaloData/Sources` must not call `usePassphrase`. The lint guard checks that.
 
 2026-12-04: `PRAGMA kdf_iter` stays `256000` for a raw key. It is the configured iteration count, not evidence that derivation ran. The raw-key branch still derives the HMAC key with `fast_kdf_iter` (2). That is not the passphrase KDF. The proof is a reopen: an independently built 67-byte literal opens the file, and a 66-byte buffer, the bare 32 bytes, and the 64 hex digits alone do not. `GRDBSQLite` includes `Vendor/SQLCipher/include/halo_sqlite3.h` by a relative path. A `headerSearchPath` outside the package root is rejected by SwiftPM. Four upstream comment em dashes in the GRDB drop were replaced so the repo hygiene check can pass.
+
+At the first call to `Database.openConnection`, a lazy Swift static constant runs `sqlite3_initialize()` once. All GRDB connections check its stored result before `sqlite3_open_v2`. This lets callers configure `Database.logError` before the first open and ensures concurrent first opens observe completed initialization. An initialization failure propagates as the same `DatabaseError` result code for all opens in that process.
 
 The fork tracks GRDB security fixes by re-vendoring a tag and re-applying this diff. It does not drift from a live branch. No newer tag exists as of 2026-12-04.
 
@@ -166,19 +170,17 @@ First-run and failure rules:
 
 `Configuration.maximumReaderCount = 1` (one writer and one reader). In `prepareDatabase`, in this order:
 
-1. `PRAGMA cipher_log_level = NONE`.
-2. `PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256` (a keying parameter, before the key).
-3. `useRawKey` with `K_db`.
-4. Read `cipher_version`, `cipher_provider`, and `cipher_hmac_algorithm`. A mismatch throws `cipherMismatch` and closes.
-5. `PRAGMA secure_delete = ON`, `PRAGMA temp_store = MEMORY`, `PRAGMA cache_size = -131072` (128 MB per connection), `PRAGMA mmap_size = 0`. Read them back. `secure_delete` must be 1, `temp_store` must be 2, and `mmap_size` must be 0, or the open throws `cipherMismatch`.
+1. `useRawKey` with `K_db`.
+2. Read `cipher_version`, `cipher_provider`, and `cipher_hmac_algorithm`. A mismatch throws `cipherMismatch` and closes.
+3. `PRAGMA secure_delete = ON`, `PRAGMA temp_store = MEMORY`, `PRAGMA cache_size = -131072` (128 MB per connection), `PRAGMA mmap_size = 0`. Read them back. `secure_delete` must be 1, `temp_store` must be 2, and `mmap_size` must be 0, or the open throws `cipherMismatch`.
 
 Two connections at 128 MB are the 256 MB cap. D15's figure is the cap for the pool, not an allocation of 256 MB on every connection. `prepareDatabase` sets `PRAGMA cache_size = -131072` and reads it back; a mismatch throws `cipherMismatch`. The open log builds `cacheCapKiB` from that read-back times the connection count (`readerCount + 1`), which is 262144 for this pool. It does not hardcode the cap. GRDB's own `validateSQLCipher` runs `PRAGMA cipher_version` before `prepareDatabase`; that pragma does not set keying parameters. `busyMode` stays `.immediateError`. A `SQLITE_BUSY` from `wal_checkpoint(TRUNCATE)` throws `checkpointIncomplete`, not `fileSystem`.
 
 Public store methods take one exclusive turn. `close`, a second `open`, and a delete cannot run in the gap where the actor is suspended on `pool.write`, `pool.read`, or the key store. GRDB still serializes SQL on one pool. An outside pool can hold a reader, and that is the `SQLITE_BUSY` case above.
 
-`PRAGMA cipher_log` is never enabled. SQLCipher trace logs can include key material. SQLCipher 4.6 and later also writes to the unified log at WARN by default, on Apple platforms, without that pragma. `PRAGMA cipher_log_level = NONE` turns that logger off. The guard test greps Swift sources under `Packages/HaloData/Sources` for `enableCipherLogging` and `cipher_log`. `cipher_log_level = NONE` is the one allowed hit. The amalgamation and the GRDB fork are not part of that grep: they contain the logger implementation. `SQLCIPHER_OMIT_DEFAULT_LOGGING` keeps the process-wide default at NONE before the first pragma runs.
+SQLCipher trace logs can include key material. The vendored SQLCipher build defines `SQLCIPHER_OMIT_DEFAULT_LOGGING`, so the process-wide log level starts at NONE. Each connection leaves that global alone because changing it can race with other connections reading it. The source guard rejects SQLCipher logging pragmas and GRDB logging methods under `Packages/HaloData/Sources`. OpenTests reads back NONE.
 
-2026-12-04: `PRAGMA cipher_hmac_algorithm` is applied only when a codec context already exists, and the context is created by the key. Setting it before `useRawKey` is ignored and the readback stays `HMAC_SHA512`. `PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256` is the statement that runs first. The readback is still `PRAGMA cipher_hmac_algorithm`.
+The vendored codec starts with HMAC_SHA256 before key attachment. SQLite reserves 48 bytes on each page for the IV and MAC. Changing the codec after attachment can leave SQLite's page reserve at 80 bytes even when the codec reports SHA256. OpenTests checks both the algorithm and the decrypted page-one reserve byte.
 
 Before opening an existing file, read its first 16 bytes. If they are `SQLite format 3\0`, throw `plaintextDatabase` and do not create a pool. After migrate, read them again. A silent plaintext database fails even if SQLCipher returned success.
 
@@ -384,7 +386,7 @@ Checked on 2026-12-04. No SwiftPM URL dependency is added.
 | Component | Pin | License | Notes |
 |---|---|---|---|
 | GRDB | tag `v7.12.1`, commit `ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d` | MIT (`LICENSE` in the vendor tree) | Latest release on that date. Fork diff is D2 |
-| SQLCipher | tag `v4.20.0`, commit `355d4db92d3404e71faa8088d071a71d767807f4` | BSD-3-Clause (`LICENSE.txt` in the vendor tree) | Amalgamation SHA-256 `8cd2347d18886fee4651153fabeeeffb7cec008700987dab1c00261febc4220f` (2026-12-04). The upstream license text does not contain the letters BSD; the copy is prefixed with `BSD-3-Clause License` |
+| SQLCipher | tag `v4.20.0`, commit `355d4db92d3404e71faa8088d071a71d767807f4` | BSD-3-Clause (`LICENSE.txt` in the vendor tree) | Halo-patched amalgamation SHA-256 `6b597b10017c22d81c06541169d358cde8c3abf75caa99c42fcaa297b2e03e01` (2026-12-11). The upstream license text does not contain the letters BSD; the copy is prefixed with `BSD-3-Clause License` |
 | SQLCipher 4.21.0 | not used | BSD-3-Clause | Maintenance release, 2026-12-01. Open question 1 |
 | SQLCipher.swift | not used | BSD-style community license on the Swift package | Dynamic framework. Rejected in D1 |
 
@@ -426,7 +428,7 @@ All five findings were confirmed and applied. None was rejected.
 1. **Secure delete (blocking).** D7 and `SecureDeleteTests` now walk every decrypted page, including freelist pages, after a truncate checkpoint whose frame counts are both 0, and fail unless `secure_delete` is 1. A second database with `secure_delete` off still contains the token, so the walk is not a ciphertext scan. `OpenTests` reads back `secure_delete`, `temp_store`, and `mmap_size`.
 2. **Crypto-shred checkpoint (important).** The delete commits, then `TRUNCATE` must report both frame counts as 0, and only then is the audio file unlinked. `CryptoShredTests` searches decrypted pages for the wrapped-key bytes.
 3. **Raw key length (important).** `useRawKey` builds a 67-byte buffer, passes it to `sqlite3_key`, and wipes it. `kdf_iter` stays 256000 either way, so the proof is the independent reopen described in D2.
-4. **Cipher log level (nit).** Connections run `PRAGMA cipher_log_level = NONE`, and the source grep allows that statement. `SQLCIPHER_OMIT_DEFAULT_LOGGING` keeps the library default off before the pragma.
+4. **Cipher log level (nit).** D5 uses the build-time default and guards against per-connection setters.
 5. **Smoke binding (blocking).** Check 15 and task 11.1 `nm` `Halo.debug.dylib`, require a non-undefined `_sqlite3_open_v2`, and reject `libsqlite3` and `SQLCipher.framework` with `otool -L` and `find`. A missing symbol fails the command.
 
 Schema v1 SHA-256, recorded 2026-12-04: `f06dcfa3ff974a43a170288d74ac5f830a48e25d14e04e37ad8cf3565da554f7`. Pin re-check the same day: GRDB `v7.12.1` is still the latest tag; SQLCipher tags newer than `v4.20.0` are `v4.21.0` and the `v5.0.0` betas and rc, already listed above and not adopted. The recovery-key screen remains an open owner decision. This change does not build it.

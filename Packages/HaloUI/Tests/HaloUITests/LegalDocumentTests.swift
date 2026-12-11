@@ -73,7 +73,7 @@ import Testing
             #expect(text.contains("30 days unless you change it"))
             #expect(text.contains("dictation history"))
             #expect(text.contains("no recovery-key screen"))
-            #expect(text.contains("no Offline switch"))
+            #expect(text.contains("Offline in Settings › Privacy pauses managed model downloads"))
             #expect(!text.contains("not written into that library"))
             #expect(!text.contains("does not keep the dictation audio"))
             #expect(!text.contains("does not keep that audio"))

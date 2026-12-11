@@ -14,6 +14,7 @@ public struct MainWindowView: View {
     private let actions: LibraryActions
     private let ownerView: @MainActor (LibraryItemRef) -> AnyView?
 
+    @State private var dictationViewport = DictationTimelineViewport()
     @State private var searchPresented = false
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,6 +42,7 @@ public struct MainWindowView: View {
                     state: $state, actions: actions, ownerView: ownerView, searchPresented: searchPresented,
                     canOpen: canOpen
                 )
+                .environment(\.dictationTimelineViewport, dictationViewport)
                 .navigationTitle(state.title)
                 .navigationSubtitle(state.subtitle)
                 .navigationDestination(for: LibraryRoute.self) { route in
@@ -70,6 +72,12 @@ public struct MainWindowView: View {
             if !alert.isNotice { Button("Cancel", role: .cancel) {} }
         } message: { alert in
             if let message = state.copy(for: alert).message { Text(message) }
+        }
+        .task(id: state.path) {
+            guard state.path.isEmpty else { return }
+            await dictationViewport.restoreOnReturn(
+                showingTimeline: state.destination == .section(.dictations) && state.mode == .timeline
+                    && !state.isSearching)
         }
         .environment(\.libraryLens, state.lens)
         // The hosting controller makes this the window's minimum size (design.md R17).
@@ -300,7 +308,7 @@ private struct LibraryDetailRoot: View {
             }
         case .items:
             switch state.mode {
-            case .list: LibraryTableView(state: $state, actions: actions, canOpen: canOpen)
+            case .list: LibraryTableView(state: $state, rows: state.listRows, actions: actions, canOpen: canOpen)
             case .calendar: CalendarView(state: $state)
             default: LibraryTimelineView(state: $state, actions: actions, canOpen: canOpen)
             }
