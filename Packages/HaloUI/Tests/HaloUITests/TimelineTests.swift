@@ -1,11 +1,33 @@
 import Foundation
 import Testing
 
+import class SwiftUI.ImageRenderer
+import protocol SwiftUI.View
+
 @testable import HaloUI
 
 @Suite struct TimelineTests {
     private let losAngeles = LibraryTestSupport.calendar("America/Los_Angeles")
     private let now = LibraryTestSupport.now
+
+    @Test @MainActor func copyConfirmationTakesPrecedenceWhileRetrying() throws {
+        func rowImage(copied: Bool, transcribing: Bool) throws -> Data {
+            let row = TimelineRowView(
+                time: "10:00", title: "Dictation", caption: nil, copied: copied, label: "Dictation",
+                transcribing: transcribing, copy: {})
+            let renderer = ImageRenderer(content: row.frame(width: 400, height: 48))
+            let image = try #require(renderer.cgImage)
+            return try #require(image.dataProvider?.data as Data?)
+        }
+
+        let confirmation = try rowImage(copied: true, transcribing: false)
+        let retryConfirmation = try rowImage(copied: true, transcribing: true)
+        #expect(retryConfirmation.elementsEqual(confirmation))
+        let retryWithoutConfirmation = try rowImage(copied: false, transcribing: true)
+        #expect(!retryWithoutConfirmation.elementsEqual(confirmation))
+        let idle = try rowImage(copied: false, transcribing: false)
+        #expect(!retryWithoutConfirmation.elementsEqual(idle))
+    }
 
     @Test func dayHeadersAtTheFixedInstant() {
         let snapshot = LibrarySnapshot(dictations: [

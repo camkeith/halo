@@ -38,7 +38,7 @@ struct LibraryTimelineView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand(perform: copySelectionCommand(state: state, actions: actions))
+        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
     }
 
 }
@@ -249,10 +249,10 @@ struct TimelineRowView: View {
     /// Copy, or the Writing motion while a transcription runs, in a slot every row reserves.
     @ViewBuilder private var trailingSlot: some View {
         ZStack {
-            if transcribing {
-                TranscribingMark(size: 16)
-            } else if let copy {
+            if let copy, copied || !transcribing {
                 LedgerCopyButton(copied: copied, hovered: hovering, action: copy)
+            } else if transcribing {
+                TranscribingMark(size: 16)
             }
         }
         .frame(width: Self.trailingSlot, alignment: .trailing)
@@ -397,12 +397,14 @@ extension View {
 
 /// Edit › Copy on the selection: the dictations' text, in row order (D3). The App writes the pasteboard after the
 /// store answers, so the empty provider list here never races it.
-@MainActor func copySelectionCommand(state: LibraryWindowState, actions: LibraryActions) -> (() -> [NSItemProvider])? {
-    guard !state.selection.isEmpty else { return nil }
-    let ids = state.selectedDictationIDs
-    guard !ids.isEmpty else { return nil }
+@MainActor func copySelectionCommand(state: Binding<LibraryWindowState>, actions: LibraryActions)
+    -> (() -> [NSItemProvider])?
+{
+    let current = state.wrappedValue
+    guard !current.selection.isEmpty, !current.selectedDictationIDs.isEmpty else { return nil }
     return {
-        actions.copyDictations(ids)
+        let ids = state.wrappedValue.selectedDictationIDs
+        if !ids.isEmpty { actions.copyDictations(ids) }
         return []
     }
 }
@@ -557,7 +559,7 @@ struct LibraryTableView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand(perform: copySelectionCommand(state: state, actions: actions))
+        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
     }
 
     private func cell<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {

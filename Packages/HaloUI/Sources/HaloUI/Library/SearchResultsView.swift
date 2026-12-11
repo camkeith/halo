@@ -43,7 +43,7 @@ struct SearchResultsView: View {
             } primaryAction: { ids in
                 openFirst(ids, state: &state, canOpen: canOpen)
             }
-            .onCopyCommand(perform: copySelectionCommand(state: state, actions: actions))
+            .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
         }
     }
 

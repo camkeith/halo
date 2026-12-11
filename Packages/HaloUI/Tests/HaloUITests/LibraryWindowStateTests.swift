@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import struct SwiftUI.Binding
+
 @testable import HaloUI
 
 /// The window state the views draw and change (design.md D2 to D7, D10, D13).
@@ -89,6 +91,7 @@ import Testing
 
     @Test @MainActor func copyFollowsRowOrder() throws {
         var state = state(.shipping)
+        let binding = Binding(get: { state }, set: { state = $0 })
         state.snapshot.dictations.append(LibraryItem(id: "audio", title: "Dictation", createdAt: now))
         var copied: [String] = []
         let actions = LibraryActions(copyDictations: { copied = $0 })
@@ -102,17 +105,24 @@ import Testing
         #expect(state.selection.isEmpty)
 
         state.selection = ["dictation:audio"]
-        #expect(copySelectionCommand(state: state, actions: actions) == nil)
+        #expect(copySelectionCommand(state: binding, actions: actions) == nil)
         #expect(state.copyableDictationIDs(in: state.orderedSelection).isEmpty)
         state.selection = ["dictation:d2", "dictation:audio", "dictation:d1"]
         #expect(state.selectedDictationIDs == ["d1", "d2"])
         state.listSort = ListSort(key: .created, ascending: true)
         state.setMode(.list)
         #expect(state.selectedDictationIDs == ["d2", "d1"])
-        let command = try #require(copySelectionCommand(state: state, actions: actions))
+        let command = try #require(copySelectionCommand(state: binding, actions: actions))
         _ = command()
         #expect(copied == ["d2", "d1"])
         #expect(state.copyableDictationIDs(in: state.orderedSelection) == ["d2", "d1"])
+        state.selection = ["dictation:d1"]
+        _ = command()
+        #expect(copied == ["d1"])
+        copied.removeAll()
+        state.selection = ["dictation:audio"]
+        _ = command()
+        #expect(copied.isEmpty)
     }
 
     @Test func paletteTargets() {
