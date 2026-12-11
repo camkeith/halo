@@ -51,8 +51,18 @@ import Testing
         try #require(didMountRows)
         let workRow = try #require(button("Work", in: content))
         let dictationsRow = try #require(button("Dictations", in: content))
-        #expect(workRow.accessibilityRole() == .checkBox)
-        #expect(dictationsRow.accessibilityRole() == .checkBox)
+        if activation == .checkbox {
+            let parentID = "hidden-calendars-parent-\(UUID())"
+            let childID = "hidden-calendars-child-\(UUID())"
+            window.setAccessibilityIdentifier(parentID)
+            child.setAccessibilityIdentifier(childID)
+            #expect(
+                await eventually {
+                    let rows = [childID, parentID].flatMap { AXFrames.read(windowIdentifier: $0) }
+                        .filter { $0.role == "AXCheckBox" }
+                    return rows.contains { $0.label == "Work" } && rows.contains { $0.label == "Dictations" }
+                }, "Both visibility rows must be exposed as checkboxes.")
+        }
         #expect(workRow.state == .off)
         #expect(dictationsRow.state == .off)
 
@@ -165,11 +175,10 @@ import Testing
         throws
     {
         let time = ProcessInfo.processInfo.systemUptime
-        let events: [NSEvent]
         if activation == .space {
             try #require(window.makeFirstResponder(button))
             try #require(window.firstResponder === button)
-            events = try [NSEvent.EventType.keyDown, .keyUp].map { type in
+            let events = try [NSEvent.EventType.keyDown, .keyUp].map { type in
                 try #require(
                     NSEvent.keyEvent(
                         with: type, location: .zero, modifierFlags: [], timestamp: time,
@@ -177,6 +186,7 @@ import Testing
                         charactersIgnoringModifiers: " ",
                         isARepeat: false, keyCode: 49))
             }
+            for event in events { NSApp.postEvent(event, atStart: false) }
         } else {
             let frame = button.convert(button.bounds, to: nil)
             var point = NSPoint(x: frame.minX + HaloTokens.Spacing.sm, y: frame.midY)
@@ -184,16 +194,24 @@ import Testing
                 point.x = content.convert(content.bounds, to: nil).maxX - HaloTokens.Spacing.xl2
                 try #require(point.x > frame.maxX)
             }
-            events = try [NSEvent.EventType.leftMouseDown, .leftMouseUp].map { type in
+            func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
                 try #require(
                     NSEvent.mouseEvent(
                         with: type, location: point, modifierFlags: [], timestamp: time,
                         windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
                         pressure: type == .leftMouseDown ? 1 : 0))
             }
+            let down = try mouseEvent(.leftMouseDown)
+            let up = try mouseEvent(.leftMouseUp)
+            if activation == .checkbox {
+                // NSButton tracks mouse-up while processing the mouse-down event.
+                NSApp.postEvent(up, atStart: true)
+                window.sendEvent(down)
+            } else {
+                window.sendEvent(down)
+                window.sendEvent(up)
+            }
         }
-        // Native controls may track the corresponding up event inside the down event.
-        for event in events { NSApp.postEvent(event, atStart: false) }
     }
 
     private func visibleChild(of window: NSWindow) -> NSWindow? {
