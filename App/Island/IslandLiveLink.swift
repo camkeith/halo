@@ -124,6 +124,9 @@ struct IslandFullScreenState {
         /// Consulted only for a settled no-field dictation.
         var hasCommittedTranscript: @MainActor (UUID) async -> Bool = { _ in false }
         var silenceClock: any InsertionClock = SystemInsertionClock()
+        var microphoneAllowed: @MainActor () -> Bool = {
+            AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        }
     }
 
     struct FullScreenSource {
@@ -131,10 +134,18 @@ struct IslandFullScreenState {
         var read: (@MainActor () async -> IslandFullScreenFact)?
     }
 
+    /// Supplies one renderer and placement for a fixture without depending on the physical displays.
+    struct PresentationSource {
+        let host: IslandHost
+        let metrics: NotchMetrics
+        let surface: HaloSurface
+    }
+
     let host: IslandHost
     let gaps: MenuBarGaps
     private let sources: Sources
     private let fullScreenSource: FullScreenSource
+    private let presentationSource: PresentationSource?
     private var applyGate = IslandSettingsApply()
     private var surface: HaloSurface = .floatingBar
     private var availableMetrics: NotchMetrics?
@@ -157,9 +168,13 @@ struct IslandFullScreenState {
     private var fullScreenTask: Task<Void, Never>?
     private var started = false
 
-    init(_ sources: Sources, fullScreenSource: FullScreenSource = FullScreenSource()) {
+    init(
+        _ sources: Sources, fullScreenSource: FullScreenSource = FullScreenSource(),
+        presentationSource: PresentationSource? = nil
+    ) {
         self.sources = sources
         self.fullScreenSource = fullScreenSource
+        self.presentationSource = presentationSource
         let controller = sources.controller
         let status = sources.status
         let gaps = MenuBarGaps()
@@ -192,7 +207,7 @@ struct IslandFullScreenState {
         deps.presentingHintSeen = { settings.presentingHintShown = true }
         deps.secondaryClick = { point in status?.popUpMenu(at: point) }
         deps.gapsPeriodic = { on in gaps.setPeriodic(on) }
-        let host = IslandHost(deps)
+        let host = presentationSource?.host ?? IslandHost(deps)
         hostRef = host
         self.host = host
         host.onReachedSensor = { [weak self] in self?.probeFullScreen() }
@@ -265,7 +280,7 @@ struct IslandFullScreenState {
         failureNoticeTask?.cancel()
         failureNoticeTask = nil
         let controller = sources.controller
-        let microphoneReady = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let microphoneReady = sources.microphoneAllowed()
         surface = currentSurface()
         host.hotkey(
             modelCold: !speechReady, microphoneReady: microphoneReady, appName: controller.hotkeyFocus?.appName,
@@ -403,7 +418,7 @@ struct IslandFullScreenState {
     private func noticeContext(speech: NoticeMapping.Speech = .serviceFailed) -> NoticeMapping.Context {
         let microphone = sources.settings.microphoneName ?? InputDevice.current()?.name
         return NoticeMapping.Context(
-            microphoneAllowed: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            microphoneAllowed: sources.microphoneAllowed(),
             device: microphone ?? "The microphone", speech: speech)
     }
 
@@ -512,7 +527,7 @@ struct IslandFullScreenState {
 
     /// Screen parameters, wake, Space or the status item moved: metrics, placement and gaps.
     private func refreshScreens() {
-        let metrics = ClamshellState.read() == .closed ? nil : builtInMetrics()
+        let metrics = presentationSource == nil && ClamshellState.read() == .closed ? nil : builtInMetrics()
         availableMetrics = metrics
         let hidden = StatusItemPlacement.isHidden(itemFrame: sources.status?.buttonWindow?.frame, metrics: metrics)
         if hidden != statusItemHidden {
@@ -577,6 +592,7 @@ struct IslandFullScreenState {
     }
 
     private func currentSurface() -> HaloSurface {
+        if let presentationSource { return presentationSource.surface }
         let preference = HaloSurfacePreference(rawValue: sources.settings.showHaloIn) ?? .automatic
         let selector = SurfaceSelector(
             preference: preference, modelIdentifier: modelIdentifier)
@@ -597,7 +613,7 @@ struct IslandFullScreenState {
     }
 
     private func builtInMetrics() -> NotchMetrics? {
-        Self.builtInScreen().flatMap { NotchMetrics.live($0) }
+        presentationSource?.metrics ?? Self.builtInScreen().flatMap { NotchMetrics.live($0) }
     }
 
     // MARK: Helpers

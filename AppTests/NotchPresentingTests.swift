@@ -444,19 +444,15 @@ import Testing
         let privateWords = "Synthetic cobalt orchard phrase"
         let fixture = BarFixture(
             speech: ScriptedSpeech([.success(privateWords)]).transcriber, appNotAllowed: true)
-        let link = fixture.liveLink(workspace: NotificationCenter(), read: { .normalWindow })
+        let presentation = IslandLiveLink.PresentationSource(
+            host: fixture.host, metrics: .thisMac, surface: surface == .notch ? .island : .floatingBar)
+        let link = fixture.liveLink(
+            workspace: NotificationCenter(), presentationSource: presentation, read: { .normalWindow })
         defer {
             link.host.setScreenSuppressed(true)
-            fixture.stop()
+            fixture.dictation.cancelFromMenu()
         }
         link.start()
-        // Route the real settlement to either renderer without relying on the Mac's physical displays.
-        fixture.dictation.beforeCapturePaint = nil
-        fixture.selectSurface(surface == .notch ? .island : .floatingBar)
-        fixture.notices.selectSurface = { surface }
-        fixture.notices.onChange = { [weak host = fixture.host] in
-            if let host { host.update(host.snapshot) }
-        }
 
         fixture.dictation.startFromMenu()
         fixture.dictation.stop()
@@ -1057,6 +1053,7 @@ import Testing
             hasCommittedTranscript: @escaping @MainActor (UUID) async -> Bool = { _ in false },
             silenceClock: any InsertionClock = SystemInsertionClock(),
             perform: @escaping @MainActor (DialAction) -> Bool = { _ in false },
+            presentationSource: IslandLiveLink.PresentationSource? = nil,
             read: @escaping @MainActor () async -> IslandFullScreenFact
         ) -> IslandLiveLink {
             let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
@@ -1066,8 +1063,8 @@ import Testing
                     controller: dictation, settings: settings, bar: bar, status: nil,
                     speech: { nil }, keepsDictations: keeps, shortcuts: shortcuts, perform: perform,
                     notices: notices, hasRetryAudio: hasRetryAudio, hasCommittedTranscript: hasCommittedTranscript,
-                    silenceClock: silenceClock),
-                fullScreenSource: .init(workspace: workspace, read: read))
+                    silenceClock: silenceClock, microphoneAllowed: { true }),
+                fullScreenSource: .init(workspace: workspace, read: read), presentationSource: presentationSource)
         }
 
         private var visibleBar: FloatingBarPanel? {
