@@ -162,11 +162,6 @@ import Testing
         let first = try #require(center.queue.visible)
         #expect(first.notice == newer)
         let mounted = try #require(overlay())
-        try await waitUntil { Self.accessibleText(in: mounted).contains("Dismiss notification") }
-        let text = Self.accessibleText(in: mounted)
-        #expect(text.contains(newer.accessibilityTitle))
-        #expect(text.contains(try #require(newer.accessibilityDetail)))
-        #expect(!text.contains(privateText))
         #expect(announcements == [newer.announce.text])
         checkWindow()
 
@@ -191,6 +186,43 @@ import Testing
         #expect(announcements.allSatisfy { !$0.contains(privateText) })
         #expect(overlay() == nil)
         checkWindow()
+    }
+
+    @Test(
+        .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
+        .serialized, arguments: Destination.allCases
+    )
+    func visibleKeyWindowExposesOnlyPublicOutcomeText(destination: Destination) async throws {
+        let privateText = "Private fixture 7C93"
+        let window = destination.window(privateText: privateText)
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        try await waitUntil { window.isVisible && window.isKeyWindow && NSApp.keyWindow === window }
+        try #require(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
+
+        let content = try #require(window.contentView)
+        let container = try #require(content.superview)
+        let original = Set(container.subviews.map(ObjectIdentifier.init))
+        let center = NoticeCenter(.init(clock: { 10 }, announce: { _ in }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(keyWindow: { window })
+        center.toast = router
+        let notice = destination.outcomes.newer
+        center.post(notice)
+        let mounted = try #require(container.subviews.first { !original.contains(ObjectIdentifier($0)) })
+        try #require(mounted.window === window)
+
+        let detail = try #require(notice.accessibilityDetail)
+        var text = ""
+        try await waitUntil {
+            text = Self.accessibleText(in: mounted)
+            return text.contains(notice.accessibilityTitle) && text.contains(detail)
+                && text.contains("Dismiss notification")
+        }
+        #expect(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
+        #expect(text.contains(notice.accessibilityTitle))
+        #expect(text.contains(detail))
+        #expect(text.contains("Dismiss notification"))
+        #expect(!text.contains(privateText))
     }
 
     /// Read the mounted card's AppKit accessibility subtree without changing the user's VoiceOver setting.
