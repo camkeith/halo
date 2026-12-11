@@ -101,11 +101,11 @@ enum AudioFile {
     }
 
     /// Reads every complete frame of a file that may end mid-write. Reading stops at the first frame whose header,
-    /// length or tag fails. That is a torn tail (`tornTail`) unless a later frame authenticates where the journal
-    /// would have written it, which is corruption (`corrupt`). The journal forces only every 10th frame to the disk,
-    /// so after a power loss the tail can be several zero-filled or stale frames long. Every frame before the last
-    /// holds a full second, so frame `k` after the failed one starts `k` full frames later. `validLength` is the
-    /// header plus the frames returned.
+    /// length or tag fails. That is corruption (`corrupt`) if it is the first frame or if a later frame
+    /// authenticates where the journal would have written it. Otherwise it is a torn tail (`tornTail`).
+    /// The journal forces only every 10th frame to the disk, so after a power loss the tail can be several
+    /// zero-filled or stale frames long. Every frame before the last holds a full second, so frame `k` after
+    /// the failed one starts `k` full frames later. `validLength` is the header plus the frames returned.
     static func readCompleteFrames(from url: URL, fileKey: SymmetricKey) throws -> (
         samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool
     ) {
@@ -121,6 +121,7 @@ enum AudioFile {
             guard let frame = open(at: offset, index: expected),
                 let decoded = try? SpeechAudioFormat.samples(from: frame.plain)
             else {
+                if expected == 0 { return (samples, offset, false, true) }
                 let full = frameLength(samples: samplesPerFrame)
                 var later = offset + full
                 var index = expected + 1
