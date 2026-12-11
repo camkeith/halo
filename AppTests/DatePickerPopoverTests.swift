@@ -485,7 +485,9 @@ import Testing
         // The restored field must receive a printable key without another focus request from the fixture.
         // A fresh draft also proves the canceled phrase isn't carried over into the next editing session.
         try await rig.press(.character("t"))
-        try await requirePickerCondition("the restored field to open a fresh draft from the key (\(rig.report))") {
+        try await requirePickerCondition(
+            "the restored field to open a fresh draft from the key, found \(String(reflecting: rig.editedText)) (\(rig.report))"
+        ) {
             rig.typedLineIsEditing && rig.editedText == "t"
         }
     }
@@ -1311,8 +1313,8 @@ import Testing
         }
     }
 
-    /// The text in the field being edited in the key window.
-    var editedText: String? { (NSApp.keyWindow?.firstResponder as? NSTextView)?.string }
+    /// AppKit can report the host as key while the picker owns its field editor.
+    var editedText: String? { (pickerWindow?.firstResponder as? NSTextView)?.string }
 
     private var unresolvedFocusLookup: String?
 
