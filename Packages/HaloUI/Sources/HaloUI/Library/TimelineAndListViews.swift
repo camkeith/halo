@@ -339,11 +339,11 @@ extension View {
 
     /// One scroll view that fills the column: no list background of its own, `ground` under the floating sidebar
     /// and the toolbar, and no band (fix-main-window-chrome D2 and D3).
-    func libraryListChrome() -> some View {
+    func libraryListChrome(hoveredRow: Int? = nil) -> some View {
         listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-            .ledgerSelection()
+            .ledgerSelection(hoveredRow: hoveredRow)
     }
 }
 
