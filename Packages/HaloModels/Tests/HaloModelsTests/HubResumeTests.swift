@@ -1,10 +1,11 @@
 import CryptoKit
 import Foundation
 import HaloCore
-import HaloModels
 import HuggingFace
 import Synchronization
 import Testing
+
+@testable import HaloModels
 
 /// A stubbed Hub for one 1 MiB file. The first `GET` dies after 256 KiB; a `GET` with `Range` gets the rest.
 /// `canInit(with:)` accepts every request, so nothing leaves the process.
@@ -118,15 +119,16 @@ private final class StubHub: URLProtocol, @unchecked Sendable {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubHub.self]
         let source = HubModelFileSource(root: root, session: URLSession(configuration: configuration))
+        let egress = ModelEgressPolicy(isOffline: false)
 
         await #expect(throws: (any Error).self) {
             try await source.download(
                 repo: "halo-test/stub", revision: StubHub.revision, path: "blob.bin", to: destination,
-                progress: Progress())
+                progress: Progress(), egress: egress, permit: egress.permit())
         }
         try await source.download(
             repo: "halo-test/stub", revision: StubHub.revision, path: "blob.bin", to: destination,
-            progress: Progress())
+            progress: Progress(), egress: egress, permit: egress.permit())
 
         let state = StubHub.state.withLock { $0 }
         let gets = state.seen.filter { $0.method == "GET" }
@@ -135,7 +137,8 @@ private final class StubHub: URLProtocol, @unchecked Sendable {
         #expect(gets.last?.headers["Range"] == "bytes=262144-")
         #expect(state.seen.contains { $0.method == "HEAD" })
         for request in state.seen {
-            #expect(request.url == StubHub.url)
+            // URLProtocol sees the local attempt fragment, which is not part of the HTTP request target.
+            #expect(request.url.split(separator: "#").first == Substring(StubHub.url))
             #expect(request.headers["Authorization"] == nil)
         }
         let staged = try Data(contentsOf: destination)

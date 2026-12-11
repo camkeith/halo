@@ -28,6 +28,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
+        var network: ModelEgressSettings? = nil
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -667,8 +668,13 @@ private struct ModelsHost: View {
     }
 }
 
-private struct PrivacyHost: View {
+struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
+
+    var offline: Binding<Bool>? {
+        guard let network = sources.network else { return nil }
+        return Binding(get: { network.isOffline }, set: { network.setOffline($0) })
+    }
 
     var body: some View {
         let history = sources.history
@@ -719,7 +725,8 @@ private struct PrivacyHost: View {
                 },
                 confirmMeetingChange: { Task { await meetings?.confirm() } },
                 cancelMeetingChange: { meetings?.cancel() },
-                deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }))
+                deleteAllMeetingAudio: { Task { await meetings?.deleteAll() } }),
+            offline: offline)
     }
 }
 

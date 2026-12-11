@@ -90,6 +90,9 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
         "Halo has no account and no telemetry. Recordings, transcripts and settings stay on this Mac."
     public static let permissionsTitle = "Permissions"
     public static let leavesTitle = "Leaves this Mac"
+    public static let offlineTitle = "Offline"
+    public static let offlineDetail =
+        "Stops model downloads and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
         "Model downloads. Halo downloads speech, cleanup, word boosting and meeting models from huggingface.co when "
         + "you choose Download or Re-download."
@@ -320,14 +323,16 @@ public struct PrivacySettingsView: View {
 
     private let state: PrivacySettingsViewState
     private let actions: PrivacySettingsActions
+    private let offline: Binding<Bool>?
     @State private var confirmDelete = false
     @State private var confirmReset = false
     @State private var confirmDeleteAll = false
     @State private var confirmDeleteMeetingAudio = false
 
-    public init(state: PrivacySettingsViewState, actions: PrivacySettingsActions) {
+    public init(state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil) {
         self.state = state
         self.actions = actions
+        self.offline = offline
     }
 
     public var body: some View {
@@ -361,6 +366,11 @@ public struct PrivacySettingsView: View {
             history
             meetings
             Section {
+                if let offline {
+                    Toggle(S.offlineTitle, isOn: offline)
+                        .accessibilityHint(S.offlineDetail)
+                    SettingsLine(text: S.offlineDetail)
+                }
                 SettingsLine(text: S.leavesDetail)
             } header: {
                 Text(S.leavesTitle)

@@ -15,7 +15,7 @@ public struct LanguageModelsInput: Sendable, Equatable {
 
     /// Why a download stopped; its verified bytes are kept (D12).
     public enum DownloadFailure: Sendable, Equatable {
-        case network, checksum, diskFull
+        case offline, network, checksum, diskFull
     }
 
     public enum Phase: Sendable, Equatable {
@@ -715,6 +715,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
 
     static func failureReason(_ failure: LanguageModelsInput.DownloadFailure) -> String {
         switch failure {
+        case .offline: ModelDownloadCopy.offlineLine
         case .network: "Couldn't reach Hugging Face."
         case .checksum: "A file didn't match its SHA-256, so Halo deleted it."
         case .diskFull: "The disk filled up."

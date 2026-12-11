@@ -1,7 +1,7 @@
 # Terms of Service
 Effective date: 2026-12-07
 
-These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: your side's audio for 30 days and the call's audio for 7 days unless you change them, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen and no Offline switch.
+These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: your side's audio for 30 days and the call's audio for 7 days unless you change them, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen.
 
 ## Agreement and scope
 
@@ -11,7 +11,7 @@ How Halo handles your data is described in the [Privacy Policy](privacy.md), whi
 
 ## What Halo is
 
-This build of Halo is a Mac app for system-wide dictation and for recording meetings. It runs on your Mac. It keeps your dictation history, your dictations and their audio, and the meetings you record, in an encrypted library on your Mac for as long as you choose, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory. There is no recovery-key screen and no Offline switch. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
+This build of Halo is a Mac app for system-wide dictation and for recording meetings. It runs on your Mac. It keeps your dictation history, your dictations and their audio, and the meetings you record, in an encrypted library on your Mac for as long as you choose, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory. There is no recovery-key screen. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
 
 ## Eligibility
 
@@ -65,7 +65,7 @@ What you record, dictate and write in Halo stays yours. We claim no rights in it
 
 ## Updates and changes to the app
 
-We may update Halo to fix problems, improve it, or add, change or remove features. This build does not check for updates. There is no update check to turn off, and no Offline switch. See [What leaves your Mac](privacy.md#what-leaves-your-mac) in the Privacy Policy.
+We may update Halo to fix problems, improve it, or add, change or remove features. This build does not check for updates. Offline in Settings › Privacy pauses managed model downloads. See [What leaves your Mac](privacy.md#what-leaves-your-mac) in the Privacy Policy.
 
 ## No warranty
 
