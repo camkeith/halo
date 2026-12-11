@@ -192,7 +192,7 @@ private struct VersionReplyView: View {
     let presentMenu: ((NSMenu, NSView) -> Void)?
     @State private var hover = false
     @State private var expanded = false
-    @State private var copyToken: UUID?
+    @State private var copyFeedback = AskCopyFeedback()
     @State private var moreAnchor = AskMenuAnchor()
     @State private var focused = false
     @Environment(\.colorScheme) private var scheme
@@ -272,7 +272,7 @@ private struct VersionReplyView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     AskRowActionStrip(
-                        items: actionItems, revealed: reply.last || hover || focused || copyToken != nil,
+                        items: actionItems, revealed: reply.last || hover || focused || copyFeedback.deadline != nil,
                         appearance: appearance, invoke: invokeNamed
                     )
                     .background(AskMenuAnchorView(anchor: moreAnchor))
@@ -306,18 +306,15 @@ private struct VersionReplyView: View {
         )
         .accessibilityActions { actions }
         .contextMenu { actions }
-        .task(id: copyToken) {
-            guard copyToken != nil else { return }
-            do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
-            copyToken = nil
-        }
+        .askCopyFeedback($copyFeedback)
     }
 
     private var actionItems: [AskRowActionStrip.Item] {
         var items = reply.actions.map { action in
             AskRowActionStrip.Item(
                 name: action.rawValue,
-                symbol: action == .showWork ? nil : (action == .copy && copyToken != nil ? "checkmark" : action.symbol))
+                symbol: action == .showWork
+                    ? nil : (action == .copy && copyFeedback.deadline != nil ? "checkmark" : action.symbol))
         }
         if let recovery = reply.result.notice?.recovery, !items.contains(where: { $0.name == recovery.title }) {
             items.append(.init(name: recovery.title, symbol: nil))
@@ -362,7 +359,7 @@ private struct VersionReplyView: View {
         case .showWork:
             expanded = true
         case .copy:
-            copyToken = reply.copyAvailable && copy() ? UUID() : nil
+            if reply.copyAvailable && copy() { copyFeedback.confirm() }
         default: perform(action)
         }
     }

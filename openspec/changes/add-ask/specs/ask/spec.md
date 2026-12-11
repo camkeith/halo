@@ -57,6 +57,11 @@ The owner's messages SHALL be right-aligned bubbles in SF Pro and Halo's replies
 ### Requirement: Message actions
 The last reply SHALL always show Copy, Retry, Read Aloud and More. More SHALL offer Show Work, Copy as Markdown, Branch into New Chat and Move Chat to Trash. Older replies SHALL show the same actions while the pointer is over them or focus is inside them, keeping their space while hidden. The owner's messages SHALL show Copy and Edit on hover or focus. Every action SHALL also be available from the context menu and as a VoiceOver custom action.
 
+#### Scenario: Copy feedback in main Ask and Quick Ask
+- **WHEN** Copy successfully writes an owner message or reply to the pasteboard
+- **THEN** only that row SHALL show a checkmark for two seconds from its latest successful Copy and announce "Copied" once per successful write, preserving the Copy action name, focus and layout
+- **AND** a refused write SHALL leave the current feedback and its deadline unchanged and omit the announcement
+
 #### Scenario: Hover is never the only path
 - **WHEN** VoiceOver focuses an older reply
 - **THEN** its custom actions include Copy, Retry, Read Aloud, Show Work and More

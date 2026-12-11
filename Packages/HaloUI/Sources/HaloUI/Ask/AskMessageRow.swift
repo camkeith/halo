@@ -146,7 +146,7 @@ public struct AskMessageRow: View {
     @State private var hover = false
     @State private var focus = false
     @State private var anchor = AskMenuAnchor()
-    @State private var copyToken: UUID?
+    @State private var copyFeedback = AskCopyFeedback()
 
     public init(
         message: AskMessageInput, editing: Binding<String>? = nil, canSend: Bool,
@@ -243,7 +243,7 @@ public struct AskMessageRow: View {
                     HStack {
                         AskRowActionStrip(
                             items: actionItems,
-                            revealed: hover || focus || copyToken != nil, appearance: appearance
+                            revealed: hover || focus || copyFeedback.deadline != nil, appearance: appearance
                         ) { name in
                             if name == "Copy" { copy() } else { perform(.edit) }
                         }
@@ -265,13 +265,13 @@ public struct AskMessageRow: View {
             )
             .accessibilityActions { rowActions }
             .contextMenu { rowActions }
-        }.transition(.opacity)
+        }.transition(.opacity).askCopyFeedback($copyFeedback)
     }
 
     private var actionItems: [AskRowActionStrip.Item] {
         var items: [AskRowActionStrip.Item] = []
         if copyText != nil {
-            items.append(.init(name: "Copy", symbol: copyToken == nil ? "doc.on.doc" : "checkmark"))
+            items.append(.init(name: "Copy", symbol: copyFeedback.deadline == nil ? "doc.on.doc" : "checkmark"))
         }
         if canEdit { items.append(.init(name: "Edit", symbol: "pencil")) }
         return items
@@ -288,11 +288,29 @@ public struct AskMessageRow: View {
 
     private func copy() {
         guard copyText?() == true else { return }
-        let token = UUID()
-        copyToken = token
-        Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            if copyToken == token { copyToken = nil }
+        copyFeedback.confirm()
+    }
+}
+
+struct AskCopyFeedback {
+    private(set) var deadline: ContinuousClock.Instant?
+
+    mutating func confirm(at now: ContinuousClock.Instant = .now) {
+        deadline = now + .seconds(2)
+    }
+
+    mutating func expire(_ expected: ContinuousClock.Instant) {
+        if deadline == expected { deadline = nil }
+    }
+}
+
+extension View {
+    func askCopyFeedback(_ feedback: Binding<AskCopyFeedback>) -> some View {
+        let current = feedback.wrappedValue.deadline
+        return task(id: current) {
+            guard let current else { return }
+            do { try await Task.sleep(until: current, clock: .continuous) } catch { return }
+            feedback.wrappedValue.expire(current)
         }
     }
 }

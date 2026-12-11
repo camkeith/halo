@@ -24,6 +24,7 @@ import Observation
     @ObservationIgnored let openSpeechModels: @MainActor () -> Void
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeToPasteboard: (String) -> Bool
+    @ObservationIgnored private let announceCopy: (String) -> Void
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
     private var history = AskHistory(chatID: nil)
@@ -82,6 +83,11 @@ import Observation
         checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)? = nil,
         openSpeechModels: @escaping @MainActor () -> Void = {},
         writeToPasteboard: ((String) -> Bool)? = nil,
+        announceCopy: @escaping (String) -> Void = { announcement in
+            NSAccessibility.post(
+                element: NSApplication.shared, notification: .announcementRequested,
+                userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        },
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
@@ -95,6 +101,7 @@ import Observation
         self.checkSpeechStatus = checkSpeechStatus
         self.openSpeechModels = openSpeechModels
         self.writeToPasteboard = writeToPasteboard ?? Self.writeToGeneralPasteboard
+        self.announceCopy = announceCopy
         self.presentReplyMenu = presentReplyMenu
     }
 
@@ -105,7 +112,9 @@ import Observation
     }
 
     func copyText(_ text: String) -> Bool {
-        !text.isEmpty && writeToPasteboard(text)
+        guard !text.isEmpty, writeToPasteboard(text) else { return false }
+        announceCopy("Copied")
+        return true
     }
 
     func dictationSource(_ id: String) async throws -> DictationRecord? {
