@@ -24,7 +24,9 @@ public enum CleanupRules {
     /// everything else is returned as it was. Unchanged when `terminal`. The `none` route runs this.
     public static func lineCommands(_ text: String, language: DictationLanguage, terminal: Bool) -> String {
         let rules = CleanupLanguageRules.rules(for: language)
-        guard !terminal, rules.phrases.contains(where: { $0.mark.isLine }) else { return text }
+        guard !terminal, rules.phrasesByFirstWord.values.contains(where: { $0.contains { $0.mark.isLine } }) else {
+            return text
+        }
         var tokens = tokenize(text)
         protect(&tokens, rules: rules, assemble: false)
         guard convertPunctuation(&tokens, rules: rules, terminal: false, linesOnly: true) else { return text }
@@ -351,7 +353,7 @@ public enum CleanupRules {
     private static func phraseMatch(
         _ tokens: [CleanupToken], at index: Int, rules: CleanupLanguageRules, linesOnly: Bool
     ) -> CleanupLanguageRules.Phrase? {
-        rules.phrases.first { phrase in
+        rules.phrasesByFirstWord[tokens[index].lower]?.first { phrase in
             guard !linesOnly || phrase.mark.isLine, index + phrase.words.count <= tokens.count else { return false }
             for (offset, word) in phrase.words.enumerated() {
                 let token = tokens[index + offset]
