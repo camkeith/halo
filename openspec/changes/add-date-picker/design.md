@@ -322,6 +322,12 @@ Not applied, with reason:
 
 (Filled in during apply: snapshot review findings and their fixes, the measured contrast pairs, first-time-user review results, and any departure from the decisions above with its reason.)
 
+### Native picker and Lens acceptance (tasks 6.2, 6.3 and 7.3, 2026-12-11)
+
+The signed `11c0749f7d15a72f8972248e9bc679f33a9a2fe5` build ran both named suites through Xcode's native test host with capture skips unset, using the Mac's actual visible display frame. `DatePickerPopoverTests` passed 43 tests and `LibraryWindowModelTests` passed 22. The XCResult recorded zero failures and zero skipped tests, and the repository suite checker passed both suites. All four named screen-edge placement cases passed. The full unfiltered run stays tracked under 12.4.
+
+The placement fixture now supplies its window-positioning argument explicitly and waits for the mounted frame before measuring. The range drag sends its synthetic samples to the owning AppKit window, which preserves their coordinates. Anchor disappearance clears presentation, and a retiring picker leaves a fresh open request and its focus intact. Apply commits the accepted selection once even when the anchor disappears during dismissal.
+
 ### Calendar-day boundaries (desk review, 2026-12-08)
 
 Use the calendar's day interval for exclusive range ends and normalize calendar offsets to the destination's start of day. In São Paulo on November 4, 2018, the day began at 1 AM and adding one calendar day to that instant kept 1 AM on November 5; the actual end of November 4 was midnight. The resolver, shared presets and picker no longer substitute 24-hour offsets. Presets and the default range opening can return nil when the calendar cannot supply their dates; the picker does not replace an existing selection with a failed range calculation.
