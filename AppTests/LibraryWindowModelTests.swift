@@ -1,11 +1,11 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloModels
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// The live main window model (add-library-views D1, D3, D9, D12, D14, D20): search ordering, menu commands and
 /// their validation, Copy, Undo and Redo through the window's undo manager, and the unavailable state. Stores are
@@ -414,6 +414,40 @@ import Testing
         #expect(outcomes.count == 1)
     }
 
+    @Test func thrownGroupedUndoPreservesOnlyTheCommittedInverse() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let blocked = try await store.store.insertNote(
+            title: "Blocked fixture", body: "", createdAt: LibraryFixtures.now)
+        let restored = try await store.store.insertNote(
+            title: "Restored fixture", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        model.moveToTrash([blocked, restored])
+        try await waitUntil { undo.canUndo }
+        try await store.store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER refuse_fixture_restore BEFORE UPDATE OF trashed_at ON note
+                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS NULL
+                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                    """)
+        }
+
+        undo.undo()
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["Part of this change was undone Halo couldn't undo the rest of the change."])
+        #expect(try await store.store.trashRows().map(\.id) == [blocked])
+        #expect(try await store.store.libraryRows(.note).map(\.id) == [restored])
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { try await Set(store.store.trashRows().map(\.id)) == [blocked, restored] }
+        #expect(announcements.count == 1)
+    }
+
     @Test func redoOfPurgedNoteReportsRedoAndLeavesNoUndo() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }
@@ -589,7 +623,7 @@ actor SearchStub {
         self.holdFirst = holdFirst
     }
 
-    nonisolated var search: LibrarySearch {
+    nonisolated var search: Halo.LibrarySearch {
         { [self] query, _, _, _ in await self.answer(query) }
     }
 
