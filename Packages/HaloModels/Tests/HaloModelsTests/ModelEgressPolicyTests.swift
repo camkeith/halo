@@ -327,6 +327,62 @@ import Testing
         #expect(source.requestedPaths == spec.files.map(\.path))
     }
 
+    @MainActor @Test func revokingRedownloadDuringRemovalPreventsTheReplacementUntilAFreshAction() async throws {
+        let name = "halo-egress-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let root = FileManager.default.temporaryDirectory.appending(path: name)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = TestModels.contents("installed", sizes: [10])
+        let spec = TestModels.spec("installed", files)
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (path, bytes) in files { try bytes.write(to: directory.appending(path: path)) }
+
+        let discardReached = Mutex(false)
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let source = FakeModelFileSource(
+            files: Dictionary(uniqueKeysWithValues: files),
+            holdDiscard: {
+                let firstDiscard = discardReached.withLock { reached in
+                    if reached { return false }
+                    reached = true
+                    return true
+                }
+                if firstDiscard, release.wait(timeout: .now() + .seconds(5)) != .success {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            })
+        defaults.set(true, forKey: "network.offline")
+        let settings = ModelEgressSettings(defaults: defaults)
+        let store = ModelStore(root: root, source: source, egress: settings.policy, availableCapacity: { _ in .max })
+        let coordinator = ResourceCoordinator(store: store, models: [spec], defaults: defaults)
+        #expect(settings.isOffline)
+        await coordinator.verify(spec.id)
+        try #require(coordinator.readiness[spec.id] == .ready(directory))
+        #expect(source.requests.isEmpty)
+
+        settings.setOffline(false)
+        let revoked = try #require(coordinator.redownload(spec.id))
+        // The source discards cache data after the installed files have been removed.
+        try await waitUntil { discardReached.withLock { $0 } }
+        #expect(source.discardedRepos == [spec.repo])
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        settings.setOffline(true)
+        settings.setOffline(false)
+        release.signal()
+        await revoked.value
+        #expect(coordinator.readiness[spec.id] == .missing)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        #expect(source.requests.isEmpty)
+
+        let fresh = try #require(coordinator.redownload(spec.id))
+        await fresh.value
+        #expect(coordinator.readiness[spec.id] == .ready(directory))
+        #expect(source.requestedPaths == spec.files.map(\.path))
+    }
+
     @MainActor @Test func offlineLocalRemoveCanFollowARevokedRedownload() async throws {
         let name = "halo-egress-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -339,12 +395,14 @@ import Testing
         let (cancelled, signalCancellation) = AsyncStream<Void>.makeStream()
         let (released, release) = AsyncStream<Void>.makeStream()
         defer { release.finish() }
-        let source = FakeModelFileSource(files: Dictionary(uniqueKeysWithValues: files)) {
-            signalCancellation.yield(())
-            await Task.detached {
-                for await _ in released { break }
-            }.value
-        }
+        let source = FakeModelFileSource(
+            files: Dictionary(uniqueKeysWithValues: files),
+            pauseCancellation: {
+                signalCancellation.yield(())
+                await Task.detached {
+                    for await _ in released { break }
+                }.value
+            })
         source.suspend(file.path)
         let settings = ModelEgressSettings(defaults: defaults)
         let store = ModelStore(root: root, source: source, egress: settings.policy, availableCapacity: { _ in .max })

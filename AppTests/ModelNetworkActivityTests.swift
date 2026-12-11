@@ -375,7 +375,7 @@ import Testing
     }
 }
 
-private final class StartupFileSource: ModelFileSource {
+final class StartupFileSource: ModelFileSource {
     private let requests = Mutex<[String]>([])
     var repos: [String] { requests.withLock { $0 } }
 

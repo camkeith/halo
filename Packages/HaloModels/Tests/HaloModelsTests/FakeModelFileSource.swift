@@ -30,10 +30,15 @@ final class FakeModelFileSource: ModelFileSource {
 
     private let files: [String: Data]
     private let state = Mutex(State())
+    private let holdDiscard: @Sendable () throws -> Void
     private let pauseCancellation: @Sendable () async -> Void
 
-    init(files: [String: Data], pauseCancellation: @escaping @Sendable () async -> Void = {}) {
+    init(
+        files: [String: Data], holdDiscard: @escaping @Sendable () throws -> Void = {},
+        pauseCancellation: @escaping @Sendable () async -> Void = {}
+    ) {
         self.files = files
+        self.holdDiscard = holdDiscard
         self.pauseCancellation = pauseCancellation
     }
 
@@ -130,5 +135,6 @@ final class FakeModelFileSource: ModelFileSource {
 
     func discardPartialData(repo: String) throws {
         state.withLock { $0.discardedRepos.append(repo) }
+        try holdDiscard()
     }
 }
