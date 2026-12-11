@@ -18,6 +18,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       LOCK: Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       GENERATOR: GeneratorTests/mlxRunnerMatchesTheLibraryIterator()
+      CACHE: CalibrationTests/cacheCreationFailureLeavesNoSeed()
       FORMAT: LegacyToolFormatTests/matchesPinnedConfigRules()
       LOADER: HaloLoaderTests/matchesLoadWeightsBitForBit()
     steps:
@@ -72,7 +73,7 @@ jobs:
             -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
             -clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
             -enableThreadSanitizer YES -parallel-testing-enabled NO \
-            "-only-testing:HaloLLMEngineTests/$FORMAT" \
+            "-only-testing:HaloLLMEngineTests/$CACHE" "-only-testing:HaloLLMEngineTests/$FORMAT" \
             "-only-testing:HaloLLMEngineTests/$GENERATOR" "-only-testing:HaloLLMEngineTests/$LOADER" \
             2>&1 | tee proof/build.log
           bundle=$(find build/DerivedData/Build/Products -type d -name '*HaloLLMEngineTests.xctest' -print -quit)
@@ -83,7 +84,7 @@ jobs:
       - name: Run each synthetic CPU case against the locked build
         run: |
           failed=0
-          for id in "$GENERATOR" "$LOADER" "$FORMAT"; do
+          for id in "$GENERATOR" "$LOADER" "$FORMAT" "$CACHE"; do
             suite=${id%%/*}
             result="$RUNNER_TEMP/$suite.xcresult"
             if ! HF_HUB_OFFLINE=1 TEST_RUNNER_HF_HUB_OFFLINE=1 \

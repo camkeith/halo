@@ -12,7 +12,7 @@ public protocol ResidentModel: AnyObject {
     /// Token ids that end a turn.
     var stopTokens: Set<Int> { get }
     /// A runner over a new, empty cache.
-    func makeRunner(temperature: Double) -> any StepRunner
+    func makeRunner(temperature: Double) throws -> any StepRunner
     /// `count` tokens of neutral text for calibration, the warm-up and the speed check.
     func fillerTokens(count: Int) -> [Int]
 }

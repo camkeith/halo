@@ -645,7 +645,7 @@ public actor ModelManager {
             try Task.checkCancellation()
             _ = try model.makeRunner(temperature: 0).decode(after: filler[0])
             _ = try await calibration.seed(
-                for: spec, makeRunner: { model.makeRunner(temperature: 0) }, prompt: filler, now: env.now,
+                for: spec, makeRunner: { try model.makeRunner(temperature: 0) }, prompt: filler, now: env.now,
                 pause: {
                     await gate.waitUntilOpen()
                     try Task.checkCancellation()
