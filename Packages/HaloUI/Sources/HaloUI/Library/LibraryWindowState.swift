@@ -355,7 +355,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
-    /// anywhere else (Home, search, the palette and the switcher), so Back returns to that section (D18).
+    /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .item(let kind, _) = route, ownedSections.contains(kind.section),
             destination != .section(kind.section)
@@ -365,12 +365,12 @@ public struct LibraryWindowState: Equatable, Sendable {
         path.append(route)
     }
 
-    /// Keep the Home collection mounted underneath a dictation opened from one of its rows.
+    /// Keep search results and eligible Home collections mounted underneath the detail.
     mutating func openRow(_ route: LibraryRoute) {
         guard path.isEmpty else { return }
-        if destination == .section(.home), mode != .calendar, !isSearching,
-            case .item(.dictation, _) = route
-        {
+        let keepsHome =
+            if case .item(.dictation, _) = route { destination == .section(.home) && mode != .calendar } else { false }
+        if isSearching || keepsHome {
             path.append(route)
             return
         }
