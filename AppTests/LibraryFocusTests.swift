@@ -31,6 +31,7 @@ import Testing
         // Down three times and Return run the fourth row: Go to Home, Go to Notes, Go to Meetings, Go to Dictations.
         controller.showCommandPalette(nil)
         try await waitUntil { overlayFieldIsEditing(window) }
+        let firstField = try #require(editedField(window))
         try await Task.sleep(for: .milliseconds(300))
         for key in [Key.down, Key.down, Key.down, Key.returnKey] {
             window.sendEvent(key.event(in: window))
@@ -39,19 +40,56 @@ import Testing
         try await waitUntil { model.state.overlay == nil }
         #expect(model.state.destination == .section(.dictations), "\(responderReport(window))")
 
-        // Escape closes the palette and focus returns to where it was. The Dictations list replaces Home's first.
-        try await Task.sleep(for: .milliseconds(500))
+        // SwiftUI can reuse the collection table across sections. Wait for the first palette to detach and
+        // the current Dictations table to be mounted before capturing the responder to restore.
+        try await waitUntil {
+            firstField.window == nil && model.state.destination == .section(.dictations)
+                && collectionTable(in: window)?.window === window
+        }
         let previous = try #require(collectionTable(in: window))
         #expect(window.makeFirstResponder(previous))
-        controller.showCommandPalette(nil)
-        try await waitUntil { overlayFieldIsEditing(window) }
-        if !overlayFieldIsEditing(window) {
-            Issue.record("overlay \(String(describing: model.state.overlay)); \(responderReport(window))")
+
+        // Compare native field identities even when the new palette never acquires its field editor.
+        var transitions: [String] = []
+        var last = ""
+        func sample(_ stage: String) {
+            let candidates =
+                window.contentView.map { content in
+                    allViews(in: content).compactMap { $0 as? NSTextField }
+                        .filter { $0.isEditable && type(of: $0) == type(of: firstField) }
+                        .prefix(4).map { String(describing: ObjectIdentifier($0)) }
+                } ?? []
+            let editorOwner = editedField(window).map { String(describing: ObjectIdentifier($0)) } ?? "nil"
+            let state =
+                "\(stage) overlay=\(String(describing: model.state.overlay)) fields=\(candidates) "
+                + "editing=\(editorOwner) onPrevious=\(window.firstResponder === previous) \(responderReport(window))"
+            if state != last {
+                if transitions.count < 12 { transitions.append(state) }
+                last = state
+            }
         }
+        func report() -> String { (transitions + (transitions.last == last ? [] : [last])).joined(separator: "\n") }
+
+        sample("closed")
+        controller.showCommandPalette(nil)
+        try await waitUntil {
+            sample("reopen")
+            return overlayFieldIsEditing(window)
+        }
+        sample("before Escape")
+        if !overlayFieldIsEditing(window) { Issue.record(Comment(rawValue: report())) }
         window.sendEvent(Key.escape.event(in: window))
-        try await waitUntil { model.state.overlay == nil }
-        try await waitUntil { window.firstResponder === previous }
-        if window.firstResponder !== previous { Issue.record("\(responderReport(window))") }
+        try await waitUntil {
+            sample("Escape")
+            return model.state.overlay == nil
+        }
+        try await waitUntil {
+            sample("restore")
+            return window.firstResponder === previous
+        }
+        if model.state.overlay != nil || window.firstResponder !== previous {
+            Issue.record(Comment(rawValue: report()))
+        }
     }
 
     @Test func commandDeleteStaysWithSearchField() async throws {
