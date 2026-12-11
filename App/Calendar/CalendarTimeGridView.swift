@@ -367,14 +367,8 @@ struct CalendarDayColumnView: View {
                     .frame(width: 6)
                     .help(tooltip)
                     .accessibilityLabel(tooltip)
-                Group {
-                    if cluster.count == 1 {
-                        CalendarDictationTick(item: first, context: context) { mark }
-                    } else {
-                        mark
-                    }
-                }
-                .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
+                CalendarDictationTick(item: first, isCluster: cluster.count > 1, context: context) { mark }
+                    .offset(x: width - 6, y: min(max(0, y - 4), height - 8))
             }
         }
     }
@@ -496,6 +490,7 @@ private struct CalendarTimedMoveFade: ViewModifier {
 
 private struct CalendarDictationTick<Label: View>: View {
     let item: CalendarHaloItem
+    let isCluster: Bool
     let context: CalendarGridContext
     @ViewBuilder let label: () -> Label
     @State private var anchor = CalendarAnchor()
@@ -509,7 +504,7 @@ private struct CalendarDictationTick<Label: View>: View {
         }
         .buttonStyle(.plain)
         .overlay {
-            if context.popovers.routesDictationActions {
+            if !isCluster, context.popovers.routesDictationActions {
                 CalendarContextMenuAnchor(
                     anchor: anchor, identifier: "calendar-dictation-context-\(item.id)", getInfo: { activate(target) },
                     prepareMenu: {
@@ -526,6 +521,7 @@ private struct CalendarDictationTick<Label: View>: View {
         .onChange(of: context.model.openPopover == target) { _, shown in
             if !shown { context.popovers.dismissDictation(at: anchor.view) }
         }
+        .onChange(of: isCluster) { context.popovers.dismissDictation(at: anchor.view) }
         .onDisappear { context.popovers.unregisterDictationAnchor(anchor, for: item.id) }
     }
 

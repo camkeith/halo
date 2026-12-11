@@ -6,7 +6,7 @@ import Testing
 
 @testable import Halo
 
-@MainActor @Suite struct CalendarHaloLayerTests {
+@MainActor @Suite(.serialized) struct CalendarHaloLayerTests {
     @Test func theDayColumnDrawsOnlyTicksForKeptDictationsAndUpdatesAfterDeletion() async throws {
         let temporary = try await TemporaryStore()
         defer { temporary.remove() }
@@ -74,40 +74,8 @@ import Testing
         library.state.select(.section(.calendar))
         let popovers = CalendarPopoverCoordinator(
             router: CalendarDefaultRouter(workspace: FakeCalendarWorkspace(), library: library))
-        let calendar = Calendar.current
-        var settings = CalendarSettings()
-        settings.hourHeight = 60
-        let grid = CalendarWeekGrid(
-            days: [calendar.startOfDay(for: start)], occurrences: [], calendar: calendar, settings: settings,
-            dayWidth: 112, allDayOpen: false)
-        let context = CalendarGridContext(
-            grid: grid, model: model, selection: nil, isFocused: true, now: start, increaseContrast: false,
-            select: { model.selection = $0 }, openDay: { _ in }, popovers: popovers, beforeOpenEvent: {})
-        let host = NSHostingView(
-            rootView: CalendarDayColumnView(context: context, dayIndex: 0, titleSize: 12, width: 120, height: 400))
-        let window = NSWindow(
-            contentRect: NSRect(x: 320, y: 320, width: 120, height: 400), styleMask: [.titled], backing: .buffered,
-            defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.orderFront(nil)
+        let window = try await clickTick(at: start, model: model, popovers: popovers)
         defer { window.close() }
-        try #require(await eventually { window.isVisible })
-        host.layoutSubtreeIfNeeded()
-        let minute = CGFloat(CalendarTimeRules.wallClockMinute(of: start, in: calendar))
-        let point = host.convert(NSPoint(x: 117, y: host.isFlipped ? minute : host.bounds.height - minute), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try #require(
-                NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-                    pressure: type == .leftMouseDown ? 1 : 0))
-            window.sendEvent(event)
-        }
-
-        try #require(
-            await eventually { window.childWindows?.contains(where: \.isVisible) == true },
-            "Clicking the single dictation tick must open its details.")
         #expect(model.selection == .halo(.dictation, id))
         #expect(library.state.destination == .section(.calendar))
         let visibleChild = window.childWindows?.first(where: \.isVisible)
@@ -127,6 +95,172 @@ import Testing
         try #require(await eventually { library.state.destination == .section(.dictations) })
         #expect(library.state.path == [.item(.dictation, id)])
         #expect(!child.isVisible)
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func clusterListRoutesTheSelectedRowAndRejectsDeletedRows() async throws {
+        let temporary = try await TemporaryStore()
+        defer { temporary.remove() }
+        let start = FakeCalendar.date(9, 2)
+        var ids: [String] = []
+        for minute in (0..<9).reversed() {
+            let id = try await temporary.store.insertDictation(
+                rawText: "Synthetic cluster row \(minute)\nSecond line of fixture", cleanedText: nil, bundleID: nil,
+                createdAt: start.addingTimeInterval(TimeInterval(60 * minute)))
+            ids.insert(id, at: 0)
+        }
+        let source = DictationCalendarSource(store: temporary.store, history: nil)
+        let harness = CalendarModelHarness(haloSources: [source])
+        harness.setAccessibility(reduceMotion: true)
+        let model = harness.model
+        try #require(await eventually { model.haloItems.count == ids.count })
+        let suite = "CalendarHaloLayerTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = LibraryWindowModel(store: temporary.store, defaults: defaults)
+        var keyboardNavigation = false
+        let popovers = CalendarPopoverCoordinator(
+            router: CalendarDefaultRouter(workspace: FakeCalendarWorkspace(), library: library),
+            keyboardNavigation: { keyboardNavigation })
+
+        func withCluster(_ exercise: (NSWindow) async throws -> Void) async throws {
+            library.state.select(.section(.calendar))
+            let window = try await clickTick(at: start, model: model, popovers: popovers)
+            defer {
+                popovers.dismissEventImmediately()
+                window.close()
+            }
+            let visibleChild = window.childWindows?.first(where: \.isVisible)
+            let child = try #require(visibleChild)
+            try #require(await eventually { child.isKeyWindow })
+            #expect(model.selection == .halo(.dictation, ids[0]))
+            try await exercise(child)
+        }
+
+        func focused(_ id: String, in child: NSWindow) async throws {
+            try #require(await eventually { AXItem.focusedControl(in: child).id == id })
+        }
+
+        try await withCluster { child in
+            try await focused("calendar-cluster-list", in: child)
+            try press("\t", keyCode: 48, in: child)
+            try await focused("calendar-cluster-list", in: child)
+            try press("\u{f701}", keyCode: 125, in: child)
+            try press("\r", keyCode: 36, in: child)
+            try #require(await eventually { library.state.path == [.item(.dictation, ids[1])] })
+            #expect(!child.isVisible)
+        }
+        keyboardNavigation = true
+        try await withCluster { child in
+            try await focused("calendar-cluster-list", in: child)
+            try press("\t", keyCode: 48, in: child)
+            try await focused("calendar-cluster-open", in: child)
+            try press("\t", keyCode: 48, flags: .shift, in: child)
+            try await focused("calendar-cluster-list", in: child)
+            try press("\r", keyCode: 36, in: child)
+            try #require(await eventually { library.state.path == [.item(.dictation, ids[0])] })
+        }
+        try await withCluster { child in
+            try await focused("calendar-cluster-list", in: child)
+            let root = try #require(child.contentView)
+            func visibleRow(_ id: String) -> AXItem? {
+                let nodes = AXItem.tree(root, includeNativeSubviews: true)
+                guard let list = nodes.first(where: { $0.id == "calendar-cluster-list" }) else { return nil }
+                return nodes.first {
+                    $0.role == NSAccessibility.Role.button.rawValue && $0.id == "calendar-cluster-row-\(id)"
+                        && !$0.frame.isEmpty && list.frame.insetBy(dx: -1, dy: -1).contains($0.frame)
+                }
+            }
+            try #require(await eventually { visibleRow(ids[7]) != nil })
+            #expect(visibleRow(ids[8]) == nil)
+            for _ in 0..<8 { try press("\u{f701}", keyCode: 125, in: child) }
+            try #require(await eventually { visibleRow(ids[8]) != nil })
+            let row = try #require(visibleRow(ids[7]))
+            #expect(row.label.contains("Synthetic cluster row 7"))
+            #expect(!row.label.contains("Second line"))
+            try click(in: child, at: child.convertPoint(fromScreen: NSPoint(x: row.frame.midX, y: row.frame.midY)))
+            try #require(await eventually { library.state.path == [.item(.dictation, ids[7])] })
+        }
+        try await withCluster { child in
+            try await focused("calendar-cluster-list", in: child)
+            try press("\u{f701}", keyCode: 125, in: child)
+            try await temporary.store.deleteDictation(id: ids[1])
+            await model.reloadHaloItems()
+            try press("\r", keyCode: 36, in: child)
+            try press("\u{f701}", keyCode: 125, in: child)
+            try press("\r", keyCode: 36, in: child)
+            try #require(await eventually { library.state.path == [.item(.dictation, ids[0])] })
+        }
+    }
+
+    @Test func aSuspendedClusterRouteOnlyDispatchesOnce() async throws {
+        let start = FakeCalendar.date(9, 2)
+        let items = ["first", "second"].map {
+            CalendarHaloItem(id: $0, kind: .dictation, start: start, end: start, title: $0)
+        }
+        let model = CalendarModelHarness(haloSources: [CalendarFixtureSource(kind: .dictation, items: items)]).model
+        try #require(await eventually { model.haloItems.count == 2 })
+        let router = PausedDictationRouter()
+        let rows = CalendarDictationCluster(anchorID: "first", model: model, calendar: .current, router: router)
+        #expect(await !rows.open("missing"))
+        let firstOpen = Task { await rows.open("first") }
+        try #require(await eventually { router.resume != nil })
+        #expect(await !rows.open("second"))
+        #expect(router.actions == [.openDictation("first")])
+        router.resume?.resume(returning: true)
+        #expect(await firstOpen.value)
+    }
+
+    private func press(_ key: String, keyCode: UInt16, flags: NSEvent.ModifierFlags = [], in child: NSWindow) throws {
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: child.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+                isARepeat: false, keyCode: keyCode))
+        NSApp.sendEvent(event)
+    }
+
+    private func click(in window: NSWindow, at point: NSPoint) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0))
+            window.sendEvent(event)
+        }
+    }
+
+    private func clickTick(at start: Date, model: CalendarModel, popovers: CalendarPopoverCoordinator) async throws
+        -> NSWindow
+    {
+        let calendar = Calendar.current
+        var settings = CalendarSettings()
+        settings.hourHeight = 60
+        let grid = CalendarWeekGrid(
+            days: [calendar.startOfDay(for: start)], occurrences: [], calendar: calendar, settings: settings,
+            dayWidth: 112, allDayOpen: false)
+        let context = CalendarGridContext(
+            grid: grid, model: model, selection: nil, isFocused: true, now: start, increaseContrast: false,
+            select: { model.selection = $0 }, openDay: { _ in }, popovers: popovers, beforeOpenEvent: {})
+        let host = NSHostingView(
+            rootView: CalendarDayColumnView(context: context, dayIndex: 0, titleSize: 12, width: 120, height: 400))
+        let window = NSWindow(
+            contentRect: NSRect(x: 320, y: 320, width: 120, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        try #require(await eventually { window.isVisible })
+        host.layoutSubtreeIfNeeded()
+        let minute = CGFloat(CalendarTimeRules.wallClockMinute(of: start, in: calendar))
+        let point = host.convert(NSPoint(x: 117, y: host.isFlipped ? minute : host.bounds.height - minute), to: nil)
+        try click(in: window, at: point)
+
+        try #require(
+            await eventually { window.childWindows?.contains(where: \.isVisible) == true },
+            "One click on the dictation tick must open the anchored popover.")
+        return window
     }
 
     @Test func dayAgendaShowsKeptDictationWithoutCalendarAccessAndFollowsDeletion() async throws {
@@ -169,5 +303,19 @@ import Testing
         #expect(await eventually { agendaItems().isEmpty })
         #expect(section.model.period.view == .day)
         #expect(backend.fetchCount == 0)
+    }
+}
+
+@MainActor private final class PausedDictationRouter: CalendarLinkRouter {
+    var actions: [CalendarAction] = []
+    var resume: CheckedContinuation<Bool, Never>?
+
+    func availability(_ action: CalendarAction) -> CalendarActionAvailability { .shown(help: "Opens in Dictations") }
+    func isRecordIntentOn(_ key: OccurrenceKey) -> Bool { false }
+
+    func perform(_ action: CalendarAction) async -> Bool {
+        actions.append(action)
+        guard resume == nil else { return false }
+        return await withCheckedContinuation { resume = $0 }
     }
 }

@@ -75,10 +75,11 @@ import SwiftUI
             guard let self else { return event }
             if event.type == .keyDown {
                 guard let root = host?.view, let child = root.window, event.window === child else { return event }
+                if handleKey?(event) == true { return nil }
                 if let keyboardClose, Self.handleDetailKey(event, in: child, root: root, close: keyboardClose) {
                     return nil
                 }
-                return handleKey?(event) == true ? nil : event
+                return event
             }
             if suppressesAnchorActivation {
                 stopMonitoring()
@@ -196,6 +197,8 @@ import SwiftUI
     weak var dayLedgerRoot: NSView?
     private weak var dictationAnchor: NSView?
     private var dictationAnchors: [String: CalendarAnchor] = [:]
+    private var dictationCluster: CalendarDictationCluster?
+    private let keyboardNavigation: () -> Bool
     private var eventSpan: DateInterval?
     private var eventKey: OccurrenceKey?
     private var dismissedEvent: CalendarObjectKey?
@@ -210,7 +213,11 @@ import SwiftUI
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    init(datePicker: (any CalendarDatePickerProvider)? = nil, router: (any CalendarLinkRouter)? = nil) {
+    init(
+        datePicker: (any CalendarDatePickerProvider)? = nil, router: (any CalendarLinkRouter)? = nil,
+        keyboardNavigation: @escaping () -> Bool = { NSApp.isFullKeyboardAccessEnabled }
+    ) {
+        self.keyboardNavigation = keyboardNavigation
         self.datePicker = datePicker
         self.router = router
     }
@@ -230,6 +237,10 @@ import SwiftUI
 
     func dictationActions(for id: String, in model: CalendarModel) -> [CalendarEventActions.Item] {
         guard let router else { return [] }
+        if let rows = dictationCluster, rows.anchorID == id {
+            let item = rows.items.first { $0.id == rows.selectedID }
+            return CalendarEventActions.items(forDictation: item, router: router)
+        }
         return CalendarEventActions.items(forDictation: dictation(id, in: model), router: router)
     }
 
@@ -521,9 +532,13 @@ import SwiftUI
 
     func openDictation(_ item: CalendarHaloItem, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         let target = CalendarObjectKey.halo(.dictation, item.id)
-        guard model.openPopover != target,
-            model.haloItems.contains(where: { $0.id == item.id && $0.kind == .dictation })
-        else { return }
+        guard model.openPopover != target else { return }
+        let cluster = CalendarDictationCluster.items(at: item.id, in: model, calendar: calendar)
+        guard !cluster.isEmpty else { return }
+        if cluster.count > 1 {
+            openDictationCluster(item.id, in: model, calendar: calendar, at: anchor)
+            return
+        }
         datePicker?.closeGoToDate()
         presenter.close(immediately: true)
         let content = CalendarDictationDetails(model: model, id: item.id, calendar: calendar, router: router) {
@@ -536,6 +551,41 @@ import SwiftUI
                 if model?.openPopover == target { model?.openPopover = nil }
             })
         {
+            dictationAnchor = anchor
+            model.openPopover = target
+        }
+    }
+
+    private func openDictationCluster(_ first: String, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
+        guard let router else { return }
+        let target = CalendarObjectKey.halo(.dictation, first)
+        datePicker?.closeGoToDate()
+        presenter.close(immediately: true)
+        let period = model.period
+        let rows = CalendarDictationCluster(anchorID: first, model: model, calendar: calendar, router: router)
+        let close: () -> Void = { [weak self] in self?.presenter.close(immediately: true) }
+        let open: (String) -> Void = { [weak self] id in
+            Task { @MainActor [weak self] in
+                guard let self, dictationCluster === rows, model.period == period, model.openPopover == target
+                else { return }
+                if await rows.open(id), dictationCluster === rows { close() }
+            }
+        }
+        let content = CalendarDictationClusterView(rows: rows, open: open)
+        if presenter.show(
+            beside: anchor, reduceMotion: model.reduceMotion, placementKind: .gridItem, content: content,
+            fitContent: true,
+            handleKey: { [keyboardNavigation] event in
+                rows.handle(event, keyboardNavigation: keyboardNavigation(), open: open)
+            },
+            keyboardClose: close,
+            onClose: { [weak self, weak model] in
+                self?.dictationCluster = nil
+                self?.dictationAnchor = nil
+                if model?.openPopover == target { model?.openPopover = nil }
+            })
+        {
+            dictationCluster = rows
             dictationAnchor = anchor
             model.openPopover = target
         }
