@@ -25,6 +25,7 @@ public struct DictationSummary: Equatable, Sendable {
     public let id: String
     public let createdAt: Date
     public let preview: String
+    public let fieldGroupID: UUID?
     public let appName: String?
     public let audioMilliseconds: Int?
     public let state: DictationState
@@ -47,11 +48,12 @@ public struct DictationSummary: Equatable, Sendable {
         id: String, createdAt: Date, preview: String, appName: String?, audioMilliseconds: Int?,
         state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool,
         language: String? = nil, engine: String? = nil, hasAudio: Bool = false, cleanedDiffers: Bool = false,
-        aiEditUndone: Bool = false, corrected: Bool = false
+        aiEditUndone: Bool = false, corrected: Bool = false, fieldGroupID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
         self.preview = preview
+        self.fieldGroupID = fieldGroupID
         self.appName = appName
         self.audioMilliseconds = audioMilliseconds
         self.state = state

@@ -90,3 +90,51 @@ public struct InsertionTarget: Sendable, Equatable {
         return (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
     }
 }
+
+/// Process-local proof from the same element read back by the insertion route.
+struct DictationField: Equatable, Sendable {
+    private let pid: pid_t
+    private let token: ElementToken
+
+    init?(target: InsertionTarget, before: TextState, after: TextState, inserted: String) {
+        guard target.appClass != .terminal, let element = target.element, !element.isSecure,
+            element.selectedTextSettable, let role = element.role, InsertionTarget.textRoles.contains(role),
+            let start = before.caret, let end = after.caret, !inserted.isEmpty
+        else { return nil }
+        // Key events target a process. A matching suffix or a length change alone cannot identify the field.
+        let old = before.value.utf16
+        let new = after.value.utf16
+        let count = inserted.utf16.count
+        guard start >= 0, start <= old.count, end == start + count, new.count == old.count + count,
+            new.prefix(start).elementsEqual(old.prefix(start)),
+            new.dropFirst(start).prefix(count).elementsEqual(inserted.utf16),
+            new.dropFirst(end).elementsEqual(old.dropFirst(start))
+        else { return nil }
+        pid = target.app.pid
+        token = element.token
+    }
+}
+
+/// Tracks only the previous delivery. An unknown destination, including a delivery without an insert, breaks the run.
+struct DictationFieldGroups {
+    private var previous: (field: DictationField, id: UUID)?
+
+    private var latestSession: SessionNumber?
+
+    mutating func record(_ field: DictationField?, session: SessionNumber) -> UUID? {
+        if let latestSession {
+            // Cancellation can finish outside the ordered insertion queue. A late record stands alone.
+            guard session > latestSession else { return field.map { _ in UUID() } }
+            if session - latestSession != 1 { previous = nil }
+        }
+        latestSession = session
+        guard let field else {
+            previous = nil
+            return nil
+        }
+        if let previous, previous.field == field { return previous.id }
+        let id = UUID()
+        previous = (field, id)
+        return id
+    }
+}

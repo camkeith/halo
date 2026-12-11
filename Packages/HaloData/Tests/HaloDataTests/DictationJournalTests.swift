@@ -8,6 +8,60 @@ import Testing
 @Suite struct DictationJournalTests {
     private let fullFrame = AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
 
+    @Test func fieldGroupSurvivesUpgradeRetryAndAudioExpiry() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        let at = Date()
+        let id = UUID()
+        let key = LocalStore.key(id)
+        try await beginJournal(old, id: id, at: at)
+        let samples = sineSamples(16_000)
+        try await appendInChunks(old, id: id, samples: samples)
+        try await old.finishDictationJournal(id: id, text: textFields("legacy peregrine"))
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let header = try Data(contentsOf: fixture.databaseURL).prefix(16)
+        #expect(header.count == 16 && header != Data("SQLite format 3\u{0}".utf8))
+        let legacy = try #require(try await store.dictationSummary(id: key))
+        #expect(legacy.fieldGroupID == nil && legacy.hasAudio)
+        #expect(try await store.search(.dictation, query: "peregrine") == [key])
+        let recording = try #require(try await store.dictation(id: key)?.recordingID)
+        #expect(try await store.readSamples(recordingID: recording) == samples)
+        await store.close()
+        try await store.open()
+        #expect(try await store.dictationSummary(id: key) == legacy)
+        #expect(try await store.search(.dictation, query: "peregrine") == [key])
+        #expect(try await store.readSamples(recordingID: recording) == samples)
+
+        let groupedID = UUID()
+        let groupedKey = LocalStore.key(groupedID)
+        try await beginJournal(store, id: groupedID, at: at)
+        try await appendInChunks(store, id: groupedID, samples: samples)
+        try await store.finishDictationJournal(id: groupedID, text: textFields("grouped kestrel"))
+        let group = UUID()
+        try await store.setDictationOutcome(id: groupedID, .insertedUnverified, fieldGroupID: group)
+        let unverified = try #require(try await store.dictationSummary(id: groupedKey))
+        #expect(unverified.outcome == .insertedUnverified && unverified.fieldGroupID == nil)
+        try await store.setDictationOutcome(id: groupedID, .inserted, fieldGroupID: group)
+        try await store.retryDictation(id: groupedKey, fields: textFields("retry"))
+        #expect(try await store.restorePreviousTranscript(id: groupedKey))
+        try await store.applyDictationRetention(
+            keepSeconds: nil, audioSeconds: 1, untilTranscribed: false, at: at.addingTimeInterval(2))
+        await store.close()
+        try await store.open()
+        let retained = try #require(try await store.dictationSummary(id: groupedKey))
+        #expect(retained.preview == "grouped kestrel")
+        #expect(retained.outcome == .inserted && retained.fieldGroupID == group && !retained.hasAudio)
+        try await store.deleteDictation(id: groupedKey)
+        #expect(try await store.dictationSummary(id: groupedKey) == nil)
+        let untouched = try #require(try await store.dictationSummary(id: key))
+        #expect(untouched.preview == legacy.preview && untouched.fieldGroupID == nil)
+    }
+
     @Test func framesLandAsEachSecondFills() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

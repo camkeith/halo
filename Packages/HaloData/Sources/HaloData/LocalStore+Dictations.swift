@@ -90,12 +90,13 @@ extension LocalStore {
     }
 
     /// Stores how the session settled.
-    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws {
+    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID? = nil) async throws {
         let key = Self.key(id)
         try await exclusive {
             try await self.write { db in
                 try db.execute(
-                    sql: "UPDATE dictation SET outcome = ? WHERE id = ?", arguments: [outcome.rawValue, key])
+                    sql: "UPDATE dictation SET outcome = ?, field_group_id = ? WHERE id = ?",
+                    arguments: [outcome.rawValue, outcome == .inserted ? fieldGroupID.map(Self.key) : nil, key])
             }
         }
     }
@@ -126,7 +127,7 @@ extension LocalStore {
     ) throws -> [DictationSummary] {
         var sql = """
             SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
-              ai_edit_undone,
+              ai_edit_undone, field_group_id,
               (corrected_text IS NOT NULL) AS corrected,
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
               substr(
@@ -173,7 +174,8 @@ extension LocalStore {
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
                 hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
-                corrected: corrected == 1)
+                corrected: corrected == 1,
+                fieldGroupID: (row["field_group_id"] as String?).flatMap(UUID.init(uuidString:)))
         }
     }
 

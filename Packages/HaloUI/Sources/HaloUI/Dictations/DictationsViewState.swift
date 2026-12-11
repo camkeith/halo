@@ -66,6 +66,7 @@ public enum DictationTranscription: Equatable, Sendable {
 public struct DictationRowInput: Equatable, Sendable, Identifiable {
     public var id: String
     public var createdAt: Date
+    public var fieldGroupID: UUID?
     /// At most 200 characters of the shown text; empty when not transcribed.
     public var preview: String
     public var appName: String?
@@ -84,10 +85,11 @@ public struct DictationRowInput: Equatable, Sendable, Identifiable {
         id: String, createdAt: Date, preview: String, appName: String? = nil, audioMilliseconds: Int? = nil,
         status: DictationItemStatus = .done, outcome: DictationItemOutcome? = .inserted, recovered: Bool = false,
         fineness: DictationFineness? = nil, canPlay: Bool = true, retryEngines: [DictationEngineOption] = [],
-        aiEditUndone: Bool? = nil, transcribing: Bool = false
+        aiEditUndone: Bool? = nil, transcribing: Bool = false, fieldGroupID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
+        self.fieldGroupID = fieldGroupID
         self.preview = preview
         self.appName = appName
         self.audioMilliseconds = audioMilliseconds
@@ -393,6 +395,7 @@ public enum DictationMenuItem: Equatable, Sendable {
 
 public struct DictationRowState: Equatable, Sendable, Identifiable {
     public let id: String
+    let fieldGroupID: UUID?
     public let createdAt: Date
     /// One line; newlines folded to spaces. "Audio only" when there is no text yet.
     public let preview: String
@@ -421,6 +424,34 @@ public struct DictationDaySection: Equatable, Sendable, Identifiable {
     /// The short date on the header's trailing edge, set in Martian Mono ("Thu, Dec 3").
     public let date: String
     public let rows: [DictationRowState]
+
+    struct FieldGroupPosition: Equatable {
+        let ordinal: Int
+        let count: Int
+
+        func accessibilityLabel(for row: DictationRowState) -> String {
+            "\(row.accessibilityLabel), same text box, \(ordinal) of \(count)"
+        }
+    }
+
+    /// Count each contiguous run in the visible day once. Singletons keep their original presentation.
+    var fieldGroupPositions: [FieldGroupPosition?] {
+        var positions = [FieldGroupPosition?](repeating: nil, count: rows.count)
+        var start = 0
+        while start < rows.count {
+            var end = start + 1
+            if let group = rows[start].fieldGroupID {
+                while end < rows.count && rows[end].fieldGroupID == group { end += 1 }
+                if end - start > 1 {
+                    for index in start..<end {
+                        positions[index] = FieldGroupPosition(ordinal: index - start + 1, count: end - start)
+                    }
+                }
+            }
+            start = end
+        }
+        return positions
+    }
 }
 
 /// Play or pause, labelled as a verb (D10), with the position in Martian Mono.
@@ -853,7 +884,8 @@ public struct DictationsViewState: Equatable, Sendable {
         if input.status == .done, hasText, !input.transcribing { menu.append(.correct) }
         if !input.transcribing { menu.append(.delete) }
         return DictationRowState(
-            id: input.id, createdAt: input.createdAt, preview: preview, hasText: hasText, time: time,
+            id: input.id, fieldGroupID: input.fieldGroupID, createdAt: input.createdAt, preview: preview,
+            hasText: hasText, time: time,
             app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, ledger: ledger, transcribing: input.transcribing,
             accessibilityLabel: spoken.joined(separator: ", "),
             menu: menu)
