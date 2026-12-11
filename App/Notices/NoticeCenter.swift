@@ -12,6 +12,11 @@ import QuartzCore
     func setNotice(_ notice: NoticeQueue.Shown?)
 }
 
+/// The one visible toast, drawn in the current Halo window or in the nonactivating panel.
+@MainActor protocol NoticeToastSink: AnyObject {
+    func setNotice(_ notice: NoticeQueue.Shown?, center: NoticeCenter)
+}
+
 /// Halo's one notice center (improve-notch-island D16). It owns the `NoticeQueue`, feeds it through `NoticeMapping`
 /// from dictation outcomes, health, model readiness, launch recovery and the store opening, and hands the visible
 /// notice to the surface it was posted for: the notch renderer reads `queue`, the floating bar gets `setNotice`. It
@@ -91,6 +96,8 @@ import QuartzCore
     /// A new notice samples the current preference and pointer, independently of the last capture.
     var selectSurface: (@MainActor () -> NoticeQueue.Surface)?
     weak var bar: (any NoticeBarSink)?
+    weak var toast: (any NoticeToastSink)?
+    var usesToasts: Bool { toast != nil }
     weak var status: (any NotchStatusSink)?
     /// Halo's status item is parked behind the housing (D7 (4)).
     var statusItemHidden = false {
@@ -243,6 +250,11 @@ import QuartzCore
     func setHovering(_ hovering: Bool) {
         queue.setHovering(hovering, at: deps.clock())
         sync()
+    }
+
+    func setToastInteraction(_ interacting: Bool, presentationID: UUID) {
+        guard queue.visible?.presentationID == presentationID else { return }
+        setHovering(interacting)
     }
 
     func setFloatingHover(_ hovering: Bool, for notice: HaloNotice) {
@@ -417,7 +429,8 @@ import QuartzCore
     private func sync() {
         for announcement in queue.takeAnnouncements() { deps.announce(announcement) }
         let now = deps.clock()
-        let forBar = queue.visible.flatMap { $0.surface == .floatingBar ? $0 : nil }
+        toast?.setNotice(queue.visible, center: self)
+        let forBar = usesToasts ? nil : queue.visible.flatMap { $0.surface == .floatingBar ? $0 : nil }
         if forBar?.presentationID != barNotice?.presentationID || forBar?.notice != barNotice?.notice {
             barNotice = forBar
             bar?.setNotice(forBar)
@@ -431,7 +444,7 @@ import QuartzCore
     }
 
     private func syncStatusLine() {
-        status?.setNoticeLine(queue.menuLine(at: deps.clock()), center: self)
+        status?.setNoticeLine(usesToasts ? nil : queue.menuLine(at: deps.clock()), center: self)
     }
 
     private func armTimer(now: TimeInterval) {

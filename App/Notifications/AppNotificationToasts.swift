@@ -1,0 +1,119 @@
+import AppKit
+import HaloUI
+
+/// Moves the current queue presentation between the foreground window and the passive panel.
+@MainActor final class AppNotificationToasts: NoticeToastSink {
+    private let inline = WindowNotificationToast()
+    private let background = BackgroundNotificationToast()
+    private let keyWindow: @MainActor () -> NSWindow?
+    private var observers: [any NSObjectProtocol] = []
+    private weak var center: NoticeCenter?
+    private var shown: NoticeQueue.Shown?
+    private weak var renderedWindow: NSWindow?
+    private struct Rendered {
+        let id: UUID
+        let viewID = UUID()
+        let notice: HaloNotice
+        let allowsPaste: Bool
+        let inWindow: Bool
+        let surface: NoticeQueue.Surface
+    }
+
+    private var rendered: Rendered?
+    private var hovering = false
+    private var focused = false
+
+    init(keyWindow: @escaping @MainActor () -> NSWindow?) {
+        self.keyWindow = keyWindow
+        let events = [
+            NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+            NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+        ]
+        observers = events.map { event in
+            NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.render() }
+            }
+        }
+    }
+
+    isolated deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        inline.dismiss()
+        background.dismiss()
+    }
+
+    func setNotice(_ notice: NoticeQueue.Shown?, center: NoticeCenter) {
+        self.center = center
+        shown = notice
+        render()
+    }
+
+    private func render() {
+        guard let shown else {
+            if rendered != nil {
+                inline.dismiss()
+                background.dismiss()
+                rendered = nil
+                renderedWindow = nil
+                hovering = false
+                focused = false
+            }
+            return
+        }
+
+        let window = keyWindow()
+        let id = shown.presentationID
+        let notice = shown.notice
+        let allowsPaste = notice.action?.effect == .pasteLast && !NSApp.isActive
+        let inWindow = window != nil
+        if rendered?.id == id && rendered?.notice == notice && rendered?.allowsPaste == allowsPaste
+            && rendered?.inWindow == inWindow && rendered?.surface == shown.surface && renderedWindow === window
+        {
+            return
+        }
+
+        let releasesInteraction = shown.pausedRemaining != nil
+        hovering = false
+        focused = false
+        let next = Rendered(
+            id: id, notice: notice, allowsPaste: allowsPaste, inWindow: inWindow, surface: shown.surface)
+        rendered = next
+        renderedWindow = window
+        let viewID = next.viewID
+
+        let action = notice.action.flatMap { $0.effect != .pasteLast || allowsPaste ? $0 : nil }
+        let toast = NotificationToast(
+            message: notice.accessibilityTitle, detail: notice.accessibilityDetail,
+            actionTitle: action?.verb,
+            onAction: { [weak self] in
+                guard let self, rendered?.viewID == viewID, action?.effect != .pasteLast || !NSApp.isActive
+                else { return }
+                center?.actOnCard(notice, presentationID: id, surface: shown.surface)
+            },
+            onDismiss: { [weak self] in
+                guard let self, rendered?.viewID == viewID else { return }
+                center?.closeCard(presentationID: id, surface: shown.surface)
+            },
+            onHoverChanged: { [weak self] in self?.interact(viewID: viewID, hovering: $0) },
+            onFocusChanged: { [weak self] in self?.interact(viewID: viewID, focused: $0) })
+
+        if let window, inline.show(toast, id: viewID, in: window) {
+            background.dismiss()
+        } else {
+            inline.dismiss()
+            if !background.show(toast, id: viewID) { rendered = nil }
+        }
+        if releasesInteraction { center?.setToastInteraction(false, presentationID: id) }
+    }
+
+    private func interact(viewID: UUID, hovering: Bool? = nil, focused: Bool? = nil) {
+        guard let rendered, rendered.viewID == viewID else { return }
+        let wasInteracting = self.hovering || self.focused
+        if let hovering { self.hovering = hovering }
+        if let focused { self.focused = focused }
+        let interacting = self.hovering || self.focused
+        if wasInteracting != interacting {
+            center?.setToastInteraction(interacting, presentationID: rendered.id)
+        }
+    }
+}

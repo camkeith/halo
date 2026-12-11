@@ -350,7 +350,7 @@ struct NotchEnvironment: Equatable {
 
     var environment: NotchEnvironment {
         let drawnSurface: HaloSurface =
-            switch queue.visible?.surface {
+            switch legacyVisibleNotice?.surface {
             case .notch: snapshot.metrics == nil ? .floatingBar : .island
             case .floatingBar: .floatingBar
             case nil: selectedSurface
@@ -691,7 +691,7 @@ struct NotchEnvironment: Equatable {
         let expanded = committed?.isExpanded == true
         if expanded {
             guard region != .target || inExpandedBand(pointer.location) else { return }
-            if let visible = queue.visible, visible.form == .expanded {
+            if legacyVisibleNotice?.form == .expanded {
                 deps.notices.close()
             } else {
                 hover.click(at: now)
@@ -700,7 +700,7 @@ struct NotchEnvironment: Equatable {
             return
         }
         guard region == .target else { return }
-        if let visible = queue.visible, visible.form == .compact {
+        if legacyVisibleNotice?.form == .compact {
             deps.notices.expand()
         } else {
             openedByClick = true
@@ -767,7 +767,7 @@ struct NotchEnvironment: Equatable {
         if after == .open, before == .aware || before == .rest {
             // A fresh dwell never inherits a previous dial's click or shortcut exemption.
             openedByClick = false
-            if let visible = queue.visible, visible.form == .compact {
+            if legacyVisibleNotice?.form == .compact {
                 // A dwell over a compact notice opens the notice, not the dial.
                 deps.notices.expand()
                 hover.dismiss(at: now)
@@ -1473,8 +1473,16 @@ struct NotchEnvironment: Equatable {
     }
 
     private var notchNotice: NoticeQueue.Shown? {
-        guard let visible = queue.visible, visible.surface == .notch else { return nil }
+        guard let visible = legacyVisibleNotice, visible.surface == .notch else { return nil }
         return visible
+    }
+
+    private var legacyVisibleNotice: NoticeQueue.Shown? {
+        deps.notices.usesToasts ? nil : queue.visible
+    }
+
+    private var notchAwareNotice: HaloNotice? {
+        deps.notices.usesToasts ? nil : queue.awareNotice
     }
 
     /// The one shape for this frame (report 17 §3): a notice first, then the hub or dial, the capture wings, Aware.
@@ -1494,7 +1502,7 @@ struct NotchEnvironment: Equatable {
             return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
         case .aware, .rest:
             if wingsOut { return .compactCapture(hovered: captureHovered) }
-            if hover.phase == .aware { return .aware(notice: queue.awareNotice != nil) }
+            if hover.phase == .aware { return .aware(notice: notchAwareNotice != nil) }
             return .rest
         }
     }
@@ -1521,7 +1529,7 @@ struct NotchEnvironment: Equatable {
         }
         switch shape {
         case .aware(notice: true):
-            if let notice = queue.awareNotice {
+            if let notice = notchAwareNotice {
                 state.leading = .still(badge: notice.role)
                 state.trailing = notice.trailing.map(Self.trailing)
             }
@@ -1574,7 +1582,10 @@ struct NotchEnvironment: Equatable {
         let date = deps.date().timeIntervalSinceReferenceDate
         if downloadSampleAt == nil { sampleDownload() }
         let inputs = dialInputs(now: date)
-        let figure = queue.statusFigure(at: deps.clock()).map(StatusFigure.notice) ?? download.figure
+        let figure =
+            queue.statusFigure(at: deps.clock()).flatMap { notice in
+                deps.notices.usesToasts && notice.action == nil ? nil : StatusFigure.notice(notice)
+            } ?? download.figure
         // The hub keeps the dial's words and hallmark above the shelf (report 17 S13).
         let showsText: Bool =
             switch shape {

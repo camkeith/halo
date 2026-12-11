@@ -54,6 +54,38 @@ import Testing
         func setNotice(_ notice: NoticeQueue.Shown?) { notices.append(notice?.notice) }
     }
 
+    @MainActor final class FakeToast: NoticeToastSink {
+        var shown: NoticeQueue.Shown?
+
+        func setNotice(_ notice: NoticeQueue.Shown?, center: NoticeCenter) { shown = notice }
+    }
+
+    @Test func recoveryToastDoesNotExpandTheNotchOrConsumeItsShortcut() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        let restingShape = rig.host.committed
+
+        rig.notices.recovered(count: 1, newestID: "recovered-item")
+        let shown = try #require(toast.shown)
+        #expect(shown.notice.row == .l1)
+        #expect(rig.host.committed == restingShape)
+        #expect(rig.status.noticeLine == nil)
+        #expect(rig.announcements.texts == [shown.notice.announce.text])
+
+        rig.host.showControls()
+        #expect(rig.host.pinned)
+        #expect(rig.host.committed != restingShape)
+        #expect(toast.shown?.presentationID == shown.presentationID)
+        #expect(rig.announcements.texts == [shown.notice.announce.text])
+
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(log.calls == ["openDictations recovered-item"])
+        #expect(toast.shown == nil)
+    }
+
     private static let session = UUID()
 
     /// The visible notice's action button, as the dial sends it.

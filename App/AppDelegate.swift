@@ -22,6 +22,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandLiveLink?
     /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
     private var notices: NoticeCenter?
+    private lazy var notificationToasts = AppNotificationToasts { [weak self] in
+        guard let self, NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow,
+            window.isVisible, !window.isMiniaturized, window.attachedSheet == nil,
+            window === mainWindowController?.window || window === settingsWindowController?.window
+        else { return nil }
+        return window
+    }
     /// The dial's controls and menus (improve-notch-island D12, D13).
     private var notchTools: NotchTools?
     /// The notch shelf's recent dictations (improve-notch-island D15).
@@ -708,6 +715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bar = FloatingBarController(dictation: controller, notices: notices)
         floatingBar = bar
         notices.bar = bar
+        notices.toast = notificationToasts
         notices.status = statusItemController
         let status = statusItemController
         let island = IslandLiveLink(
@@ -879,8 +887,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The notice keys a visible Halo window already shows (D16): onboarding's ledger and Settings › Models show
-    /// the models, Dictations shows recovered dictations and the library's state.
+    /// The notice keys a visible Halo window already shows (D16): the model ledger and the library's state.
     private func noticeKeysShownByWindows() -> Set<String> {
         var keys: Set<String> = []
         let models = Set(ModelRegistry.all.map { NoticeCatalog.modelKey($0.id) } + [NoticeCatalog.m6(count: 2).key])
@@ -891,7 +898,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let window = mainWindowController?.window, window.isVisible,
             libraryModel.state.destination == .section(.dictations)
         {
-            keys.insert(NoticeCatalog.l1(count: 1).key)
             keys.insert(NoticeCatalog.h5().key)
         }
         return keys
