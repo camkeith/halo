@@ -138,7 +138,7 @@ Conventions for every task:
 
 ## 9. Docs
 
-- [ ] 9.1 Write `Evals/asr-bench/README.md` (the Evals guide for this suite, D14):
+- [x] 9.1 Write `Evals/asr-bench/README.md` (the Evals guide for this suite, D14):
   - prerequisites (uv; Parakeet Ultra and s1-mini installed with `-HaloInstallOnboardingModels YES`; disk sizes);
   - the sets with licenses, and the license class check;
   - every target with an example, and the two network targets with their hosts;
@@ -148,14 +148,14 @@ Conventions for every task:
   - the latency protocol, the dictionary-recall and Voice Arena protocols (follow-ups), and what is not comparable;
   - how to delete the data.
   Verify: `rg -o 'make bench-data|make bench |make bench-check|make bench-publish|make bench-golden|make bench-latency' Evals/asr-bench/README.md | sort -u | wc -l` prints `6`; `rg -q $'\u2014' Evals/asr-bench/README.md && echo found || echo none` prints `none`.
-- [ ] 9.2 Update CLAUDE.md:
+- [x] 9.2 Update CLAUDE.md:
   - section 2: an "Exists" bullet for `add-asr-benchmarks` (what ships; deferred: the idle latency run; follow-ups: the 1,000-term run, the owner-gated set);
   - section 4: layout lines for `Evals/asr-bench/` and `docs/benchmarks/`, and the `Evals/` layout line names `asr-bench`;
   - section 5: table rows for the six targets and a rule: "`make bench-data` (datasets from huggingface.co) and `make bench-golden` (two PyPI packages through uv) are the only benchmark targets that use the network, each labelled; `make bench`, `bench-golden` and `bench-latency` are opt-in and never run in CI; only `make bench-check` runs in CI; audio and dataset files are never committed, lint guard 14";
   - section 8 "Website": the rule amended as in the website delta's MODIFIED "Honest content" (Halo's own reproducible measurements from `docs/benchmarks/results.json` with date, Mac and How Halo is measured; still no competitor), and the site links no other site than the repository.
   Verify: `make docs-check` exits 0; `rg -n 'add-asr-benchmarks' CLAUDE.md` prints at least 1 line; `rg -n 'docs/benchmarks/results.json' CLAUDE.md` prints the website rule.
-- [ ] 9.3 Update README.md: a Benchmarks paragraph (what is measured, on which public sets, how to reproduce, the opt-in and the download size, link to `docs/benchmarks/methodology.md`) and the new targets in its commands list. Verify: `make docs-check` exits 0; `rg -n 'make bench' README.md` prints at least 2 lines.
-- [ ] 9.4 Update `Packages/HaloML/CLAUDE.md`: `AsrBenchTests` (opt-in `TEST_RUNNER_HALO_BENCH=1`, run only by `make bench`, reads `build/bench/plan.json` and the prepared sets, loads only the planned Parakeet model and s1-mini through `prepare()`, writes `build/bench/runs/`, the split-point unit test that always runs, never downloads or writes in the store). Verify: `rg -n 'AsrBenchTests' Packages/HaloML/CLAUDE.md` prints at least 1 line; `make docs-check` exits 0.
+- [x] 9.3 Update README.md: a Benchmarks paragraph (what is measured, on which public sets, how to reproduce, the opt-in and the download size, link to `docs/benchmarks/methodology.md`) and the new targets in its commands list. Verify: `make docs-check` exits 0; `rg -n 'make bench' README.md` prints at least 2 lines.
+- [x] 9.4 Update `Packages/HaloML/CLAUDE.md`: `AsrBenchTests` (opt-in `TEST_RUNNER_HALO_BENCH=1`, run only by `make bench`, reads `build/bench/plan.json` and the prepared sets, loads only the planned Parakeet model and s1-mini through `prepare()`, writes `build/bench/runs/`, the split-point unit test that always runs, never downloads or writes in the store). Verify: `rg -n 'AsrBenchTests' Packages/HaloML/CLAUDE.md` prints at least 1 line; `make docs-check` exits 0.
 
 ## 10. Final checks
 
