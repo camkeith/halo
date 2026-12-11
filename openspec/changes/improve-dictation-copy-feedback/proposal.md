@@ -4,7 +4,7 @@ Dictation rows confirm a copy by hiding their timestamp, while the detail contro
 
 ## What Changes
 
-- Use one copy icon and checkmark treatment on the Home and Dictations ledgers, search results, and dictation detail.
+- Use one copy icon and checkmark treatment in Home Timeline and List, the Dictations ledger, search results, and dictation detail.
 - Keep the checkmark visible for two seconds after a successful copy. Copying again restarts the interval.
 - Report success only after the pasteboard accepts the write. Keep the accessible Copy action and success announcement.
 

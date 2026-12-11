@@ -44,6 +44,7 @@ extension LocalStore: DictationsStore {}
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
+        var copyClock: any Clock<Duration> = ContinuousClock()
         /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
@@ -64,9 +65,6 @@ extension LocalStore: DictationsStore {}
         let changeSetID: String
         let pairs: [LearnedPair]
     }
-
-    /// How long Copy reads "Copied".
-    static let copiedSeconds = Duration.seconds(1)
 
     static let pageSize = 200
 
@@ -103,18 +101,19 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private let retry: DictationRetry
     @ObservationIgnored private let player: DictationPlayer
     @ObservationIgnored private let history: DictationHistory?
-    @ObservationIgnored private let pasteboard: any PasteboardWriting
+    @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let environment: Environment
     /// Cleans a retry's words (add-dictation-cleanup D11); nil keeps them as transcribed.
     @ObservationIgnored private let cleanup: DictationRetryCleanup?
     @ObservationIgnored private var changes: Task<Void, Never>?
+    @ObservationIgnored private var copiedTask: Task<Void, Never>?
     /// Bumped by each load, so an older load that ends late does not overwrite a newer one.
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var reloadsInFlight = 0
 
     init(
-        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: any PasteboardWriting,
+        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: PasteboardWriter,
         settings: DictationHistorySettings, environment: Environment = Environment(),
         cleanup: DictationRetryCleanup? = nil
     ) {
@@ -129,6 +128,7 @@ extension LocalStore: DictationsStore {}
 
     isolated deinit {
         changes?.cancel()
+        copiedTask?.cancel()
     }
 
     // MARK: Store and changes
@@ -287,7 +287,7 @@ extension LocalStore: DictationsStore {}
             rows: rows, selection: selection, detail: record.map(detailInput), availability: availability,
             chord: environment.chord(),
             keepWindow: settings.keep.seconds == nil ? nil : settings.keep.title,
-            showFineness: settings.showFineness, clock: clock)
+            showFineness: settings.showFineness, clock: clock, copiedID: copiedID)
     }
 
     /// The actions the views send, each running its async work in a task.
@@ -455,13 +455,14 @@ extension LocalStore: DictationsStore {}
         } else {
             text = try? await store?.dictation(id: id)?.shownText
         }
-        guard let text, !text.isEmpty else { return }
-        _ = pasteboard.writePlain(text, markers: false)
+        guard let text, !text.isEmpty, pasteboard.copyPlain(text) else { return }
+        copiedTask?.cancel()
         copiedID = id
         environment.announce(DictationsCopy.copied)
-        Task { [weak self] in
-            try? await Task.sleep(for: Self.copiedSeconds)
-            if self?.copiedID == id { self?.copiedID = nil }
+        copiedTask = Task { [weak self, clock = environment.copyClock] in
+            try? await clock.sleep(for: DictationsCopy.confirmationDuration)
+            guard !Task.isCancelled else { return }
+            self?.copiedID = nil
         }
     }
 

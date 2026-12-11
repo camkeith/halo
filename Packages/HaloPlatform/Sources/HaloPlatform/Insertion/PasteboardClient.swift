@@ -85,13 +85,24 @@ public final class PasteboardWriter: PasteboardWriting {
         let item = markedItem()
         item.setDataProvider(provider, forTypes: [.string])
         self.provider = provider
-        return write(item, currentHostOnly: true)
+        _ = write(item, currentHostOnly: true)
+        return pasteboard.changeCount
     }
 
     public func writePlain(_ text: String, markers: Bool) -> Int {
+        _ = writePlainItem(text, markers: markers)
+        return pasteboard.changeCount
+    }
+
+    /// Writes an explicit normal copy and reports whether the pasteboard accepted it.
+    public func copyPlain(_ text: String) -> Bool {
+        writePlainItem(text, markers: false)
+    }
+
+    private func writePlainItem(_ text: String, markers: Bool) -> Bool {
         provider = nil
         let item = markers ? markedItem() : NSPasteboardItem()
-        item.setString(text, forType: .string)
+        guard item.setString(text, forType: .string) else { return false }
         return write(item, currentHostOnly: markers)
     }
 
@@ -115,14 +126,13 @@ public final class PasteboardWriter: PasteboardWriting {
         return item
     }
 
-    private func write(_ item: NSPasteboardItem, currentHostOnly: Bool) -> Int {
+    private func write(_ item: NSPasteboardItem, currentHostOnly: Bool) -> Bool {
         if currentHostOnly {
             _ = pasteboard.prepareForNewContents(with: .currentHostOnly)
         } else {
             _ = pasteboard.clearContents()
         }
-        _ = pasteboard.writeObjects([item])
-        return pasteboard.changeCount
+        return pasteboard.writeObjects([item])
     }
 }
 

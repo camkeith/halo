@@ -258,6 +258,30 @@ import Testing
             model.state.copied == [
                 LibraryWindowState.rowID(.dictation, newer), LibraryWindowState.rowID(.dictation, older),
             ])
+
+        let missing = UUID().uuidString.lowercased()
+        await model.copyDictations([newer, missing])
+        #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.")
+        #expect(announced == ["Copied 2 dictations", "Copied"])
+        #expect(model.state.copied == [LibraryWindowState.rowID(.dictation, newer)])
+    }
+
+    @Test func refusedRowCopyDoesNotConfirm() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let id = try await store.store.insertDictation(
+            rawText: "verse to copy", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(),
+            pasteboard: DictationsModelTests.RefusingPasteboard(), calendar: LibraryFixtures.calendar)
+        var announced: [String] = []
+        model.announce = { announced.append($0) }
+        await model.storeOpened()
+        try #require(model.state.load == .ready)
+
+        await model.copyDictations([id])
+        #expect(model.state.copied.isEmpty)
+        #expect(announced.isEmpty)
     }
 
     // MARK: Undo and Redo (D12)
