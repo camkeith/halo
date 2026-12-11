@@ -11,7 +11,10 @@ import Testing
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
-    private let identifiers = ["v1", "v2", "v3", "v4-library-views", "v5-personalization"]
+    private let migrationOrder = [
+        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v10-dictation-field-groups",
+    ]
+    private var identifiers: [String] { migrationOrder.sorted() }
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
         "dictation_replacement",
@@ -61,7 +64,7 @@ import Testing
         defer { fixture.remove() }
         let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
         try await old.open()
-        #expect(try await old.migrationIdentifiers() == Array(identifiers.dropLast()))
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(4)))
         let id = try await old.insertDictation(
             rawText: "before personalization", cleanedText: "Before personalization.", bundleID: nil,
             createdAt: Date())
@@ -149,6 +152,10 @@ import Testing
         let second = fixture.store()
         try await second.open()
         #expect(try await second.migrationIdentifiers() == identifiers)
+        let appliedOrder = try await second.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(appliedOrder == migrationOrder)
         #expect(try await second.dictationRawText(id: id) == "once")
         let count = try await second.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")

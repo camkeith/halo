@@ -107,6 +107,8 @@ public actor LocalStore {
     private static let migrationV3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private static let migrationV4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private static let migrationV5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
+    // The data integration owner assigns the shipping migration order.
+    private static let fieldGroupsDigest = "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -1266,15 +1268,17 @@ public actor LocalStore {
         let v3 = try migrationSQL(name: "v3")
         let v4 = try migrationSQL(name: "v4-library-views")
         let v5 = try migrationSQL(name: "v5-personalization")
+        let fieldGroups = try migrationSQL(name: "v10-dictation-field-groups")
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
         let v4Digest = SHA256.hash(data: Data(v4.utf8)).map { String(format: "%02x", $0) }.joined()
         let v5Digest = SHA256.hash(data: Data(v5.utf8)).map { String(format: "%02x", $0) }.joined()
+        let fieldGroupsDigest = SHA256.hash(data: Data(fieldGroups.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
-            v5Digest == Self.migrationV5Digest
+            v5Digest == Self.migrationV5Digest, fieldGroupsDigest == Self.fieldGroupsDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1294,6 +1298,9 @@ public actor LocalStore {
         }
         migrator.registerMigration("v5-personalization") { db in
             try db.execute(sql: v5)
+        }
+        migrator.registerMigration("v10-dictation-field-groups") { db in
+            try db.execute(sql: fieldGroups)
         }
         if let migrationTarget {
             try migrator.migrate(pool, upTo: migrationTarget)

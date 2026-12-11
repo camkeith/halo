@@ -2,11 +2,11 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloPlatform
-import HaloUI
 import Synchronization
 import Testing
 
 @testable import Halo
+@testable import HaloUI
 
 /// The live Dictations model (add-dictation-history task 9.1) over a temporary library, a scripted speech service, a
 /// player with a recording output and a named pasteboard; never the real store, microphone or clipboard.
@@ -129,10 +129,16 @@ import Testing
                 minutesAgo: minutes)
             ids.append(DictationHistory.key(id))
         }
+        let group = UUID()
+        for key in ids.prefix(2) {
+            try await fixture.store.setDictationOutcome(
+                id: try #require(UUID(uuidString: key)), .inserted, fieldGroupID: group)
+        }
         let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
         let state = model.state
         #expect(state.sections.map(\.title) == ["Today", "Yesterday"])
         #expect(state.sections.map(\.rows.count) == [3, 2])
+        #expect(state.sections[0].rows.map(\.fieldGroupID) == [group, group, nil])
         #expect(state.orderedIDs == ids)
         // Nothing was selected, so the newest is.
         #expect(state.selection == ids[0])
