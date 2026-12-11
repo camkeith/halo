@@ -197,7 +197,7 @@
                 )
             }
 
-            let format = ToolCallFormat.infer(from: modelType, configData: configData) ?? .json
+            let format = haloToolCallFormat(for: modelType, configData: configData) ?? .json
             let probe = AskProbe(toolbox: fixtures.toolbox, world: fixtures.world, format: format)
             let ask = turn(manager, role: .agent)
             let askDevice = try await probe.run(fixtures.askDevice.tasks, turn: ask)

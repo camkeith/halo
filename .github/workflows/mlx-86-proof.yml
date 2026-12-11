@@ -18,6 +18,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       LOCK: Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       GENERATOR: GeneratorTests/mlxRunnerMatchesTheLibraryIterator()
+      FORMAT: LegacyToolFormatTests/matchesPinnedConfigRules()
       LOADER: HaloLoaderTests/matchesLoadWeightsBitForBit()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,9 +38,12 @@ jobs:
           make bootstrap XCODE_VERSION=27.2
       - name: Resolve and verify upstream revisions
         run: |
-          cp "$LOCK" proof/baseline.resolved
-          make resolve 2>&1 | tee proof/resolve.log
-          cp "$LOCK" proof/Package.resolved
+          git show "HEAD:$LOCK" > proof/Package.resolved
+          cmp "$LOCK" proof/Package.resolved
+          xcodebuild -resolvePackageDependencies -project Halo.xcodeproj -scheme Halo \
+            -derivedDataPath build/DerivedData -clonedSourcePackagesDirPath .spm \
+            -onlyUsePackageVersionsFromResolvedFile 2>&1 | tee proof/resolve.log
+          cmp "$LOCK" proof/Package.resolved
           python3 - <<'PY'
           import json
           import pathlib
@@ -62,12 +66,13 @@ jobs:
           assert git(wrapper + "/Source/Cmlx/mlx", "rev-parse", "HEAD") == core
           print("Validated upstream package pins and MLX core", core)
           PY
-      - name: Build both CPU tests with ThreadSanitizer
+      - name: Build the selected tests with ThreadSanitizer
         run: |
           xcodebuild build-for-testing -project Halo.xcodeproj -scheme Halo \
             -destination 'platform=macOS,arch=arm64' -derivedDataPath build/DerivedData \
             -clonedSourcePackagesDirPath .spm -onlyUsePackageVersionsFromResolvedFile \
             -enableThreadSanitizer YES -parallel-testing-enabled NO \
+            "-only-testing:HaloLLMEngineTests/$FORMAT" \
             "-only-testing:HaloLLMEngineTests/$GENERATOR" "-only-testing:HaloLLMEngineTests/$LOADER" \
             2>&1 | tee proof/build.log
           bundle=$(find build/DerivedData/Build/Products -type d -name '*HaloLLMEngineTests.xctest' -print -quit)
@@ -78,7 +83,7 @@ jobs:
       - name: Run each synthetic CPU case against the locked build
         run: |
           failed=0
-          for id in "$GENERATOR" "$LOADER"; do
+          for id in "$GENERATOR" "$LOADER" "$FORMAT"; do
             suite=${id%%/*}
             result="$RUNNER_TEMP/$suite.xcresult"
             if ! HF_HUB_OFFLINE=1 TEST_RUNNER_HF_HUB_OFFLINE=1 \
