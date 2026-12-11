@@ -144,6 +144,8 @@ import Testing
         @ObservationIgnored var holdUltra = false
         @ObservationIgnored private var gate: CheckedContinuation<Void, Never>?
 
+        var ultraIsHeld: Bool { gate != nil }
+
         func install(_ id: ModelSpec.ID) -> Task<Void, Never>? {
             installed.append(id)
             log.append("start \(id)")
@@ -522,7 +524,8 @@ import Testing
         let s1 = ModelRegistry.s1MiniQ4KM.id
         harness.model.actions.primary()
         #expect(harness.progress.downloadConsent)
-        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        #expect(
+            await eventually { harness.installer.ultraIsHeld && harness.installer.log == ["start \(ultra)"] })
         for _ in 0..<20 { await Task.yield() }
         #expect(harness.installer.log == ["start \(ultra)"])
         harness.installer.releaseUltra()
@@ -616,7 +619,8 @@ import Testing
         let harness = Harness(step: .welcome, holdUltra: true)
         defer { harness.cleanUp() }
         harness.model.actions.primary()
-        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        #expect(
+            await eventually { harness.installer.ultraIsHeld && harness.installer.log == ["start \(ultra)"] })
         harness.model.actions.removeModel(s1)
         harness.installer.releaseUltra()
         #expect(await eventually { harness.installer.log.contains("end \(ultra)") })
@@ -666,7 +670,8 @@ import Testing
         let harness = Harness(step: .welcome, holdUltra: true)
         defer { harness.cleanUp() }
         harness.model.actions.primary()
-        #expect(await eventually { harness.installer.log == ["start \(ultra)"] })
+        #expect(
+            await eventually { harness.installer.ultraIsHeld && harness.installer.log == ["start \(ultra)"] })
         harness.model.actions.removeModel(s1)
         harness.model.actions.downloadModels()
         for _ in 0..<30 { await Task.yield() }
