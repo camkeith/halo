@@ -716,12 +716,22 @@ import Testing
         defer { rig.close() }
         rig.host.rangeOpen = true
         try await requirePickerCondition { rig.pickerWindow != nil }
+        let retired = try #require(rig.pickerWindow)
         rig.host.showsRange = false
-        try await requirePickerCondition { rig.pickerWindow == nil && !rig.host.rangeOpen }
+        try await requirePickerCondition(
+            "the removed anchor to close its picker (rangeOpen=\(rig.host.rangeOpen), \(rig.report))"
+        ) {
+            !retired.isVisible && rig.pickerWindow == nil && !rig.host.rangeOpen
+        }
         rig.host.frames["range"] = nil
         rig.host.showsRange = true
         try await requirePickerCondition { rig.host.frames["range"] != nil && rig.window.isKeyWindow }
         #expect(rig.pickerWindow == nil)
+
+        rig.host.rangeOpen = true
+        try await rig.waitForTypedLine()
+        #expect(rig.pickerWindow !== retired)
+        #expect(rig.host.rangeOpen)
     }
 
     // MARK: Size, surface, appearance and motion (D6)
@@ -807,13 +817,24 @@ import Testing
         let outside = NSPoint(x: end.x + DatePickerLayout.cellWidth / 2 + 4, y: end.y)
         let expected = DateInterval(start: D.date(2026, 12, 2), end: D.date(2026, 12, 6))
 
-        try await rig.postMouse(.leftMouseDown, at: start, in: picker)
-        try await rig.postMouse(.leftMouseDragged, at: end, in: picker)
-        try await requirePickerCondition { rig.host.rangeState.range == expected }
-        #expect(rig.host.rangeState.dragging)
-        #expect(rig.host.rangeState.gridModel.position(of: D.date(2026, 12, 4)) == .inRange)
-        try await rig.postMouse(.leftMouseDragged, at: outside, in: picker)
-        try await rig.postMouse(.leftMouseUp, at: outside, in: picker)
+        // AppKit's application queue can rewrite the synthetic coordinates in a native popover.
+        try await rig.postMouse(.leftMouseDown, at: start, in: picker, direct: true)
+        do {
+            try await rig.postMouse(.leftMouseDragged, at: end, in: picker, direct: true)
+            try await requirePickerCondition(
+                "the sampled drag to select \(expected) (actual \(String(describing: rig.host.rangeState.range)), "
+                    + "dragging=\(rig.host.rangeState.dragging), start=\(start), end=\(end), \(rig.report))"
+            ) {
+                rig.host.rangeState.range == expected
+            }
+            #expect(rig.host.rangeState.dragging)
+            #expect(rig.host.rangeState.gridModel.position(of: D.date(2026, 12, 4)) == .inRange)
+            try await rig.postMouse(.leftMouseDragged, at: outside, in: picker, direct: true)
+        } catch {
+            try? await rig.postMouse(.leftMouseUp, at: outside, in: picker, direct: true)
+            throw error
+        }
+        try await rig.postMouse(.leftMouseUp, at: outside, in: picker, direct: true)
         try await requirePickerCondition { !rig.host.rangeState.dragging }
         #expect(rig.host.rangeState.rangeLine == "Dec 2 to 5 · 4 days")
         #expect(rig.host.range == nil)
@@ -883,7 +904,7 @@ import Testing
         defer { rig.close() }
         for (name, expected) in [(NSAppearance.Name.darkAqua, NSAppearance.Name.darkAqua), (.aqua, .aqua)] {
             rig.window.appearance = NSAppearance(named: name)
-            try await rig.click("start")
+            try await PickerRig.clickInside(rig.window, at: rig.point("start"))
             try await rig.waitForTypedLine()
             let content = try #require(rig.pickerContent)
             #expect(content.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected)
@@ -924,7 +945,7 @@ import Testing
         #expect(rig.host.inner == D.date(2026, 12, 11, 15, 0))
 
         // A click on the parent closes the picker as a click outside and leaves the parent open.
-        try await rig.click(at: rig.innerFieldPoint(), in: parentWindow)
+        try await PickerRig.clickInside(parentWindow, at: rig.innerFieldPoint())
         try await rig.waitForTypedLine()
         try await rig.typeDifferentStartDraft()
         try await rig.click(at: NSPoint(x: 20, y: 12), in: parentWindow)
@@ -976,11 +997,13 @@ import Testing
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func popoverFlipsAboveAtScreenBottom() async throws {
         let visible = try #require(NSScreen.main?.visibleFrame)
-        let rig = try await PickerRig(edge: .bottom) { window in
-            window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.minY + 8))
-        }
+        let rig = try await PickerRig(
+            edge: .bottom,
+            place: { window in
+                window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.minY + 8))
+            })
         defer { rig.close() }
-        let field = try rig.visibleEdgeField(in: visible)
+        let field = try await rig.visibleEdgeField(in: visible)
         try #require((0..<100).contains(field.minY - visible.minY), "the field is within 100 pt of the bottom")
         try await rig.click("edge")
         try await rig.waitForTypedLine()
@@ -992,11 +1015,13 @@ import Testing
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func popoverShiftsInsideTheScreenAtTheRightEdge() async throws {
         let visible = try #require(NSScreen.main?.visibleFrame)
-        let rig = try await PickerRig(edge: .trailing) { window in
-            window.setFrameOrigin(NSPoint(x: visible.maxX - window.frame.width, y: visible.midY))
-        }
+        let rig = try await PickerRig(
+            edge: .trailing,
+            place: { window in
+                window.setFrameOrigin(NSPoint(x: visible.maxX - window.frame.width, y: visible.midY))
+            })
         defer { rig.close() }
-        let field = try rig.visibleEdgeField(in: visible)
+        let field = try await rig.visibleEdgeField(in: visible)
         try #require((0..<40).contains(visible.maxX - field.maxX), "the field is within 40 pt of the right edge")
         try await rig.click("edge")
         try await rig.waitForTypedLine()
@@ -1007,11 +1032,13 @@ import Testing
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func popoverShiftsInsideTheScreenAtTheLeftEdge() async throws {
         let visible = try #require(NSScreen.main?.visibleFrame)
-        let rig = try await PickerRig(edge: .leading) { window in
-            window.setFrameOrigin(NSPoint(x: visible.minX, y: visible.midY))
-        }
+        let rig = try await PickerRig(
+            edge: .leading,
+            place: { window in
+                window.setFrameOrigin(NSPoint(x: visible.minX, y: visible.midY))
+            })
         defer { rig.close() }
-        let field = try rig.visibleEdgeField(in: visible)
+        let field = try await rig.visibleEdgeField(in: visible)
         try #require((0..<40).contains(field.minX - visible.minX), "the field is within 40 pt of the left edge")
         try await rig.click("edge")
         try await rig.waitForTypedLine()
@@ -1022,11 +1049,13 @@ import Testing
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func popoverExtendsPastAShortWindow() async throws {
         let visible = try #require(NSScreen.main?.visibleFrame)
-        let rig = try await PickerRig(edge: .bottom, height: 320) { window in
-            window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.midY))
-        }
+        let rig = try await PickerRig(
+            edge: .bottom, height: 320,
+            place: { window in
+                window.setFrameOrigin(NSPoint(x: visible.midX - window.frame.width / 2, y: visible.midY))
+            })
         defer { rig.close() }
-        let field = try rig.visibleEdgeField(in: visible)
+        let field = try await rig.visibleEdgeField(in: visible)
         try #require(
             (0..<100).contains(field.minY - rig.window.frame.minY), "the field is near the bottom of its host")
         try await rig.click("edge")
@@ -1447,7 +1476,10 @@ import Testing
         return window.convertToScreen(hosting.convert(rect, to: nil))
     }
 
-    func visibleEdgeField(in visible: NSRect) throws -> NSRect {
+    func visibleEdgeField(in visible: NSRect) async throws -> NSRect {
+        try await requirePickerCondition("the edge field to report a nonempty frame") {
+            host.frames["edge"].map { !$0.isEmpty } == true
+        }
         let field = try screenFrame("edge")
         try #require(!field.isEmpty && visible.contains(field), "the field must be on-screen: \(field) in \(visible)")
         return field
@@ -1478,8 +1510,14 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
     }
 
-    func postMouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) async throws {
-        NSApp.postEvent(try Self.mouseEvent(type, at: point, in: window, eventNumber: eventNumber), atStart: false)
+    func postMouse(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, direct: Bool = false) async throws
+    {
+        let event = try Self.mouseEvent(type, at: point, in: window, eventNumber: eventNumber)
+        if direct {
+            window.sendEvent(event)
+        } else {
+            NSApp.postEvent(event, atStart: false)
+        }
         if type == .leftMouseUp { eventNumber += 1 }
         try await Task.sleep(for: .milliseconds(60))
     }

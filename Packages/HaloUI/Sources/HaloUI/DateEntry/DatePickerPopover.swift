@@ -63,7 +63,9 @@ extension View {
                 marks: marks, focus: focus,
                 apply: { selection in
                     if case .date(let date) = selection.value { onApply(date) }
-                }))
+                }
+            ).clearingPresentationOnDisappear
+        )
     }
 
     /// The range form of `datePickerPopover` (`.range` mode): `onApply` receives a day-aligned interval with an
@@ -90,7 +92,9 @@ extension View {
                 marks: marks, focus: focus, menuIdentifier: menuIdentifier,
                 apply: { selection in
                     if case .range(let range) = selection.value { onApply(range, selection.rangePreset) }
-                }))
+                }
+            ).clearingPresentationOnDisappear
+        )
     }
 }
 
@@ -107,6 +111,13 @@ struct DatePickerAnchor: NSViewRepresentable {
     let focus: FocusState<Bool>.Binding?
     var menuIdentifier: String? = nil
     let apply: (DatePickerState.ApplySelection) -> Void
+
+    fileprivate var clearingPresentationOnDisappear: some View {
+        // SwiftUI owns the binding's lifetime. AppKit can deliver its close after the anchor is dismantled.
+        onDisappear {
+            if isPresented { isPresented = false }
+        }
+    }
 
     func makeCoordinator() -> DatePickerPresenter { DatePickerPresenter() }
 
@@ -256,11 +267,20 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     func dismantle() {
-        closeSilently()
+        let retiringPopover = popover
+        retiringPopover?.delegate = nil
+        popover = nil
+        Self.shown[ObjectIdentifier(self)] = nil
+        stopObserving()
         stopWaitingForKey()
         config = nil
         anchor = nil
+        pendingClose = nil
+        applied = nil
+        closingClick = nil
         anchorClosingClick = nil
+        previousResponder = nil
+        retiringPopover?.close()
     }
 
     // MARK: Opening
@@ -469,13 +489,15 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     }
 
     func popoverWillClose(_ notification: Notification) {
-        guard pendingClose == nil, let event = currentEvent(),
+        guard let closing = notification.object as? NSPopover, closing === popover,
+            pendingClose == nil, let event = currentEvent(),
             event.type == .leftMouseDown || event.type == .leftMouseUp
         else { return }
         closingClick = event
     }
 
     func popoverDidClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSPopover, closing === popover else { return }
         let reason = pendingClose ?? .outside
         let value = applied
         let click = closingClick
