@@ -88,6 +88,58 @@ import Testing
         #expect(section.searchRows(query: marker)?.map(\.title) == expected)
     }
 
+    @Test func lateSearchCannotRestorePrivateCalendarLabelsWhileAccessIsDenied() async throws {
+        let marker = "CalendarDeniedSentinel"
+        let calendarName = "Private calendar label"
+        let source = SearchScopeHaloSource(title: "\(marker) old dictation")
+        let (section, backend) = makeSection(clock: TestClock(), marker: marker, sources: [source])
+        backend.database.state.withLock { $0.calendars[0].title = calendarName }
+        let model = section.model
+        let service = model.service
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        defer { section.setVisible(false) }
+        try #require(await eventually { model.occurrences.count == 2 })
+        section.beginSearch()
+        let grantedScope = try #require(section.searchScope)
+        await section.loadSearch(grantedScope)
+        let key = CalendarObjectKey.event(CalendarModelHarness.key("private"))
+        try #require(section.searchRows(query: calendarName)?.contains { $0.id == key } == true)
+        section.selectedSearchResult = key
+
+        let oldGate = SearchScopeReadGate()
+        await source.set(title: "\(marker) old dictation", gate: oldGate)
+        let staleRead = Task { await section.loadSearch(grantedScope) }
+        defer {
+            staleRead.cancel()
+            Task { await oldGate.release() }
+        }
+        try #require(await eventually { oldGate.entered.fired })
+
+        backend.database.setAuthorization(.denied)
+        await service.checkAccess()
+        #expect(service.access == .denied)
+        #expect(section.searchSnapshot == nil)
+        #expect(section.selectedSearchResult == nil)
+        #expect(!section.openSearchResult(query: calendarName))
+        try #require(await eventually { model.occurrences.isEmpty })
+        #expect(service.calendars.isEmpty)
+        #expect(section.nowNext == nil)
+        let fetchesAfterDenial = backend.fetchCount
+
+        let ready = SearchScopeReadGate()
+        await ready.release()
+        await source.set(title: "\(marker) current dictation", gate: ready)
+        await section.loadSearch(try #require(section.searchScope))
+        try #require(section.searchRows(query: marker)?.map(\.title) == ["\(marker) current dictation"])
+        await oldGate.release()
+        await staleRead.value
+
+        #expect(section.searchRows(query: marker)?.map(\.title) == ["\(marker) current dictation"])
+        #expect(section.searchRows(query: calendarName)?.isEmpty == true)
+        #expect(backend.fetchCount == fetchesAfterDenial)
+    }
+
     @Test func calendarReadsKeepSentinelFieldsOutOfLogsAndTheLibrary() async throws {
         let fixture = try await LibraryTestStore()
         defer { fixture.remove() }
