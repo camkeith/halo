@@ -114,13 +114,25 @@ import Testing
 @MainActor @Suite(.serialized) struct CalendarPopoverAnchorTests {
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func weekAllDayBarUsesTheClickedDayForPointerAndFirstVisibleDayForKeyboard() async throws {
-        let key = CalendarModelHarness.key("retreat")
+        func retreatKey(day: Int) -> OccurrenceKey {
+            OccurrenceKey(
+                itemID: "retreat",
+                instance: .wallClock(CalendarWallClock(year: 2026, month: 12, day: day, hour: 0, minute: 0)))
+        }
+        let key = retreatKey(day: 6)
+        let sibling = retreatKey(day: 13)
+        let target = FakeCalendar.event(
+            FakeCalendar.fields(
+                "retreat", title: "Retreat", start: FakeCalendar.date(6), end: FakeCalendar.date(12),
+                allDay: true, repeats: true))
         let harness = CalendarModelHarness(events: [
+            target,
             FakeCalendar.event(
                 FakeCalendar.fields(
-                    "retreat", title: "Retreat", start: FakeCalendar.date(6), end: FakeCalendar.date(12), allDay: true))
+                    "retreat", title: "Retreat", start: FakeCalendar.date(13), end: FakeCalendar.date(14),
+                    allDay: true, repeats: true)),
         ])
-        try #require(await harness.drawn(["retreat"]))
+        try #require(await eventually { Set(harness.model.occurrences.keys) == [key, sibling] })
         harness.setAccessibility(reduceMotion: true)
         let model = harness.model
         let popovers = CalendarPopoverCoordinator()
@@ -248,13 +260,37 @@ import Testing
         #expect(popovers.focusDayLedger(in: model))
         #expect(model.openPopover == nil)
 
-        try await click(1, types: [.leftMouseDown])
-        harness.database.remove(itemID: "retreat")
-        harness.refetch()
-        try #require(await harness.drawn([]))
-        try await click(1, types: [.leftMouseUp])
-        #expect(model.openPopover == nil)
+        model.show(CalendarPeriod(view: .week, interval: CalendarModelHarness.week))
+        for revokeAccess in [false, true] {
+            try #require(await eventually { Set(model.occurrences.keys) == [key, sibling] })
+            try await click(1)
+            try #require(await eventually { model.selection == .event(key) && model.openPopover == .event(key) })
+            popovers.dismissEventImmediately()
+            model.selection = nil
 
+            try await click(1, types: [.leftMouseDown])
+            if revokeAccess {
+                harness.database.setAuthorization(.denied)
+                harness.backend.postChange()
+                try #require(await eventually { model.service.access == .denied && model.occurrences.isEmpty })
+            } else {
+                harness.database.state.withLock { state in
+                    state.events.removeAll {
+                        $0.fields.itemID == "retreat" && $0.fields.occurrenceDate == target.fields.start
+                    }
+                }
+                harness.refetch()
+                try #require(await eventually { Set(model.occurrences.keys) == [sibling] })
+            }
+            try await click(1, types: [.leftMouseUp])
+            #expect(model.selection == nil)
+            #expect(model.openPopover == nil)
+            #expect(window.childWindows?.contains(where: \.isVisible) != true)
+            if !revokeAccess {
+                harness.database.add(target)
+                harness.refetch()
+            }
+        }
     }
 }
 
