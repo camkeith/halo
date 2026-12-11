@@ -142,16 +142,22 @@ import Testing
 
     /// Each press starts the capture before it records, so a hub client places the recording at the press and
     /// never at the step's earlier start or an earlier attempt (add-capture-hub D6, no pre-roll).
-    @Test func eachPressStartsTheCaptureBeforeItRecords() async {
+    @Test func eachPressStartsTheCaptureBeforeItRecords() async throws {
         let harness = Harness()
         harness.session.toggle()
         #expect(harness.capture.startAttempts == 1)
         #expect(harness.capture.recordings == 1)
+        #expect(harness.capture.startAttemptsAtRecording == [1])
         harness.session.toggle()
-        #expect(await eventually { if case .result = harness.session.phase { true } else { false } })
+        let reachedResult = await eventually { if case .result = harness.session.phase { true } else { false } }
+        try #require(
+            reachedResult,
+            "phase=\(harness.session.phase), captureReleased=\(harness.capture.finishedThrough != nil), begins=\(harness.speech.requests.count), chunks=\(harness.speech.appended), finishes=\(harness.speech.finished)"
+        )
         harness.session.toggle()
         #expect(harness.capture.startAttempts == 2)
         #expect(harness.capture.recordings == 2)
+        #expect(harness.capture.startAttemptsAtRecording == [1, 2])
     }
 
     @Test func shortKeyHoldIsNotSent() async {

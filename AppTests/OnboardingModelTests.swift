@@ -58,6 +58,7 @@ import Testing
         var prepares = 0
         var pauses = 0
         var recordings = 0
+        private(set) var startAttemptsAtRecording: [Int] = []
         var onStop: () -> Void = {}
         private var recording: AsyncStream<[Float]>.Continuation?
 
@@ -108,6 +109,7 @@ import Testing
 
         func beginRecording() -> AsyncStream<[Float]> {
             recordings += 1
+            startAttemptsAtRecording.append(startAttempts)
             let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
             for _ in 0..<10 { continuation.yield([Float](repeating: 0, count: MicrophoneCapture.chunkSize)) }
             recording = continuation
