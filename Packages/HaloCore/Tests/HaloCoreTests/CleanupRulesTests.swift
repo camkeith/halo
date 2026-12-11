@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import HaloCore
 import Testing
@@ -282,14 +283,25 @@ import Testing
         _ = rules(input)
         // The fastest of five runs, so a test scheduled off the CPU while the suite runs in parallel does not fail.
         let clock = ContinuousClock()
-        let samples = (0..<5).map { _ in clock.measure { _ = rules(input) } }
-        let elapsed = samples.min() ?? .zero
+        let samples = (0..<5).map { _ in
+            var start = timespec()
+            var end = timespec()
+            let started = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &start)
+            let wall = clock.measure { _ = rules(input) }
+            let ended = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &end)
+            let cpu = (end.tv_sec - start.tv_sec) * 1_000_000_000 + end.tv_nsec - start.tv_nsec
+            return (wall: wall, cpu: started == 0 && ended == 0 ? cpu : -1)
+        }
+        let elapsed = samples.map(\.wall).min() ?? .zero
         let nanoseconds = samples.map {
-            $0.components.seconds * 1_000_000_000 + $0.components.attoseconds / 1_000_000_000
+            $0.wall.components.seconds * 1_000_000_000 + $0.wall.components.attoseconds / 1_000_000_000
         }
         let process = ProcessInfo.processInfo
         let launch = process.environment["HALO_PROOF_LAUNCH"] ?? "unknown"
-        print("PROOF90 HaloCoreTests/CleanupRulesTests/applyIsFast() ns=\(nanoseconds) launch=\(launch) pid=\(process.processIdentifier)")
+        print(
+            "PROOF90 HaloCoreTests/CleanupRulesTests/applyIsFast() ns=\(nanoseconds) cpu_ns=\(samples.map(\.cpu)) "
+                + "launch=\(launch) pid=\(process.processIdentifier)")
         #expect(elapsed < .milliseconds(5))
+        #expect(samples.allSatisfy { $0.cpu >= 0 })
     }
 }

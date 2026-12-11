@@ -14,7 +14,37 @@ xcode = ["xcodebuild", "-project", "Halo.xcodeproj", "-scheme", "Halo", "-config
          "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", "build/DerivedData",
          "-clonedSourcePackagesDirPath", ".spm", "-onlyUsePackageVersionsFromResolvedFile",
          "COMPILER_INDEX_STORE_ENABLE=NO"]
-marker = re.compile(r"PROOF90 " + re.escape(target) + r" ns=(\[\d+(?:, \d+){4}\])")
+five_samples = r"(\[[0-9]+(?:, [0-9]+){4}\])"
+marker = re.compile(re.escape(target) + rf" ns={five_samples} cpu_ns={five_samples} launch=(\S+) pid=([1-9][0-9]*)")
+
+
+def timing_receipt(folder):
+    receipts = set()
+    for path in folder.glob("*.log"):
+        entries = []
+        for line in path.read_text(errors="replace").splitlines():
+            if "PROOF90 " in line:
+                entries.append(line.partition("PROOF90 ")[2])
+        if not entries:
+            continue
+        match = marker.fullmatch(entries[0])
+        if len(entries) != 1 or not match:
+            raise ValueError(f"Invalid or repeated timing record in {path}")
+        if match[3] != folder.name:
+            raise ValueError(f"Timing record for {match[3]} in {path}")
+        receipts.add(match.groups())
+    if len(receipts) != 1:
+        raise ValueError(f"Expected one matching timing record across logs in {folder}")
+    wall, cpu, launch, pid = receipts.pop()
+    ns = json.loads(wall)
+    return {
+        "samples_ns": ns,
+        "thread_cpu_ns": json.loads(cpu),
+        "launch": launch,
+        "pid": int(pid),
+        "fastest_ns": min(ns),
+        "threshold_pass": min(ns) < 5_000_000,
+    }
 
 
 def capture(command, path, check=True):
@@ -95,12 +125,7 @@ for pair in range(1, (8 if lane == "swift" else 2) + 1):
                 wanted = {target} if isolated else expected
             report.update(expected=len(wanted), observed=len(actual),
                           missing=sorted(wanted - actual), extra=sorted(actual - wanted))
-            samples = set()
-            for path in folder.glob("*.log"):
-                samples.update(marker.findall(path.read_text(errors="replace")))
-            assert len(samples) == 1, f"Expected one distinct five-sample record, got {samples}"
-            ns = json.loads(samples.pop())
-            report.update(samples_ns=ns, fastest_ns=min(ns), threshold_pass=min(ns) < 5_000_000)
+            report.update(timing_receipt(folder))
             assert actual == wanted, "Coverage mismatch"
         except Exception as exc:
             report["evidence_error"] = repr(exc)
