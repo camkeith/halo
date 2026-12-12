@@ -218,7 +218,7 @@ public struct AskComposerView: View {
     }
 
     private func webButton(_ web: AskComposerState.Web) -> some View {
-        let title = web.enabled ? "Web" : "Web off"
+        let title = web.needsSetup ? "Set up" : (web.enabled ? "Web" : "Web off")
         return Button(action: actions.toggleWebPanel) {
             Text(title).haloTextStyle(HaloTokens.Typography.body)
                 .frame(width: 58, height: AskComposerMetrics.control)
@@ -228,7 +228,8 @@ public struct AskComposerView: View {
         .accessibilityHidden(true)
         .overlay {
             AskPressControl(
-                label: title, value: web.enabled ? "On" : "Off",
+                label: web.needsSetup ? "Set up Web Search" : title,
+                value: web.needsSetup ? "" : (web.enabled ? "On" : "Off"),
                 activateFrom: { _ in actions.toggleWebPanel() })
         }
         .reportFrame(.web)

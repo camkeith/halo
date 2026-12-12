@@ -106,6 +106,7 @@ struct AskOwnerView: View {
                                     isShowingChat: {
                                         chatID == id && library.state.askSearchVersionID == transcript.requestedRevealID
                                     },
+                                    isShowingWeb: { webSurfaceIsCurrent && field.window?.isVisible == true },
                                     branch: { library.branchChat(id, through: $0) },
                                     addEditFiles: { editID in
                                         Task {
@@ -458,7 +459,7 @@ struct AskSessionComposer: View {
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
                 appearance: appearance,
-                web: session.hasWebSearch
+                web: session.hasWebSearch || session.needsWebSetup
                     ? .init(
                         enabled: session.webEnabled, expanded: webExpanded && webSurfaceVisible,
                         review: webReview.map {
@@ -466,7 +467,8 @@ struct AskSessionComposer: View {
                                 provider: $0.query.destination.provider, endpoint: $0.query.destination.endpoint,
                                 query: $0.query.query)
                         },
-                        canReview: canReviewWeb, invalidQuery: webInvalidQuery, offline: session.webOffline) : nil),
+                        canReview: canReviewWeb, invalidQuery: webInvalidQuery, offline: session.webOffline,
+                        needsSetup: session.needsWebSetup) : nil),
             actions: AskComposerActions(
                 returnPressed: {
                     if let (controller, id) = activeDictation {
@@ -533,7 +535,14 @@ struct AskSessionComposer: View {
                     },
                     remove: { session.removeDraftFile(id: $0) }),
                 toggleWebPanel: {
-                    if webExpanded { closeWebPanel() } else { webExpanded = true }
+                    guard webSurfaceVisible else { return }
+                    if session.needsWebSetup {
+                        session.openWebSettings()
+                    } else if webExpanded {
+                        closeWebPanel()
+                    } else {
+                        webExpanded = true
+                    }
                 },
                 toggleWeb: {
                     session.setWebEnabled(!session.webEnabled)
@@ -568,6 +577,9 @@ struct AskSessionComposer: View {
         .onChange(of: session.webDraftRevision) {
             webReview = nil
             webInvalidQuery = false
+        }
+        .onChange(of: session.webConfigurationRevision) {
+            resetWebPanel()
         }
         .onChange(of: chatID) {
             resetWebPanel()

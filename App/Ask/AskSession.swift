@@ -19,8 +19,13 @@ import Observation
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private(set) lazy var attachmentPreview = AttachmentPreviewController(store: store)
     @ObservationIgnored private let runner: AskRunner
+    @ObservationIgnored private let liveWebConfiguration: AskLiveWebConfiguration?
+    @ObservationIgnored private let webHostID = UUID()
     @ObservationIgnored private var webOfflineObservation: ModelEgressPolicy.OfflineObservation?
-    @ObservationIgnored private var webRun: (chatID: String, versionID: String, approval: AskWebSearch.Approval)?
+    @ObservationIgnored private var webRun:
+        (
+            chatID: String, versionID: String, approval: AskWebSearch.Approval, live: Bool
+        )?
     @ObservationIgnored private var webQueryRevision = UUID()
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
@@ -41,9 +46,14 @@ import Observation
     @ObservationIgnored var quickAskLookup = ShortcutLookup.fixed()
     weak var dictation: DictationController?
 
-    private(set) var webEnabled = true
-    private(set) var webOffline = false
+    private var recordingWebEnabled = true
+    private var recordingWebOffline = false
+    private var sessionWebReplies: [String: AskRunner.SessionWebReply] = [:]
     private(set) var webDraftRevision = UUID()
+
+    var webEnabled: Bool { liveWebConfiguration?.isEnabled ?? recordingWebEnabled }
+    var webOffline: Bool { liveWebConfiguration?.isOffline ?? recordingWebOffline }
+    var webConfigurationRevision: UUID? { liveWebConfiguration?.revision }
 
     var draft = "" {
         didSet { if hasWebSearch, oldValue != draft { webDraftRevision = UUID() } }
@@ -83,11 +93,18 @@ import Observation
 
     struct WebReview {
         let query: AskWebSearch.Review
+        fileprivate let search: AskWebSearch
+        fileprivate let configurationRevision: UUID?
         fileprivate let chatID: String?
         fileprivate let parentID: String?
         fileprivate let route: UUID
         fileprivate let revision: UUID
         fileprivate let queryRevision: UUID
+    }
+
+    private struct WebAuthorization {
+        let approval: AskWebSearch.Approval
+        var live: AskRunner.LiveWeb?
     }
 
     struct MessageEdit {
@@ -102,7 +119,7 @@ import Observation
     }
 
     init(
-        store: LocalStore, runner: AskRunner,
+        store: LocalStore, runner: AskRunner, liveWebConfiguration: AskLiveWebConfiguration? = nil,
         chooseFiles: ((NSWindow) async -> [URL])? = nil,
         languageModels: LanguageModelCoordinator? = nil,
         openModels: ((ModelSpec.ID) -> Void)? = nil,
@@ -122,6 +139,7 @@ import Observation
     ) {
         self.store = store
         self.runner = runner
+        self.liveWebConfiguration = liveWebConfiguration
         self.resolveModel = resolveModel
         self.chooseFiles = chooseFiles ?? Self.openPanel
         self.languageModels = languageModels
@@ -134,9 +152,9 @@ import Observation
         self.announceCopy = announceCopy
         self.readAloud = readAloud
         self.presentReplyMenu = presentReplyMenu
-        webOffline = runner.webSearch?.egress.isOffline == true
+        recordingWebOffline = runner.webSearch?.egress.isOffline == true
         webOfflineObservation = runner.webSearch?.egress.observeOffline { [weak self] offline in
-            self?.webOffline = offline
+            self?.recordingWebOffline = offline
             self?.webDraftRevision = UUID()
             if offline { self?.retireWeb() }
         }
@@ -174,13 +192,54 @@ import Observation
         return preview
     }
 
-    func copyReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> Bool {
+    func sessionWebReply(for version: AskVersion) -> AskRunner.SessionWebReply? {
+        guard transcript?.requestedRevealID == nil, liveWebConfiguration?.contains(version.id) == true,
+            version.reply?.state.isFinal == true,
+            let result = sessionWebReplies[version.id], result.replyID == version.reply?.id
+        else { return nil }
+        return result
+    }
+
+    private func currentReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> AskVersion? {
         guard transcript(in: chatID, revealing: versionID) != nil, let current = visibleVersion(version.id),
             current.reply?.id == version.reply?.id
-        else { return false }
+        else { return nil }
+        return current
+    }
+
+    func copyReply(
+        _ version: AskVersion, in chatID: String, revealing versionID: String?, requiresWebAnswer: Bool = false
+    ) -> Bool {
+        guard let current = currentReply(version, in: chatID, revealing: versionID) else { return false }
+        let webAnswer = sessionWebReply(for: current)?.answer
+        guard !requiresWebAnswer || webAnswer != nil else { return false }
         let live = livePreview(for: current)
         guard current.reply != nil || live?.evidenceLine != nil else { return false }
-        return copyText(live?.text ?? current.reply?.text ?? "")
+        return copyText(webAnswer ?? live?.text ?? current.reply?.text ?? "")
+    }
+
+    func readReply(
+        _ readable: ReadAloud.Reply, from version: AskVersion, in chatID: String, revealing versionID: String?,
+        requiresWebAnswer: Bool
+    ) {
+        guard let current = currentReply(version, in: chatID, revealing: versionID), readable.versionID == current.id
+        else { return }
+        if requiresWebAnswer {
+            guard sessionWebReply(for: current)?.answer != nil else { return }
+            liveWebConfiguration?.trackReading(readable, by: readAloud)
+        }
+        readAloud.read(readable)
+    }
+
+    func openWebCitation(
+        _ index: Int, url: URL, from version: AskVersion, in chatID: String, revealing versionID: String?
+    ) -> Bool {
+        guard let current = currentReply(version, in: chatID, revealing: versionID),
+            let web = sessionWebReply(for: current), web.citations.indices.contains(index),
+            web.citations[index].url == url, let liveWebConfiguration
+        else { return false }
+        liveWebConfiguration.openCitation(url)
+        return true
     }
 
     func dictationSource(_ id: String) async throws -> DictationRecord? {
@@ -222,34 +281,46 @@ import Observation
 
     var canMoveDraft: Bool { !isSending && !isAttaching && !isChangingVersion && edit == nil }
 
-    private var webSearch: AskWebSearch? { runner.webSearch }
+    private var webSearch: AskWebSearch? { liveWebConfiguration?.search ?? runner.webSearch }
 
     var hasWebSearch: Bool { webSearch != nil }
+    var needsWebSetup: Bool { liveWebConfiguration != nil && !hasWebSearch }
+
+    func openWebSettings() { liveWebConfiguration?.openSettings() }
 
     func canReviewWeb(in chatID: String?) -> Bool {
-        guard webSearch?.egress.isOffline == false, webEnabled, canSend, !isChangingVersion, edit == nil
+        guard webSearch?.egress.isOffline == false, webEnabled, liveWebConfiguration?.isRetiring != true,
+            canSend, !isChangingVersion, edit == nil
         else { return false }
         if let chatID { return followUpParent(in: chatID) != nil }
         return true
     }
 
     func reviewWeb(_ query: String, in chatID: String?) -> WebReview? {
-        guard canReviewWeb(in: chatID), let result = webSearch?.review(query: query) else { return nil }
+        guard canReviewWeb(in: chatID), let search = webSearch, let result = search.review(query: query) else {
+            return nil
+        }
         let parentID = chatID.flatMap { followUpParent(in: $0)?.id }
         discardWebReview()
         return WebReview(
-            query: result, chatID: chatID, parentID: parentID, route: chatRead, revision: webDraftRevision,
+            query: result, search: search, configurationRevision: webConfigurationRevision,
+            chatID: chatID, parentID: parentID, route: chatRead, revision: webDraftRevision,
             queryRevision: webQueryRevision)
     }
 
     private func matches(_ review: WebReview, in chatID: String?) -> Bool {
         webEnabled && !webOffline && review.chatID == chatID && review.route == chatRead
             && review.revision == webDraftRevision && review.queryRevision == webQueryRevision
+            && review.configurationRevision == webConfigurationRevision && liveWebConfiguration?.isRetiring != true
     }
 
     func setWebEnabled(_ enabled: Bool) {
         guard hasWebSearch, webEnabled != enabled else { return }
-        webEnabled = enabled
+        if let liveWebConfiguration {
+            liveWebConfiguration.setEnabled(enabled)
+        } else {
+            recordingWebEnabled = enabled
+        }
         webDraftRevision = UUID()
         if !enabled { retireWeb() }
     }
@@ -262,7 +333,7 @@ import Observation
 
     /// Closing or replacing a composer invalidates reviews even when the draft has no chat ID.
     func retireWebPresentation() {
-        guard hasWebSearch else { return }
+        guard hasWebSearch || webRun != nil else { return }
         webDraftRevision = UUID()
         retireWeb()
     }
@@ -271,17 +342,63 @@ import Observation
         guard let webRun else { return }
         self.webRun = nil
         webRun.approval.cancel()
+        liveWebConfiguration?.release(webRun.approval, host: webHostID)
         Task { [runner] in
             await runner.cancelWebSearch(in: webRun.chatID, versionID: webRun.versionID)
         }
     }
 
-    private func authorizeWeb(_ review: WebReview?, chatID: String, versionID: String) -> AskWebSearch.Approval? {
+    private func authorizeWeb(_ review: WebReview?, chatID: String, versionID: String) -> WebAuthorization? {
         guard let review else { return nil }
         retireWeb()
         let approval = review.query.approve()
-        webRun = (chatID, versionID, approval)
-        return approval
+        let search = review.search
+        let isLive = search.publicationScope == .sessionOnly
+        webRun = (chatID, versionID, approval, isLive)
+        guard isLive, let liveWebConfiguration else { return WebAuthorization(approval: approval) }
+        liveWebConfiguration.register(approval, host: webHostID, versionID: versionID)
+        let revision = review.configurationRevision
+        let provider = review.query.destination.provider
+        let live = AskRunner.LiveWeb(
+            fetch: { [weak self] in
+                do {
+                    return try await search.search(approval).map { source in
+                        .init(
+                            citation: .init(title: source.title, url: source.url, provider: source.provider),
+                            excerpt: source.excerpt)
+                    }
+                } catch {
+                    if !(error is CancellationError) {
+                        await self?.reportWebFailure(
+                            error, provider: provider, versionID: versionID, revision: revision)
+
+                    }
+                    throw error
+                }
+            },
+            commit: { try search.commitIfApproved(approval, $0) },
+            cancel: { approval.cancel() })
+        return WebAuthorization(approval: approval, live: live)
+    }
+
+    private func reportWebFailure(_ error: Error, provider: String, versionID: String, revision: UUID?) {
+        guard webRun?.versionID == versionID, webConfigurationRevision == revision else { return }
+        #if DEBUG
+            if case .rejected(let status) = error as? AskWebHTTPTransport.Failure {
+                if provider == "Exa" && (status == 401 || status == 403) {
+                    notice = "Exa couldn’t authenticate this search. Check the API key in Settings."
+                    return
+                }
+                if provider == "SearXNG" && status == 403 {
+                    notice = "This SearXNG instance refused the search. Check that it allows JSON results."
+                    return
+                }
+            }
+        #endif
+        notice =
+            (error as? URLError)?.code == .timedOut
+            ? "Public search timed out. Continuing with local sources."
+            : "Public search was unavailable. Continuing with local sources."
     }
 
     func hasPendingReply(in chatID: String) async -> Bool {
@@ -574,6 +691,7 @@ import Observation
         isRevealingSearch = versionID != nil
         if transcript(in: id, revealing: versionID) == nil { transcript = nil }
         preview = nil
+        sessionWebReplies = [:]
         queuedMessage = nil
         refusedFollowUp = nil
         removedQueue = nil
@@ -582,6 +700,7 @@ import Observation
                 edit = nil
                 transcript = nil
                 preview = nil
+                sessionWebReplies = [:]
                 queuedMessage = nil
                 refusedFollowUp = nil
                 removedQueue = nil
@@ -591,6 +710,7 @@ import Observation
         let updates = await runner.updates(in: id)
         for await state in updates {
             guard !Task.isCancelled, chatRead == read else { return }
+            sessionWebReplies = state.sessionWebReplies
             queuedMessage = versionID == nil ? state.queued : nil
             refusedFollowUp = versionID == nil ? state.refused : nil
             if let removedQueue, state.preview?.versionID != removedQueue.parentID || state.queued != nil {
@@ -618,7 +738,9 @@ import Observation
                 if let versionID { reveal(versionID, in: &thread) }
                 transcript = Transcript(
                     thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, requestedRevealID: versionID)
-                if let webRun, webRun.chatID == id, thread.version(id: webRun.versionID)?.reply?.state.isFinal == true {
+                if let webRun, !webRun.live, webRun.chatID == id,
+                    thread.version(id: webRun.versionID)?.reply?.state.isFinal == true
+                {
                     self.webRun = nil
                 }
                 if thread.selectedPath().contains(where: {
@@ -828,11 +950,12 @@ import Observation
             try await store.appendTurn(
                 conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft),
                 startsReply: true)
-            if let webReview, !matches(webReview, in: chatID) || !webRouteIsCurrent() { approval?.cancel() }
+            if let webReview, !matches(webReview, in: chatID) || !webRouteIsCurrent() { approval?.approval.cancel() }
             if draft == text { draft = "" }
             draftFiles.removeAll()
             try await runner.enqueue(
-                chatID: chatID, versionID: version.id, model: model, epoch: epoch, webApproval: approval)
+                chatID: chatID, versionID: version.id, model: model, epoch: epoch,
+                webApproval: approval?.live == nil ? approval?.approval : nil, liveWeb: approval?.live)
             enqueued = true
         } catch StoreError.invalidAttachment {
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
@@ -899,15 +1022,17 @@ import Observation
             let epoch = try await runner.prepareAdmission()
             let id = try await store.createConversation(
                 id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now, startsReply: true)
-            if let webReview, !matches(webReview, in: nil) || !webRouteIsCurrent() { approval?.cancel() }
+            if let webReview, !matches(webReview, in: nil) || !webRouteIsCurrent() { approval?.approval.cancel() }
             if draft == text { draft = "" }
             draftFiles.removeAll()
             chatRead = UUID()
             transcript = Transcript(thread: thread, replies: [:], blobs: [:])
             preview = nil
+            sessionWebReplies = [:]
             open(id)
             try await runner.enqueue(
-                chatID: id, versionID: version.id, model: model, epoch: epoch, webApproval: approval)
+                chatID: id, versionID: version.id, model: model, epoch: epoch,
+                webApproval: approval?.live == nil ? approval?.approval : nil, liveWeb: approval?.live)
             enqueued = true
             await refreshRecent()
         } catch StoreError.invalidAttachment {

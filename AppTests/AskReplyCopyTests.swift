@@ -1,12 +1,139 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloModels
 import HaloUI
 import Testing
 
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct AskReplyCopyTests {
+    @Test(arguments: [false, true])
+    func configuredWebAnswerMountsInBothHostsAndRetiresItsActions(quick: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = WebAnswerService()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let settings = ModelEgressSettings(defaults: LibraryTestStore.defaults())
+        var opened: [URL] = []
+        var settingsOpened = false
+        let configuration = AskLiveWebConfiguration(
+            runner: runner, egress: settings.policy, openSettings: { settingsOpened = true },
+            openCitation: { opened.append($0) })
+        let recorder = LiveRequests()
+        let provider = try #require(
+            AskWebSearch(
+                provider: .searxng(instance: URL(string: "https://search.example.invalid")!),
+                maximumQueryBytes: 512, egress: settings.policy
+            ) { request in
+                guard request.start({}) else { throw CancellationError() }
+                await recorder.append(request.http)
+                return .body(
+                    Data(
+                        #"{"results":[{"title":"Public source","url":"https://public.example.invalid/read","content":"Public excerpt"},{"title":"Unsafe source","url":"file:///private/test","content":"Untrusted excerpt"}]}"#
+                            .utf8))
+            })
+        let author = AskSession(
+            store: fixture.store, runner: runner, liveWebConfiguration: configuration,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192) })
+        var copied: [String] = []
+        var spoken: [String] = []
+        var stopped = 0
+        let reader = ReadAloud(
+            voiceForLanguage: { _ in "fixture" },
+            start: { text, _, _ in
+                spoken.append(text)
+                return { stopped += 1 }
+            })
+        let viewer = AskSession(
+            store: fixture.store, runner: runner, liveWebConfiguration: configuration,
+            writeToPasteboard: {
+                copied.append($0)
+                return true
+            }, announceCopy: { _ in }, readAloud: reader)
+        #expect(author.needsWebSetup && viewer.needsWebSetup)
+        author.openWebSettings()
+        #expect(settingsOpened)
+        configuration.configureLiveWebSearch(provider)
+        author.draft = "Private owner question"
+        #expect(author.reviewWeb("Public weather", in: nil) == nil)
+        try await waitUntil { configuration.canReview }
+        let review = try #require(author.reviewWeb("Public weather", in: nil))
+        #expect(await recorder.requests.isEmpty)
+        var openedChat: String?
+        await author.sendFirst(webReview: review) { openedChat = $0 }
+        let id = try #require(openedChat)
+        await runner.waitForReply(in: id)
+        let requests = await recorder.requests
+        #expect(requests.count == 1)
+        #expect(requests.first?.httpBody == Data("q=Public+weather&format=json".utf8))
+        #expect(try await fixture.store.search(.chat, query: "publicanswercanary").isEmpty)
+
+        let host = try await mount(viewer, store: fixture.store, chatID: id, quick: quick)
+        defer { host.close() }
+        let window = host.window
+        let content = try #require(window.contentView)
+        func browserButton() -> NSButton? {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSButton }.first {
+                $0.accessibilityLabel() == "Open Public source in Browser"
+            }
+        }
+        try await waitUntil { browserButton() != nil }
+        let browser = try #require(browserButton())
+        let thread = try #require(viewer.transcript(in: id)?.thread)
+        let version = try #require(thread.selectedPath().last)
+        let overlay = try #require(viewer.sessionWebReply(for: version))
+        let url = try #require(overlay.citations.first?.url)
+        #expect(version.reply?.text == "")
+        #expect(overlay.citations.count == 2 && overlay.citations.last?.url == nil)
+        #expect(
+            !allViews(in: content).compactMap { $0 as? NSButton }.contains {
+                $0.accessibilityLabel() == "Open Unsafe source in Browser"
+            })
+        #expect(viewer.copyReply(version, in: id, revealing: nil, requiresWebAnswer: true))
+        #expect(copied == [WebAnswerService.answer])
+        let readable = ReadAloud.Reply(versionID: version.id, text: "Public fixture answer", voiceID: "fixture")
+        viewer.readReply(readable, from: version, in: id, revealing: nil, requiresWebAnswer: true)
+        #expect(spoken == ["Public fixture answer"])
+        if quick {
+            #expect(browser.accessibilityPerformPress())
+        } else {
+            #expect(viewer.openWebCitation(0, url: url, from: version, in: id, revealing: nil))
+        }
+        #expect(opened == [url])
+
+        viewer.setWebEnabled(false)
+        #expect(!author.webEnabled && stopped == 1)
+        _ = browser.accessibilityPerformPress()
+        #expect(opened == [url])
+        #expect(!viewer.copyReply(version, in: id, revealing: nil, requiresWebAnswer: true))
+        viewer.readReply(readable, from: version, in: id, revealing: nil, requiresWebAnswer: true)
+        #expect(spoken.count == 1)
+        author.setWebEnabled(true)
+        #expect(!configuration.canReview)
+        try await waitUntil { configuration.canReview }
+        #expect(viewer.sessionWebReply(for: version) == nil)
+        #expect(await recorder.requests.count == 1)
+    }
+
+    private actor LiveRequests {
+        private(set) var requests: [URLRequest] = []
+        func append(_ request: URLRequest) { requests.append(request) }
+    }
+
+    private actor WebAnswerService: AskStreamingService {
+        static let answer = "Secret-looking **publicanswercanary**. [Web 1]"
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            .init(text: Self.answer, finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+
     @Test(arguments: [false, true]) func selectedReplyCopiesOnceAndConfirmsOnlyOnSuccess(quick: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

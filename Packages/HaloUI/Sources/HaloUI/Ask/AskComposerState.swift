@@ -136,10 +136,11 @@ public struct AskComposerState: Equatable {
         public let canReview: Bool
         public let invalidQuery: Bool
         public let offline: Bool
+        public let needsSetup: Bool
 
         public init(
             enabled: Bool, expanded: Bool, review: Review?, canReview: Bool, invalidQuery: Bool,
-            offline: Bool = false
+            offline: Bool = false, needsSetup: Bool = false
         ) {
             self.enabled = enabled
             self.expanded = expanded
@@ -147,6 +148,7 @@ public struct AskComposerState: Equatable {
             self.canReview = canReview
             self.invalidQuery = invalidQuery
             self.offline = offline
+            self.needsSetup = needsSetup
         }
     }
 

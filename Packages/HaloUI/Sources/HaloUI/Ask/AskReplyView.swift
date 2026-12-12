@@ -31,6 +31,18 @@ public struct AskSourceInput: Identifiable, Equatable {
     }
 }
 
+public struct AskWebSourceInput: Equatable {
+    public let title: String
+    public let provider: String
+    public let host: String?
+
+    public init(title: String, provider: String, host: String?) {
+        self.title = title
+        self.provider = provider
+        self.host = host
+    }
+}
+
 public enum AskReplyResult: Equatable {
     case working, stopped, searchOnly
     case generated(model: String, mode: String)
@@ -107,6 +119,7 @@ public struct AskReplyInput {
     public var completed: [AskBlockInput]
     public var open: AskBlockInput?
     public var sources: [AskSourceInput]
+    public var webSources: [AskWebSourceInput]
     public var result: AskReplyResult
     public var workLine: String
     public var evidence: [String]
@@ -130,12 +143,13 @@ public struct AskReplyInput {
         workLine: String, evidence: [String], time: String, timeTooltip: String, spokenText: String,
         spokenValue: String, last: Bool, readAloudAvailable: Bool, reading: Bool = false,
         ordinal: Int = 1, count: Int = 1, retryAvailable: Bool = true, copyAvailable: Bool = true,
-        branchAvailable: Bool = false, canCancelWait: Bool = false
+        branchAvailable: Bool = false, canCancelWait: Bool = false, webSources: [AskWebSourceInput] = []
     ) {
         self.versionID = versionID
         self.completed = completed
         self.open = open
         self.sources = sources
+        self.webSources = webSources
         self.result = result
         self.workLine = workLine
         self.evidence = evidence
@@ -173,11 +187,13 @@ public struct AskReplyView: View {
         copy: @escaping () -> Bool = { false },
         presentMenu: ((NSMenu, NSView) -> Void)? = nil,
         perform: @escaping (AskReplyAction) -> Void,
-        selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void
+        selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
+        openWebCitation: @escaping (Int) -> Void = { _ in }
     ) {
         version = VersionReplyView(
             reply: reply, appearance: appearance, recover: recover, copy: copy, perform: perform,
-            selectVersion: selectVersion, citation: citation, presentMenu: presentMenu)
+            selectVersion: selectVersion, citation: citation, openWebCitation: openWebCitation,
+            presentMenu: presentMenu)
     }
 
     public var body: some View { version.id(version.reply.versionID) }
@@ -191,6 +207,7 @@ private struct VersionReplyView: View {
     let perform: (AskReplyAction) -> Void
     let selectVersion: (Int) -> Void
     let citation: (Int, NSView) -> Void
+    let openWebCitation: (Int) -> Void
     let presentMenu: ((NSMenu, NSView) -> Void)?
     @State private var hover = false
     @State private var expanded = false
@@ -204,7 +221,7 @@ private struct VersionReplyView: View {
         copy: @escaping () -> Bool,
         perform: @escaping (AskReplyAction) -> Void,
         selectVersion: @escaping (Int) -> Void, citation: @escaping (Int, NSView) -> Void,
-        presentMenu: ((NSMenu, NSView) -> Void)?
+        openWebCitation: @escaping (Int) -> Void, presentMenu: ((NSMenu, NSView) -> Void)?
     ) {
         self.reply = reply
         self.appearance = appearance
@@ -213,6 +230,7 @@ private struct VersionReplyView: View {
         self.perform = perform
         self.selectVersion = selectVersion
         self.citation = citation
+        self.openWebCitation = openWebCitation
         self.presentMenu = presentMenu
     }
 
@@ -271,6 +289,11 @@ private struct VersionReplyView: View {
                     }
                 }
             }
+            if !reply.webSources.isEmpty {
+                ForEach(reply.webSources.indices, id: \.self) { index in
+                    webSource(reply.webSources[index], at: index)
+                }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     AskRowActionStrip(
@@ -310,6 +333,35 @@ private struct VersionReplyView: View {
         .accessibilityActions { actions }
         .contextMenu { actions }
         .askCopyFeedback($copyFeedback)
+    }
+
+    @ViewBuilder private func webSource(_ source: AskWebSourceInput, at index: Int) -> some View {
+        let label = HStack(spacing: 8) {
+            Text("Web \(index + 1)").foregroundStyle(HaloTokens.Color.goldInk.color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: source.title)
+                Text(verbatim: [source.provider, source.host].compactMap { $0 }.joined(separator: " · "))
+                    .haloTextStyle(HaloTokens.Typography.monoMeta)
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+            }
+            Spacer(minLength: 0)
+            if source.host != nil { Image(systemName: "arrow.up.right") }
+        }
+        .padding(8)
+        .frame(minHeight: 40)
+        .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: 8))
+        if source.host == nil {
+            label.accessibilityElement(children: .combine)
+        } else {
+            label.accessibilityHidden(true)
+                .overlay {
+                    AskPressControl(
+                        label: "Open \(source.title) in Browser", value: source.host ?? "",
+                        activate: { openWebCitation(index) }
+                    )
+                    .askRowFocus()
+                }
+        }
     }
 
     private var actionItems: [AskRowActionStrip.Item] {

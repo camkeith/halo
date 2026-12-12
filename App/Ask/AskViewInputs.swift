@@ -120,6 +120,7 @@ enum AskViewInputs {
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,
         isShowingChat: @escaping @MainActor () -> Bool = { true },
+        isShowingWeb: @escaping @MainActor () -> Bool = { true },
         allowsFailedReplyRetry: Bool = false,
         branch: (@MainActor (String) -> Void)? = nil,
         addEditFiles: (@MainActor (UUID) -> Void)? = nil,
@@ -201,8 +202,12 @@ enum AskViewInputs {
             let details = transcript.replies[version.id]
             let live = session.livePreview(for: version)
             guard reply != nil || live?.evidenceLine != nil else { return [owner] }
-            let text = live?.text ?? reply?.text ?? ""
-            let records = live?.sources ?? details?.sources ?? []
+            let web = transcript.requestedRevealID == nil ? session.sessionWebReply(for: version) : nil
+            let hasWebAnswer = web?.answer != nil
+            let text = web?.answer ?? live?.text ?? reply?.text ?? ""
+            let records = (live?.sources ?? details?.sources ?? []).filter {
+                !hasWebAnswer || web?.localSourceNumbers.contains($0.number) == true
+            }
             let citations = AskCitations(text, passages: Set(records.map(\.number)))
             // The prompt's numbers label evidence until a citation appears. Then show only the cited cards,
             // in first-use order, so an uncited passage cannot share a displayed number with a citation.
@@ -228,6 +233,8 @@ enum AskViewInputs {
             if live?.saveFailed == true {
                 result = .failed(
                     "Halo couldn’t save this reply. It’s still available while Halo is open.", recovery: .saveReply)
+            } else if hasWebAnswer, let model = web?.modelID {
+                result = .generated(model: model, mode: "Ask with Web")
             } else {
                 result = replyResult(
                     reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
@@ -261,7 +268,10 @@ enum AskViewInputs {
                 retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
                     && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
                 copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil,
-                canCancelWait: queueStatus != nil && canChangeVersion)
+                canCancelWait: queueStatus != nil && canChangeVersion,
+                webSources: web?.citations.map {
+                    .init(title: $0.title, provider: $0.provider, host: $0.url?.host)
+                } ?? [])
             let answer = AskThreadRow(
                 turn: version.turnID, version: version.id, side: .reply, label: "Halo",
                 accessibilityStatus: pause ?? queueStatus,
@@ -281,15 +291,21 @@ enum AskViewInputs {
                         }
                     },
                     copy: {
-                        isShowingChat()
+                        isShowingChat() && (!hasWebAnswer || isShowingWeb())
                             && session.copyReply(
-                                version, in: transcript.thread.id, revealing: transcript.requestedRevealID)
+                                version, in: transcript.thread.id, revealing: transcript.requestedRevealID,
+                                requiresWebAnswer: hasWebAnswer)
                     },
                     presentMenu: session.presentReplyMenu,
                     perform: { action in
                         switch action {
                         case .retry: Task { await session.retry(version.id) }
-                        case .readAloud: if let readable { session.readAloud.read(readable) }
+                        case .readAloud:
+                            if let readable, isShowingChat(), !hasWebAnswer || isShowingWeb() {
+                                session.readReply(
+                                    readable, from: version, in: transcript.thread.id,
+                                    revealing: transcript.requestedRevealID, requiresWebAnswer: hasWebAnswer)
+                            }
                         case .stopReading: session.readAloud.stop(versionID: version.id)
                         case .branch: if input.branchAvailable { branch?(version.id) }
                         case .trash: moveToTrash?()
@@ -300,8 +316,19 @@ enum AskViewInputs {
                         Task { await session.stepVersion(version.id, by: delta) }
                     },
                     citation: { number, anchor in
-                        guard let index = sources.firstIndex(where: { $0.id == number }) else { return }
+                        guard isShowingChat(),
+                            !hasWebAnswer || (isShowingWeb() && session.sessionWebReply(for: version) != nil),
+                            let index = sources.firstIndex(where: { $0.id == number })
+                        else { return }
                         showCitation?(shown[index], sources[index], anchor)
+                    },
+                    openWebCitation: { index in
+                        guard isShowingChat(), isShowingWeb(), let web, web.citations.indices.contains(index),
+                            let url = web.citations[index].url
+                        else { return }
+                        _ = session.openWebCitation(
+                            index, url: url, from: version, in: transcript.thread.id,
+                            revealing: transcript.requestedRevealID)
                     })
             }
             return [owner, answer]
