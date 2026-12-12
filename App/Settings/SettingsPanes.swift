@@ -57,7 +57,7 @@ enum ModelsPaneBuilder {
         settings: DictationSettings, speech: SpeechServiceStatus?, coordinator: ResourceCoordinator?,
         locale: Locale = .current, chip: String = MacFacts.chipName(),
         memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes(),
-        choice: DownloadChoice
+        choice: DownloadChoice, modelDownloadsOffline: Bool = false
     ) -> ModelsSettingsViewState {
         let pin = settings.speechPin
         let routed = speech?.engine(for: settings.language, preferred: pin)
@@ -73,7 +73,7 @@ enum ModelsPaneBuilder {
             routedName: routed?.displayName,
             appleLanguageNames: names,
             models: ModelRegistry.all.map { model($0, routed: routed, coordinator: coordinator, choice: choice) },
-            memoryKnown: choice.memoryKnown
+            memoryKnown: choice.memoryKnown, modelDownloadsOffline: modelDownloadsOffline
         )
         return ModelsSettingsViewState.make(input)
     }
