@@ -9,6 +9,7 @@ struct HaloDestructiveConfirmation: View {
     let confirm: @MainActor () -> Void
 
     @FocusState private var cancelFocused: Bool
+    @State private var handled = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -25,17 +26,25 @@ struct HaloDestructiveConfirmation: View {
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 Spacer()
-                Button("Cancel", role: .cancel, action: cancel)
+                Button("Cancel", role: .cancel) { handle(cancel) }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(HaloButtonStyle(.secondary))
                     .focused($cancelFocused)
-                Button(confirmTitle, role: .destructive, action: confirm)
+                Button(confirmTitle, role: .destructive) { handle(confirm) }
                     .buttonStyle(HaloButtonStyle(.destructive))
             }
         }
         .defaultFocus($cancelFocused, true)
+        .disabled(handled)
+        .interactiveDismissDisabled(handled)
         .frame(width: 320)
         .padding(HaloTokens.Spacing.xl2)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+
+    private func handle(_ action: @MainActor () -> Void) {
+        guard !handled else { return }
+        handled = true
+        action()
     }
 }
