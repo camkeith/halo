@@ -2,12 +2,12 @@
 
 ### Requirement: One notice catalog for both surfaces
 
-Halo SHALL use one notice catalog for inline and background toasts. Each notice keeps its coalescing key, tier, role, copy, optional action, lifetime and announcement. Teach Halo and dictionary updates MAY show the term in their live toast. Their private text and actions SHALL stay out of menu entries and the shared notice queue.
+Halo SHALL use one notice catalog for its own inline and background toasts. Each notice keeps its coalescing key, tier, role, copy, optional action, lifetime and announcement. Teach Halo and dictionary updates MAY show the term in their live toast. Their private text and actions SHALL stay out of menu entries and the shared notice queue.
 
-#### Scenario: The same dictation outcome in both contexts
+#### Scenario: Same words on both surfaces
 
 - **WHEN** a dictation ends with nothing heard with Halo in front and again with another app in front
-- **THEN** each toast says "Halo heard nothing." and offers "Choose a microphone"
+- **THEN** each toast says "Halo heard nothing." with "Check the microphone." and offers "Choose a microphone"
 
 ### Requirement: Retry in place
 
@@ -40,6 +40,16 @@ The dictation key SHALL retract a visible toast in the same frame and re-queue P
 
 Dictations, Settings and Diagnostics SHALL remain available for the underlying records and conditions. A closed toast SHALL leave no transient notice row or action in the status menu or dial. The Recovered Dictations command SHALL remain available until the user sees the recovered list.
 
+#### Scenario: Heard nothing stays reachable
+
+- **WHEN** the "Halo heard nothing." toast closes unseen
+- **THEN** microphone selection remains available in the Microphone menu and Settings, and the dial and status menu show no copy of the toast
+
+#### Scenario: P1 after it closes
+
+- **WHEN** the "Not inserted." toast closes and the last transcript is available
+- **THEN** Paste Last Transcript remains available through its usual command, without a transient status row
+
 #### Scenario: Returning to recovered dictations
 
 - **WHEN** the recovery toast expires
@@ -53,6 +63,39 @@ Settings SHALL retain controls for attention notices, background notices and not
 
 - **WHEN** background notices are off and a model becomes ready
 - **THEN** the ready toast does not appear
+
+### Requirement: Catalog contents
+
+The catalog SHALL contain the P0 blockers B1, B2, B4 and B5; the P1 dictation outcomes D1 to D13, C1 and the one-time tip T1; the P2 notices H1 to H5, L1 and M3 to M5; and the P3 notices M2, M6 and the confirmation C2, with their catalog copy, roles, actions and lifetimes. A notice for a feature that is not built SHALL NOT exist.
+
+#### Scenario: Couldn't type into an app
+
+- **WHEN** a dictation ends with `copiedInstead(.appNotAllowed)` for Figma
+- **THEN** the toast says "Halo can't type into Figma." and "Copied. Allow it in System Settings." and offers "Open Privacy & Security"
+
+### Requirement: Lifetimes
+
+Standard lifetimes SHALL be 8 s for P0, 6 s for P1 with an action, 4 s for other P1, 6 s for P2 and 4 s for P3, except C2 at 1.5 s. The dictation key interrupts P0. Longer SHALL double those times. Hover or keyboard focus on the toast SHALL pause expiry, which resumes with at least 1 s left when both leave.
+
+#### Scenario: An action gets time to reach it
+
+- **WHEN** D12 "Halo heard nothing." with "Choose a microphone" shows
+- **THEN** it stays 6 s, as every P1 with an action does
+
+#### Scenario: Until I close them
+
+- **WHEN** the setting is Until I close them and D1 shows
+- **THEN** D1 stays until the user closes it or presses the dictation key
+- **AND** the same setting keeps P0 and P1 until dismissal or interruption, except the C1 hide confirmation. C1, P2 and P3 retain their Standard lifetimes.
+
+### Requirement: Rate limits and the return re-post
+
+Halo SHALL show at most one P3 per 60 s, except the C2 confirmation, and the same P2 key at most once per launch or wake unless its state changes. A show during which the user was idle for its whole life SHALL NOT count, and Halo SHALL show that P2 again once on the first input after the idle stretch or on unlock.
+
+#### Scenario: Notice missed while away
+
+- **WHEN** the H1 toast shows while the user has been idle longer than its life
+- **THEN** the toast appears again on the user's first input, and only that show counts toward the limit
 
 ## REMOVED Requirements
 

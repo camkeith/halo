@@ -18,7 +18,7 @@ Halo currently presents recovery, learning, and dictation notices through the fl
 ### Modified Capabilities
 
 - `notch-island` permits a compact cue alongside its existing capture and control surfaces.
-- `halo-notices`, `notch-shape` and `notch-tools` retire the old transient notice surfaces.
+- `halo-notices`, `notch-presentation`, `notch-shape` and `notch-tools` retire the old transient notice surfaces.
 - `library-organization` delivers post-write refusals and Undo outcomes through toasts with their existing explanations.
 
 The notice changes apply after `improve-notch-island` establishes the affected notch requirements.

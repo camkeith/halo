@@ -2,7 +2,7 @@
 
 ### Requirement: Notch cue for a toast
 
-Transient notices SHALL use Halo's toast presentation. The supported notch MAY show a small neutral cue while the toast is active. The cue SHALL preserve the live capture indicator and SHALL leave the island's shape, focus, and input region unchanged.
+Transient notices SHALL use Halo's toast presentation. The supported notch MAY show a small neutral cue while the toast is active. The cue SHALL carry no notice card, role badge or action. It SHALL preserve the live capture indicator and SHALL leave the island's shape, focus, and input region unchanged.
 
 #### Scenario: Feedback with the notch enabled
 
