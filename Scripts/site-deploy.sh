@@ -7,6 +7,11 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
+if [ -n "${HALO_BENCH_RESULTS:-}" ]; then
+    echo "error: site-deploy requires the committed benchmark results; unset HALO_BENCH_RESULTS" >&2
+    exit 1
+fi
+
 # 1. A deploy is always a commit: refuse any change, untracked files included.
 if [ -n "$(git status --porcelain)" ]; then
     echo "error: site-deploy refuses a dirty tree; commit or remove these first:" >&2
@@ -43,6 +48,10 @@ site_url="https://$domain/"
 
 # 3. Build from the lock with the CloudFront origin as SITE_URL.
 make --no-print-directory site-build SITE_URL="$site_url"
+if ! cmp -s docs/benchmarks/results.json website/dist/benchmarks/results.json; then
+    echo "error: built benchmark results differ from docs/benchmarks/results.json" >&2
+    exit 1
+fi
 
 # 4. Hashed files first (they never change, so they cache for a year), then everything else, which
 #    is revalidated on every request; files no longer built are deleted, except the hashed ones.

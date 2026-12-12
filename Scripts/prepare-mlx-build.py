@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shlex
 import shutil
@@ -17,6 +18,7 @@ LOCKFILE = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package
 PATCH_DIR = Path(__file__).resolve().parent / "patches/mlx-0.31.4"
 CORE = Path("Source/Cmlx/mlx")
 FROZEN = ["-onlyUsePackageVersionsFromResolvedFile", "-disableAutomaticPackageResolution", "-skipPackageUpdates"]
+TEST_RESULTS = {"test": "Test.xcresult", "test-tsan": "TestTSan.xcresult", "bench": "Bench.xcresult"}
 BUILD_SETTING = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(?:\[[^\]\n]+\])*=(.*)")
 # The signer cleanup and compiler receipts refer to the standard DerivedData layout.
 OUTPUT_SETTINGS = {
@@ -250,8 +252,48 @@ def validate_flags(action, configuration, derived, flags):
     require(not required, "missing required xcodebuild arguments: " + ", ".join(required))
 
 
+def check_bench_artifacts(packages, pins):
+    state = json.loads((packages / "workspace-state.json").read_bytes())
+    artifacts = state.get("object", {}).get("artifacts")
+    require(isinstance(artifacts, list), "missing SwiftPM artifact inventory for offline bench")
+    remote_targets = set()
+    for entry in artifacts:
+        source = entry.get("source", {}).get("type")
+        if source == "local":
+            continue
+        require(source == "remote" and "xcframework" in entry.get("kind", {}),
+                "unsupported SwiftPM artifact for offline bench")
+        bundle = Path(entry["path"]).resolve()
+        require(packages / "artifacts" in bundle.parents, f"artifact outside the prepared cache: {bundle}")
+        info = bundle / "Info.plist"
+        require(bundle in info.resolve().parents and info.is_file(), f"missing cached xcframework metadata: {info}")
+        libraries = plistlib.loads(info.read_bytes()).get("AvailableLibraries", [])
+        library = next((item for item in libraries if item.get("SupportedPlatform") == "macos"
+                        and "arm64" in item.get("SupportedArchitectures", [])), None)
+        require(library, f"missing cached macOS arm64 slice: {bundle}")
+        binary = bundle / library["LibraryIdentifier"] / (library.get("BinaryPath") or library["LibraryPath"])
+        require(bundle in binary.resolve().parents and binary.is_file() and binary.stat().st_size,
+                f"missing cached macOS arm64 binary: {binary}")
+        remote_targets.add((entry["packageRef"]["identity"], entry["targetName"]))
+    require("fluidaudio" not in pins or ("fluidaudio", "NemoTextProcessing") in remote_targets,
+            "missing FluidAudio NemoTextProcessing artifact in the prepared workspace")
+
+
+def write_bench_plan(build, values):
+    sets, engine, variant, limit, run, cleanup = values
+    plan = {"sets": sets.split(), "engine": engine, "variant": variant, "limit": int(limit) if limit else None,
+            "run": run, "cleanup": cleanup != "0", "commit": git(".", "rev-parse", "HEAD").strip()}
+    directory = build / "bench"
+    directory.mkdir(parents=True, exist_ok=True)
+    atomic_write(directory / "plan.json", json.dumps(plan) + "\n")
+    return f"build/bench/runs/{run}"
+
+
 def invoke(action, configuration, derived, flags):
-    require(action in ("build", "test", "test-tsan"), "unknown Make entry point")
+    require(action == "build" or action in TEST_RESULTS, "unknown Make entry point")
+    if action == "bench":
+        require(configuration == "Debug", f"bench is Debug only (CONFIG={configuration})")
+        bench_values, flags = flags[:6], flags[6:]
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
             "invalid configuration")
     for key, value in os.environ.items():
@@ -276,10 +318,16 @@ def invoke(action, configuration, derived, flags):
         resolver = ["xcodebuild", "-resolvePackageDependencies", "-project", "Halo.xcodeproj", "-scheme", "Halo",
                     "-derivedDataPath", str(derived), *frozen]
         build = Path("build").resolve()
+        if action == "bench":
+            require((staging / "prepared").is_file(),
+                    "offline bench needs prepared packages; run make build with the same DERIVED and Xcode")
         staging.mkdir(parents=True, exist_ok=True)
         prepare(staging, resolver, pins, manifest, patch, descriptors)
         require(LOCKFILE.read_bytes() == lock_bytes, "resolver replaced the committed dependency lock")
         print(f"MLX preparation: {packages} ({toolchain!r}, patch {manifest['patch']})", flush=True)
+        if action == "bench":
+            check_bench_artifacts(packages, pins)
+            run_directory = write_bench_plan(build, bench_values)
         signer = subprocess.check_output(["Scripts/dev-signing.sh", "identity", configuration]).decode().strip()
         stamp = derived / ("signer-" + configuration)
         services = derived / "Build/Products" / configuration / "Halo.app/Contents/XPCServices"
@@ -290,7 +338,7 @@ def invoke(action, configuration, derived, flags):
         cmd = ["xcodebuild", "build" if action == "build" else "test", *flags, *frozen]
         if action != "build":
             build.mkdir(parents=True, exist_ok=True)
-            result = build / ("TestTSan.xcresult" if action == "test-tsan" else "Test.xcresult")
+            result = build / TEST_RESULTS[action]
             if result.exists():
                 shutil.rmtree(result)
             if action == "test-tsan":
@@ -310,6 +358,9 @@ def invoke(action, configuration, derived, flags):
                    "source": str(packages), "compiler": evidence}
         atomic_write(receipt_path, json.dumps(receipt, indent=2) + "\n")
         atomic_write(stamp, (signer or "adhoc") + "\n")
+        if action == "bench":
+            subprocess.run([sys.executable, "-I", "Evals/asr-bench/bench.py", "score", run_directory],
+                           check=True, pass_fds=descriptors)
 
 
 if __name__ == "__main__":

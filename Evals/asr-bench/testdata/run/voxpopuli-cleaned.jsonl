@@ -1,0 +1,3 @@
+{"id": "v1", "raw": "the committee adopted a report", "cleaned": "The committee adopted the report.", "route": "model", "reason": null, "trip": null, "cleanupMs": 100, "seconds": 12.0, "asrMs": 120, "finalMs": 100, "mode": "batch"}
+{"id": "v2", "raw": "Thank you.", "cleaned": "Thank you.", "route": "model", "reason": null, "trip": null, "cleanupMs": 80, "seconds": 3.0, "asrMs": 30, "finalMs": 20, "mode": "batch"}
+{"id": "v3", "raw": "the president thanked the rapporteur for the work and", "cleaned": "the president thanked the rapporteur for the work", "route": "rules", "reason": "guardTripped", "trip": "novelWord", "cleanupMs": 275, "modelAttempted": true, "seconds": 20.0, "asrMs": 200, "finalMs": 50, "mode": "slidingWindow"}

@@ -1,5 +1,7 @@
 // Halo website: a static Astro build with React islands (add-website D29, D34, D35).
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, passthroughImageService } from 'astro/config';
 import { unified } from '@astrojs/markdown-remark';
 import react from '@astrojs/react';
@@ -15,6 +17,12 @@ if (!site) {
 // The production Content-Security-Policy, sent by `astro preview` only (D35).
 const csp = readFileSync(new URL('../infra/website/content-security-policy.txt', import.meta.url), 'utf8').trim();
 
+// The benchmark results the site shows (add-asr-benchmarks D12): docs/benchmarks/results.json, or
+// the file named by HALO_BENCH_RESULTS (relative to the repository) to review the optional rows.
+// make site-check and make site-deploy never set it; site-check fails a build made from another file.
+const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
+const benchResults = resolve(repositoryRoot, process.env.HALO_BENCH_RESULTS || 'docs/benchmarks/results.json');
+
 export default defineConfig({
   output: 'static',
   site,
@@ -26,6 +34,7 @@ export default defineConfig({
   },
   vite: {
     build: { assetsInlineLimit: 0 },
+    resolve: { alias: [{ find: /^halo:bench-results/, replacement: benchResults }] },
   },
   integrations: [react()],
   markdown: {

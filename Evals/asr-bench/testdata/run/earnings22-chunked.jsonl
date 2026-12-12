@@ -1,0 +1,6 @@
+{"id": "e2", "raw": "improved as well.", "cleaned": "", "route": "model", "reason": null, "trip": null, "cleanupMs": 120, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
+{"id": "e0", "raw": "Revenue grew strongly", "cleaned": "Revenue grew strongly", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 1, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
+{"id": "e1", "raw": "this quarter and margins", "cleaned": "this quarter and margins", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 1, "seconds": 10.0, "asrMs": 100, "finalMs": 50, "mode": "batch"}
+{"id": "e4", "raw": "", "cleaned": "", "route": "rules", "reason": "empty", "trip": null, "cleanupMs": 0, "seconds": 2.0, "asrMs": 20, "finalMs": 10, "mode": "batch"}
+{"id": "e3", "raw": "Thank you, operator.", "cleaned": "Thank you, operator.", "route": "rules", "reason": "deadline", "trip": null, "cleanupMs": 10001, "seconds": 5.0, "asrMs": 50, "finalMs": 30, "mode": "batch"}
+{"id": "e5", "raw": "we expect growth next year too", "cleaned": "we expect growth next year", "route": "rules", "reason": "tooLong", "trip": null, "cleanupMs": 1, "seconds": 8.0, "asrMs": 80, "finalMs": 40, "mode": "batch"}

@@ -582,6 +582,67 @@ h2 {
 .legal-body strong { color: var(--ink); font-weight: 600; }
 .legal-body code { overflow-wrap: anywhere; }
 
+/* Benchmarks (add-asr-benchmarks D12): real tables in neutral stone, figures in Martian Mono, the
+   header rule in graphite, no gold, no motion. Rows wrap on a phone; numbers never break. */
+.benchmarks { scroll-margin-top: var(--nav-h); }
+.bench-wrap { min-width: 0; }
+.bench-table { width: 100%; border-collapse: collapse; font: 400 15px / 20px var(--font-ui); color: var(--ink-2); }
+.bench-table caption {
+  caption-side: bottom;
+  padding-top: var(--space-lg);
+  text-align: left;
+  font: 400 var(--type-body-size) / 20px var(--font-ui);
+  color: var(--ink-2);
+}
+.bench-table caption a { color: var(--ink); }
+.bench-table th, .bench-table td { padding: var(--space-md) var(--space-lg) var(--space-md) 0; text-align: left; vertical-align: baseline; }
+.bench-table th:last-child, .bench-table td:last-child { padding-right: 0; }
+.bench-table thead th {
+  border-bottom: 2px solid var(--graphite);
+  font: 600 var(--type-body-size) / 16px var(--font-ui);
+  color: var(--ink);
+  vertical-align: bottom;
+}
+.bench-table tbody tr { border-bottom: 1px solid var(--rule); }
+.bench-table tbody th { font-weight: 400; }
+.bench-table .num { text-align: right; }
+.bench-name { color: var(--ink); font-weight: 600; }
+.bench-desc { display: block; font-size: var(--type-body-size); line-height: 18px; }
+.bench-table abbr { text-decoration: none; }
+.fig {
+  font: var(--type-mono-timer-wght) 15px / 20px var(--font-mono);
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fig-strong { color: var(--ink); }
+time[data-measured] { white-space: nowrap; }
+.bench-latency .fig { font-size: inherit; }
+@media (min-width: 600px) {
+  .bench-wrap th[scope="row"] { width: 45%; }
+}
+
+/* On How Halo is measured each table sits in a focusable region that scrolls inside itself. */
+.bench-region { margin: var(--space-2xl) 0; overflow-x: auto; }
+.bench-region .bench-wide { min-width: 520px; }
+.bench-region .bench-table caption {
+  /* The caption stays in view and wraps to the region's width while a wide table scrolls. */
+  position: sticky;
+  left: 0;
+  max-width: min(100%, 100vw - 2 * var(--margin));
+  caption-side: top;
+  padding: 0 0 var(--space-md);
+  font: 600 15px / 20px var(--font-ui);
+  color: var(--ink);
+}
+.bench-run td { overflow-wrap: anywhere; }
+.bench-run th { white-space: nowrap; color: var(--ink); }
+
+@media (max-width: 599px) {
+  .bench-table th, .bench-table td { padding-right: var(--space-md); }
+  .bench-table, .fig { font-size: var(--type-body-size); }
+}
+
 /* 404 (D4) */
 .notfound { padding-block: var(--space-6xl) calc(var(--space-6xl) * 2); }
 .notfound h1 { margin-bottom: var(--space-3xl); }
