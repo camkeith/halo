@@ -7,6 +7,41 @@ import Testing
 @testable import Halo
 
 @MainActor @Suite struct WindowNotificationToastTests {
+    @Test(arguments: [101, 202, nil] as [pid_t?])
+    func pasteChecksItsRenderedTargetAtDispatch(frontmostAtDispatch: pid_t?) throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480), styleMask: .titled,
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let session = UUID()
+        var pasted: [UUID] = []
+        @MainActor final class Target { var pid: pid_t? = 101 }
+        let target = Target()
+        let center = NoticeCenter(
+            .init(
+                clock: { 10 }, announce: { _ in }, defaults: LibraryTestStore.defaults(),
+                effects: .init(pasteLast: { pasted.append($0) })))
+        let router = AppNotificationToasts(currentPasteTarget: { target.pid }, keyWindow: { window })
+        center.toast = router
+        center.dictationEnded(
+            .failed(.copiedInstead(.couldNotType, appName: "Notes")), sessionID: session, context: .init())
+        let shown = try #require(center.queue.visible)
+        let action = try #require(router.renderedAction())
+        #expect(action.title == "Paste into the current app")
+        target.pid = frontmostAtDispatch
+        action.perform()
+        if frontmostAtDispatch == 101 {
+            action.perform()
+            #expect(pasted == [session])
+            #expect(center.queue.visible == nil)
+        } else {
+            #expect(pasted.isEmpty)
+            #expect(center.queue.visible?.presentationID == shown.presentationID)
+        }
+        #expect(!window.isVisible)
+    }
+
     @Test func replacingNoticeResizesAboveHostedContentWithoutMovingFocus() throws {
         let controller = NSHostingController(rootView: Color.clear.frame(minWidth: 720, minHeight: 480))
         let window = NSWindow(

@@ -6,6 +6,7 @@ import HaloUI
     private let inline = WindowNotificationToast()
     private let background = BackgroundNotificationToast()
     private let keyWindow: @MainActor () -> NSWindow?
+    private let currentPasteTarget: @MainActor () -> pid_t?
     private var observers: [any NSObjectProtocol] = []
     private var workspaceObserver: (any NSObjectProtocol)?
     private weak var center: NoticeCenter?
@@ -24,7 +25,11 @@ import HaloUI
     private var hovering = false
     private var focused = false
 
-    init(keyWindow: @escaping @MainActor () -> NSWindow?) {
+    init(
+        currentPasteTarget: @escaping @MainActor () -> pid_t? = AppNotificationToasts.pasteTarget,
+        keyWindow: @escaping @MainActor () -> NSWindow?
+    ) {
+        self.currentPasteTarget = currentPasteTarget
         self.keyWindow = keyWindow
         let events = [
             NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
@@ -72,7 +77,7 @@ import HaloUI
         let window = keyWindow()
         let id = shown.presentationID
         let notice = shown.notice
-        let pasteTarget = notice.action?.effect == .pasteLast ? Self.pasteTarget() : nil
+        let pasteTarget = notice.action?.effect == .pasteLast ? currentPasteTarget() : nil
         let inWindow = window != nil
         if rendered?.id == id && rendered?.notice == notice && rendered?.pasteTarget == pasteTarget
             && rendered?.inWindow == inWindow && rendered?.surface == shown.surface && renderedWindow === window
@@ -89,16 +94,10 @@ import HaloUI
         renderedWindow = window
         let viewID = next.viewID
 
-        let action = notice.action.flatMap { $0.effect != .pasteLast || pasteTarget != nil ? $0 : nil }
-        let actionTitle = action?.effect == .pasteLast ? "Paste into the current app" : action?.verb
+        let action = renderedAction()
         let toast = NotificationToast(
             message: personal?.notice.message ?? notice.accessibilityTitle, detail: notice.accessibilityDetail,
-            actionTitle: actionTitle, actionHint: personal?.notice.actionHint,
-            onAction: { [weak self] in
-                guard let self, rendered?.viewID == viewID else { return }
-                if action?.effect == .pasteLast, Self.pasteTarget() != pasteTarget { return }
-                center?.actOnCard(notice, presentationID: id, surface: shown.surface)
-            },
+            actionTitle: action?.title, actionHint: personal?.notice.actionHint, onAction: action?.perform,
             onDismiss: { [weak self] in
                 guard let self, rendered?.viewID == viewID else { return }
                 center?.closeCard(presentationID: id, surface: shown.surface)
@@ -113,6 +112,20 @@ import HaloUI
             if !background.show(toast, id: viewID) { rendered = nil }
         }
         if releasesInteraction { center?.setToastInteraction(false, presentationID: id) }
+    }
+
+    func renderedAction() -> (title: String, perform: @MainActor () -> Void)? {
+        guard let rendered, let action = rendered.notice.action else { return nil }
+        let isPaste = action.effect == .pasteLast
+        guard !isPaste || rendered.pasteTarget != nil else { return nil }
+        return (
+            isPaste ? "Paste into the current app" : action.verb,
+            { [weak self] in
+                guard let self, self.rendered?.viewID == rendered.viewID else { return }
+                if isPaste, currentPasteTarget() != rendered.pasteTarget { return }
+                center?.actOnCard(rendered.notice, presentationID: rendered.id, surface: rendered.surface)
+            }
+        )
     }
 
     private static func pasteTarget() -> pid_t? {
