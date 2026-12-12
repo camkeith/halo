@@ -1,11 +1,12 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloUI
 import SwiftUI
 import Testing
+import Vision
 
 @testable import Halo
+@testable import HaloData
 
 @MainActor @Suite(.serialized) struct CalendarDeletedDictationPopoverTests {
     @Test func deletingTheStoreRowKeepsThePositionedChildAfterAnchorUnregister() async throws {
@@ -61,6 +62,39 @@ import Testing
         #expect(fixture.router.performed.isEmpty)
         close.performClick(nil)
         #expect(await eventually { !fixture.popover.isShown && fixture.model.openPopover == nil })
+    }
+
+    @Test(arguments: [nil, 0, 59_999] as [Int?])
+    func livePopoverDisplaysOnlyARecordedDuration(audioMilliseconds: Int?) async throws {
+        let fixture = try await Fixture.make(audioMilliseconds: audioMilliseconds)
+        defer { fixture.close() }
+        try fixture.open()
+        let body = try #require(fixture.popover.child.contentView)
+        try #require(await eventually { fixture.button("Copy", in: body) != nil })
+        body.layoutSubtreeIfNeeded()
+        let bitmap = try #require(body.bitmapImageRepForCachingDisplay(in: body.bounds))
+        body.cacheDisplay(in: body.bounds, to: bitmap)
+        let image = try #require(bitmap.cgImage)
+        let opaque = try #require(
+            CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        opaque.setFillColor(CGColor(gray: 1, alpha: 1))
+        opaque.fill(bounds)
+        opaque.draw(image, in: bounds)
+        let recognition = VNRecognizeTextRequest()
+        try VNImageRequestHandler(cgImage: #require(opaque.makeImage())).perform([recognition])
+        let text = try #require(recognition.results?.compactMap { $0.topCandidates(1).first?.string })
+            .joined(separator: " ")
+        try #require(text.contains("Private shown words"))
+        #expect(
+            (text.range(of: #"(?<![0-9])0:00(?![0-9])"#, options: .regularExpression) != nil)
+                == (audioMilliseconds == 0))
+        #expect(
+            (text.range(of: #"(?<![0-9])0:59(?![0-9])"#, options: .regularExpression) != nil)
+                == (audioMilliseconds == 59_999))
+        #expect(!fixture.window.isVisible && !fixture.popover.child.isVisible)
     }
 
     enum Dismissal: CaseIterable { case target, period, search, hide, section, window, grid, weekdays, zoneSupport }
@@ -261,11 +295,17 @@ import Testing
         let anchor = CalendarAnchor()
         var model: CalendarModel { harness.model }
 
-        static func make() async throws -> Fixture {
+        static func make(audioMilliseconds: Int? = nil) async throws -> Fixture {
             let store = try await LibraryTestStore()
             let id = try await store.store.insertDictation(
                 rawText: "Private raw words", cleanedText: "Private shown words", bundleID: nil,
                 createdAt: FakeCalendar.date(9, 10))
+            if let audioMilliseconds {
+                try await store.store.withWrite { db in
+                    try db.execute(
+                        sql: "UPDATE dictation SET audio_ms = ? WHERE id = ?", arguments: [audioMilliseconds, id])
+                }
+            }
             let source = DictationCalendarSource(store: store.store, history: nil)
             let harness = CalendarModelHarness(haloSources: [source])
             try #require(await eventually { harness.model.haloItems.map(\.id) == [id] })
