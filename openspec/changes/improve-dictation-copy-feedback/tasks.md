@@ -3,6 +3,8 @@
 - [x] 1.1 Test failed writes, repeated detail copies, and multi-row order. Show a confirmation only for content the pasteboard accepts.
 - [x] 1.2 Update the shared ledger row and dictation detail to use the copy icon and checkmark with the same two-second hold, accessible name, and Reduce Motion behavior.
 - [x] 1.3 Show the Copy confirmation during a retry and resume Writing after it expires. Verify the shared row offscreen.
+- [x] 1.4 Use the same saved text in Home, Search and Dictations when a dictation has a correction, an undone AI edit, or a blank legacy cleanup. Verify Copy availability, previews, and original bytes in populated encrypted-store tests.
+  - Nine saved-text cases compare the stored detail, bounded history preview, Library Copy availability and full Copy payload. The regression reports 20 failures on the prior implementation and passes with all 284 HaloData tests on the fix.
 
 ## 2. Verification
 

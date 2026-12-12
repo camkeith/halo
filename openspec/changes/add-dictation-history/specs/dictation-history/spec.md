@@ -295,7 +295,7 @@ The fineness line SHALL read "100% your words" only when every output word is un
 - **THEN** no list row and no detail shows a fineness figure, line or popover
 
 ### Requirement: Undo AI Edit
-When a dictation's cleaned text differs from its raw text, the detail SHALL offer "Undo AI Edit", which shows the raw text byte for byte and persists that choice, and then "Redo AI Edit", which shows the cleaned text again. When that dictation is the most recent transcript, Paste Last Transcript SHALL paste the text the user chose. When cleaned and raw are equal the control SHALL NOT appear.
+When a dictation has no saved correction and its cleaned text is nonblank and differs from its raw text, the detail SHALL offer "Undo AI Edit", which shows the nonblank raw text byte for byte and persists that choice, and then "Redo AI Edit", which shows the cleaned text again. When that dictation is the most recent transcript, Paste Last Transcript SHALL follow the text the user chose.
 
 #### Scenario: Before cleanup exists
 - **WHEN** a dictation's cleaned text equals its raw text
@@ -309,8 +309,19 @@ When a dictation's cleaned text differs from its raw text, the detail SHALL offe
 - **WHEN** the undone dictation is the most recent transcript and the user chooses Paste Last Transcript
 - **THEN** "um, ship it" is pasted
 
+### Requirement: Shown dictation text
+The detail and Copy SHALL use the saved correction when present, then the nonblank cleaned text unless Undo AI Edit was chosen, then the nonblank raw text. A value made up of spaces, tabs, carriage returns or line feeds is blank. Nonblank text SHALL retain its original bytes. A blank saved correction SHALL leave the transcript empty and prevent a Copy write.
+
+#### Scenario: Whitespace-only legacy cleanup
+- **WHEN** an older uncorrected dictation has a tab-only cleanup result and a nonblank raw transcript
+- **THEN** the row preview, the detail and Copy use its raw words, and the Undo AI Edit control is absent
+
+#### Scenario: Explicit empty correction
+- **WHEN** a dictation with older raw and cleaned text has an explicitly saved blank correction
+- **THEN** the shown transcript is empty and Copy leaves the pasteboard unchanged without confirming a write
+
 ### Requirement: Copy from Dictations
-Copy from Dictations (the button, ⌘C and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses, and SHALL confirm it.
+Copy from Dictations (the button, ⌘C and the row menu) SHALL write the shown text as plain text with normal pasteboard behavior, without the concealed or transient markers that insertion uses, and SHALL confirm a successful write.
 
 #### Scenario: Deliberate copy
 - **WHEN** the user copies a dictation

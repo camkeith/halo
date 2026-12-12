@@ -373,7 +373,7 @@ public actor LocalStore {
         }
     }
 
-    /// The first line of each dictation's cleaned text, else its raw text, trimmed and cut to 120 characters in SQL.
+    /// The first line of each displayed transcript, trimmed and cut to 120 characters in SQL.
     public func dictationPreviews(ids: [String]) async throws -> [String: String] {
         try await dictationPreviewRows(ids: ids).mapValues(\.text)
     }
@@ -389,7 +389,7 @@ public actor LocalStore {
         }
     }
 
-    /// Each dictation's cleaned text, else its raw text, or empty when both are blank.
+    /// Each dictation's displayed transcript, preserving its original bytes when nonblank.
     public func dictationTexts(ids: [String]) async throws -> [String: String] {
         try await exclusive {
             try await self.dictationColumns("\(LibrarySearch.copyTextSQL("dictation")) AS value", ids: ids) {

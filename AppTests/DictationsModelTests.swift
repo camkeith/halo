@@ -129,6 +129,35 @@ import Testing
         return id
     }
 
+    @Test func aBlankCleanupCanCopyTheOriginalButABlankCorrectionCannotCopy() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let session = try await dictate(fixture.store, "original", cleaned: "\t", minutesAgo: 1)
+        let id = DictationHistory.key(session)
+        try await fixture.store.setAIEditUndone(id: id, true)
+        last.id = session
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        await model.toggleAIEdit(id: id)
+        #expect(last.replaced.isEmpty)
+        #expect(model.state.detail?.shownText == "original")
+        #expect(model.state.detail?.undoAIEdit == nil)
+        #expect(try await fixture.store.dictation(id: id)?.aiEditUndone == true)
+        await model.copy(id: id)
+        #expect(pasteboard.string(forType: .string) == "original")
+
+        try await fixture.store.setCorrectedText(id: id, text: "\t")
+        let correctedModel = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        #expect(correctedModel.state.detail?.shownText == "")
+        #expect(correctedModel.state.detail?.notices.contains(DictationsCopy.correctedByYou) == true)
+        await correctedModel.copy(id: id)
+        #expect(pasteboard.string(forType: .string) == "original")
+        #expect(correctedModel.state.copiedIDs.isEmpty)
+        #expect(spoken.lines == ["Copied"])
+    }
+
     @Test func dictationsAreGroupedNewestFirst() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

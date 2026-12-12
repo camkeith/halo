@@ -2,7 +2,7 @@
 
 ### Requirement: Copy dictations
 
-Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictation rows SHALL copy their available text (cleaned, else raw) in row order, joined by one blank line, to the general pasteboard as a normal copy. The successfully copied rows SHALL confirm by motion without a toast. VoiceOver SHALL hear "Copied" (or "Copied <n> dictations") after the pasteboard accepts the write.
+Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictation rows SHALL copy their available text in row order, joined by one blank line, to the general pasteboard as a normal copy. The successfully copied rows SHALL confirm by motion without a toast. VoiceOver SHALL hear "Copied" (or "Copied <n> dictations") after the pasteboard accepts the write.
 
 #### Scenario: Copy two rows
 - **WHEN** two dictation rows with available text are selected in Timeline and Command-C is pressed
@@ -40,3 +40,17 @@ Copyable rows SHALL show the Copy icon at the trailing edge on hover or focused 
 #### Scenario: Command-F on Home
 - **WHEN** Home Timeline has focus and Command-F is pressed
 - **THEN** the toolbar search field is the first responder
+
+## ADDED Requirements
+
+### Requirement: Copy uses the shown dictation text
+
+Copy SHALL use the same text as Dictations detail: a saved correction, then nonblank cleaned text unless the AI edit was undone, then nonblank raw text. Spaces, tabs, carriage returns and line feeds alone count as blank. Nonblank text SHALL keep its original bytes. A blank saved correction SHALL suppress Copy.
+
+#### Scenario: A saved correction replaced the cleaned transcript
+- **WHEN** a dictation has a saved correction
+- **THEN** Copy in Home, Search and Dictations uses that correction, or leaves the pasteboard unchanged if the correction is blank
+
+#### Scenario: Copy from an undone or legacy cleanup
+- **WHEN** a dictation has no correction and the AI edit was undone or the saved cleanup is blank
+- **THEN** Copy uses the same nonblank raw text shown in Dictations detail

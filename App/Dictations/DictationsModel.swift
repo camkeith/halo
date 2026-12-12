@@ -335,7 +335,8 @@ extension LocalStore: DictationsStore {}
         let engine = record.engine.flatMap(SpeechEngineID.init)
         let playing = player.loadedID == record.id
         return DictationDetailInput(
-            id: record.id, createdAt: record.createdAt, rawText: record.rawText, cleanedText: record.cleanedText,
+            id: record.id, createdAt: record.createdAt, rawText: DictationShownText.nonblank(record.rawText) ?? "",
+            cleanedText: DictationShownText.nonblank(record.cleanedText),
             aiEditUndone: record.aiEditUndone, status: done ? .done : .untranscribed,
             outcome: record.outcome.map(Self.outcome), recovered: record.recovered, appName: record.appName,
             audioMilliseconds: record.audioMilliseconds, language: languageName(record.language),
@@ -349,7 +350,8 @@ extension LocalStore: DictationsStore {}
             isPlaying: playing && player.isPlaying, playbackPosition: playing ? player.position : 0,
             transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle,
             copied: copiedIDs.contains(record.id), deleteFailed: deleteFailedID == record.id,
-            correctedText: record.correctedText, replacements: record.replacements.map(replacementInput),
+            correctedText: record.correctedText.map { DictationShownText.nonblank($0) ?? "" },
+            replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
                 .map { DictationLearnedPair(wrong: $0.wrong, right: $0.right) } ?? [],
             confirmingRetry: pendingRetry?.id == record.id, opensCorrect: pendingCorrect == record.id)
@@ -512,8 +514,8 @@ extension LocalStore: DictationsStore {}
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.
     func toggleAIEdit(id: String) async {
-        guard let store, let found = try? await store.dictation(id: id), found.cleanedText != found.rawText,
-            found.correctedText == nil
+        guard let store, let found = try? await store.dictation(id: id), found.correctedText == nil,
+            let cleaned = DictationShownText.nonblank(found.cleanedText), cleaned != found.rawText
         else {
             return
         }
@@ -525,7 +527,8 @@ extension LocalStore: DictationsStore {}
             return
         }
         if let session = UUID(uuidString: id), environment.lastTranscriptID() == session {
-            environment.replaceLastTranscript(session, undone ? found.rawText : found.cleanedText)
+            let text = undone ? (DictationShownText.nonblank(found.rawText) ?? "") : cleaned
+            environment.replaceLastTranscript(session, text)
         }
         await history?.post(.changed(id: id))
         await refresh(id: id)
