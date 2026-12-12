@@ -137,14 +137,26 @@ import Testing
             try await exercise(child)
         }
 
+        let listID = "calendar-cluster-list"
+        func clusterItems(in child: NSWindow) -> [AXItem] {
+            AXItem.popover(in: child, containing: listID).items
+        }
+
         func focused(_ id: String, in child: NSWindow) async throws {
-            try #require(await eventually { AXItem.focusedControl(in: child).id == id })
+            let exposed = await eventually { clusterItems(in: child).contains { $0.id == id } }
+            try #require(exposed, "Expected \(id) in the cluster popover AX tree")
+            var focus = AXItem.focusedControl(in: child)
+            let matched = await eventually {
+                focus = AXItem.focusedControl(in: child)
+                return focus.id == id
+            }
+            try #require(matched, "Expected \(id), observed \(focus.id ?? "none"), AX status \(focus.status.rawValue)")
         }
 
         try await withCluster { child in
-            try await focused("calendar-cluster-list", in: child)
+            try await focused(listID, in: child)
             try press("\t", keyCode: 48, in: child)
-            try await focused("calendar-cluster-list", in: child)
+            try await focused(listID, in: child)
             try press("\u{f701}", keyCode: 125, in: child)
             try press("\r", keyCode: 36, in: child)
             try #require(await eventually { library.state.path == [.item(.dictation, ids[1])] })
@@ -152,20 +164,19 @@ import Testing
         }
         keyboardNavigation = true
         try await withCluster { child in
-            try await focused("calendar-cluster-list", in: child)
+            try await focused(listID, in: child)
             try press("\t", keyCode: 48, in: child)
             try await focused("calendar-cluster-open", in: child)
             try press("\t", keyCode: 48, flags: .shift, in: child)
-            try await focused("calendar-cluster-list", in: child)
+            try await focused(listID, in: child)
             try press("\r", keyCode: 36, in: child)
             try #require(await eventually { library.state.path == [.item(.dictation, ids[0])] })
         }
         try await withCluster { child in
-            try await focused("calendar-cluster-list", in: child)
-            let root = try #require(child.contentView)
+            try await focused(listID, in: child)
             @MainActor func visibleRow(_ id: String) -> AXItem? {
-                let nodes = AXItem.tree(root, includeNativeSubviews: true)
-                guard let list = nodes.first(where: { $0.id == "calendar-cluster-list" }) else { return nil }
+                let nodes = clusterItems(in: child)
+                guard let list = nodes.first(where: { $0.id == listID }) else { return nil }
                 return nodes.first {
                     $0.role == NSAccessibility.Role.button.rawValue && $0.id == "calendar-cluster-row-\(id)"
                         && !$0.frame.isEmpty && list.frame.insetBy(dx: -1, dy: -1).contains($0.frame)
@@ -182,7 +193,7 @@ import Testing
             try #require(await eventually { library.state.path == [.item(.dictation, ids[7])] })
         }
         try await withCluster { child in
-            try await focused("calendar-cluster-list", in: child)
+            try await focused(listID, in: child)
             try press("\u{f701}", keyCode: 125, in: child)
             try await temporary.store.deleteDictation(id: ids[1])
             await model.reloadHaloItems()

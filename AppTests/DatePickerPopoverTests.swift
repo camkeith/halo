@@ -1699,8 +1699,14 @@ struct AXItem: CustomStringConvertible {
         return (nil, status, path)
     }
 
-    /// SwiftUI exposes the popover under its host in the process AX tree, not under the native hosting view.
     @MainActor static func picker(in window: NSWindow) -> (items: [AXItem], focusedWindowStatus: AXError) {
+        popover(in: window, containing: DatePickerIdentifier.typedLine)
+    }
+
+    /// SwiftUI exposes the popover under its host in the process AX tree, not under the native hosting view.
+    @MainActor static func popover(in window: NSWindow, containing identifier: String)
+        -> (items: [AXItem], focusedWindowStatus: AXError)
+    {
         var host: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(
             AXUIElementCreateApplication(getpid()), kAXFocusedWindowAttribute as CFString, &host)
@@ -1732,7 +1738,7 @@ struct AXItem: CustomStringConvertible {
                 }
                 for kid in kids { collect(kid, depth: depth + 1) }
                 if items.contains(where: {
-                    $0.id == DatePickerIdentifier.typedLine && !$0.frame.isEmpty && window.frame.contains($0.frame)
+                    $0.id == identifier && !$0.frame.isEmpty && window.frame.contains($0.frame)
                 }) {
                     result = items
                     return
