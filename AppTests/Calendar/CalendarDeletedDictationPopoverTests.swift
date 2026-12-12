@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloUI
 import SwiftUI
 import Testing
 
@@ -58,7 +59,7 @@ import Testing
         #expect(await eventually { !fixture.popover.isShown && fixture.model.openPopover == nil })
     }
 
-    enum Dismissal: CaseIterable { case target, period, search, hide, section, window, grid }
+    enum Dismissal: CaseIterable { case target, period, search, hide, section, window, grid, weekdays, zoneSupport }
 
     @Test(arguments: Dismissal.allCases)
     func retainedDeletedChildStillClosesThroughEveryGridExit(route: Dismissal) async throws {
@@ -77,6 +78,8 @@ import Testing
         case .section: fixture.section.setVisible(false)
         case .window: fixture.section.setWindowVisible(false)
         case .grid: fixture.section.popovers.dismissGridPopovers()
+        case .weekdays: fixture.section.update { $0.daysPerWeek = 5 }
+        case .zoneSupport: fixture.section.update { $0.timeZoneSupport = true }
         }
         #expect(await eventually { !fixture.popover.isShown && fixture.model.openPopover == nil })
         #expect(positioning.superview == nil)
@@ -121,7 +124,9 @@ import Testing
         fixture.tick.frame.origin.y += 40
         fixture.section.popovers.followDictation(fixture.id, in: fixture.model, at: fixture.tick)
         #expect(positioning.frame != initial)
-        #expect(positioning.frame == fixture.tick.convert(fixture.tick.visibleRect, to: fixture.root))
+        #expect(
+            positioning.frame
+                == fixture.tick.convert(fixture.tick.bounds.intersection(fixture.tick.visibleRect), to: fixture.root))
         let lastLive = positioning.frame
         try await fixture.delete()
         fixture.tick.frame.origin.y += 80
@@ -160,6 +165,83 @@ import Testing
         #expect(fixture.popover.isShown && fixture.model.openPopover == .halo(.dictation, second))
         #expect(fixture.popover.child.contentView !== oldBody)
         #expect(fixture.popover.shows == 2)
+    }
+
+    @Test func aFullyClippedLiveTickUsesTheNearestViewportEdgeThenFreezesOnDeletion() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        let clip = NSClipView(frame: NSRect(x: 0, y: 100, width: 640, height: 240))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 1000))
+        fixture.root.addSubview(clip)
+        clip.documentView = document
+        fixture.tick.removeFromSuperview()
+        document.addSubview(fixture.tick)
+        try fixture.open()
+        let positioning = try #require(fixture.popover.shownAnchor)
+        clip.scroll(to: NSPoint(x: 0, y: 400))
+        try #require(fixture.tick.bounds.intersection(fixture.tick.visibleRect).isEmpty)
+        fixture.section.popovers.followWeekViewport(in: clip, model: fixture.model, calendar: fixture.section.calendar)
+        let expected = PopoverPlacement(
+            anchor: .gridItem(fixture.tick.convert(fixture.tick.bounds, to: fixture.root)),
+            visibleRect: clip.convert(clip.visibleRect, to: fixture.root), leadingInset: TimeGutterView.width,
+            topInset: 0, isFlipped: fixture.root.isFlipped,
+            viewOnScreen: fixture.window.convertToScreen(fixture.root.convert(fixture.root.bounds, to: nil)),
+            screens: NSScreen.screens.map(\.visibleFrame), popoverWidth: 320
+        ).rect
+        #expect(positioning.frame == expected && expected.height == PopoverPlacement.minimumStrip.height)
+        try await fixture.delete()
+        fixture.unregisterTick()
+        #expect(fixture.popover.isShown && positioning.frame == expected)
+    }
+
+    @Test func joiningAClusterDismissesThroughTheStableAnchorWrapper() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        try fixture.open()
+        _ = try await fixture.store.store.insertDictation(
+            rawText: "Grouped words", cleanedText: nil, bundleID: nil, createdAt: FakeCalendar.date(9, 10, 1))
+        await fixture.model.reloadHaloItems()
+        try #require(
+            CalendarDictationCluster.items(at: fixture.id, in: fixture.model, calendar: fixture.section.calendar).count
+                == 2)
+        let passive = NSView(frame: fixture.tick.frame)
+        fixture.root.addSubview(passive)
+        fixture.anchor.view = passive
+        fixture.section.popovers.dismissDictation(at: passive)
+        #expect(!fixture.popover.isShown && fixture.model.openPopover == nil)
+    }
+
+    @Test func aLiveUnregisterClosesAfterTheWeakOriginalViewIsReleased() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        var original: NSView? = NSView(frame: fixture.tick.frame)
+        weak var weakOriginal = original
+        fixture.root.addSubview(try #require(original))
+        fixture.anchor.view = original
+        let item = try #require(fixture.model.haloItems.first)
+        fixture.section.popovers.openDictation(
+            item, in: fixture.model, calendar: fixture.section.calendar, at: try #require(original))
+        original?.removeFromSuperview()
+        original = nil
+        try #require(weakOriginal == nil && fixture.anchor.view == nil)
+        fixture.section.popovers.unregisterDictationAnchor(fixture.anchor, for: fixture.id, in: fixture.model)
+        #expect(!fixture.popover.isShown && fixture.model.openPopover == nil)
+    }
+
+    @Test func anOldWrapperCannotDismissItsReplacementForTheSameID() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        try fixture.open()
+        let replacement = CalendarAnchor()
+        let tick = NSView(frame: NSRect(x: 100, y: 300, width: 24, height: 28))
+        fixture.root.addSubview(tick)
+        replacement.view = tick
+        fixture.section.popovers.registerDictationAnchor(replacement, for: fixture.id)
+        fixture.section.popovers.followDictation(fixture.id, in: fixture.model, at: tick)
+        fixture.section.popovers.unregisterDictationAnchor(fixture.anchor, for: fixture.id, in: fixture.model)
+        #expect(fixture.popover.isShown && fixture.model.openPopover == .halo(.dictation, fixture.id))
+        fixture.section.popovers.unregisterDictationAnchor(replacement, for: fixture.id, in: fixture.model)
+        #expect(!fixture.popover.isShown && fixture.model.openPopover == nil)
     }
 
     @MainActor private final class Fixture {
@@ -243,7 +325,9 @@ import Testing
         func labels(in view: NSView) -> [String] {
             func walk(_ node: AnyObject) -> [String] {
                 guard let accessible = node as? any NSAccessibilityProtocol else { return [] }
-                let own = accessible.accessibilityLabel().map { [$0] } ?? []
+                let own = [accessible.accessibilityLabel(), accessible.accessibilityValue() as? String].compactMap {
+                    $0
+                }
                 return own + (accessible.accessibilityChildren() ?? []).flatMap { walk($0 as AnyObject) }
             }
             view.layoutSubtreeIfNeeded()
@@ -261,9 +345,13 @@ import Testing
             defer: false)
         override var isShown: Bool { presented }
 
+        override init() {
+            super.init()
+            child.isReleasedWhenClosed = false
+        }
+
         override func show(relativeTo positioningRect: NSRect, of positioningView: NSView, preferredEdge: NSRectEdge) {
             guard acceptsShow else { return }
-            child.isReleasedWhenClosed = false
             child.contentView = contentViewController?.view
             shownAnchor = positioningView
             shows += 1
