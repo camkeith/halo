@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retry: DictationRetry?
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
+    private var showedDictationsBeforeRecovery = false
     private var historyChanges: Task<Void, Never>?
     /// Lets the launch's recovered notice show once (D4).
     private var recoveredNotice = OnceGate()
@@ -398,6 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func attachDictationRecovery(_ recovery: DictationRecovery) {
         self.recovery = recovery
+        if showedDictationsBeforeRecovery { recovery.markSeen() }
     }
 
     static func consumeHistoryChanges(
@@ -457,7 +459,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
             copyLastTranscript: { [weak self] in _ = self?.dictation?.controller.copyLast() },
-            dictationsShown: { [weak self] in self?.recovery?.markSeen() },
+            dictationsShown: { [weak self] in
+                guard let self else { return }
+                if let recovery { recovery.markSeen() } else { showedDictationsBeforeRecovery = true }
+            },
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 Task { await self.storeDidOpen(store) }
