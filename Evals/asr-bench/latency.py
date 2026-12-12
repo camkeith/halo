@@ -99,7 +99,7 @@ def cmd_summarize(args: argparse.Namespace) -> int:
 
 def done_line(outcome: str, route: str, milliseconds: str) -> str:
     return ("2026-12-06 10:00:00.000000-0800 0x1 Default 0x0 1 0 Halo: [io.github.camkeith.halo:app] dictation done "
-            f"mode=pushToTalk outcome={outcome} reason=none route={route} class=native verify=ok restore=none "
+            f"mode=pushToTalk outcome={outcome} reason=none route={route} class=native verify=verified restore=none "
             f"receipt=no engine=ultra audioMs=3000 endToInsertMs={milliseconds} pauses=0 cleanup=model "
             "cleanupReason=none cleanupTrip=none cleanupMs=120")
 
@@ -136,6 +136,41 @@ def selftest_checks(check) -> None:
         fixtures = json.loads(path.read_text())["fixtures"]
         check("latency merge", [f["fixture"] for f in fixtures] == ["latency-6s", "latency-3s"]
               and fixtures[1]["count"] == 1, str(fixtures))
+
+        def collect(trials: List[str], *options: str) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, "-I", __file__, "summarize", "--fixture", "latency-3s",
+                                   "--out", str(path), *options], input="\n".join(trials), text=True,
+                                  capture_output=True, check=False)
+
+        first = done_line("inserted", "axWrite", "300")
+        last = done_line("inserted", "axWrite", "500")
+        wrong = done_line("failed", "none", "none").replace("reason=none", "reason=wrongTarget", 1)
+        strict = ["--expect-trials", "2"]
+        passed = collect([last, first], *strict)
+        saved = path.read_bytes()
+        measured = json.loads(saved)["fixtures"][-1]
+        check("latency custom count and inclusive budgets", passed.returncode == 0 and measured["count"] == 2
+              and measured["p50"] == 300 and measured["p95"] == 500, passed.stderr)
+        for name, trials, options, diagnostic in [
+            ("wrong target", [wrong, wrong], strict, "verifiedAxWrite=0"),
+            ("incomplete", [first], strict, "count=1"),
+            ("extra", [first, first, first], strict, "count=3"),
+            ("wrong route", [first, done_line("inserted", "paste", "20")], strict, "verifiedAxWrite=1"),
+            ("unverified", [first, last.replace("verify=verified", "verify=unverified")], strict, "verifiedAxWrite=1"),
+            ("missing timing", [first, done_line("inserted", "axWrite", "none")], strict, "inserted=1"),
+            ("p50", [done_line("inserted", "axWrite", "301"), last], strict, "p50=301"),
+            ("p95", [first, done_line("inserted", "axWrite", "501")], strict, "p95=501"),
+            ("target bundle", [first, last], strict + ["--target", "other.bundle"], "other.bundle"),
+            ("zero trials", [], ["--expect-trials", "0"], "count=0"),
+        ]:
+            rejected = collect(trials, *options)
+            check(f"latency refuses {name} and preserves receipt", rejected.returncode != 0
+                  and diagnostic in rejected.stderr and path.read_bytes() == saved, rejected.stderr)
+
+        diagnostic = collect([wrong])
+        entry = json.loads(path.read_bytes())["fixtures"][-1]
+        check("latency diagnostic accepts no insertion", diagnostic.returncode == 0 and entry["count"] == 1
+              and entry["inserted"] == 0 and entry["p95"] is None, diagnostic.stderr)
 
 
 def selftest() -> int:
