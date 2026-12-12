@@ -1,0 +1,23 @@
+{
+  "upstream": "https://github.com/ml-explore/mlx",
+  "upstreamFixes": [
+    "a3a610bb890ef3ebabbce8dd019328517ec5bc98",
+    "1fd565f699df298424892001a14b069ae15b11c3"
+  ],
+  "pins": {
+    "mlx-swift": "dc43e62d7055353c7f99fa071a4e71d29dfddc44",
+    "mlx-swift-lm": "bd4b7434e6bdb588c7ef55706ff8904cb7fd4c57"
+  },
+  "core": "ce45c52505c8158ea48d2a54e8caae05efd86bfe",
+  "patch": "ad1af83797b7c38305d13a049e0ee735485ca6cec3c29784a40d722a5856f797",
+  "before": {
+    "mlx/scheduler.h": "0d24114d7cf813ad3f2cd51aa44a33a5b2669ec879cd144dce1d3cd84dfa922d",
+    "mlx/backend/metal/allocator.h": "e8e956086c427b5e4fe75aaa4f03a5989620aa655258546719e245961dc24a8f",
+    "mlx/backend/metal/allocator.cpp": "2e7ea0bccec1c2e2b962b579f838b8d088b7197f1c7c2cda98535c9b53070dd0"
+  },
+  "after": {
+    "mlx/scheduler.h": "1ff9cef1aab3986b6e82d5c27d0c4f62118f94047e51b3fc1ce5306c19678d07",
+    "mlx/backend/metal/allocator.h": "65c37d97169a7b4003df976e6dadff76487eff0eec7bdf4746abe9c2d88b9577",
+    "mlx/backend/metal/allocator.cpp": "918a657d6e2f59299c60860099bb0bf75324aa860344ac165710d6cf67f7d2de"
+  }
+}
