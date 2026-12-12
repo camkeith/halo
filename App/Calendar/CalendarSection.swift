@@ -142,8 +142,12 @@ import SwiftUI
         let days = weekdayChanged || zoneChanged ? visibleDays : []
         // Keep the middle of the visible week in view when its boundaries change.
         let anchor = days.isEmpty ? yearDateFocus ?? model.period.interval.start : days[days.count / 2]
+        let hidesDictations = settings.haloKinds.contains(.dictation) && !next.haloKinds.contains(.dictation)
         settings = next
         settingsStore.save(next)
+        if hidesDictations, case .halo(.dictation, _)? = model.openPopover {
+            dismissGridPopovers()
+        }
         if weekdayChanged || zoneChanged {
             dismissGridPopovers()
             if zoneChanged {

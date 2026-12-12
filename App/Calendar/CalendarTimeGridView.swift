@@ -518,11 +518,24 @@ private struct CalendarDictationTick<Label: View>: View {
             }
         }
         .onAppear { context.popovers.registerDictationAnchor(anchor, for: item.id) }
-        .onChange(of: context.model.openPopover == target) { _, shown in
-            if !shown { context.popovers.dismissDictation(at: anchor.view) }
+        .onChange(of: context.model.openPopover == target, initial: true) { _, shown in
+            if shown { followMove() } else { context.popovers.dismissDictation(at: anchor.view) }
+        }
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { _ in
+            followMove()
         }
         .onChange(of: isCluster) { context.popovers.dismissDictation(at: anchor.view) }
-        .onDisappear { context.popovers.unregisterDictationAnchor(anchor, for: item.id) }
+        .onDisappear { context.popovers.unregisterDictationAnchor(anchor, for: item.id, in: context.model) }
+    }
+
+    private func followMove() {
+        guard !isCluster, context.model.openPopover == .halo(.dictation, item.id) else { return }
+        Task { @MainActor in
+            guard let view = anchor.view else { return }
+            context.popovers.followDictation(item.id, in: context.model, at: view)
+        }
     }
 
     private func activate(_ target: CalendarObjectKey) {

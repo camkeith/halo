@@ -112,6 +112,56 @@ import Testing
         #expect(fixture.popover.isShown && fixture.model.openPopover == .halo(.dictation, fixture.id))
     }
 
+    @Test func lastLiveGeometryFreezesAfterTheStoreRowIsDeleted() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        try fixture.open()
+        let positioning = try #require(fixture.popover.shownAnchor)
+        let initial = positioning.frame
+        fixture.tick.frame.origin.y += 40
+        fixture.section.popovers.followDictation(fixture.id, in: fixture.model, at: fixture.tick)
+        #expect(positioning.frame != initial)
+        #expect(positioning.frame == fixture.tick.convert(fixture.tick.visibleRect, to: fixture.root))
+        let lastLive = positioning.frame
+        try await fixture.delete()
+        fixture.tick.frame.origin.y += 80
+        fixture.section.popovers.followDictation(fixture.id, in: fixture.model, at: fixture.tick)
+        fixture.unregisterTick()
+        #expect(fixture.popover.isShown && positioning.frame == lastLive)
+        #expect(fixture.popover.shownAnchor === positioning && fixture.popover.shows == 2)
+    }
+
+    @Test func aFailedShowDoesNotLeaveAWindowOwnedPositionBehind() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        fixture.popover.acceptsShow = false
+        let item = try #require(fixture.model.haloItems.first)
+        fixture.section.popovers.openDictation(
+            item, in: fixture.model, calendar: fixture.section.calendar, at: fixture.tick)
+        #expect(!fixture.popover.isShown && fixture.model.openPopover == nil)
+        #expect(fixture.root.subviews == [fixture.tick])
+    }
+
+    @Test func anOldDetailObserverCannotCloseItsReplacement() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        try fixture.open()
+        let oldBody = try #require(fixture.popover.child.contentView)
+        let second = try await fixture.store.store.insertDictation(
+            rawText: "Second words", cleanedText: nil, bundleID: nil, createdAt: FakeCalendar.date(9, 12))
+        await fixture.model.reloadHaloItems()
+        let item = try #require(fixture.model.haloItems.first { $0.id == second })
+        let tick = NSView(frame: NSRect(x: 100, y: 300, width: 24, height: 28))
+        fixture.root.addSubview(tick)
+        fixture.model.openPopover = nil
+        fixture.section.popovers.openDictation(
+            item, in: fixture.model, calendar: fixture.section.calendar, at: tick)
+        for _ in 0..<20 { await Task.yield() }
+        #expect(fixture.popover.isShown && fixture.model.openPopover == .halo(.dictation, second))
+        #expect(fixture.popover.child.contentView !== oldBody)
+        #expect(fixture.popover.shows == 2)
+    }
+
     @MainActor private final class Fixture {
         let store: LibraryTestStore
         let id: String
@@ -174,7 +224,7 @@ import Testing
         }
 
         func unregisterTick() {
-            section.popovers.unregisterDictationAnchor(anchor, for: id)
+            section.popovers.unregisterDictationAnchor(anchor, for: id, in: model)
             tick.removeFromSuperview()
         }
 
@@ -203,6 +253,7 @@ import Testing
 
     @MainActor private final class OffscreenPopover: NSPopover {
         private var presented = false
+        var acceptsShow = true
         private(set) var shows = 0
         private(set) weak var shownAnchor: NSView?
         let child = NSWindow(
@@ -211,6 +262,7 @@ import Testing
         override var isShown: Bool { presented }
 
         override func show(relativeTo positioningRect: NSRect, of positioningView: NSView, preferredEdge: NSRectEdge) {
+            guard acceptsShow else { return }
             child.isReleasedWhenClosed = false
             child.contentView = contentViewController?.view
             shownAnchor = positioningView

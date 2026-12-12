@@ -135,9 +135,9 @@ import SwiftUI
         popover.close()
     }
 
-    func reposition(beside anchor: NSView) {
+    func reposition(beside anchor: NSView, kind: AnchorKind = .block) {
         guard popover.isShown, let window = anchor.window, !anchor.visibleRect.isEmpty else { return }
-        let placement = placement(for: anchor, in: window, width: popover.contentSize.width, kind: .block)
+        let placement = placement(for: anchor, in: window, width: popover.contentSize.width, kind: kind)
         popover.show(
             relativeTo: placement.rect, of: anchor, preferredEdge: placement.edge.rectEdge(flipped: anchor.isFlipped))
     }
@@ -203,6 +203,9 @@ import SwiftUI
     weak var dayGrid: DayStripScrollView?
     weak var dayLedgerRoot: NSView?
     private weak var dictationAnchor: NSView?
+    private var dictationPositioning: NSView?
+    private var singletonDictationID: String?
+    private var singletonDictationPeriod: CalendarPeriod?
     private var dictationAnchors: [String: CalendarAnchor] = [:]
     private var dictationCluster: CalendarDictationCluster?
     private let keyboardNavigation: () -> Bool
@@ -267,8 +270,14 @@ import SwiftUI
         dictationAnchors[id] = anchor
     }
 
-    func unregisterDictationAnchor(_ anchor: CalendarAnchor, for id: String) {
+    func unregisterDictationAnchor(_ anchor: CalendarAnchor, for id: String, in model: CalendarModel) {
         if dictationAnchors[id] === anchor { dictationAnchors[id] = nil }
+        if singletonDictationID == id, singletonDictationPeriod == model.period,
+            model.openPopover == .halo(.dictation, id), dictation(id, in: model) == nil,
+            dictationPositioning?.window != nil
+        {
+            return
+        }
         dismissDictation(at: anchor.view)
     }
 
@@ -462,6 +471,10 @@ import SwiftUI
     }
 
     func followWeekViewport(in clip: NSClipView, model: CalendarModel, calendar: Calendar) {
+        if let id = singletonDictationID, let anchor = dictationAnchor, anchor.isDescendant(of: clip) {
+            followDictation(id, in: model, at: anchor)
+            return
+        }
         guard model.period.view == .week, model.service.access == .fullAccess,
             case .event(let key) = model.openPopover, eventKey == key,
             model.weekPopoverMove(for: key, in: calendar) == nil,
@@ -549,20 +562,52 @@ import SwiftUI
             openDictationCluster(item.id, in: model, calendar: calendar, at: anchor)
             return
         }
+        let visible = anchor.bounds.intersection(anchor.visibleRect)
+        guard let root = anchor.window?.contentView, !visible.isEmpty else { return }
         datePicker?.closeGoToDate()
         presenter.close(immediately: true)
+        let period = model.period
+        let positioning = PositioningView(frame: anchor.convert(visible, to: root))
+        root.addSubview(positioning)
         let content = CalendarDictationDetails(model: model, id: item.id, calendar: calendar, router: router) {
-            [weak self] in self?.presenter.close(immediately: true)
+            [weak self] in
+            guard let self, dictationPositioning === positioning else { return }
+            presenter.close(immediately: true)
         }
         if presenter.show(
-            beside: anchor, reduceMotion: model.reduceMotion, placementKind: .gridItem, content: content,
+            beside: positioning, reduceMotion: model.reduceMotion, placementKind: .gridItem, content: content,
             onClose: { [weak self, weak model] in
-                self?.dictationAnchor = nil
+                positioning.removeFromSuperview()
+                guard let self, dictationPositioning === positioning else { return }
+                dictationPositioning = nil
+                singletonDictationID = nil
+                singletonDictationPeriod = nil
+                dictationAnchor = nil
                 if model?.openPopover == target { model?.openPopover = nil }
             })
         {
             dictationAnchor = anchor
+            dictationPositioning = positioning
+            singletonDictationID = item.id
+            singletonDictationPeriod = period
             model.openPopover = target
+        } else {
+            positioning.removeFromSuperview()
+        }
+    }
+
+    func followDictation(_ id: String, in model: CalendarModel, at anchor: NSView) {
+        let visible = anchor.bounds.intersection(anchor.visibleRect)
+        guard singletonDictationID == id, singletonDictationPeriod == model.period,
+            model.openPopover == .halo(.dictation, id), dictation(id, in: model) != nil,
+            let positioning = dictationPositioning, let root = positioning.superview,
+            anchor.window != nil, anchor.window === root.window, !visible.isEmpty
+        else { return }
+        dictationAnchor = anchor
+        let frame = anchor.convert(visible, to: root)
+        if positioning.frame != frame {
+            positioning.frame = frame
+            presenter.reposition(beside: positioning, kind: .gridItem)
         }
     }
 
@@ -702,7 +747,9 @@ import SwiftUI
     }
 
     func dismissEventImmediately() {
-        if eventPositioning != nil || overflowShown || dictationAnchor != nil { presenter.close(immediately: true) }
+        if eventPositioning != nil || overflowShown || dictationAnchor != nil || dictationPositioning != nil {
+            presenter.close(immediately: true)
+        }
     }
 
     func dismissGridPopovers() {
@@ -722,6 +769,12 @@ struct CalendarDictationDetails: View {
     @State private var copiedTask: Task<Void, Never>?
     @State private var lifetime: UUID?
 
+    private var liveItem: CalendarHaloItem? {
+        model.haloItems.first { $0.id == id && $0.kind == .dictation }
+    }
+
+    private var isDeleted: Bool { model.openPopover == .halo(.dictation, id) && liveItem == nil }
+
     private var canCopy: Bool {
         model.openPopover == .halo(.dictation, id)
             && model.haloItems.contains(where: { $0.id == id && $0.kind == .dictation && $0.state == .ready })
@@ -729,7 +782,7 @@ struct CalendarDictationDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
-            if let item = model.haloItems.first(where: { $0.id == id && $0.kind == .dictation }) {
+            if let item = liveItem {
                 Text(CalendarTimeText.time(item.start, calendar: calendar))
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
                     .foregroundStyle(HaloTokens.Color.ink2.color)
@@ -758,13 +811,33 @@ struct CalendarDictationDetails: View {
                     }
                     .fixedSize()
                 }
+            } else if isDeleted {
+                Text("This dictation was deleted.")
+                    .haloTextStyle(HaloTokens.Typography.callout)
             }
-            Button("Close", action: close)
+            if isDeleted {
+                CalendarDetailActionButton(
+                    title: "Close", help: "Close dictation details", isPrimary: true, focusOnMount: true, action: close
+                )
+                .fixedSize()
+            } else {
+                Button("Close", action: close)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
         .onAppear { lifetime = UUID() }
+        .onChange(of: model.openPopover) { _, target in
+            if lifetime != nil, target != .halo(.dictation, id) { close() }
+        }
+        .onChange(of: isDeleted) { _, deleted in
+            if deleted {
+                copiedTask?.cancel()
+                copiedTask = nil
+                copied = false
+            }
+        }
         .onDisappear {
             lifetime = nil
             copiedTask?.cancel()
@@ -1443,11 +1516,15 @@ private struct CalendarDetailActionButton: NSViewRepresentable {
     let help: String
     var isPrimary = false
     var copySymbol: String?
+    var focusOnMount = false
     let action: () -> Void
 
     func makeNSView(context: Context) -> NSButton {
         let button: NSButton
-        if copySymbol != nil {
+        if focusOnMount {
+            button = CalendarDeletedDictationCloseButton(
+                title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        } else if copySymbol != nil {
             button = CalendarDictationCopyButton(
                 title: title, target: context.coordinator, action: #selector(Coordinator.press))
         } else {
@@ -1479,6 +1556,17 @@ private struct CalendarDetailActionButton: NSViewRepresentable {
     final class Coordinator: NSObject {
         var action: (() -> Void)?
         @objc func press() { action?() }
+    }
+}
+
+private final class CalendarDeletedDictationCloseButton: NSButton {
+    private var assignedFocus = false
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard !assignedFocus, let window else { return }
+        assignedFocus = window.makeFirstResponder(self)
     }
 }
 
