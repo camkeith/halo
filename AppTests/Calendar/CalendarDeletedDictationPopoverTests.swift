@@ -201,25 +201,25 @@ import Testing
     }
 
     @MainActor private final class OffscreenPopover: NSPopover {
-        private var shown = false
+        private var presented = false
         private(set) var shows = 0
         private(set) weak var shownAnchor: NSView?
         let child = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 360), styleMask: .borderless, backing: .buffered,
             defer: false)
-        override var isShown: Bool { shown }
+        override var isShown: Bool { presented }
 
         override func show(relativeTo positioningRect: NSRect, of positioningView: NSView, preferredEdge: NSRectEdge) {
             child.isReleasedWhenClosed = false
             child.contentView = contentViewController?.view
             shownAnchor = positioningView
             shows += 1
-            shown = true
+            presented = true
         }
 
         override func close() {
-            guard shown else { return }
-            shown = false
+            guard presented else { return }
+            presented = false
             child.contentView = nil
             delegate?.popoverDidClose?(Notification(name: NSPopover.didCloseNotification, object: self))
         }
