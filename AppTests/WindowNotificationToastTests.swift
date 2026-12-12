@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import HaloUI
 import SwiftUI
 import Testing
@@ -243,6 +244,7 @@ import Testing
     }
 
     @Test(
+        .enabled(if: AXIsProcessTrusted()),
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
         .serialized, arguments: Destination.allCases
     )
@@ -250,6 +252,8 @@ import Testing
         let privateText = "Private fixture 7C93"
         let window = destination.window(privateText: privateText)
         defer { window.close() }
+        let identifier = "toast-inline-" + UUID().uuidString
+        window.setAccessibilityIdentifier(identifier)
         window.makeKeyAndOrderFront(nil)
         try await waitUntil { window.isVisible && window.isKeyWindow && NSApp.keyWindow === window }
         try #require(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
@@ -259,40 +263,49 @@ import Testing
         let original = Set(container.subviews.map(ObjectIdentifier.init))
         let center = NoticeCenter(.init(clock: { 10 }, announce: { _ in }, defaults: LibraryTestStore.defaults()))
         let router = AppNotificationToasts(keyWindow: { window })
+        defer { withExtendedLifetime((router, center)) {} }
         center.toast = router
         let notice = destination.outcomes.newer
         center.post(notice)
-        let mounted = try #require(container.subviews.first { !original.contains(ObjectIdentifier($0)) })
-        try #require(mounted.window === window)
+        container.layoutSubtreeIfNeeded()
+        let addedHosts = container.subviews.drop(while: { $0 !== content }).dropFirst()
+            .filter { !original.contains(ObjectIdentifier($0)) }
+            .compactMap { $0 as? NSHostingView<AnyView> }
+        try #require(addedHosts.count == 1)
+        let mounted = try #require(addedHosts.first)
+        try #require(mounted.window === window && !mounted.bounds.isEmpty)
 
         let detail = try #require(notice.accessibilityDetail)
-        var text = ""
+        var result: (title: Bool, detail: Bool, privateText: Bool)?
         try await waitUntil {
-            text = Self.accessibleText(in: mounted)
-            return text.contains(notice.accessibilityTitle) && text.contains(detail)
-                && text.contains("Dismiss notification")
+            try #require(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
+            let nodes = AXTree.read(windowIdentifier: identifier)
+            result = Self.toastText(in: nodes).map {
+                ($0.contains(notice.accessibilityTitle), $0.contains(detail), $0.contains(privateText))
+            }
+            return result?.title == true && result?.detail == true
         }
         #expect(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
-        #expect(text.contains(notice.accessibilityTitle))
-        #expect(text.contains(detail))
-        #expect(text.contains("Dismiss notification"))
-        #expect(!text.contains(privateText))
+        #expect(mounted.window === window)
+        let observed = try #require(result, "Expected one Dismiss notification button in a distinct toast group.")
+        #expect(observed.title)
+        #expect(observed.detail)
+        #expect(!observed.privateText)
     }
 
-    /// Read the mounted card's AppKit accessibility subtree without changing the user's VoiceOver setting.
-    private static func accessibleText(in view: NSView) -> String {
-        var pending: [Any] = [view]
-        var visited: Set<ObjectIdentifier> = []
-        var result: [String] = []
-        while let element = pending.popLast() {
-            guard let node = element as? any NSAccessibilityProtocol,
-                visited.insert(ObjectIdentifier(node)).inserted
-            else { continue }
-            result += [node.accessibilityLabel(), node.accessibilityTitle(), node.accessibilityValue() as? String]
-                .compactMap { $0 }
-            pending.append(contentsOf: node.accessibilityChildren() ?? [])
-        }
-        return result.joined(separator: " ")
+    private static func toastText(in nodes: [AXNode]) -> String? {
+        let dismiss = "Dismiss notification"
+        let buttons = nodes.indices.filter { nodes[$0].role == "AXButton" && nodes[$0].label == dismiss }
+        let suffix = "/AXButton(" + dismiss + ")"
+        guard buttons.count == 1, let button = buttons.first, nodes[button].path.hasSuffix(suffix) else { return nil }
+        let parent = String(nodes[button].path.dropLast(suffix.count))
+        guard let group = nodes[..<button].lastIndex(where: { $0.role == "AXGroup" && $0.path == parent })
+        else { return nil }
+        // The tree is in preorder. Anonymous sibling groups may have identical paths.
+        let children = nodes.dropFirst(group + 1).prefix { $0.path.hasPrefix(parent + "/") }
+        let fixtureRoles = ["AXTable", "AXOutline", "AXScrollArea", "AXTabGroup"]
+        guard group + children.count >= button, !children.contains(where: { fixtureRoles.contains($0.role) })
+        else { return nil }
+        return ([nodes[group].label] + children.map(\.label)).joined(separator: "\n")
     }
-
 }
