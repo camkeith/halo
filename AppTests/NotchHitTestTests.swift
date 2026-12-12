@@ -8,6 +8,20 @@ import Testing
 /// What you see is what you hit (improve-notch-island D6): a shape that grows or shrinks under a still pointer flips
 /// the panel's mouse handling with no event, a gaps refresh re-tests, and nothing is monitored at rest.
 @MainActor @Suite struct NotchHitTestTests {
+    @Test func hiddenNotchWindowsKeepTheirSpecifiedFloatingLevel() {
+        let metrics = NotchMetrics.thisMac
+        let windows: [NSPanel] = [
+            NotchPanel(metrics: metrics, level: { -100 }, actions: NotchContentActions()),
+            NotchSensorWindow(metrics: metrics),
+        ]
+        for window in windows {
+            #expect(!window.isVisible)
+            #expect(window.isFloatingPanel)
+            #expect(window.level.rawValue == IslandPanelSpec.level)
+            window.close()
+        }
+    }
+
     @Test func noMonitorsAtRest() async {
         let rig = NotchRig()
         await NotchRig.turn()

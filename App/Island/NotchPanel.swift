@@ -21,9 +21,10 @@ final class NotchPanel: NSPanel {
         super.init(
             contentRect: IslandPanelSpec.panelFrame(metrics: metrics), styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true)
-        self.level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isFloatingPanel = true
+        // AppKit resets the window level when the floating flag changes.
+        self.level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         hidesOnDeactivate = false
         isMovable = false
         isReleasedWhenClosed = false
@@ -217,9 +218,9 @@ final class NotchSensorWindow: NSPanel {
         super.init(
             contentRect: IslandPanelSpec.sensorRect(metrics: metrics), styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered, defer: true)
-        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         isFloatingPanel = true
+        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         hidesOnDeactivate = false
         isMovable = false
         isReleasedWhenClosed = false
