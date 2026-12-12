@@ -366,7 +366,7 @@ final class LibraryWindowModel {
         }
     }
 
-    /// Copies the dictations' text (cleaned, else raw) in the given row order, joined by one blank line, as a normal
+    /// Copies the dictations' shown text in the given row order, joined by one blank line, as a normal
     /// pasteboard string: the user asked for this copy (D3). The rows confirm by motion, with no toast, and
     /// VoiceOver hears "Copied".
     @discardableResult func copyDictations(_ ids: [String]) async -> Bool {

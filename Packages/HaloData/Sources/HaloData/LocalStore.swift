@@ -374,11 +374,15 @@ public actor LocalStore {
         }
     }
 
-    /// Each dictation's cleaned text, else its raw text.
+    /// Each dictation's shown text: a correction, else raw when AI Edit is undone, else cleaned with raw fallback.
     public func dictationTexts(ids: [String]) async throws -> [String: String] {
         try await exclusive {
             try await self.dictationColumn(
-                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END",
+                """
+                COALESCE(
+                  corrected_text,
+                  CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END)
+                """,
                 ids: ids)
         }
     }
