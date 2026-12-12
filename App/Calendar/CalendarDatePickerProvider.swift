@@ -440,8 +440,10 @@ struct CalendarMiniMonthView: View {
 
     func monthModel(containing day: Date) -> MonthGridModel {
         let grid = CalendarGrid.month(containing: day, calendar: section.calendar)
+        let days = section.visibleDays
         var model = MonthGridModel(
-            grid: grid, today: section.now, selection: visiblePeriod, selectionEnds: false,
+            grid: grid, today: section.now, selection: visiblePeriod, selectedDays: days.isEmpty ? nil : Set(days),
+            selectionEnds: false,
             increaseContrast: section.model.increaseContrast, reduceMotion: section.model.reduceMotion)
         model.marks = CalendarSection.datePickerMarks(
             in: model.interval, events: section.datePickerEvents, calendar: grid.calendar)

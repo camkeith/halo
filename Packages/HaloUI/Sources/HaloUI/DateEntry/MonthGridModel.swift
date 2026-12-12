@@ -15,6 +15,8 @@ public struct MonthGridModel: Equatable, Sendable {
     public var today: Date
     /// One day or a band of days, with an exclusive end.
     public var selection: DateInterval?
+    /// When provided, only these civil days within the interval belong to the selection band.
+    private let selectedDays: Set<Date>?
     /// Graphite ends (the picker's look); false draws the band alone (the mini month's period).
     public var selectionEnds: Bool
     public var marks: Set<Date>
@@ -24,13 +26,15 @@ public struct MonthGridModel: Equatable, Sendable {
     public var reduceMotion: Bool
 
     public init(
-        grid: CalendarGrid, today: Date, selection: DateInterval? = nil, selectionEnds: Bool = true,
+        grid: CalendarGrid, today: Date, selection: DateInterval? = nil, selectedDays: Set<Date>? = nil,
+        selectionEnds: Bool = true,
         marks: Set<Date> = [], focusedDay: Date? = nil, hoveredDay: Date? = nil, increaseContrast: Bool = false,
         reduceMotion: Bool = false
     ) {
         self.grid = grid
         self.today = grid.calendar.startOfDay(for: today)
         self.selection = selection
+        self.selectedDays = selectedDays.map { Set($0.map { grid.calendar.startOfDay(for: $0) }) }
         self.selectionEnds = selectionEnds
         self.marks = Set(marks.map { grid.calendar.startOfDay(for: $0) })
         self.focusedDay = focusedDay.map { grid.calendar.startOfDay(for: $0) }
@@ -76,7 +80,7 @@ public struct MonthGridModel: Equatable, Sendable {
         guard let selection, selection.start < selection.end,
             let cell = calendar.dateInterval(of: .day, for: day)
         else { return false }
-        return selection.start < cell.end && cell.start < selection.end
+        return selection.start < cell.end && cell.start < selection.end && (selectedDays?.contains(cell.start) ?? true)
     }
 
     /// The day is a graphite end: the first or last day of the selection, only when `selectionEnds`.

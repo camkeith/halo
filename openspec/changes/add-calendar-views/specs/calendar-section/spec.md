@@ -128,6 +128,10 @@ The sidebar SHALL pin a mini month at its bottom with the footer "Add Account in
 - **WHEN** add-date-picker has merged and Week of December 7 is visible
 - **THEN** the mini month shows December with that week as a `selection` band, today with the graphite tab and a 3 pt ink-3 dot under days with events, and a click on December 21 shows the week of December 21
 
+#### Scenario: Five-day Week spans a weekend
+- **WHEN** the visible Week columns are Friday and the following Monday through Thursday
+- **THEN** the shared mini month highlights those five days and omits the in-range accessibility label on Saturday and Sunday
+
 #### Scenario: Interim mini month
 - **WHEN** add-date-picker has not merged and the user swipes the Week strip from December 7 to December 14
 - **THEN** the system picker's selected range moves to December 14 to 20, and a click on December 21 shows the week of December 21

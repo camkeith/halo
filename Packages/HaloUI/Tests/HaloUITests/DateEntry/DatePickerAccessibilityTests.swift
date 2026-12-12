@@ -30,6 +30,22 @@ import Testing
         #expect(grid.accessibilityLabel(for: F.date(2026, 12, 5)) == "Saturday, December 5")
     }
 
+    @Test func selectedCivilDaysLimitTheBandToDatesInsideTheInterval() {
+        let friday = F.date(2026, 12, 11)
+        let weekend = F.date(2026, 12, 12)
+        let outside = F.date(2026, 12, 18)
+        let interval = DateInterval(start: friday, end: outside)
+        let grid = CalendarGrid.month(containing: friday, calendar: us)
+        let partial = MonthGridModel(
+            grid: grid, today: now, selection: interval, selectedDays: [F.date(2026, 12, 11, 14), outside],
+            selectionEnds: false)
+        #expect(partial.position(of: friday) == .inRange)
+        #expect(partial.position(of: outside) == nil)
+        #expect(partial.accessibilityLabel(for: weekend) == "Saturday, December 12")
+        let continuous = MonthGridModel(grid: grid, today: now, selection: interval, selectionEnds: false)
+        #expect(continuous.accessibilityLabel(for: weekend) == "Saturday, December 12, in range")
+    }
+
     @Test func fieldValueAndHint() {
         let value = F.date(2026, 12, 7, 14, 30, in: "America/Los_Angeles")
         #expect(

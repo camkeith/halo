@@ -259,6 +259,37 @@ import Testing
         #expect(reopened.chosenDay == chosen)
     }
 
+    @Test func sharedMiniMonthBandMatchesTheFiveVisibleWeekdays() {
+        let harness = CalendarSectionHarness { $0.daysPerWeek = 5 }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func day(_ number: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: number))!
+        }
+        let provider = SharedCalendarDatePickerProvider(calendar: calendar, now: harness.clock.now)
+        let section = CalendarSection(
+            model: harness.model.model, settingsStore: CalendarSettingsStore(defaults: harness.defaults),
+            clock: harness.clock, router: harness.router, datePicker: provider, calendar: calendar)
+        let friday = day(11)
+        section.model.stripPosition = CalendarStripPosition(leadingDay: friday)
+        let visible = [11, 14, 15, 16, 17].map(day)
+        #expect(section.visibleDays == visible)
+        let month = CalendarMiniMonthView(section: section).monthModel(containing: friday)
+        let selected = month.grid.days.map(\.date).filter { month.position(of: $0) == .inRange }
+        #expect(selected == visible)
+        for weekendDay in [day(12), day(13)] {
+            #expect(!month.accessibilityLabel(for: weekendDay).contains("in range"))
+        }
+
+        for view in [CalendarViewKind.month, .year] {
+            section.show(view, containing: friday)
+            let wholePeriod = CalendarMiniMonthView(section: section).monthModel(containing: friday)
+            #expect(wholePeriod.position(of: day(12)) == .inRange)
+            #expect(wholePeriod.position(of: day(13)) == .inRange)
+        }
+    }
+
     @Test func sharedMiniMonthFitsTheSidebarAndFollowsVisibleDatesAndEvents() async throws {
         let harness = CalendarSectionHarness(
             events: [CalendarModelHarness.event("overnight", day: 9, hour: 23, minutes: 120)]
