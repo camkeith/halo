@@ -211,7 +211,7 @@ struct CalendarDayColumnView: View {
         }
         .frame(width: width, height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+        .accessibilityLabel(calendar.dateText(day.date, .dateTime.weekday(.wide).month(.wide).day()))
         .onChange(of: timedDay, initial: true) {
             updateDepartures(for: timedDay, canDrawEvents: canDrawEvents, hiddenCalendars: hiddenCalendars)
         }
@@ -657,7 +657,7 @@ struct CalendarDayHeaderView: View {
         let isToday = calendar.isDate(day, inSameDayAs: context.now)
         let number = calendar.component(.day, from: day)
         return HStack(spacing: HaloTokens.Spacing.xs) {
-            Text(day.formatted(.dateTime.weekday(.abbreviated)))
+            Text(calendar.dateText(day, .dateTime.weekday(.abbreviated)))
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
             Text("\(number)")
@@ -667,7 +667,7 @@ struct CalendarDayHeaderView: View {
                 .background(isToday ? HaloTokens.Color.graphite.color : .clear, in: Circle())
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+        .accessibilityLabel(calendar.dateText(day, .dateTime.weekday(.wide).month(.wide).day()))
     }
 
     @ViewBuilder private func allDayBar(_ segment: TimeGridAllDaySegment<OccurrenceKey>) -> some View {

@@ -49,7 +49,7 @@ struct CalendarMonthView: View {
                 HStack(spacing: 0) {
                     Color.clear.frame(width: weekColumn, height: headerHeight)
                     ForEach(Array(layout.rows[0].enumerated()), id: \.offset) { _, day in
-                        Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
+                        Text(calendar.dateText(day.date, .dateTime.weekday(.abbreviated)))
                             .haloTextStyle(HaloTokens.Typography.caption)
                             .foregroundStyle(HaloTokens.Color.ink3.color)
                             .padding(.trailing, HaloTokens.Spacing.sm)
@@ -89,7 +89,7 @@ struct CalendarMonthView: View {
                 CalendarDayNumberButton(day: day.dayNumber, isToday: day.isToday, isInMonth: day.isInMonth) {
                     section.openDay(day.date)
                 }
-                .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+                .accessibilityLabel(section.calendar.dateText(day.date, .dateTime.weekday(.wide).month(.wide).day()))
             }
             .frame(height: MonthLayout<OccurrenceKey>.dayHeaderHeight)
             ForEach(day.pills, id: \.key) { pill in
@@ -331,7 +331,7 @@ struct CalendarYearView: View {
                             YearLayout.shadeToken(day.shade).color,
                             in: RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
                         )
-                        .accessibilityLabel(day.date.formatted(.dateTime.month(.wide).day()))
+                        .accessibilityLabel(section.calendar.dateText(day.date, .dateTime.month(.wide).day()))
                     } else {
                         Color.clear.frame(height: min(cell, 20))
                     }

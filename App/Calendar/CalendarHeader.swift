@@ -3,19 +3,22 @@ import HaloCore
 import HaloUI
 import SwiftUI
 
+extension Calendar {
+    nonisolated func dateText(_ date: Date, _ style: Date.FormatStyle) -> String {
+        var style = style
+        style.calendar = self
+        style.timeZone = timeZone
+        style.locale = locale ?? .current
+        return date.formatted(style)
+    }
+}
+
 /// The header's words (add-calendar-views D3): the period title, the toolbar subtitle, the hidden button's label and
 /// the week number. Pure, so tests read them without drawing.
 nonisolated enum CalendarHeaderText {
     /// The title for `days` (Day and Week: the days at least half visible) or the period (Month, Year).
     static func title(view: CalendarViewKind, days: [Date], period: DateInterval, calendar: Calendar) -> String {
-        let locale = calendar.locale ?? .current
-        func format(_ date: Date, _ style: Date.FormatStyle) -> String {
-            var style = style
-            style.calendar = calendar
-            style.timeZone = calendar.timeZone
-            style.locale = locale
-            return date.formatted(style)
-        }
+        let format = calendar.dateText
         switch view {
         case .day:
             let day = days.first ?? period.start
