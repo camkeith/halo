@@ -215,6 +215,38 @@ import Testing
         #expect(request.state.preview == .resolved(words))
     }
 
+    @Test(arguments: [false, true])
+    func anEarlierAnchorSnapshotCannotReplaceTheCurrentDraft(existingBox: Bool) {
+        _ = NSApplication.shared
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        let request = PickerRequest(in: window, x: 70)
+        defer {
+            request.presenter.dismantle()
+            window.close()
+        }
+        let now = request.state.now
+        let opening = DatePickerState(mode: .dateAndTime, value: now, now: now, calendar: request.state.calendar)
+        request.state = opening
+        request.state.type("thu")
+        let earlier = request.configuration
+        request.state = opening
+        request.state.type("t")
+        let fresh = request.state
+        if existingBox { request.update() }
+
+        request.presenter.update(earlier, anchor: request.anchor)
+        #expect(request.state == fresh)
+        // An echo of the live text should agree with the box and leave the original edit time alone.
+        request.presenter.type("t")
+        #expect(request.state == fresh)
+        #expect(request.stateWrites == 0)
+
+        request.presenter.type("tomorrow")
+        #expect(request.state.typedText == "tomorrow" && request.stateWrites == 1)
+        #expect(!window.isVisible)
+    }
+
     @Test func unchangedTextFromTheEditorDoesNotStartASettleTimer() {
         _ = NSApplication.shared
         let window = NSWindow()
@@ -465,25 +497,28 @@ private final class PickerKeyWindow: NSWindow {
     }
 
     func update() {
-        presenter.update(
-            DatePickerAnchor(
-                isPresented: Binding(
-                    get: { [unowned self] in isPresented }, set: { [unowned self] in isPresented = $0 }),
-                state: Binding(
-                    get: { [unowned self] in state },
-                    set: { [unowned self] value in
-                        state = value
-                        stateWrites += 1
-                        // Model the next SwiftUI anchor update, with a cap to bound a failing run.
-                        if echoStateUpdates && stateWrites < 10 {
-                            Task { @MainActor [weak self] in self?.update() }
-                        }
-                    }),
-                snapshot: state,
-                pickerContext: context ?? .fixed(now: state.now, calendar: state.calendar, reduceMotion: true),
-                marks: { [weak self] _ in
-                    self?.marksReads += 1
-                    return self?.marks ?? []
-                }, focus: nil, apply: { [weak self] _ in self?.applyCount += 1 }), anchor: anchor)
+        presenter.update(configuration, anchor: anchor)
+    }
+
+    var configuration: DatePickerAnchor {
+        DatePickerAnchor(
+            isPresented: Binding(
+                get: { [unowned self] in isPresented }, set: { [unowned self] in isPresented = $0 }),
+            state: Binding(
+                get: { [unowned self] in state },
+                set: { [unowned self] value in
+                    state = value
+                    stateWrites += 1
+                    // Model the next SwiftUI anchor update, with a cap to bound a failing run.
+                    if echoStateUpdates && stateWrites < 10 {
+                        Task { @MainActor [weak self] in self?.update() }
+                    }
+                }),
+            snapshot: state,
+            pickerContext: context ?? .fixed(now: state.now, calendar: state.calendar, reduceMotion: true),
+            marks: { [weak self] _ in
+                self?.marksReads += 1
+                return self?.marks ?? []
+            }, focus: nil, apply: { [weak self] _ in self?.applyCount += 1 })
     }
 }
