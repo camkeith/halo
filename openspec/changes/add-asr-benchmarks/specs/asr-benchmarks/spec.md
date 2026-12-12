@@ -96,6 +96,10 @@ One run directory SHALL be built by one or more `make bench` calls; `meta.json` 
 - **WHEN** `make bench BENCH_SETS=voxpopuli-cleaned BENCH_RUN=base` runs twice
 - **THEN** `voxpopuli-cleaned.jsonl` has one line per clip and `meta.json` keeps the other sets' entries unchanged
 
+#### Scenario: Interrupted replacement
+- **WHEN** a set is interrupted after it begins replacing the clip log
+- **THEN** the set has no completion entry, the other sets retain their records and metadata, and a retry starts at the first clip
+
 ### Requirement: Leaderboard normalizer
 Scoring SHALL normalize references and hypotheses with the Open ASR Leaderboard's `EnglishTextNormalizer`, vendored unmodified at a pinned commit with its license and notice, SHALL run on the system Python 3.9 standard library alone, and SHALL record the Python and Unicode versions and the count of characters unassigned in the running Unicode tables.
 
@@ -168,6 +172,10 @@ RTFx and millisecond figures SHALL be printed and stored with the Mac's chip, me
 - **WHEN** a run is compared with itself
 - **THEN** the difference is 0.00 points, the interval is [0.00, 0.00], 0 clips changed mode and the verdict is "no detectable difference"
 
+#### Scenario: An Earnings-22 call is incomplete
+- **WHEN** either run lacks one or more prepared chunks from the call
+- **THEN** the call is reported as unmatched and excluded from the paired metrics
+
 ### Requirement: Published results file
 `docs/benchmarks/results.json` SHALL hold only aggregate numbers from one complete default run: the date, the Mac's model, chip, memory, macOS build, power and loads, Halo's commit, engine and model revisions, the normalizer commit, the scorer's Python and Unicode versions, the cleanup deadline and the count of requests over 250 ms, the dictation-length figure, and per set its repository id, revision, license, attribution, clips, hours, words, raw and cleaned WER and RTFx.
 
@@ -176,7 +184,7 @@ RTFx and millisecond figures SHALL be printed and stored with the Mac's chip, me
 - **THEN** the results file contains no `raw`, `cleaned` or reference text field and no URL
 
 ### Requirement: Publish refusals
-The publish step SHALL refuse a partial run, a run with a limit on any set, a non-default engine or variant on any set, a run whose sets differ in commit, engine, variant or limit, a set whose license class is not `commercial-ok`, or a run with missing Mac fields, and SHALL leave the results file unchanged when it refuses.
+Publication SHALL validate and score one snapshot. It SHALL refuse partial or capped runs, non-default engines or variants, sets outside `commercial-ok`, missing Mac fields, or missing or inconsistent commit, acoustic model, cleanup model, or FluidAudio provenance. Latency receipts SHALL meet 300 ms p50 and 500 ms p95 limits. Refusal SHALL preserve the prior results file.
 
 #### Scenario: Capped run
 - **WHEN** `make bench-publish RUN=<run>` names a run made with `BENCH_LIMIT=20`

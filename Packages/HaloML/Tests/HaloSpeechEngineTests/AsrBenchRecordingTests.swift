@@ -5,11 +5,19 @@ private struct RecordingFailure: Error, CustomStringConvertible {
     let description: String
 }
 
+/// The same identifier is used as both a JSON key and a filename on case-insensitive volumes.
+func validateBenchSetName(_ set: String) throws {
+    guard set.wholeMatch(of: /[a-z0-9]+(?:-[a-z0-9]+)*/) != nil else {
+        throw RecordingFailure(description: "Expected a lowercase ASCII benchmark set ID")
+    }
+}
+
 /// A set is complete only while its entry exists in meta.json. Make holds the writer lock across this operation.
 func recordBenchSet(
     in directory: URL, set: String, mac: [String: Any],
     writeRecords: (FileHandle) async throws -> [String: Any]
 ) async throws {
+    try validateBenchSetName(set)
     let manifest = directory.appending(path: "meta.json")
     var meta: [String: Any]
     var sets: [String: [String: Any]]
@@ -89,6 +97,29 @@ struct AsrBenchRecordingTests {
         }
         #expect(try Data(contentsOf: meta) == originalMeta)
         #expect(try Data(contentsOf: log) == originalLog)
+    }
+
+    @Test(arguments: ["./a", "A", "nested/a", "a.", "a\n", "ａ", ""])
+    func rejectsSetAliasesBeforeChangingFiles(alias: String) async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manifest = directory.appending(path: "meta.json")
+        let log = directory.appending(path: "a.jsonl")
+        let originalMeta = Data(#"{"chip":"same","sets":{"a":{}}}"#.utf8)
+        let originalLog = Data("previous clip".utf8)
+        try originalMeta.write(to: manifest)
+        try originalLog.write(to: log)
+
+        await #expect(throws: RecordingFailure.self) {
+            try await recordBenchSet(in: directory, set: alias, mac: ["chip": "same"]) { _ in
+                Issue.record("Recorder opened an invalid set")
+                return [:]
+            }
+        }
+        #expect(try Data(contentsOf: manifest) == originalMeta)
+        #expect(try Data(contentsOf: log) == originalLog)
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        #expect(names.sorted() == ["a.jsonl", "meta.json"])
     }
 
     @Test func unreadableManifestIsNotTreatedAsANewRun() async throws {

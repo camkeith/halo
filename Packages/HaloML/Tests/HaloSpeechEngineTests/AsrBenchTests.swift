@@ -57,6 +57,7 @@ struct AsrBenchTests {
         // As `HaloSpeech.xpc` does: FluidAudio's debug lines carry transcript text and cost time per chunk.
         SpeechLibraryLogging.apply()
         let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: Self.bench.appending(path: "plan.json")))
+        try plan.sets.forEach(validateBenchSetName)
         guard let engineID = SpeechEngineID(rawValue: plan.engine), let spec = Self.spec(for: engineID) else {
             throw Failure(description: "unknown engine \(plan.engine); use ultra or parakeetV2")
         }

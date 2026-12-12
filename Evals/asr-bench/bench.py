@@ -40,7 +40,9 @@ import shutil
 import sys
 import tempfile
 import unicodedata
+import uuid
 from array import array
+from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -278,13 +280,15 @@ def set_units(scorer: Scorer, set_id: str, records: List[dict], data_dir: Path) 
     units: List[dict] = []
     if set_id == E22:
         references = {r["call"]: r["text"] for r in read_jsonl(data_dir / set_id / "references.jsonl")}
+        expected_chunks = Counter(case["call"] for case in manifest)
         by_call: Dict[str, List[dict]] = {}
         for record in records:
             by_call.setdefault(cases[record["id"]]["call"], []).append(record)
         for call in sorted(by_call):
             chunk_records = by_call[call]
             ref_norm = scorer.norm(references[call])
-            unit = {"id": call, "records": chunk_records, "ref": ref_norm, "words": len(ref_norm.split()),
+            unit = {"id": call, "records": chunk_records, "complete": len(chunk_records) == expected_chunks[call],
+                    "ref": ref_norm, "words": len(ref_norm.split()),
                     "seconds": sum(r["seconds"] for r in chunk_records)}
             for field in ("raw", "cleaned"):
                 for r in chunk_records:
@@ -322,7 +326,11 @@ def load_run(run_dir: Path) -> Tuple[dict, Dict[str, List[dict]]]:
     except FileNotFoundError as error:
         raise BenchError(f"{run_dir}: no meta.json") from error
     meta = json.loads(manifest)
-    sets = sorted(meta.get("sets", {}), key=lambda s: (DEFAULT_SETS.index(s) if s in DEFAULT_SETS else 99, s))
+    entries = meta.get("sets") if isinstance(meta, dict) else None
+    if not isinstance(entries, dict) or any(not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", s)
+                                            or not isinstance(entry, dict) for s, entry in entries.items()):
+        raise BenchError(f"{run_dir}: invalid set entries in meta.json")
+    sets = sorted(entries, key=lambda s: (DEFAULT_SETS.index(s) if s in DEFAULT_SETS else 99, s))
     records = {s: read_jsonl(run_dir / f"{s}.jsonl") for s in sets if (run_dir / f"{s}.jsonl").exists()}
     try:
         current = meta_path.read_bytes()
@@ -575,11 +583,9 @@ def compare_runs(run_a: Path, run_b: Path, data_dir: Path, sets: Optional[List[s
         paired_clips = modes_a.keys() & modes_b.keys()
         if set_id == E22:
             for call in units_a.keys() & units_b.keys():
-                chunks_a = {r["id"] for r in units_a[call]["records"]}
-                chunks_b = {r["id"] for r in units_b[call]["records"]}
-                if chunks_a != chunks_b:
+                if not (units_a[call]["complete"] and units_b[call]["complete"]):
                     unmatched.add(call)
-                    paired_clips.difference_update(chunks_a)
+                    paired_clips.difference_update(r["id"] for r in units_a[call]["records"])
         ids = sorted(units_a.keys() - unmatched)
         changed = sum(modes_a[i] != modes_b[i] for i in paired_clips)
         errors_a = [units_a[i]["rawCounts"]["total"] for i in ids]
@@ -651,6 +657,17 @@ def publish_refusal(meta: dict, records: Dict[str, List[dict]], data_dir: Path, 
     raw_only = [s for s, info in sets.items() if info.get("cleanup", True) is not True]
     if raw_only:
         return f"a run without cleanup cannot be published ({', '.join(raw_only)})"
+    for set_id, info in sets.items():
+        provenance = {key: info.get(key) for key in ("commit", "fluidAudio")}
+        for key in ("model", "cleanupModel"):
+            model = info.get(key)
+            if not isinstance(model, dict):
+                return f"{set_id}: missing or invalid {key}"
+            for field in ("repo", "revision"):
+                provenance[f"{key}.{field}"] = model.get(field)
+        for key, value in provenance.items():
+            if not isinstance(value, str) or not value.strip():
+                return f"{set_id}: missing or invalid {key}"
     for key in ("commit", "engine", "variant", "limit", "model", "cleanupModel", "fluidAudio"):
         values = {json.dumps(info.get(key), sort_keys=True) for info in sets.values()}
         if len(values) > 1:
@@ -800,11 +817,15 @@ def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboa
     if problem:
         return problem
     out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_name(out.name + ".partial")
-    with open(partial, "w") as handle:
-        json.dump(results, handle, indent=2, ensure_ascii=True)
-        handle.write("\n")
-    os.replace(partial, out)
+    partial = out.with_name(f".{out.name}.{uuid.uuid4().hex}.partial")
+    handle = partial.open("x")
+    try:
+        with handle:
+            json.dump(results, handle, indent=2, ensure_ascii=True)
+            handle.write("\n")
+        os.replace(partial, out)
+    finally:
+        partial.unlink(missing_ok=True)
     return None
 
 
@@ -976,6 +997,14 @@ def selftest_run(check) -> None:
                     check(f"reject manifest {change} during read", "meta.json" in str(error), str(error))
                 else:
                     check(f"reject manifest {change} during read", False)
+        run = copy_run(Path(tmp), "invalid-set-id")
+        edit_meta(run, lambda meta: meta["sets"].update({"AMI-cleaned": {}}))
+        try:
+            load_run(run)
+        except BenchError as error:
+            check("reject ambiguous recorded set ID", "meta.json" in str(error), str(error))
+        else:
+            check("reject ambiguous recorded set ID", False)
     report = score_run(TESTDATA / "run", TESTDATA / "data", TESTDATA / "leaderboard.json")
     sets = report["sets"]
     ami, monsoon, vox, e22 = (sets[s] for s in DEFAULT_SETS[:1] + DEFAULT_SETS[2:] + [E22])
@@ -1074,6 +1103,12 @@ def selftest_compare(check) -> None:
         check("compare excludes a call missing a chunk", row["units"] == 2 and row["unmatched"] == 1
               and row["difference"] == 0 and row["modeChanged"] == 0, format_compare(rows))
 
+        matched_partial = copy_run(Path(tmp), "both-partial")
+        (matched_partial / f"{E22}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in chunks if r["id"] != "e2"))
+        row = compare_runs(matched_partial, run, TESTDATA / "data", [E22])[0]
+        check("compare excludes a call incomplete in both runs", row["units"] == 2 and row["unmatched"] == 1
+              and row["modeChanged"] == 0, str(row))
+
 
 def selftest_publish(check) -> None:
     pins = read_json(PINS)
@@ -1107,6 +1142,12 @@ def selftest_publish(check) -> None:
         for field, other in (("model", "different-model"), ("cleanupModel", "different-cleanup")):
             refused(field, lambda m: m["sets"][E22][field].update(revision=other), f"differ in {field}")
         refused("fluidAudio", lambda m: m["sets"][E22].update(fluidAudio="other"), "differ in fluidAudio")
+        for field in ("commit", "fluidAudio", "model", "cleanupModel"):
+            refused(f"missing-{field}", lambda m: [s.pop(field) for s in m["sets"].values()], field)
+        for field in ("model", "cleanupModel"):
+            for key in ("repo", "revision"):
+                refused(f"blank-{field}-{key}", lambda m: [s[field].update({key: " "}) for s in m["sets"].values()],
+                        f"{field}.{key}")
         refused("no-cleanup", lambda m: m["sets"]["ami-cleaned"].update(cleanup=False), "without cleanup")
         refused("mac", lambda m: m.pop("chip"), "lacks the Mac fields chip")
         refused("missing-load", lambda m: m["sets"]["ami-cleaned"].pop("loadStart"), "--wer-only")
@@ -1172,6 +1213,22 @@ def selftest_publish(check) -> None:
 
         # A writer may replace the run immediately after publication validates its snapshot.
         from unittest.mock import patch
+
+        staged = []
+
+        def fail_replace(source, destination):
+            staged.append(Path(source))
+            raise PermissionError("simulated replacement failure")
+
+        with patch.object(os, "replace", fail_replace):
+            for _ in range(2):
+                try:
+                    attempt(TESTDATA / "run")
+                except PermissionError:
+                    pass
+        check("publish owns and cleans its temporary output",
+              len(set(staged)) == 2 and all(p.parent == out.parent and not p.exists() for p in staged)
+              and out.read_text() == sentinel, str(staged))
 
         run = copy_run(tmp, "replaced-after-validation")
         validate = publish_refusal
