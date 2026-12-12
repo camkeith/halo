@@ -117,6 +117,39 @@ public struct AskComposerState: Equatable {
         }
     }
 
+    public struct Web: Equatable, Sendable {
+        public struct Review: Equatable, Sendable {
+            public let provider: String
+            public let endpoint: URL
+            public let query: String
+
+            public init(provider: String, endpoint: URL, query: String) {
+                self.provider = provider
+                self.endpoint = endpoint
+                self.query = query
+            }
+        }
+
+        public let enabled: Bool
+        public let expanded: Bool
+        public let review: Review?
+        public let canReview: Bool
+        public let invalidQuery: Bool
+        public let offline: Bool
+
+        public init(
+            enabled: Bool, expanded: Bool, review: Review?, canReview: Bool, invalidQuery: Bool,
+            offline: Bool = false
+        ) {
+            self.enabled = enabled
+            self.expanded = expanded
+            self.review = review
+            self.canReview = canReview
+            self.invalidQuery = invalidQuery
+            self.offline = offline
+        }
+    }
+
     public var host: Host
     public var placeholder: String
     /// Under 440 pt of composer width ("Ask about everything", "Ask about 2 sources").
@@ -124,6 +157,7 @@ public struct AskComposerState: Equatable {
     public var notice: Notice?
     public var cards: [AskCardInput]
     public var lookIn: LookIn
+    public var web: Web?
     public var model: Model
     public var sendSlot: SendSlot
     /// Send is enabled with text or a card; Stop is always enabled.
@@ -157,7 +191,8 @@ public struct AskComposerState: Equatable {
         historyHint: String? = nil,
         historyHintTooltip: String? = nil,
         showsOpenInHalo: Bool = false,
-        appearance: AskAppearance = AskAppearance()
+        appearance: AskAppearance = AskAppearance(),
+        web: Web? = nil
     ) {
         self.host = host
         self.placeholder = placeholder
@@ -165,6 +200,7 @@ public struct AskComposerState: Equatable {
         self.notice = notice
         self.cards = cards
         self.lookIn = lookIn
+        self.web = web
         self.model = model
         self.sendSlot = sendSlot
         self.canSend = canSend
@@ -234,6 +270,12 @@ public struct AskComposerActions {
     /// Files dropped on the composer; returns whether they were taken.
     public var dropFiles: @MainActor ([URL]) -> Bool
     public var card: AskCardActions
+    public var toggleWebPanel: @MainActor () -> Void
+    public var toggleWeb: @MainActor () -> Void
+    public var reviewWeb: @MainActor () -> Void
+    public var submitWeb: @MainActor () -> Void
+    public var editWebQuery: @MainActor () -> Void
+    public var closeWebPanel: @MainActor () -> Void
 
     @MainActor public init(
         returnPressed: @escaping @MainActor () -> Void = {},
@@ -256,7 +298,13 @@ public struct AskComposerActions {
         openInHalo: @escaping @MainActor () -> Void = {},
         dropTargeted: @escaping @MainActor (Bool) -> Void = { _ in },
         dropFiles: @escaping @MainActor ([URL]) -> Bool = { _ in false },
-        card: AskCardActions = AskCardActions()
+        card: AskCardActions = AskCardActions(),
+        toggleWebPanel: @escaping @MainActor () -> Void = {},
+        toggleWeb: @escaping @MainActor () -> Void = {},
+        reviewWeb: @escaping @MainActor () -> Void = {},
+        submitWeb: @escaping @MainActor () -> Void = {},
+        editWebQuery: @escaping @MainActor () -> Void = {},
+        closeWebPanel: @escaping @MainActor () -> Void = {}
     ) {
         self.returnPressed = returnPressed
         self.sendNow = sendNow
@@ -279,6 +327,12 @@ public struct AskComposerActions {
         self.dropTargeted = dropTargeted
         self.dropFiles = dropFiles
         self.card = card
+        self.toggleWebPanel = toggleWebPanel
+        self.toggleWeb = toggleWeb
+        self.reviewWeb = reviewWeb
+        self.submitWeb = submitWeb
+        self.editWebQuery = editWebQuery
+        self.closeWebPanel = closeWebPanel
     }
 }
 

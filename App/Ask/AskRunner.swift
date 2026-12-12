@@ -46,6 +46,7 @@ actor AskRunner: AskQuitWork {
         var phase: LLMPhase?
         var evidenceLine: String?
         var sources: [AskSourceRecord] = []
+        var webSources: [AskWebSearch.Citation] = []
         var waitingForModelID: ModelSpec.ID?
         var saveFailed = false
     }
@@ -86,11 +87,23 @@ actor AskRunner: AskQuitWork {
         let refused: RefusedFollowUp?
     }
 
+    private struct WebWork {
+        let producer: Task<Void, Never>
+        let sink: AsyncStream<[AskWebSearch.Citation]>.Continuation
+
+        func cancel() {
+            sink.finish()
+            producer.cancel()
+        }
+    }
+
     private struct Run {
         let versionID: String
         let requestID = UUID()
         let model: Model?
         var preview: Preview
+        var webApproval: AskWebSearch.Approval?
+        var webWork: WebWork?
         var title: String?
         var admittedAt: Date?
         var task: Task<Void, Never>?
@@ -112,6 +125,7 @@ actor AskRunner: AskQuitWork {
     private let store: LocalStore
     private let service: any AskStreamingService
     private let retriever: AskRetriever
+    nonisolated let webSearch: AskWebSearch?
     private let appendTurn: AppendTurn
     private let beforeSavingReply: @Sendable (ReplyWrite) async throws -> Void
     private let now: @Sendable () -> Date
@@ -133,13 +147,14 @@ actor AskRunner: AskQuitWork {
     private var admissionEpoch = UUID()
 
     init(
-        store: LocalStore, service: any AskStreamingService, tier: HardwareTier,
+        store: LocalStore, service: any AskStreamingService, tier: HardwareTier, webSearch: AskWebSearch? = nil,
         appendTurn: AppendTurn? = nil, now: @escaping @Sendable () -> Date = { .now },
         beforeSavingReply: @escaping @Sendable (ReplyWrite) async throws -> Void = { _ in },
         replyCompleted: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in }
     ) {
         self.store = store
         self.service = service
+        self.webSearch = webSearch
         retriever = AskRetriever(store: store, tier: tier)
         admission = AskAdmission(tier: tier)
         self.now = now
@@ -176,17 +191,34 @@ actor AskRunner: AskQuitWork {
     }
 
     /// Starts work for a saved version unless Stop All crossed its save. One run per chat.
-    func enqueue(chatID: String, versionID: String, model: Model?, epoch: UUID? = nil) async throws {
+    func enqueue(
+        chatID: String, versionID: String, model: Model?, epoch: UUID? = nil,
+        webApproval: AskWebSearch.Approval? = nil
+    ) async throws {
         let ticket: UUID
         if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
         if runs[chatID]?.versionID == versionID { return }
         guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil, unwrittenReplies[chatID] == nil,
             removals[chatID] != .stoppingWork
         else {
+            webApproval?.cancel()
             try await store.stopUnadmittedReply(versionID: versionID, at: .now)
             return
         }
-        startRun(chatID: chatID, versionID: versionID, model: model)
+        startRun(chatID: chatID, versionID: versionID, model: model, webApproval: webApproval)
+    }
+
+    /// Turning Web off releases a pending search without stopping the local reply.
+    func cancelWebSearch(in chatID: String, versionID: String) {
+        guard let run = runs[chatID], run.versionID == versionID else { return }
+        run.webApproval?.cancel()
+        run.webWork?.cancel()
+        runs[chatID]?.webApproval = nil
+        runs[chatID]?.webWork = nil
+        if !run.preview.webSources.isEmpty {
+            runs[chatID]?.preview.webSources = []
+            publishPreview(in: chatID)
+        }
     }
 
     func preview(in chatID: String) -> Preview? { unwrittenReplies[chatID]?.preview ?? runs[chatID]?.preview }
@@ -514,6 +546,7 @@ actor AskRunner: AskQuitWork {
         guard !run.stopping, !run.finalizing else { return run.task }
         runs[chatID]?.stopping = true
         run.task?.cancel()
+        cancelWebSearch(in: chatID, versionID: run.versionID)
         modelWaiters.removeValue(forKey: run.requestID)?.resume(throwing: CancellationError())
         if let waiter = streamWaiters.removeValue(forKey: chatID) {
             admission.cancel(chatID)
@@ -538,8 +571,11 @@ actor AskRunner: AskQuitWork {
         }
     }
 
-    private func startRun(chatID: String, versionID: String, model: Model?) {
-        let run = Run(versionID: versionID, model: model, preview: Preview(versionID: versionID))
+    private func startRun(
+        chatID: String, versionID: String, model: Model?, webApproval: AskWebSearch.Approval? = nil
+    ) {
+        let run = Run(
+            versionID: versionID, model: model, preview: Preview(versionID: versionID), webApproval: webApproval)
         runs[chatID] = run
         runs[chatID]?.task = Task { await execute(chatID: chatID, run: run) }
     }
@@ -607,6 +643,7 @@ actor AskRunner: AskQuitWork {
                     message: message, parentVersionID: run.versionID,
                     reason: stoppedAll ? .stoppedAll : .libraryUnavailable)
             }
+            runs[chatID]?.webApproval?.cancel()
             runs[chatID] = nil
             admission.finish(chatID)
             publishPreview(in: chatID)
@@ -701,6 +738,8 @@ actor AskRunner: AskQuitWork {
             runs[chatID]?.preview.evidenceLine = result.evidenceLine
             try await store.setReplyEvidence(id: replyID, evidence: evidence)
             publishPreview(in: chatID)
+            await collectWebSources(in: chatID)
+            try Task.checkCancellation()
             if let model = run.model {
                 let system = AskPrompt.systemText(
                     now: version.sentAt, locale: .current, timeZone: calendar.timeZone)
@@ -841,11 +880,41 @@ actor AskRunner: AskQuitWork {
             preview.waitingForModelID = nil
             // The store rechecks citation sources when saving. Do not display stale source copies while unsaved.
             preview.sources = []
+            preview.webSources = []
             preview.saveFailed = true
             unwrittenReplies[chatID] = UnwrittenReply(
                 preview: preview, save: save, completedTitle: state == .done ? thread.title : nil)
             log(AskLogLine.failed(.libraryUnavailable))
             return false
+        }
+    }
+
+    private func collectWebSources(in chatID: String) async {
+        guard !Task.isCancelled, let webSearch, let approval = runs[chatID]?.webApproval else { return }
+
+        let (responses, sink) = AsyncStream<[AskWebSearch.Citation]>.makeStream()
+        // The transport can ignore cancellation. Closing its only result channel releases the local reply.
+        let work = WebWork(
+            producer: Task {
+                if let citations = try? await webSearch.search(approval) { sink.yield(citations) }
+                sink.finish()
+            },
+            sink: sink)
+        runs[chatID]?.webWork = work
+        defer {
+            work.cancel()
+            runs[chatID]?.webApproval = nil
+            runs[chatID]?.webWork = nil
+        }
+        for await citations in responses {
+            guard runs[chatID]?.webApproval === approval,
+                webSearch.commitIfApproved(
+                    approval,
+                    {
+                        runs[chatID]?.preview.webSources = citations
+                        publishPreview(in: chatID)
+                    })
+            else { return }
         }
     }
 

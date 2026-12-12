@@ -148,6 +148,30 @@ import Testing
         #expect(AskComposerSizeClass.showsHistoryHint(composerWidth: 460))
     }
 
+    @Test func webAndLookInFitOnTheSameControlRow() {
+        for width: CGFloat in [360, 390, 460, 680] {
+            var state = Self.state(lookInLabel: "Dictations + Chats")
+            state.host = .quickAsk
+            state.showsOpenInHalo = true
+            state.web = .init(
+                enabled: true, expanded: false, review: nil, canReview: false, invalidQuery: false)
+            let host = Host(state: state, width: width)
+            let enabled = host.frames()
+            #expect(Set(enabled.keys) == Set(Self.controls + ["web", "openInHalo"]))
+            #expect(host.cardHeight == AskComposerMetrics.oneLineHeight)
+            let sorted = enabled.values.sorted { $0.minX < $1.minX }
+            #expect(sorted.first?.minX ?? 0 >= AskComposerMetrics.inset - 0.5)
+            #expect(sorted.last?.maxX ?? width <= width - AskComposerMetrics.inset + 0.5)
+            #expect(sorted.allSatisfy { $0.minY == AskComposerMetrics.inset })
+            for (left, right) in zip(sorted, sorted.dropFirst()) { #expect(left.maxX <= right.minX + 0.5) }
+
+            state.web = .init(
+                enabled: false, expanded: false, review: nil, canReview: false, invalidQuery: false)
+            host.set(state: state, width: width)
+            #expect(host.frames() == enabled)
+        }
+    }
+
     @Test func theLiveCapsuleIsAPill() {
         for timer in [false, true] {
             let size = AskLiveCapsule.size(withTimer: timer)

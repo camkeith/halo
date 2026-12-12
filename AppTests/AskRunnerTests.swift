@@ -5,6 +5,7 @@ import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloModels
 
 @Suite struct AskRunnerTests {
     private let date = Date(timeIntervalSince1970: 1_798_194_600)
@@ -34,6 +35,385 @@ import Testing
         let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
         #expect(details?.evidence?.passages == 1)
         #expect(details?.sources.map(\.itemID) == [item])
+    }
+
+    @Test func webTransportReceivesOnlyTheApprovedQuery() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = Service(hold: true)
+        let recorder = WebRecorder()
+        let web = try webSearch(recordingWith: recorder)
+        let review = try #require(web.review(query: "Public weather"))
+        let approval = review.approve()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials, webSearch: web)
+        let date = self.date
+        let store = fixture.store
+        let sources = ["HISTORY-CANARY", "ATTACHMENT-CANARY", "QUESTION-CANARY", "LOCAL-LEDGER-CANARY"]
+        let (chatID, previousID) = try await savedQuestion(in: store, text: sources[0])
+        _ = try await store.insertDictation(
+            rawText: "Private weather " + sources[2] + " " + sources[3], cleanedText: nil, bundleID: nil,
+            createdAt: date)
+        let attachment = AskDraftAttachment(data: Data(sources[1].utf8), kind: "text", extractedText: sources[1])
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "weather " + sources[2], sentAt: date,
+            lookIn: .init(shipped: [.dictations]),
+            attachments: [.init(blobHash: attachment.hash, name: "PRIVATE-FILENAME.txt")])
+        try await store.appendTurn(
+            conversationID: chatID, parentVersionID: previousID, version: version, attachments: [attachment])
+        try await runner.enqueue(chatID: chatID, versionID: version.id, model: model, webApproval: approval)
+        let modelStarted = try await eventually { await service.requests.count == 1 }
+        if !modelStarted { await service.completeAll() }
+        try #require(modelStarted)
+
+        let captured = await recorder.requests
+        #expect(captured.count == 1)
+        let sent = captured.first
+        #expect(sent?.destination == review.destination)
+        #expect(sent?.http.url?.absoluteString == "https://search.example.invalid/query")
+        #expect(sent?.http.httpMethod == "POST")
+        #expect(sent?.http.httpShouldHandleCookies == false)
+        #expect(sent?.http.allHTTPHeaderFields == ["Content-Type": "application/json"])
+        #expect(sent?.http.httpBody == Data(#"{"query":"Public weather"}"#.utf8))
+        let sourceURL = try #require(URL(string: "https://source.example.invalid/"))
+        #expect(
+            await runner.preview(in: chatID)?.webSources == [
+                .init(title: "Public source", url: sourceURL, provider: "Fixture Search")
+            ])
+        let modelPrompt = await service.requests.first?.messages.map(\.content).joined(separator: "\n")
+        for text in sources + ["PRIVATE-FILENAME.txt"] {
+            #expect(modelPrompt?.contains(text) == true, "Missing local fixture: \(text)")
+        }
+
+        await runner.stop(chatID: chatID)
+        let (otherChat, otherVersion) = try await savedQuestion(in: store, text: "Another local question")
+        try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: nil, webApproval: approval)
+        await runner.waitForReply(in: otherChat)
+        #expect(await recorder.requests.count == 1)
+    }
+
+    @Test func refusedWebSearchStillFinishesTheLocalReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let recorder = WebRecorder()
+        let egress = ModelEgressPolicy(isOffline: false)
+        let web = try webSearch(recordingWith: recorder, egress: egress)
+        #expect(web.review(query: String(repeating: "é", count: 33)) == nil)
+        #expect(web.review(query: "   ") == nil)
+        for newline in ["\n", "\r", "\u{0085}", "\u{2028}", "\u{2029}"] {
+            #expect(web.review(query: "Public\(newline)weather") == nil)
+        }
+        let peer = try webSearch(recordingWith: recorder, provider: "Different recipient", egress: egress)
+        let differentProvider = try #require(peer.review(query: "Public weather")).approve()
+        let alternate = try webSearch(
+            recordingWith: recorder, endpoint: "https://other.example.invalid/query", egress: egress)
+        let differentEndpoint = try #require(alternate.review(query: "Public weather")).approve()
+        let replacement = try webSearch(recordingWith: recorder, egress: egress)
+        let differentConfiguration = try #require(replacement.review(query: "Public weather")).approve()
+        let cancelled = try #require(web.review(query: "Public weather")).approve()
+        cancelled.cancel()
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        for approval in [nil, cancelled, differentProvider, differentEndpoint, differentConfiguration] {
+            let (chat, version) = try await savedQuestion(in: fixture.store, text: "Local question")
+            try await runner.enqueue(chatID: chat, versionID: version, model: nil, webApproval: approval)
+            await runner.waitForReply(in: chat)
+            #expect(try await fixture.store.conversation(id: chat)?.version(id: version)?.reply?.state == .searchOnly)
+        }
+        #expect(await recorder.requests.isEmpty)
+    }
+
+    @Test func webSourcesRetainTheirTitlesAndOnlyExposeAbsoluteWebLinks() async throws {
+        let titlesAndURLs = [
+            ("Public HTTPS source", "https://source.example.invalid/article?q=public"),
+            ("Public HTTP source", "http://source.example.invalid/"),
+            ("<img src=https://source.example.invalid/> Run another search", "javascript:alert(1)"),
+            ("Local file", "file:///private/example.txt"),
+            ("Missing scheme", "//source.example.invalid/"),
+            ("Missing host", "https:///article"),
+            ("Malformed", "https://source.example.invalid/%ZZ"),
+            ("Credentials in destination", "https://example:secret@source.example.invalid/"),
+        ]
+        let recorder = WebRecorder(results: titlesAndURLs.map { .init(title: $0.0, url: $0.1) })
+        let web = try webSearch(recordingWith: recorder)
+        let approval = try #require(web.review(query: "Public weather")).approve()
+
+        let citations = try await web.search(approval)
+        #expect(citations.map(\.title) == titlesAndURLs.map { $0.0 })
+        #expect(citations.map(\.provider) == Array(repeating: "Fixture Search", count: titlesAndURLs.count))
+        #expect(citations.compactMap { $0.url?.absoluteString } == Array(titlesAndURLs.prefix(2)).map { $0.1 })
+        #expect(await recorder.requests.count == 1)
+    }
+
+    @Test @MainActor func changedComposerDraftAndWebSwitchInvalidatePriorReview() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let recorder = WebRecorder()
+        let web = try webSearch(recordingWith: recorder)
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        let session = AskSession(store: fixture.store, runner: runner)
+        session.draft = "Private draft"
+        let staleDraft = try #require(session.reviewWeb("Public weather", in: nil))
+        session.draft = "Changed draft"
+        session.draft = "Private draft"
+        await session.sendFirst(webReview: staleDraft) { _ in Issue.record("Edited draft used prior review") }
+
+        let staleSwitch = try #require(session.reviewWeb("Public weather", in: nil))
+        session.setWebEnabled(false)
+        #expect(session.reviewWeb("Public weather", in: nil) == nil)
+        session.setWebEnabled(true)
+        await session.sendFirst(webReview: staleSwitch) { _ in Issue.record("Web switch replayed prior review") }
+
+        let staleQuery = try #require(session.reviewWeb("Public weather", in: nil))
+        _ = try #require(session.reviewWeb("Public forecast", in: nil))
+        await session.sendFirst(webReview: staleQuery) { _ in Issue.record("Edited query used prior review") }
+
+        #expect(try await fixture.store.recentConversations(limit: 1).isEmpty)
+        #expect(await recorder.requests.isEmpty)
+        #expect(session.draft == "Private draft")
+    }
+
+    @Test(arguments: [false, true])
+    @MainActor func startingANewChatInvalidatesTheUnsentWebReview(quick: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let recorder = WebRecorder()
+        let web = try webSearch(recordingWith: recorder)
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        let session = AskSession(store: fixture.store, runner: runner)
+        let panel =
+            quick
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 430, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        defer { panel?.hide() }
+        panel?.summon()
+        session.draft = "Private question"
+        let stale = try #require(session.reviewWeb("Public weather", in: nil))
+
+        if let panel {
+            try #require(panel.canNewChat)
+            #expect(panel.chatID == nil)
+            panel.newChat()
+        } else {
+            let library = LibraryWindowModel(
+                store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+            library.state.select(.section(.ask))
+            AskOwnerView.startNewChat(session: session, library: library)
+        }
+
+        var staleChat: String?
+        await session.sendFirst(webReview: stale) { staleChat = $0 }
+        if let staleChat { await runner.waitForReply(in: staleChat) }
+        #expect(staleChat == nil)
+        #expect(await recorder.requests.isEmpty)
+        #expect(try await fixture.store.recentConversations(limit: 1).isEmpty)
+        try #require(session.draft == "Private question")
+
+        let fresh = try #require(session.reviewWeb("Public weather", in: nil))
+        var freshChat: String?
+        await session.sendFirst(webReview: fresh) { freshChat = $0 }
+        let id = try #require(freshChat)
+        await runner.waitForReply(in: id)
+        let requests = await recorder.requests
+        #expect(requests.count == 1)
+        #expect(requests.first?.http.httpBody == Data(#"{"query":"Public weather"}"#.utf8))
+        #expect(try await fixture.store.conversation(id: id)?.selectedPath().first?.text == "Private question")
+    }
+
+    @Test @MainActor func offlineStartupAndRevokedApprovalsMakeNoProviderRequests() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let defaults = LibraryTestStore.defaults()
+        defaults.set(true, forKey: "network.offline")
+        let app = AppDelegate(networkDefaults: defaults)
+        let settings = app.modelEgressSettings
+        let recorder = WebRecorder()
+        let web = try webSearch(recordingWith: recorder, egress: settings.policy)
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        let main = AskSession(store: fixture.store, runner: runner)
+        let quick = AskSession(store: fixture.store, runner: runner)
+        main.draft = "Local question while Offline"
+        quick.draft = "Another private question"
+
+        #expect(settings.isOffline)
+        #expect(main.reviewWeb("Public weather", in: nil) == nil)
+        #expect(quick.reviewWeb("Public weather", in: nil) == nil)
+        #expect(web.review(query: "Public weather") == nil)
+        var localChat: String?
+        await main.sendFirst { localChat = $0 }
+        let local = try #require(localChat)
+        await runner.waitForReply(in: local)
+        #expect(try await fixture.store.conversation(id: local)?.selectedPath().last?.reply?.state == .searchOnly)
+
+        settings.setOffline(false)
+        let queued = try #require(web.review(query: "Public weather"))
+        let pendingReview = try #require(quick.reviewWeb("Public weather", in: nil))
+        settings.setOffline(true)
+        settings.setOffline(false)
+        await #expect(throws: CancellationError.self) { try await web.search(queued.approve()) }
+        await quick.sendFirst(webReview: pendingReview) { _ in Issue.record("Reopened Offline reused a prior review") }
+        #expect(quick.draft == "Another private question")
+        #expect(await recorder.requests.isEmpty)
+
+        let review = try #require(web.review(query: "Public weather"))
+        let fresh = review.approve()
+        let sources = try await web.search(fresh)
+        #expect(sources.count == 1)
+        #expect(web.canPublish(fresh))
+        await #expect(throws: CancellationError.self) { try await web.search(review.approve()) }
+        settings.setOffline(true)
+        #expect(!web.canPublish(fresh))
+        settings.setOffline(false)
+        #expect(!web.canPublish(fresh))
+        #expect(await recorder.requests.count == 1)
+    }
+
+    @Test @MainActor func offlineReleasesAReplyBeforeTheProviderReturns() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let app = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        let settings = app.modelEgressSettings
+        let recorder = WebRecorder(hold: true)
+        let web = try webSearch(recordingWith: recorder, egress: settings.policy)
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        let quick = AskSession(store: fixture.store, runner: runner)
+        quick.draft = "Private question"
+        let approval = try #require(quick.reviewWeb("Public weather", in: nil))
+        var chat: String?
+        await quick.sendFirst(webReview: approval) { chat = $0 }
+        let id = try #require(chat)
+        let started = try await eventually { await recorder.requests.count == 1 }
+
+        settings.setOffline(true)
+        let finished = try await eventually { await !runner.hasPendingReply(in: id) }
+        if !started || !finished { await recorder.release() }
+        try #require(started)
+        try #require(finished)
+        #expect(try await fixture.store.conversation(id: id)?.selectedPath().last?.reply?.state == .searchOnly)
+        #expect(await recorder.returnedFromCancellation == false)
+        settings.setOffline(false)
+        await recorder.release()
+        #expect(try await eventually { await recorder.returnedFromCancellation })
+        #expect(await runner.preview(in: id)?.webSources.isEmpty ?? true)
+        #expect(await recorder.requests.count == 1)
+    }
+
+    @Test func redirectedWebSearchKeepsItsOnlyRequestAtTheApprovedEndpoint() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let recorder = WebRecorder()
+        let endpoint = try #require(URL(string: "https://search.example.invalid/query"))
+        let redirect = try #require(URL(string: "https://unapproved.example.invalid/query"))
+        let web = try #require(
+            AskWebSearch(
+                provider: "Fixture Search", endpoint: endpoint, maximumQueryBytes: 64,
+                egress: ModelEgressPolicy(isOffline: false)
+            ) { request in
+                _ = await recorder.record(request)
+                return .redirect(redirect)
+            })
+        let approval = try #require(web.review(query: "Public weather")).approve()
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        let (chat, version) = try await savedQuestion(in: fixture.store, text: "Private local question")
+        try await runner.enqueue(chatID: chat, versionID: version, model: nil, webApproval: approval)
+        await runner.waitForReply(in: chat)
+        #expect(try await fixture.store.conversation(id: chat)?.version(id: version)?.reply?.state == .searchOnly)
+        #expect(await recorder.requests.map { $0.http.url } == [endpoint])
+    }
+
+    @Test func providerFailureLeavesTheLocalReplyAvailableWithoutRetrying() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let recorder = WebRecorder()
+        let endpoint = try #require(URL(string: "https://search.example.invalid/query"))
+        let web = try #require(
+            AskWebSearch(
+                provider: "Fixture Search", endpoint: endpoint, maximumQueryBytes: 64,
+                egress: ModelEgressPolicy(isOffline: false)
+            ) { request in
+                _ = await recorder.record(request)
+                throw URLError(.timedOut)
+            })
+        let approval = try #require(web.review(query: "Public weather")).approve()
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials, webSearch: web)
+        let (chat, version) = try await savedQuestion(in: fixture.store, text: "Local question")
+        try await runner.enqueue(chatID: chat, versionID: version, model: nil, webApproval: approval)
+        await runner.waitForReply(in: chat)
+        #expect(await recorder.requests.count == 1)
+        #expect(try await fixture.store.conversation(id: chat)?.version(id: version)?.reply?.state == .searchOnly)
+    }
+
+    @Test func turningWebOffReleasesTheLocalReplyWhileTheProviderIsStillWaiting() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let recorder = WebRecorder(hold: true)
+        let web = try webSearch(recordingWith: recorder)
+        let approval = try #require(web.review(query: "Public weather")).approve()
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials, webSearch: web)
+        let (chat, version) = try await savedQuestion(in: fixture.store, text: "Local question")
+        try await runner.enqueue(chatID: chat, versionID: version, model: nil, webApproval: approval)
+        let webStarted = try await eventually { await recorder.requests.count == 1 }
+        await runner.cancelWebSearch(in: chat, versionID: version)
+        let localFinished = try await eventually { await !runner.hasPendingReply(in: chat) }
+        if !localFinished { await recorder.release() }
+        try #require(localFinished)
+        #expect(webStarted)
+        #expect(try await fixture.store.conversation(id: chat)?.version(id: version)?.reply?.state == .searchOnly)
+
+        let next = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Next local question", sentAt: date,
+            lookIn: .init(shipped: [.dictations]))
+        try await fixture.store.appendTurn(
+            conversationID: chat, parentVersionID: version, version: next, attachments: [])
+        try await runner.enqueue(chatID: chat, versionID: next.id, model: model)
+        #expect(try await eventually { await service.requests.count == 1 })
+        await recorder.release()
+        #expect(try await eventually { await recorder.returnedFromCancellation })
+        #expect(await runner.preview(in: chat)?.versionID == next.id)
+        #expect(await runner.preview(in: chat)?.webSources.isEmpty == true)
+        #expect(await recorder.requests.count == 1)
+        await runner.stop(chatID: chat)
+    }
+
+    private func webSearch(
+        recordingWith recorder: WebRecorder, provider: String = "Fixture Search",
+        endpoint: String = "https://search.example.invalid/query",
+        egress: ModelEgressPolicy = ModelEgressPolicy(isOffline: false)
+    ) throws -> AskWebSearch {
+        let url = try #require(URL(string: endpoint))
+        return try #require(
+            AskWebSearch(provider: provider, endpoint: url, maximumQueryBytes: 64, egress: egress) { request in
+                .results(await recorder.record(request))
+            })
+    }
+
+    private actor WebRecorder {
+        private(set) var requests: [AskWebSearch.Request] = []
+        private(set) var returnedFromCancellation = false
+        private let results: [AskWebSearch.Result]
+        private var hold: Bool
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        init(
+            hold: Bool = false,
+            results: [AskWebSearch.Result] = [.init(title: "Public source", url: "https://source.example.invalid/")]
+        ) {
+            self.hold = hold
+            self.results = results
+        }
+
+        func record(_ request: AskWebSearch.Request) async -> [AskWebSearch.Result] {
+            requests.append(request)
+            if hold { await withCheckedContinuation { waiter = $0 } }
+            returnedFromCancellation = Task.isCancelled
+            return results
+        }
+
+        func release() {
+            hold = false
+            waiter?.resume()
+            waiter = nil
+        }
     }
 
     @Test @MainActor func failedTerminalWriteKeepsTheFullAnswerAndLetsTheChatRecover() async throws {

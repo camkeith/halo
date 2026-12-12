@@ -111,6 +111,7 @@ import SwiftUI
         else { return false }
         if chatID != id {
             session.attachmentPreview.close()
+            session.retainWeb(in: id)
             chatID = id
         }
         show(on: display, isSummon: false)
@@ -139,6 +140,7 @@ import SwiftUI
         rememberMovedOrigin()
         removeMouseMonitors()
         session.attachmentPreview.close()
+        session.retireWebPresentation()
         isPresented = false
         hiddenAt = now()
         panel.orderOut(nil)
@@ -203,15 +205,16 @@ import SwiftUI
         session.clearAfterHandoff()
     }
 
-    func send() {
+    func send(_ webReview: AskSession.WebReview? = nil) {
         let id = chatID
         Task {
-            guard isPresented, chatID == id else { return }
+            @MainActor func stillInComposer() -> Bool { isPresented && chatID == id }
+            guard stillInComposer() else { return }
             if let id {
                 guard session.canSendFollowUp(in: id) else { return }
-                await session.sendFollowUp(in: id)
+                await session.sendFollowUp(in: id, webReview: webReview, webRouteIsCurrent: stillInComposer)
             } else {
-                await session.sendFirst { id in
+                await session.sendFirst(webReview: webReview, webRouteIsCurrent: stillInComposer) { id in
                     chatID = id
                     session.notices?.quickOpened(id)
                     applyFrame()
@@ -225,6 +228,7 @@ import SwiftUI
     func newChat() {
         guard canNewChat else { return }
         session.attachmentPreview.close()
+        session.retireWebPresentation()
         chatID = nil
         applyFrame()
         field.focus()
@@ -318,12 +322,12 @@ private struct QuickAskContent: View {
                     session: session, field: controller.field, chatID: id, appearance: appearance,
                     dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
                     canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
-                    placeholder: controller.onboardingPlaceholder,
+                    webSurfaceVisible: controller.isPresented, placeholder: controller.onboardingPlaceholder,
                     escape: { [weak controller] in controller?.hide() },
                     openInHalo: { [weak controller] in controller?.openInHalo() },
                     undoQueuedRemoval: undoAction(in: id),
                     sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
-                    send: { [weak controller] in controller?.send() }
+                    send: { [weak controller] in controller?.send($0) }
                 )
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(HaloTokens.Spacing.lg)

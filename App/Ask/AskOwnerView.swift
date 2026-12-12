@@ -77,6 +77,7 @@ struct AskOwnerView: View {
 
     static func startNewChat(session: AskSession, library: LibraryWindowModel) {
         guard session.canMoveDraft else { return }
+        session.retireWebPresentation()
         library.state.select(.section(.ask))
         library.state.overlay = nil
         library.state.lens.query = ""
@@ -221,6 +222,7 @@ struct AskOwnerView: View {
             dictationKey: library.state.dictationKeyName, showsThreadDraft: true,
             canSendInThread: id.map { session.canSendFollowUp(in: $0) && library.state.askSearchVersionID == nil }
                 ?? false,
+            webSurfaceVisible: webSurfaceIsCurrent,
             undoQueuedRemoval: undo, sendNow: { sendQueuedMessageNow(in: id) }, send: send
         )
         .task(id: session.composerFocusRequest) {
@@ -229,16 +231,24 @@ struct AskOwnerView: View {
         }
     }
 
-    private func send() {
+    private var webSurfaceIsCurrent: Bool {
+        library.state.section == .ask && library.state.overlay == nil && !library.state.isSearching
+            && library.state.askSearchVersionID == nil
+    }
+
+    private func send(_ webReview: AskSession.WebReview?) {
         let id = chatID
         Task {
-            guard library.state.destination == .section(.ask), chatID == id else { return }
+            @MainActor func stillInComposer() -> Bool {
+                library.state.destination == .section(.ask) && chatID == id
+                    && (id == nil ? library.state.path.isEmpty : library.state.askSearchVersionID == nil)
+            }
+            guard stillInComposer() else { return }
+            let webRouteIsCurrent = { @MainActor in stillInComposer() && webSurfaceIsCurrent }
             if let id {
-                guard library.state.askSearchVersionID == nil else { return }
-                await session.sendFollowUp(in: id)
+                await session.sendFollowUp(in: id, webReview: webReview, webRouteIsCurrent: webRouteIsCurrent)
             } else {
-                guard library.state.path.isEmpty else { return }
-                await session.sendFirst { id in
+                await session.sendFirst(webReview: webReview, webRouteIsCurrent: webRouteIsCurrent) { id in
                     guard library.state.destination == .section(.ask), library.state.path.isEmpty else { return }
                     open(id)
                 }
@@ -385,12 +395,17 @@ struct AskSessionComposer: View {
     var host: AskComposerState.Host = .main
     var showsThreadDraft = false
     var canSendInThread = false
+    var webSurfaceVisible = true
     var placeholder: String?
     var escape: @MainActor () -> Void = {}
     var openInHalo: (@MainActor () -> Void)?
     var undoQueuedRemoval: (@MainActor () -> Void)?
     var sendNow: @MainActor () -> Void = {}
-    let send: @MainActor () -> Void
+    let send: @MainActor (AskSession.WebReview?) -> Void
+    @State private var webExpanded = false
+    @State private var webQueryBytes: [UInt8] = []
+    @State private var webReview: AskSession.WebReview?
+    @State private var webInvalidQuery = false
     @State private var dropTargeted = false
     @State private var pasteEditor: AskSession.DraftFile?
     @State private var micRecovery: MicRecovery?
@@ -416,6 +431,14 @@ struct AskSessionComposer: View {
         let notice = composerNotice()
         return AskComposerView(
             text: Binding(get: { session.draft }, set: { session.updateDraft($0) }),
+            webQuery: Binding(
+                get: { webQuery },
+                set: { text in
+                    session.discardWebReview()
+                    webQueryBytes = Array(text.utf8)
+                    webReview = nil
+                    webInvalidQuery = false
+                }),
             state: AskComposerState(
                 host: host, placeholder: placeholder ?? scope.placeholder(short: false),
                 shortPlaceholder: placeholder ?? scope.placeholder(short: true),
@@ -434,17 +457,26 @@ struct AskSessionComposer: View {
                 isDropTarget: showsFiles && session.canMoveDraft && dropTargeted,
                 historyHint: host == .main ? session.historyHint : nil,
                 showsOpenInHalo: chatID == nil && openInHalo != nil,
-                appearance: appearance),
+                appearance: appearance,
+                web: session.hasWebSearch
+                    ? .init(
+                        enabled: session.webEnabled, expanded: webExpanded && webSurfaceVisible,
+                        review: webReview.map {
+                            .init(
+                                provider: $0.query.destination.provider, endpoint: $0.query.destination.endpoint,
+                                query: $0.query.query)
+                        },
+                        canReview: canReviewWeb, invalidQuery: webInvalidQuery, offline: session.webOffline) : nil),
             actions: AskComposerActions(
                 returnPressed: {
                     if let (controller, id) = activeDictation {
                         controller.finishFromComposer(fieldID: id)
                     } else if pasteEditor == nil {
-                        send()
+                        send(nil)
                     }
                 },
                 sendNow: { if pasteEditor == nil && activeDictation == nil { sendNow() } },
-                send: { if activeDictation == nil { send() } },
+                send: { if activeDictation == nil { send(nil) } },
                 stop: {
                     guard let chatID, let stoppableVersion else { return }
                     Task { await session.stopReply(in: chatID, versionID: stoppableVersion) }
@@ -499,11 +531,54 @@ struct AskSessionComposer: View {
                     preview: { id in
                         pasteEditor = session.draftFiles.first { $0.id == id && $0.file.draft.kind == "pasted" }
                     },
-                    remove: { session.removeDraftFile(id: $0) })),
+                    remove: { session.removeDraftFile(id: $0) }),
+                toggleWebPanel: {
+                    if webExpanded { closeWebPanel() } else { webExpanded = true }
+                },
+                toggleWeb: {
+                    session.setWebEnabled(!session.webEnabled)
+                    webQueryBytes = []
+                    webReview = nil
+                    webInvalidQuery = false
+                    if !session.webEnabled { field.focus() }
+                },
+                reviewWeb: {
+                    guard canReviewWeb else { return }
+                    webReview = session.reviewWeb(webQuery, in: chatID)
+                    webInvalidQuery = webReview == nil
+                },
+                submitWeb: {
+                    guard canReviewWeb, let approval = webReview else { return }
+                    resetWebPanel()
+                    field.focus()
+                    send(approval)
+                },
+                editWebQuery: {
+                    session.discardWebReview()
+                    webReview = nil
+                },
+                closeWebPanel: closeWebPanel),
             isLongPaste: { showsFiles && AskPaste.isLong($0) }, fieldHandle: field,
             micLevel: { session.dictation?.level ?? FloatingBarMotion.stoppedLevelDBFS }
         )
-        .onDisappear { micCheck?.cancel() }
+        .onDisappear {
+            micCheck?.cancel()
+            session.retireWebPresentation()
+        }
+        .onChange(of: session.webDraftRevision) {
+            webReview = nil
+            webInvalidQuery = false
+        }
+        .onChange(of: chatID) {
+            resetWebPanel()
+            session.retainWeb(in: chatID)
+        }
+        .onChange(of: webSurfaceVisible) {
+            if !webSurfaceVisible {
+                resetWebPanel()
+                session.retireWebPresentation()
+            }
+        }
         .sheet(
             item: $pasteEditor, onDismiss: { field.focus() },
             content: { card in
@@ -524,6 +599,27 @@ struct AskSessionComposer: View {
                             }))
                 }
             })
+    }
+
+    private var canReviewWeb: Bool {
+        webSurfaceVisible && activeDictation == nil && pasteEditor == nil
+            && (chatID == nil || canSendInThread) && session.canReviewWeb(in: chatID)
+    }
+
+    // Swift string equality ignores canonical spelling differences. Keep the editor's original bytes.
+    private var webQuery: String { String(decoding: webQueryBytes, as: UTF8.self) }
+
+    private func closeWebPanel() {
+        session.discardWebReview()
+        resetWebPanel()
+        field.focus()
+    }
+
+    private func resetWebPanel() {
+        webExpanded = false
+        webQueryBytes = []
+        webReview = nil
+        webInvalidQuery = false
     }
 
     private var activeDictation: (DictationController, UUID)? {

@@ -1,6 +1,7 @@
 import AppKit
 import HaloCore
 import HaloData
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
@@ -18,6 +19,9 @@ import Observation
     @ObservationIgnored private let store: LocalStore
     @ObservationIgnored private(set) lazy var attachmentPreview = AttachmentPreviewController(store: store)
     @ObservationIgnored private let runner: AskRunner
+    @ObservationIgnored private var webOfflineObservation: ModelEgressPolicy.OfflineObservation?
+    @ObservationIgnored private var webRun: (chatID: String, versionID: String, approval: AskWebSearch.Approval)?
+    @ObservationIgnored private var webQueryRevision = UUID()
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
@@ -37,7 +41,13 @@ import Observation
     @ObservationIgnored var quickAskLookup = ShortcutLookup.fixed()
     weak var dictation: DictationController?
 
-    var draft = ""
+    private(set) var webEnabled = true
+    private(set) var webOffline = false
+    private(set) var webDraftRevision = UUID()
+
+    var draft = "" {
+        didSet { if hasWebSearch, oldValue != draft { webDraftRevision = UUID() } }
+    }
     struct DraftFile: Identifiable {
         let id = UUID().uuidString
         var file: AskAttachmentReader.File
@@ -49,7 +59,9 @@ import Observation
         let scope: AskScope
     }
 
-    private(set) var draftFiles: [DraftFile] = []
+    private(set) var draftFiles: [DraftFile] = [] {
+        didSet { if hasWebSearch { webDraftRevision = UUID() } }
+    }
     private(set) var isAttaching = false
     private(set) var isSending = false
     private(set) var notice: String?
@@ -61,11 +73,22 @@ import Observation
     private(set) var queuedMessage: AskRunner.QueuedMessage?
     private(set) var refusedFollowUp: AskRunner.RefusedFollowUp?
     private var removedQueue: (chatID: String, parentID: String, message: AskRunner.QueuedMessage)?
-    private(set) var scope = AskScope(shipped: [.dictations, .chats])
+    private(set) var scope = AskScope(shipped: [.dictations, .chats]) {
+        didSet { if hasWebSearch, oldValue != scope { webDraftRevision = UUID() } }
+    }
     private(set) var composerFocusRequest = 0
     private(set) var edit: MessageEdit?
     private(set) var isChangingVersion = false
     @ObservationIgnored private var isRevealingSearch = false
+
+    struct WebReview {
+        let query: AskWebSearch.Review
+        fileprivate let chatID: String?
+        fileprivate let parentID: String?
+        fileprivate let route: UUID
+        fileprivate let revision: UUID
+        fileprivate let queryRevision: UUID
+    }
 
     struct MessageEdit {
         let id = UUID()
@@ -111,6 +134,12 @@ import Observation
         self.announceCopy = announceCopy
         self.readAloud = readAloud
         self.presentReplyMenu = presentReplyMenu
+        webOffline = runner.webSearch?.egress.isOffline == true
+        webOfflineObservation = runner.webSearch?.egress.observeOffline { [weak self] offline in
+            self?.webOffline = offline
+            self?.webDraftRevision = UUID()
+            if offline { self?.retireWeb() }
+        }
     }
 
     private static func writeToGeneralPasteboard(_ text: String) -> Bool {
@@ -193,6 +222,68 @@ import Observation
 
     var canMoveDraft: Bool { !isSending && !isAttaching && !isChangingVersion && edit == nil }
 
+    private var webSearch: AskWebSearch? { runner.webSearch }
+
+    var hasWebSearch: Bool { webSearch != nil }
+
+    func canReviewWeb(in chatID: String?) -> Bool {
+        guard webSearch?.egress.isOffline == false, webEnabled, canSend, !isChangingVersion, edit == nil
+        else { return false }
+        if let chatID { return followUpParent(in: chatID) != nil }
+        return true
+    }
+
+    func reviewWeb(_ query: String, in chatID: String?) -> WebReview? {
+        guard canReviewWeb(in: chatID), let result = webSearch?.review(query: query) else { return nil }
+        let parentID = chatID.flatMap { followUpParent(in: $0)?.id }
+        discardWebReview()
+        return WebReview(
+            query: result, chatID: chatID, parentID: parentID, route: chatRead, revision: webDraftRevision,
+            queryRevision: webQueryRevision)
+    }
+
+    private func matches(_ review: WebReview, in chatID: String?) -> Bool {
+        webEnabled && !webOffline && review.chatID == chatID && review.route == chatRead
+            && review.revision == webDraftRevision && review.queryRevision == webQueryRevision
+    }
+
+    func setWebEnabled(_ enabled: Bool) {
+        guard hasWebSearch, webEnabled != enabled else { return }
+        webEnabled = enabled
+        webDraftRevision = UUID()
+        if !enabled { retireWeb() }
+    }
+
+    func retainWeb(in chatID: String?) {
+        if let webRun, webRun.chatID != chatID { retireWeb() }
+    }
+
+    func discardWebReview() { webQueryRevision = UUID() }
+
+    /// Closing or replacing a composer invalidates reviews even when the draft has no chat ID.
+    func retireWebPresentation() {
+        guard hasWebSearch else { return }
+        webDraftRevision = UUID()
+        retireWeb()
+    }
+
+    func retireWeb() {
+        guard let webRun else { return }
+        self.webRun = nil
+        webRun.approval.cancel()
+        Task { [runner] in
+            await runner.cancelWebSearch(in: webRun.chatID, versionID: webRun.versionID)
+        }
+    }
+
+    private func authorizeWeb(_ review: WebReview?, chatID: String, versionID: String) -> AskWebSearch.Approval? {
+        guard let review else { return nil }
+        retireWeb()
+        let approval = review.query.approve()
+        webRun = (chatID, versionID, approval)
+        return approval
+    }
+
     func hasPendingReply(in chatID: String) async -> Bool {
         await runner.hasPendingReply(in: chatID)
     }
@@ -254,6 +345,7 @@ import Observation
     }
 
     func clearAfterHandoff() {
+        retireWeb()
         chatRead = UUID()
         draft = ""
         draftFiles = []
@@ -475,6 +567,7 @@ import Observation
     func watchChat(_ id: String, revealing versionID: String? = nil) async {
         // A replaced SwiftUI task can first run after its successor has claimed the chat.
         guard !Task.isCancelled else { return }
+        if versionID != nil { retireWeb() } else { retainWeb(in: id) }
         let read = UUID()
         chatRead = read
         edit = nil
@@ -525,6 +618,9 @@ import Observation
                 if let versionID { reveal(versionID, in: &thread) }
                 transcript = Transcript(
                     thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, requestedRevealID: versionID)
+                if let webRun, webRun.chatID == id, thread.version(id: webRun.versionID)?.reply?.state.isFinal == true {
+                    self.webRun = nil
+                }
                 if thread.selectedPath().contains(where: {
                     $0.id == preview?.versionID && $0.reply?.state.isFinal == true
                 }) {
@@ -691,12 +787,18 @@ import Observation
         return followUpParent(in: chatID) != nil
     }
 
-    func sendFollowUp(in chatID: String) async {
+    func sendFollowUp(
+        in chatID: String, webReview: WebReview? = nil, webRouteIsCurrent: @MainActor () -> Bool = { true }
+    ) async {
+        if let webReview, !canReviewWeb(in: chatID) || !matches(webReview, in: chatID) || !webRouteIsCurrent() {
+            return
+        }
         if let active = preview, transcript?.thread.id == chatID {
             await queueFollowUp(in: chatID, after: active.versionID)
             return
         }
         guard let parent = followUpParent(in: chatID) else { return }
+        if let webReview, webReview.parentID != parent.id { return }
         let read = chatRead
         let text = draft
         _ = history.escape()
@@ -705,9 +807,14 @@ import Observation
             turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
             attachments: files.map(\.reference))
         let model = modelForNextReply()
+        let approval = authorizeWeb(webReview, chatID: chatID, versionID: version.id)
         notice = nil
         isSending = true
-        defer { isSending = false }
+        var enqueued = false
+        defer {
+            isSending = false
+            if !enqueued, webRun?.versionID == version.id { retireWeb() }
+        }
         // The store can publish a terminal reply just before the runner releases its slot.
         if let finishing = await runner.preview(in: chatID) {
             guard finishing.versionID == parent.id else { return }
@@ -721,9 +828,12 @@ import Observation
             try await store.appendTurn(
                 conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft),
                 startsReply: true)
+            if let webReview, !matches(webReview, in: chatID) || !webRouteIsCurrent() { approval?.cancel() }
             if draft == text { draft = "" }
             draftFiles.removeAll()
-            try await runner.enqueue(chatID: chatID, versionID: version.id, model: model, epoch: epoch)
+            try await runner.enqueue(
+                chatID: chatID, versionID: version.id, model: model, epoch: epoch, webApproval: approval)
+            enqueued = true
         } catch StoreError.invalidAttachment {
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
         } catch {
@@ -765,8 +875,11 @@ import Observation
     }
 
     /// Publish the saved first question before waiting for local evidence or a model reply.
-    func sendFirst(open: (String) -> Void) async {
+    func sendFirst(
+        webReview: WebReview? = nil, webRouteIsCurrent: @MainActor () -> Bool = { true }, open: (String) -> Void
+    ) async {
         guard canSend else { return }
+        if let webReview, !canReviewWeb(in: nil) || !matches(webReview, in: nil) || !webRouteIsCurrent() { return }
         let text = draft
         _ = history.escape()
         let model = modelForNextReply()
@@ -774,20 +887,28 @@ import Observation
         let files = draftFiles.map(\.file)
         let thread = AskThread.start(text: text, attachments: files.map(\.reference), lookIn: scope, at: now)
         guard let version = thread.selectedPath().first else { return }
+        let approval = authorizeWeb(webReview, chatID: thread.id, versionID: version.id)
         notice = nil
         isSending = true
-        defer { isSending = false }
+        var enqueued = false
+        defer {
+            isSending = false
+            if !enqueued, webRun?.versionID == version.id { retireWeb() }
+        }
         do {
             let epoch = try await runner.prepareAdmission()
             let id = try await store.createConversation(
                 id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now, startsReply: true)
+            if let webReview, !matches(webReview, in: nil) || !webRouteIsCurrent() { approval?.cancel() }
             if draft == text { draft = "" }
             draftFiles.removeAll()
             chatRead = UUID()
             transcript = Transcript(thread: thread, replies: [:], blobs: [:])
             preview = nil
             open(id)
-            try await runner.enqueue(chatID: id, versionID: version.id, model: model, epoch: epoch)
+            try await runner.enqueue(
+                chatID: id, versionID: version.id, model: model, epoch: epoch, webApproval: approval)
+            enqueued = true
             await refreshRecent()
         } catch StoreError.invalidAttachment {
             notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."

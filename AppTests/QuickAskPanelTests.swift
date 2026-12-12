@@ -303,6 +303,214 @@ import Testing
         try await wait(in: window) { model.state.destination == .section(.ask) }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func mountedWebReviewSendsOnlyTheSeparateQuery(quick: Bool, firstSend: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (responses, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let recorder = WebRecorder(responses: responses)
+        let endpoint = try #require(URL(string: "https://search.example.invalid/query"))
+        let app = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        let web = try #require(
+            AskWebSearch(
+                provider: "Synthetic Search", endpoint: endpoint, maximumQueryBytes: 64,
+                egress: app.modelEgressSettings.policy
+            ) { request in
+                .results(await recorder.search(request))
+            })
+        let service = RecordingService()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials, webSearch: web)
+        var copied: String?
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            writeToPasteboard: {
+                copied = $0
+                return true
+            },
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.ask))
+        let main = quick ? nil : MainWindowController(model: library, ask: session)
+        let quickController =
+            quick
+            ? QuickAskController(
+                session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 430, height: 940) },
+                dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false }) : nil
+        quickController?.summon()
+        let window = try #require(quickController?.panel as NSWindow? ?? main?.window)
+        window.setFrameAutosaveName("")
+        defer {
+            quickController?.hide()
+            main?.window.close()
+        }
+
+        func button(_ match: (NSButton) -> Bool) async throws -> NSButton {
+            func control() -> NSButton? {
+                guard let root = window.contentView else { return nil }
+                return allViews(in: root).compactMap { $0 as? NSButton }.first(where: match)
+            }
+            try await wait(in: window) { control() != nil }
+            return try #require(control())
+        }
+
+        func press(_ title: String) async throws {
+            let control = try await button { $0.accessibilityLabel() == title }
+            try #require(control.accessibilityPerformPress())
+        }
+
+        let originalQuery = "Public weather"
+        let composedQuery = "Public caf\u{00E9}"
+        let decomposedQuery = "Public cafe\u{0301}"
+
+        func openWebAndReview(from composer: AskComposerTextView) async throws {
+            let control = try await button { $0.accessibilityLabel() == "Web" }
+            try #require(window.makeFirstResponder(control))
+            control.keyDown(with: key("\r", code: 36, in: window))
+            func publicField() -> AskComposerTextView? {
+                guard let root = window.contentView else { return nil }
+                return allViews(in: root).compactMap { $0 as? AskComposerTextView }.first { $0 !== composer }
+            }
+            try await wait(in: window) { publicField() != nil }
+            let input = try #require(publicField())
+            #expect(input.string.isEmpty, "The public field does not inherit the private draft.")
+            try await wait(in: window) { window.firstResponder === input }
+            #expect(await recorder.requests.isEmpty)
+            input.insertText(originalQuery, replacementRange: NSRange(location: NSNotFound, length: 0))
+            // Return in the public field only reviews. Confirming is a separate action.
+            input.keyDown(with: key("\r", code: 36, in: window))
+            try await wait(in: window) { publicField() == nil }
+            #expect(await recorder.requests.isEmpty)
+
+            func editReviewedQuery(_ expected: String) async throws -> AskComposerTextView {
+                try await press("Edit query")
+                try await wait(in: window) { publicField() != nil }
+                let field = try #require(publicField())
+                try #require(field.string.utf8.elementsEqual(expected.utf8))
+                return field
+            }
+
+            func replace(_ field: AskComposerTextView, with text: String) {
+                field.selectAll(nil)
+                field.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+
+            let restored = try await editReviewedQuery(originalQuery)
+            replace(restored, with: "Public weather and draft")
+            replace(restored, with: originalQuery)
+            restored.keyDown(with: key("\r", code: 36, in: window))
+            try await wait(in: window) { publicField() == nil }
+
+            let composed = try await editReviewedQuery(originalQuery)
+            replace(composed, with: composedQuery)
+            composed.keyDown(with: key("\r", code: 36, in: window))
+            try await wait(in: window) { publicField() == nil }
+
+            let decomposed = try await editReviewedQuery(composedQuery)
+            replace(decomposed, with: decomposedQuery)
+            try #require(decomposed.string.utf8.elementsEqual(decomposedQuery.utf8))
+            decomposed.keyDown(with: key("\r", code: 36, in: window))
+            try await wait(in: window) { publicField() == nil }
+
+            let approved = try await editReviewedQuery(decomposedQuery)
+            approved.keyDown(with: key("\r", code: 36, in: window))
+            try await wait(in: window) { publicField() == nil }
+            #expect(await recorder.requests.isEmpty)
+        }
+
+        try #require(session.webEnabled)
+        session.updateScope(AskScope.Kind.chats.rawValue)
+        let originalScope = session.scope
+        #expect(originalScope.kinds == [.dictations])
+        if !firstSend {
+            let composer = try await field(in: window)
+            composer.insertText("Private local draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await openWebAndReview(from: composer)
+            composer.keyDown(with: key("\r", code: 36, in: window))
+            try await wait(in: window) {
+                session.preview == nil && session.transcript?.thread.selectedPath().last?.reply?.state == .done
+            }
+            #expect(await recorder.requests.isEmpty)
+        }
+
+        let composer = try await field(in: window)
+        composer.insertText("PRIVATE-DRAFT-CANARY", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let file = fixture.support.appending(path: "PRIVATE-FILENAME.txt")
+        try Data("PRIVATE-ATTACHMENT-CANARY".utf8).write(to: file)
+        let drag = ComposerFileDrag(window: window)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        try #require(drag.draggingPasteboard.writeObjects([file as NSURL]))
+        try #require(composer.performDragOperation(drag))
+        try await wait(in: window) { !session.isAttaching && session.draftFiles.count == 1 }
+        #expect(await recorder.requests.isEmpty)
+        let existingChatID = firstSend ? nil : session.transcript?.thread.id
+        try await wait(in: window) { session.canReviewWeb(in: existingChatID) }
+        try await openWebAndReview(from: composer)
+        try await press("Search and Send")
+
+        let deadline = ContinuousClock.now + .seconds(4)
+        while await recorder.requests.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let requests = await recorder.requests
+        #expect(requests.count == 1)
+        let body = try #require(requests.first?.http.httpBody)
+        let query = try #require(JSONDecoder().decode([String: String].self, from: body)["query"])
+        #expect(query.utf8.elementsEqual(decomposedQuery.utf8))
+        #expect(requests.first?.destination.provider == "Synthetic Search")
+        #expect(session.scope == originalScope)
+        if firstSend {
+            app.modelEgressSettings.setOffline(true)
+            #expect(session.webEnabled)
+            try await wait(in: window) {
+                session.transcript?.thread.selectedPath().last?.text == "PRIVATE-DRAFT-CANARY"
+                    && session.transcript?.thread.selectedPath().last?.reply?.state == .done
+            }
+            app.modelEgressSettings.setOffline(false)
+            #expect(await recorder.requests.count == 1)
+        }
+        try await press("Web")
+        try await press("Turn Web off")
+        #expect(!session.webEnabled)
+        _ = try await button { $0.accessibilityLabel() == "Web off" }
+        try await wait(in: window) {
+            session.transcript?.thread.selectedPath().last?.text == "PRIVATE-DRAFT-CANARY"
+                && session.transcript?.thread.selectedPath().last?.reply?.state == .done
+        }
+        let version = try #require(session.transcript?.thread.selectedPath().last)
+        #expect(version.lookIn == originalScope)
+        #expect(version.attachments.map(\.name) == [file.lastPathComponent])
+        let copy = try await button {
+            $0.identifier?.rawValue == "Copy" && $0.superview?.menu?.item(withTitle: "Show Work") != nil
+        }
+        copy.performClick(nil)
+        #expect(copied == "Synthetic answer")
+
+        let local = try await field(in: window)
+        local.insertText("Local question with Web off", replacementRange: NSRange(location: NSNotFound, length: 0))
+        local.keyDown(with: key("\r", code: 36, in: window))
+        try await wait(in: window) {
+            session.transcript?.thread.selectedPath().last?.text == "Local question with Web off"
+                && session.transcript?.thread.selectedPath().last?.reply?.state == .done
+        }
+        #expect(await recorder.requests.count == 1)
+    }
+
+    private actor WebRecorder {
+        let responses: AsyncStream<Void>
+        private(set) var requests: [AskWebSearch.Request] = []
+
+        init(responses: AsyncStream<Void>) { self.responses = responses }
+
+        func search(_ request: AskWebSearch.Request) async -> [AskWebSearch.Result] {
+            requests.append(request)
+            for await _ in responses {}
+            return [.init(title: "Synthetic source", url: "https://source.example.invalid/")]
+        }
+    }
+
     @Test(arguments: [false, true]) func mountedComposerAttachesDroppedFiles(quick: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

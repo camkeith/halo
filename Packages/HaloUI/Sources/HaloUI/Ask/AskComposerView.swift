@@ -7,6 +7,7 @@ import SwiftUI
 /// by width change them.
 public struct AskComposerView: View {
     @Binding var text: String
+    @Binding private var webQuery: String
     let state: AskComposerState
     let actions: AskComposerActions
     let isLongPaste: (String) -> Bool
@@ -21,9 +22,11 @@ public struct AskComposerView: View {
     @State private var menuOpen = false
     @State private var lookInAnchor = AskMenuAnchor()
     @State private var modelAnchor = AskMenuAnchor()
+    @State private var webField = AskComposerFieldHandle()
 
     public init(
         text: Binding<String>,
+        webQuery: Binding<String> = .constant(""),
         state: AskComposerState,
         actions: AskComposerActions,
         isLongPaste: @escaping (String) -> Bool,
@@ -32,6 +35,7 @@ public struct AskComposerView: View {
         onControlFrames: (@MainActor ([AskComposerControl: CGRect]) -> Void)? = nil
     ) {
         _text = text
+        _webQuery = webQuery
         self.state = state
         self.actions = actions
         self.isLongPaste = isLongPaste
@@ -54,6 +58,9 @@ public struct AskComposerView: View {
             AskCardStrip(cards: state.cards, removable: true, appearance: appearance, actions: actions.card)
                 .frame(height: AskCardStrip.height(for: state.cards))
                 .clipped()
+            if let web = state.web, web.expanded {
+                webPanel(web)
+            }
             AskComposerField(
                 text: $text,
                 placeholder: state.placeholder,
@@ -163,7 +170,9 @@ public struct AskComposerView: View {
             HStack(spacing: AskComposerMetrics.controlGap) {
                 attachButton
                 lookInChip
-                modelChip
+                if let web = state.web { webButton(web) }
+                modelChip(
+                    compactIcon: state.web != nil && AskComposerSizeClass(composerWidth: composerWidth) == .narrow)
                 historyHint(visible: AskComposerSizeClass.showsHistoryHint(composerWidth: composerWidth))
                 HStack(spacing: AskComposerMetrics.micToSend) {
                     HStack(spacing: AskComposerMetrics.controlGap) {
@@ -194,7 +203,8 @@ public struct AskComposerView: View {
         return Button {
             openLookIn()
         } label: {
-            Image(systemName: "globe").font(.system(size: 16))
+            Image(systemName: state.web == nil ? "globe" : "line.3.horizontal.decrease")
+                .font(.system(size: 16))
                 .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
         .buttonStyle(AskControlStyle(appearance: appearance))
@@ -207,14 +217,109 @@ public struct AskComposerView: View {
         .reportFrame(.lookIn)
     }
 
-    private var modelChip: some View {
+    private func webButton(_ web: AskComposerState.Web) -> some View {
+        let title = web.enabled ? "Web" : "Web off"
+        return Button(action: actions.toggleWebPanel) {
+            Text(title).haloTextStyle(HaloTokens.Typography.body)
+                .frame(width: 58, height: AskComposerMetrics.control)
+        }
+        .buttonStyle(AskControlStyle(appearance: appearance, narrowed: web.expanded))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .overlay {
+            AskPressControl(
+                label: title, value: web.enabled ? "On" : "Off",
+                activateFrom: { _ in actions.toggleWebPanel() })
+        }
+        .reportFrame(.web)
+    }
+
+    private func webPanel(_ web: AskComposerState.Web) -> some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            HStack {
+                webAction(web.enabled ? "Turn Web off" : "Turn Web on", action: actions.toggleWeb)
+                Spacer(minLength: 0)
+                webAction("Close Web", action: actions.closeWebPanel)
+            }
+            if web.enabled {
+                if web.offline {
+                    Text("Web is unavailable while Offline is on.")
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                } else if let review = web.review {
+                    Text("Search with \(review.provider)")
+                        .haloTextStyle(HaloTokens.Typography.callout)
+                    Text(verbatim: review.endpoint.absoluteString)
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: review.query)
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack { webReviewActions(canSubmit: web.canReview) }
+                        VStack(alignment: .leading) { webReviewActions(canSubmit: web.canReview) }
+                    }
+                } else {
+                    AskComposerField(
+                        text: $webQuery,
+                        placeholder: "Public search query", shortPlaceholder: "Public search query",
+                        maxLines: 2, menuOpen: false, dictating: false,
+                        increaseContrast: appearance.increaseContrast, handle: webField, comparesUTF8Bytes: true,
+                        isLongPaste: { _ in false },
+                        actions: AskComposerFieldActions(onReturn: actions.reviewWeb, onEscape: actions.closeWebPanel)
+                    )
+                    .accessibilityLabel("Public search query")
+                    .task {
+                        await Task.yield()
+                        if !Task.isCancelled { webField.focus() }
+                    }
+                    if web.invalidQuery {
+                        Text("Enter a shorter public query on one line.")
+                            .haloTextStyle(HaloTokens.Typography.callout)
+                    }
+                    webAction("Review query", enabled: web.canReview && !webQuery.isEmpty, action: actions.reviewWeb)
+                }
+            }
+        }
+        .foregroundStyle(HaloTokens.Color.ink.color)
+        .padding(.horizontal, AskComposerMetrics.fieldInset)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(HaloTokens.Color.surface.color)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private func webReviewActions(canSubmit: Bool) -> some View {
+        webAction("Edit query", action: actions.editWebQuery)
+        webAction("Search and Send", enabled: canSubmit, action: actions.submitWeb)
+    }
+
+    private func webAction(_ title: String, enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View
+    {
+        Button(title, action: action)
+            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            .disabled(!enabled)
+            .allowsHitTesting(false)
+            .accessibilityHidden(enabled)
+            .overlay {
+                if enabled { AskPressControl(label: title, activateFrom: { _ in action() }) }
+            }
+    }
+
+    private func modelChip(compactIcon: Bool) -> some View {
         let model = state.model
         return Button {
             openModelMenu()
         } label: {
-            Text(model.label).haloTextStyle(HaloTokens.Typography.body).lineLimit(1)
-                .padding(.horizontal, 4)
-                .frame(height: AskComposerMetrics.control)
+            if compactIcon {
+                Image(systemName: "cpu")
+                    .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
+            } else {
+                Text(model.label).haloTextStyle(HaloTokens.Typography.body).lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .frame(height: AskComposerMetrics.control)
+            }
         }
         .buttonStyle(AskControlStyle(appearance: appearance))
         .fixedSize()
@@ -370,7 +475,7 @@ struct AskMicPopoverView: View {
 
 /// The composer's controls, for frame reports.
 public enum AskComposerControl: String, Sendable, Hashable, CaseIterable {
-    case card, attach, lookIn, model, openInHalo, mic, send
+    case card, attach, lookIn, model, openInHalo, mic, send, web
 
     static let space = "ask.composer"
 }

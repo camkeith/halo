@@ -250,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         languageModels: LanguageModelCoordinator? = nil, defaults: UserDefaults = .standard,
         quickAskRegistration: QuickAskRegistration? = nil, quickAskLookup: ShortcutLookup = .fixed(),
         askVisibility: (() -> AskNotices.Visibility)? = nil,
+        makeWebSearch: ((ModelEgressPolicy) -> AskWebSearch?)? = nil,
         makeStore: (Bool) -> LocalStore = { AppDelegate.makeLibraryStore(preview: $0) }
     ) {
         previewsAsk = Self.admitsAskPreview(arguments: arguments)
@@ -262,8 +263,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let notices = AskNotices(
                 visibility: askVisibility ?? { [weak self] in self?.askVisibility ?? .init() },
                 openChat: { [weak self] id, quick in self?.openAskAnswer(id, inQuickAsk: quick) ?? false })
+            let policy = modelEgressSettings.policy
+            let configuredSearch = makeWebSearch?(policy)
+            let webSearch = configuredSearch.flatMap { $0.egress === policy ? $0 : nil }
             let runner = AskRunner(
-                store: store, service: service, tier: tier,
+                store: store, service: service, tier: tier, webSearch: webSearch,
                 replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) })
             askRunner = runner
             // Keep the menu current even when neither Ask host is showing.

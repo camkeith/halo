@@ -199,6 +199,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Playback stops when the window closes (add-dictation-history D8).
     func windowWillClose(_ notification: Notification) {
         dictations?.stopPlayback()
+        ask?.retireWebPresentation()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

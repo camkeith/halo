@@ -112,6 +112,7 @@ public struct AskComposerField: NSViewRepresentable {
     var dictating: Bool
     var increaseContrast: Bool
     var handle: AskComposerFieldHandle?
+    var comparesUTF8Bytes: Bool
     var isLongPaste: (String) -> Bool
     var actions: AskComposerFieldActions
 
@@ -124,6 +125,7 @@ public struct AskComposerField: NSViewRepresentable {
         dictating: Bool = false,
         increaseContrast: Bool = false,
         handle: AskComposerFieldHandle? = nil,
+        comparesUTF8Bytes: Bool = false,
         isLongPaste: @escaping (String) -> Bool,
         actions: AskComposerFieldActions
     ) {
@@ -135,11 +137,14 @@ public struct AskComposerField: NSViewRepresentable {
         self.dictating = dictating
         self.increaseContrast = increaseContrast
         self.handle = handle
+        self.comparesUTF8Bytes = comparesUTF8Bytes
         self.isLongPaste = isLongPaste
         self.actions = actions
     }
 
-    public func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, comparesUTF8Bytes: comparesUTF8Bytes)
+    }
 
     public func makeNSView(context: Context) -> AskComposerFieldView {
         let view = AskComposerFieldView()
@@ -151,7 +156,8 @@ public struct AskComposerField: NSViewRepresentable {
 
     public func updateNSView(_ view: AskComposerFieldView, context: Context) {
         context.coordinator.text = $text
-        if view.textView.string != text {
+        context.coordinator.comparesUTF8Bytes = comparesUTF8Bytes
+        if !context.coordinator.matches(view.textView.string, text) {
             view.textView.replaceAll(with: text)
             view.textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
         }
@@ -178,12 +184,20 @@ public struct AskComposerField: NSViewRepresentable {
 
     @MainActor public final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
+        var comparesUTF8Bytes: Bool
 
-        init(text: Binding<String>) { self.text = text }
+        init(text: Binding<String>, comparesUTF8Bytes: Bool) {
+            self.text = text
+            self.comparesUTF8Bytes = comparesUTF8Bytes
+        }
+
+        func matches(_ first: String, _ second: String) -> Bool {
+            comparesUTF8Bytes ? first.utf8.elementsEqual(second.utf8) : first == second
+        }
 
         public func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? AskComposerTextView else { return }
-            if text.wrappedValue != view.string { text.wrappedValue = view.string }
+            if !matches(text.wrappedValue, view.string) { text.wrappedValue = view.string }
             view.enclosingFieldView?.textHeightMayHaveChanged()
         }
     }
