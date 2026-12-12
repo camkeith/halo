@@ -50,7 +50,8 @@ import SwiftUI
     init(
         model: CalendarModel, settingsStore: CalendarSettingsStore, clock: any CalendarClock,
         router: any CalendarLinkRouter, datePicker: any CalendarDatePickerProvider, calendar: Calendar = .current,
-        dictationState: @escaping @MainActor () -> DictationState = { .idle }, popover: NSPopover = NSPopover()
+        dictationState: @escaping @MainActor () -> DictationState = { .idle }, popover: NSPopover = NSPopover(),
+        dictationText: CalendarDictationTextReader? = nil
     ) {
         self.model = model
         self.settingsStore = settingsStore
@@ -58,7 +59,8 @@ import SwiftUI
         self.dictationState = dictationState
         self.router = router
         self.datePicker = datePicker
-        popovers = CalendarPopoverCoordinator(datePicker: datePicker, router: router, popover: popover)
+        popovers = CalendarPopoverCoordinator(
+            datePicker: datePicker, router: router, popover: popover, dictationText: dictationText)
         baseCalendar = calendar
         settings = settingsStore.load()
         now = clock.now

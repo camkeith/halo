@@ -195,6 +195,7 @@ import SwiftUI
     private let presenter: CalendarPopoverController
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
+    private let dictationText: CalendarDictationTextReader?
     private weak var eventAnchor: NSView?
     private weak var eventPositioning: NSView?
     private var weekAnchors: [OccurrenceKey: CalendarAnchor] = [:]
@@ -227,11 +228,12 @@ import SwiftUI
     init(
         datePicker: (any CalendarDatePickerProvider)? = nil, router: (any CalendarLinkRouter)? = nil,
         keyboardNavigation: @escaping () -> Bool = { NSApp.isFullKeyboardAccessEnabled },
-        popover: NSPopover = NSPopover()
+        popover: NSPopover = NSPopover(), dictationText: CalendarDictationTextReader? = nil
     ) {
         self.keyboardNavigation = keyboardNavigation
         self.datePicker = datePicker
         self.router = router
+        self.dictationText = dictationText
         presenter = CalendarPopoverController(popover: popover)
     }
 
@@ -574,7 +576,9 @@ import SwiftUI
         let period = model.period
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
         root.addSubview(positioning)
-        let content = CalendarDictationDetails(model: model, id: item.id, calendar: calendar, router: router) {
+        let content = CalendarDictationDetails(
+            model: model, id: item.id, calendar: calendar, router: router, readText: dictationText
+        ) {
             [weak self] in
             guard let self, dictationPositioning === positioning else { return }
             presenter.close(immediately: true)
@@ -787,9 +791,25 @@ struct CalendarDictationDetails: View {
     let calendar: Calendar
     let router: (any CalendarLinkRouter)?
     let close: () -> Void
+    private let readText: CalendarDictationTextReader?
+    @State private var excerpt: CalendarDictationExcerptState
     @State private var copied = false
     @State private var copiedTask: Task<Void, Never>?
     @State private var lifetime: UUID?
+
+    init(
+        model: CalendarModel, id: String, calendar: Calendar, router: (any CalendarLinkRouter)?,
+        readText: CalendarDictationTextReader? = nil,
+        excerpt: CalendarDictationExcerptState = CalendarDictationExcerptState(), close: @escaping () -> Void
+    ) {
+        self.model = model
+        self.id = id
+        self.calendar = calendar
+        self.router = router
+        self.readText = readText
+        self.close = close
+        _excerpt = State(initialValue: excerpt)
+    }
 
     private var liveItem: CalendarHaloItem? {
         model.haloItems.first { $0.id == id && $0.kind == .dictation }
@@ -800,6 +820,14 @@ struct CalendarDictationDetails: View {
     private var canCopy: Bool {
         model.openPopover == .halo(.dictation, id)
             && model.haloItems.contains(where: { $0.id == id && $0.kind == .dictation && $0.state == .ready })
+    }
+
+    private var readRequest: CalendarDictationExcerptRequest? {
+        guard let lifetime, readText != nil, canCopy,
+            CalendarDictationCluster.items(at: id, in: model, calendar: calendar).count == 1
+        else { return nil }
+        return CalendarDictationExcerptRequest(
+            id: id, revision: model.dictationContentRevision, period: model.period, lifetime: lifetime)
     }
 
     var body: some View {
@@ -815,10 +843,18 @@ struct CalendarDictationDetails: View {
                 }
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                Text(item.title)
+                let words = excerpt.currentText(for: readRequest) ?? item.title
+                Text(CalendarDictationExcerptLayout.text(words, width: excerpt.width))
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .lineLimit(3)
                     .textSelection(.enabled)
+                    .accessibilityLabel(words)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.width
+                    } action: { width in
+                        if width > 0, excerpt.width != width { excerpt.width = width }
+                    }
                 if item.state == .ready, let router,
                     case .shown(let help) = router.availability(.copyDictation(id))
                 {
@@ -857,17 +893,41 @@ struct CalendarDictationDetails: View {
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
         .onAppear { lifetime = UUID() }
+        .task(id: readRequest) { [request = readRequest] in
+            guard !Task.isCancelled else { return }
+            guard let request, let readText else {
+                if readRequest == nil { excerpt.invalidate() }
+                return
+            }
+            guard readRequest == request else { return }
+            excerpt.begin(request)
+            do {
+                let text = try await readText(request.id)
+                guard !Task.isCancelled, readRequest == request else { return }
+                excerpt.accept(text, for: request)
+            } catch {
+                // A failed read is not a deletion. The current grid preview remains until a successful refresh.
+            }
+        }
+        .onChange(of: readRequest) { _, request in
+            if request == nil { excerpt.invalidate() }
+        }
         .onChange(of: model.openPopover) { _, target in
-            if lifetime != nil, target != .halo(.dictation, id) { close() }
+            if lifetime != nil, target != .halo(.dictation, id) {
+                excerpt.invalidate()
+                close()
+            }
         }
         .onChange(of: isDeleted) { _, deleted in
             if deleted {
+                excerpt.invalidate()
                 copiedTask?.cancel()
                 copiedTask = nil
                 copied = false
             }
         }
         .onDisappear {
+            excerpt.invalidate()
             lifetime = nil
             copiedTask?.cancel()
             copiedTask = nil

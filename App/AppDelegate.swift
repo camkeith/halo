@@ -860,11 +860,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func makeCalendarSection(
         library: LibraryWindowModel, service: CalendarService, settingsStore: CalendarSettingsStore,
         clock: any CalendarClock, baseCalendar: Calendar, localStore: LocalStore?, history: DictationHistory?,
-        dictationState: @escaping @MainActor () -> HaloPlatform.DictationState = { .idle }
+        dictationState: @escaping @MainActor () -> HaloPlatform.DictationState = { .idle },
+        popover: NSPopover = NSPopover()
     ) -> CalendarSection {
         let settings = settingsStore.load()
         let calendar = settings.calendar(base: baseCalendar)
         let dictationSource = localStore.map { DictationCalendarSource(store: $0, history: history) }
+        let dictationText: CalendarDictationTextReader?
+        if let localStore {
+            dictationText = { id in
+                let texts = try await localStore.dictationTexts(ids: [id])
+                return texts[id]
+            }
+        } else {
+            dictationText = nil
+        }
         let model = CalendarModel(
             service: service,
             period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
@@ -872,7 +882,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
-            datePicker: SystemCalendarDatePickerProvider(), calendar: baseCalendar, dictationState: dictationState)
+            datePicker: SystemCalendarDatePickerProvider(), calendar: baseCalendar, dictationState: dictationState,
+            popover: popover, dictationText: dictationText)
         library.host.calendarCommand = { [weak section] command in section?.perform(command) }
         section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }
         return section
