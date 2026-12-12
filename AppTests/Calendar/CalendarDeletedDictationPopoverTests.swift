@@ -1,4 +1,5 @@
 import AppKit
+import HaloCore
 import HaloData
 import SwiftUI
 import Testing
