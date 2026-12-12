@@ -320,22 +320,46 @@ public struct PrivacySettingsActions: Sendable {
 
 public struct PrivacySettingsView: View {
     private typealias S = PrivacySettingsViewState
+    private static let meetingsSectionID = "privacy-meetings"
 
     private let state: PrivacySettingsViewState
     private let actions: PrivacySettingsActions
     private let offline: Binding<Bool>?
+    private let scrollToMeetings: Bool
     @State private var confirmDelete = false
     @State private var confirmReset = false
     @State private var confirmDeleteAll = false
     @State private var confirmDeleteMeetingAudio = false
 
-    public init(state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil) {
+    public init(
+        state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil,
+        scrollToMeetings: Bool = false
+    ) {
         self.state = state
         self.actions = actions
         self.offline = offline
+        self.scrollToMeetings = scrollToMeetings
     }
 
     public var body: some View {
+        if scrollToMeetings {
+            ScrollViewReader { proxy in
+                pane
+                    .task {
+                        // The grouped form estimates unmeasured row heights. Reposition once after they settle.
+                        for _ in 0..<2 {
+                            try? await Task.sleep(for: .milliseconds(300))
+                            guard !Task.isCancelled else { return }
+                            proxy.scrollTo(Self.meetingsSectionID, anchor: .top)
+                        }
+                    }
+            }
+        } else {
+            pane
+        }
+    }
+
+    private var pane: some View {
         SettingsPane {
             Section {
                 Text(S.statement)
@@ -460,6 +484,7 @@ public struct PrivacySettingsView: View {
         } footer: {
             SettingsLine(text: S.meetingsFooter)
         }
+        .id(Self.meetingsSectionID)
     }
 
     private var shorteningMeetings: Binding<Bool> {
