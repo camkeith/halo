@@ -340,15 +340,14 @@ import Testing
         var acceptsShow = true
         private(set) var shows = 0
         private(set) weak var shownAnchor: NSView?
-        let child = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 360), styleMask: .borderless, backing: .buffered,
-            defer: false)
+        let child: NSWindow = {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 360), styleMask: .borderless, backing: .buffered,
+                defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }()
         override var isShown: Bool { presented }
-
-        override init() {
-            super.init()
-            child.isReleasedWhenClosed = false
-        }
 
         override func show(relativeTo positioningRect: NSRect, of positioningView: NSView, preferredEdge: NSRectEdge) {
             guard acceptsShow else { return }
