@@ -187,8 +187,6 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var transcription: DictationTranscription
     /// True for about a second after Copy put this text on the clipboard.
     public var copied: Bool
-    /// True after a delete of this dictation failed.
-    public var deleteFailed: Bool
     /// The text saved by Correct… or a replacement's Undo; it wins over the cleaned and raw text (D23).
     public var correctedText: String?
     /// The stored replacements, undone ones included.
@@ -208,7 +206,7 @@ public struct DictationDetailInput: Equatable, Sendable {
         previousEngine: String? = nil, audio: DictationAudio = .available,
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
-        deleteFailed: Bool = false, correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
+        correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
         learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false
     ) {
         self.id = id
@@ -234,7 +232,6 @@ public struct DictationDetailInput: Equatable, Sendable {
         self.playbackPosition = playbackPosition
         self.transcription = transcription
         self.copied = copied
-        self.deleteFailed = deleteFailed
         self.correctedText = correctedText
         self.replacements = replacements
         self.learned = learned
@@ -586,7 +583,6 @@ public enum DictationsCopy {
     public static let textLabel = "Dictation text"
     public static let copy = "Copy"
     public static let copied = "Copied"
-    public static let deleteFailed = "Couldn't delete this dictation. It is still on this Mac."
     public static let deleteCleanupIncomplete = "Removed from Dictations, but Halo couldn't finish erasing the data."
     public static let transcribed = "Transcribed"
     public static let correct = "Correct\u{2026}"
@@ -876,9 +872,12 @@ public struct DictationsViewState: Equatable, Sendable {
                 DictationRestoreState(
                     title: DictationsCopy.restorePrevious, help: "Brings back the \($0) transcript.")
             } : nil
-        var failure: String?
-        if case .failed(let engine) = input.transcription { failure = DictationsCopy.retryFailed(engine: engine) }
-        if input.deleteFailed { failure = DictationsCopy.deleteFailed }
+        let failure: String? =
+            if case .failed(let engine) = input.transcription {
+                DictationsCopy.retryFailed(engine: engine)
+            } else {
+                nil
+            }
         var notices: [String] = []
         if input.audio == .unreadable {
             notices.append(DictationsCopy.audioUnreadable)

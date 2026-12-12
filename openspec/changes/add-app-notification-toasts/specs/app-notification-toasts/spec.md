@@ -60,6 +60,11 @@ Halo SHALL present a dismissible toast for a refused Library write, unavailable 
 - **WHEN** an individual dictation is removed from the library but Halo cannot finish erasing its data
 - **THEN** the item stays removed and one toast reports “Erasure incomplete” and “Dictation removed. Some data could not be erased.”
 
+#### Scenario: A confirmed dictation deletion is refused
+
+- **WHEN** Halo cannot delete the confirmed dictation
+- **THEN** the dictation remains available and one toast explains that it was kept.
+
 #### Scenario: An import has no entries to write
 
 - **WHEN** a Dictionary or Snippets file is refused for size or format, or it contains no new valid entries

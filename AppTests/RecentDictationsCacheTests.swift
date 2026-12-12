@@ -580,7 +580,6 @@ import Testing
             #expect(privacy.state.deletionWarning == warning)
         } else {
             #expect(await model.delete(id: id) == expectedResult)
-            #expect(model.deleteFailedID == nil)
             #expect(
                 announcements
                     == (cleanup == .succeeds

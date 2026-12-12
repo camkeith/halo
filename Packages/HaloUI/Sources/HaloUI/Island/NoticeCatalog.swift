@@ -62,6 +62,7 @@ public enum NoticeCatalog {
         case changeNotMade(Refusal)
         case revertUnavailable(Revert, UndoFailure, partial: Bool)
         case keptLaterChange(Revert)
+        case dictationDeleteRefused
         case dictationCleanupIncomplete
     }
 
@@ -90,6 +91,8 @@ public enum NoticeCatalog {
                 "library.\(operation.rawValue.lowercased())", "Part of this change was kept",
                 "It changed again afterward, so \(operation.rawValue) left the newer version."
             )
+        case .dictationDeleteRefused:
+            copy = ("library.erasure", "Couldn't delete this dictation", "The dictation was kept.")
         case .dictationCleanupIncomplete:
             copy = ("library.erasure", "Erasure incomplete", "Dictation removed. Some data could not be erased.")
         }

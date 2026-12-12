@@ -52,7 +52,7 @@ extension LocalStore: DictationsStore {}
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
         var postLibraryOutcome: @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in }
-        /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
+        /// Speaks a copy or a transcription starting and ending to VoiceOver.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
         /// common-word answers for a set of words (add-personalization D5, D23). Empty until the library opens.
@@ -83,8 +83,6 @@ extension LocalStore: DictationsStore {}
     private(set) var record: DictationRecord?
     /// The dictation whose Copy reads "Copied" for a moment.
     private(set) var copiedID: String?
-    /// The dictation whose last delete failed.
-    private(set) var deleteFailedID: String?
     /// Retries and transcriptions running or failed, by dictation id.
     private(set) var transcriptions: [String: DictationTranscription] = [:]
     /// Dictations launch recovery is transcribing now (D4).
@@ -356,7 +354,7 @@ extension LocalStore: DictationsStore {}
             isLastTranscript: environment.lastTranscriptID().map(DictationHistory.key) == record.id,
             isPlaying: playing && player.isPlaying, playbackPosition: playing ? player.position : 0,
             transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle,
-            copied: copiedID == record.id, deleteFailed: deleteFailedID == record.id,
+            copied: copiedID == record.id,
             correctedText: record.correctedText, replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
                 .map { DictationLearnedPair(wrong: $0.wrong, right: $0.right) } ?? [],
@@ -509,9 +507,7 @@ extension LocalStore: DictationsStore {}
         guard let store, !isRunning(id) else { return nil }
         let result = await performDeletion { try await store.deleteDictation(id: id, onCommit: $0) }
         switch result {
-        case .failed:
-            deleteFailedID = id
-            environment.announce(DictationsCopy.deleteFailed)
+        case .failed: environment.postLibraryOutcome(.dictationDeleteRefused)
         case .cleanupIncomplete: environment.postLibraryOutcome(.dictationCleanupIncomplete)
         case .finished: break
         }
@@ -564,7 +560,6 @@ extension LocalStore: DictationsStore {}
             rowFineness[id] = nil
         }
         if let copiedID, ids.contains(copiedID) { self.copiedID = nil }
-        if let deleteFailedID, ids.contains(deleteFailedID) { self.deleteFailedID = nil }
         if let loadedID = player.loadedID, ids.contains(loadedID) { player.stop() }
         if let selection, ids.contains(selection) {
             self.selection = nil
