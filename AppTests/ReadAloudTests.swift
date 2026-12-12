@@ -83,7 +83,11 @@ import Testing
                 return view.subviews.lazy.compactMap(replyMenu).first
             }
             window.contentView?.layoutSubtreeIfNeeded()
-            return try #require(replyMenu(view))
+            guard let menu = replyMenu(view) else {
+                struct MissingReplyMenu: Error {}
+                throw MissingReplyMenu()
+            }
+            return menu
         }
 
         #expect(try await menu(main).item(withTitle: "Read Aloud") == nil)
