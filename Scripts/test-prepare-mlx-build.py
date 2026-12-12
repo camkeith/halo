@@ -43,8 +43,15 @@ if args[0] == "-resolvePackageDependencies":
         if Path("interrupt-with-state").exists():
             (packages / "workspace-state.json").write_text("{}")
             sys.exit(17)
+    wrapper = packages / "checkouts/mlx-swift"
+    if Path("interrupt-before-core").exists():
+        subprocess.run(["git", "-C", wrapper, "submodule", "deinit", "-q", "--", "Source/Cmlx/mlx"], check=True)
+        (packages / "workspace-state.json").write_text("{}")
+        sys.exit(17)
     (packages / "workspace-state.json").write_text("{}")
 else:
+    if {"-showBuildSettings", "-showBuildSettingsForIndex", "-showdestinations", "-dry-run", "-n"}.intersection(args):
+        sys.exit(0)  # Like Xcode settings and dry-run invocations, leave warm compiler objects untouched.
     # Concurrent users of the same output would collide here.
     with open("active", "x"):
         try:
@@ -242,6 +249,45 @@ class GuardedBuild(unittest.TestCase):
         self.command("build", success=False)
         self.assertEqual(len(log.read_text().splitlines()), 2)
 
+    def test_interrupted_resolution_with_all_root_checkouts_recovers_core(self):
+        interrupt = self.root / "interrupt-before-core"
+        interrupt.touch()
+        self.command("build", success=False)
+        interrupt.unlink()
+        log = self.root / "resolve.log"
+        packages = Path(log.read_text().strip())
+        wrapper = packages / "checkouts/mlx-swift"
+        core = wrapper / "Source/Cmlx/mlx"
+        self.assertTrue((packages / "workspace-state.json").is_file())
+        self.assertTrue((packages / "checkouts/mlx-swift-lm").is_dir())
+        self.assertEqual(git(wrapper, "status", "--porcelain", "--ignore-submodules=none"), "")
+        self.assertFalse((core / ".git").exists())
+        unrelated = core / "keep"
+        unrelated.touch()
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        self.assertTrue(unrelated.exists())
+        unrelated.unlink()
+        self.command("build")
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+        self.assertTrue((core / ".git").is_file())
+
+    def test_informational_xcode_commands_leave_warm_products_unchanged(self):
+        self.command("build")
+        (self.root / "warm").touch()
+        derived = self.root / "build/DerivedData"
+        service = derived / "Build/Products/Debug/Halo.app/Contents/XPCServices/Keep.xpc/sentinel"
+        write_file(service, "keep the embedded service")
+        protected = [service, derived / "signer-Debug", derived / "mlx-Debug-build.json",
+                     self.root / "resolve.log", self.root / "calls"]
+        before = {path: path.read_bytes() for path in protected}
+        for option in ("-showBuildSettings", "-showBuildSettingsForIndex", "-showdestinations", "-dry-run", "-n",
+                       "test-without-building"):
+            with self.subTest(option=option):
+                self.command("build", "BUILD_SETTINGS=" + option, success=False,
+                             env=dict(self.env, FIXTURE_SIGNER="another-signer"))
+                self.assertEqual({path: path.read_bytes() for path in protected}, before)
+
     def test_output_overrides_cannot_certify_stale_compiler_records(self):
         self.command("build", "BUILD_SETTINGS=OBJROOT=other-intermediates", success=False)
         self.assertFalse((self.root / "build").exists())
@@ -276,7 +322,7 @@ class GuardedBuild(unittest.TestCase):
         resolve = self.root / "resolve.log"
         receipt = self.root / "build/DerivedData/mlx-Debug-build.json"
         previous = {path: path.read_bytes() for path in (calls, resolve, receipt)}
-        for setting in ("ARCHS=x86_64", "ARCHS=", "'ARCHS=arm64 x86_64'", "ARCHS='$$(ARCHS_STANDARD)'",
+        for setting in ("ARCHS=x86_64", "ARCHS=wrong=arm64", "ARCHS=", "'ARCHS=arm64 x86_64'", "ARCHS='$$(ARCHS_STANDARD)'",
                         "ARCHS[sdk=macosx*]=x86_64", "EXCLUDED_ARCHS=arm64",
                         "EXCLUDED_ARCHS[sdk=macosx*]=arm64", "EXCLUDED_ARCHS='$$(ARCHS)'",
                         "VALID_ARCHS=x86_64", "VALID_ARCHS=", "VALID_ARCHS[sdk=macosx*]=x86_64",

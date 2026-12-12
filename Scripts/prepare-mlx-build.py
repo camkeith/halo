@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
@@ -16,8 +17,7 @@ LOCKFILE = Path("Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package
 PATCH_DIR = Path(__file__).resolve().parent / "patches/mlx-0.31.4"
 CORE = Path("Source/Cmlx/mlx")
 FROZEN = ["-onlyUsePackageVersionsFromResolvedFile", "-disableAutomaticPackageResolution", "-skipPackageUpdates"]
-GUARDED_OPTIONS = {"-clonedSourcePackagesDirPath", "-resultBundlePath", "-xcconfig", "-arch", "-sdk", "-enableThreadSanitizer",
-                   "-enableAddressSanitizer", "-enableUndefinedBehaviorSanitizer", *FROZEN}
+BUILD_SETTING = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(?:\[[^\]\n]+\])*=(.*)")
 # The signer cleanup and compiler receipts refer to the standard DerivedData layout.
 OUTPUT_SETTINGS = {
     "OBJROOT", "SYMROOT", "BUILD_ROOT", "BUILD_DIR", "PROJECT_TEMP_ROOT", "PROJECT_TEMP_DIR", "CONFIGURATION_TEMP_DIR",
@@ -84,6 +84,16 @@ def check_sources(packages, pins, manifest, *, must_be_patched):
     return patched
 
 
+def needs_core_checkout(wrapper):
+    core = wrapper / CORE
+    require(core.resolve() == core, "unexpected linked MLX core")
+    if (core / ".git").exists():
+        return False
+    require(not core.exists() or (core.is_dir() and not any(core.iterdir())),
+            "unexpected contents in uninitialized MLX core")
+    return True
+
+
 def prepare(directory, resolver, pins, manifest, patch, descriptors):
     # SwiftPM writes absolute alternates. Keep the checkout at this path for its entire lifetime.
     packages = directory / "SourcePackages"
@@ -92,10 +102,13 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
     marker = directory / "prepared"
     resolving = directory / "resolving"
     patching = directory / "patching"
-    if not marker.exists() and not patching.exists():
+    resolving_phase = not marker.exists() and not patching.exists()
+    if resolving_phase:
         require(not packages.exists() or resolving.exists(), f"unrecognized preparation at {directory}")
         checkouts = checkout_inventory(packages)
-        if checkouts.keys() != pins.keys() or not (packages / "workspace-state.json").is_file():
+        wrapper = checkouts.get("mlx-swift")
+        core_missing = wrapper is None or needs_core_checkout(wrapper)
+        if checkouts.keys() != pins.keys() or core_missing or not (packages / "workspace-state.json").is_file():
             # A failed resolver may already have written workspace state and several checkouts.
             # Only resume a pristine subset of the requested graph; resolving can reset local changes.
             require(checkouts.keys() <= pins.keys(), "unexpected checkouts in interrupted resolution")
@@ -105,11 +118,21 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
             resolving.touch()
             subprocess.run(resolver, check=True, pass_fds=descriptors)
             require((packages / "workspace-state.json").is_file(), "resolver did not write workspace state")
-            require(checkout_inventory(packages).keys() == pins.keys(), "resolver left an incomplete checkout inventory")
-        # From here the worktree may be patched, including after an interruption. Never re-resolve it.
-        resolving.replace(patching)
+            checkouts = checkout_inventory(packages)
+            require(checkouts.keys() == pins.keys(), "resolver left an incomplete checkout inventory")
+            wrapper = checkouts["mlx-swift"]
+            if needs_core_checkout(wrapper):
+                # Xcode can successfully reuse a wrapper checkout without initializing its gitlink.
+                require(git(wrapper, "rev-parse", "HEAD").strip() == pins["mlx-swift"]
+                        and git(wrapper, "rev-parse", "HEAD:" + str(CORE)).strip() == manifest["core"]
+                        and not statuses(wrapper), "unexpected wrapper while restoring the MLX core")
+                subprocess.run(["git", "-C", wrapper, "submodule", "update", "--init", "--checkout", "--", CORE],
+                               check=True, pass_fds=descriptors)
     require((packages / "workspace-state.json").is_file(), "missing SwiftPM workspace state")
     patched = check_sources(packages, pins, manifest, must_be_patched=marker.exists())
+    if resolving_phase:
+        # Re-resolution must stop before the first possible mutation to the MLX sources.
+        resolving.replace(patching)
     if not patched:
         subprocess.run(["git", "-C", packages / "checkouts/mlx-swift" / CORE,
                         "apply", "--whitespace=error", patch], check=True)
@@ -177,42 +200,62 @@ def maintain(action, derived):
                             "-clonedSourcePackagesDirPath", ".spm"], check=True, pass_fds=descriptors)
 
 
+def validate_setting(key, value):
+    require(key not in OUTPUT_SETTINGS and not key.startswith("OBJECT_FILE_DIR_"),
+            f"build output override conflicts with guarded DerivedData: {key}")
+    value = value.strip()
+    if key == "ARCHS":
+        require(value == "arm64", "guarded MLX builds require explicit ARCHS=arm64")
+    elif key == "EXCLUDED_ARCHS":
+        require("arm64" not in value.split() and "$" not in value,
+                "EXCLUDED_ARCHS must not exclude the guarded arm64 architecture")
+    elif key == "VALID_ARCHS":
+        require("arm64" in value.split(), "VALID_ARCHS must include the guarded arm64 architecture")
+    elif key == "SDKROOT":
+        require(value == "macosx" or (Path(value).name.startswith("MacOSX") and Path(value).suffix == ".sdk"),
+                "guarded MLX builds require a macOS SDKROOT")
+    elif key in ("PLATFORM_NAME", "SUPPORTED_PLATFORMS"):
+        require(value == "macosx", f"guarded MLX builds require {key}=macosx")
+
+
+def validate_flags(action, configuration, derived, flags):
+    required = {"-derivedDataPath": derived, "-configuration": configuration, "-project": "Halo.xcodeproj",
+                "-scheme": "Halo", "-destination": "platform=macOS,arch=arm64"}
+    switches = {"-quiet", "-verbose", "-parallelizeTargets", "-showBuildTimingSummary"}
+    counts = {"-jobs"}
+    if action != "build":
+        counts.update(("-parallel-testing-worker-count", "-maximum-parallel-testing-workers"))
+    arguments = iter(flags)
+    for arg in arguments:
+        if arg in required:
+            expected = required.pop(arg)
+            value = next(arguments, "")
+            matches = Path(value).resolve() == derived if value and arg == "-derivedDataPath" else value == expected
+            require(matches, f"unexpected {arg}: {value}")
+        elif arg in counts:
+            value = next(arguments, "")
+            require(value.isascii() and value.isdecimal() and int(value) > 0, f"expected positive count for {arg}")
+        elif arg == "-parallel-testing-enabled" and action != "build":
+            require(next(arguments, "") in {"YES", "NO"}, "expected YES or NO for -parallel-testing-enabled")
+        elif arg in switches:
+            continue
+        elif action != "build" and arg.startswith(("-only-testing:", "-skip-testing:")):
+            require(arg.partition(":")[2], f"missing test identifier: {arg}")
+        elif match := BUILD_SETTING.fullmatch(arg):
+            validate_setting(*match.groups())
+        else:
+            raise ValueError(f"unsupported xcodebuild argument for {action}: {arg}")
+    require(not required, "missing required xcodebuild arguments: " + ", ".join(required))
+
+
 def invoke(action, configuration, derived, flags):
     require(action in ("build", "test", "test-tsan"), "unknown Make entry point")
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
             "invalid configuration")
-    environment_settings = (name + "=" + value for name, value in os.environ.items()
-                            if value or name in ("ARCHS", "VALID_ARCHS"))
-    for arg in (*flags, *environment_settings):
-        key = arg.split("[", 1)[0].split("=", 1)[0]
-        require(key not in OUTPUT_SETTINGS and not key.startswith("OBJECT_FILE_DIR_"),
-                f"build output override conflicts with guarded DerivedData: {key}")
-        value = arg.rsplit("=", 1)[-1].strip()
-        if key == "ARCHS":
-            require(value == "arm64", "guarded MLX builds require explicit ARCHS=arm64")
-        elif key == "EXCLUDED_ARCHS":
-            require("arm64" not in value.split() and "$" not in value,
-                    "EXCLUDED_ARCHS must not exclude the guarded arm64 architecture")
-        elif key == "VALID_ARCHS":
-            require("arm64" in value.split(), "VALID_ARCHS must include the guarded arm64 architecture")
-        elif key == "SDKROOT":
-            require(value == "macosx" or (Path(value).name.startswith("MacOSX") and Path(value).suffix == ".sdk"),
-                    "guarded MLX builds require a macOS SDKROOT")
-        elif key in ("PLATFORM_NAME", "SUPPORTED_PLATFORMS"):
-            require(value == "macosx", f"guarded MLX builds require {key}=macosx")
-    for arg in flags:
-        require(arg.split("=", 1)[0] not in GUARDED_OPTIONS,
-                f"guarded xcodebuild option supplied by caller: {arg}")
-    # Keep the command's output location consistent with its signer and compiler receipts.
-    for flag, expected in [("-derivedDataPath", derived), ("-configuration", configuration),
-                           ("-project", "Halo.xcodeproj"), ("-scheme", "Halo"),
-                           ("-destination", "platform=macOS,arch=arm64")]:
-        indexes = [i for i, arg in enumerate(flags) if arg.split("=", 1)[0] == flag]
-        require(len(indexes) == 1 and flags[indexes[0]] == flag and indexes[0] + 1 < len(flags),
-                f"expected one {flag}")
-        value = flags[indexes[0] + 1]
-        matches = Path(value).resolve() == derived if flag == "-derivedDataPath" else value == expected
-        require(matches, f"unexpected {flag}: {value}")
+    for key, value in os.environ.items():
+        if value or key in ("ARCHS", "VALID_ARCHS"):
+            validate_setting(key, value)
+    validate_flags(action, configuration, derived, flags)
 
     with output_locks(derived) as descriptors:
         require(Path(flags[flags.index("-derivedDataPath") + 1]).resolve() == derived,
