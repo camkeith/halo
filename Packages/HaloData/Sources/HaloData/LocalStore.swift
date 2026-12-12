@@ -120,7 +120,7 @@ public actor LocalStore {
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
-    private let includesAsk: Bool
+    let includesAsk: Bool
     /// Tests only: inject a failure immediately before synchronizing an attachment directory descriptor.
     let beforeAskAttachmentDirectorySync: @Sendable (Int32) throws -> Void
     /// Tests only: inject a failure after a single-chat purge commits, before truncating the WAL.

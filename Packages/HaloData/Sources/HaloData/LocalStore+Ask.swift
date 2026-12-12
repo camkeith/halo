@@ -684,6 +684,7 @@ extension LocalStore {
     /// Commits a non-undoable chat purge. Once committed, a cleanup failure does not turn it into a refusal.
     /// Unreferenced files are removed only after a full WAL truncate, or retried by retention and on open.
     public func deleteConversationNow(id: String) async throws {
+        guard includesAsk else { throw StoreError.invalidChat }
         try await exclusive {
             let paths = try await self.write { db in
                 guard try AskStore.conversationExists(db, id: id) else { throw StoreError.invalidChat }
