@@ -122,6 +122,7 @@ import Testing
         #expect(await eventually { probe.runs.value >= 1 })
         #expect(step.state.audio == .waiting(showsSettings: false))
         #expect(step.state.audioWords == "Waiting")
+        #expect(step.state.paragraph == MeetingAudioStepState.rowsParagraph)
         #expect(rig.systems.isEmpty)
 
         await rig.tick(40)
@@ -129,6 +130,8 @@ import Testing
         await probeSecond(clock)
         #expect(await eventually { step.state.audio == .granted })
         #expect(step.state.audioWords == "Allowed")
+        #expect(
+            step.state.paragraph == "Meeting audio is allowed. You can review the remaining options or click Done.")
         #expect(rig.settings.lastProbe == .granted)
         #expect(rig.systems.count == 1)
         await rig.tick(2)
