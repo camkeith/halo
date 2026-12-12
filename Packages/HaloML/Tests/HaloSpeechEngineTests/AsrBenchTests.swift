@@ -78,34 +78,32 @@ struct AsrBenchTests {
             var cases = try String(contentsOf: casesURL, encoding: .utf8).split(separator: "\n").map {
                 try JSONDecoder().decode(Case.self, from: Data($0.utf8))
             }
+            guard Set(cases.map(\.id)).count == cases.count else {
+                throw Failure(description: "\(set): cases.jsonl has duplicate clip IDs")
+            }
             if let limit = plan.limit { cases = Array(cases.prefix(limit)) }
             let start = Date()
             let loadStart = Self.loadAverage()
-            let output = runDirectory.appending(path: "\(set).jsonl")
-            try Data().write(to: output)
-            let handle = try FileHandle(forWritingTo: output)
-            defer { try? handle.close() }
-            print("\(set): \(cases.count) clips")
-            for (index, clip) in cases.enumerated() {
-                let samples = try Self.samples(setDirectory.appending(path: clip.audio))
-                var record = try await Self.transcribe(samples, engine: engine, engineID: engineID, plan: plan)
-                if plan.cleanup {
-                    record.merge(await Self.clean(record["raw"] as? String ?? "", engine: engine)) { $1 }
-                } else {
-                    // `BENCH_CLEANUP=0`: ASR only, for the D10 experiments, which compare raw WER.
-                    record.merge(Self.uncleaned(record["raw"] as? String ?? "")) { $1 }
+            try await recordBenchSet(in: runDirectory, set: set, mac: Self.macIdentity()) { handle in
+                print("\(set): \(cases.count) clips")
+                for (index, clip) in cases.enumerated() {
+                    let samples = try Self.samples(setDirectory.appending(path: clip.audio))
+                    var record = try await Self.transcribe(samples, engine: engine, engineID: engineID, plan: plan)
+                    if plan.cleanup {
+                        record.merge(await Self.clean(record["raw"] as? String ?? "", engine: engine)) { $1 }
+                    } else {
+                        // `BENCH_CLEANUP=0`: ASR only, for the D10 experiments, which compare raw WER.
+                        record.merge(Self.uncleaned(record["raw"] as? String ?? "")) { $1 }
+                    }
+                    record["id"] = clip.id
+                    record["seconds"] = Self.decimal(Double(samples.count) / Double(SpeechAudioFormat.sampleRate), 3)
+                    var line = try JSONSerialization.data(
+                        withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])
+                    line.append(0x0A)
+                    try handle.write(contentsOf: line)
+                    if (index + 1) % 100 == 0 { print("\(set): \(index + 1) of \(cases.count)") }
                 }
-                record["id"] = clip.id
-                record["seconds"] = Self.decimal(Double(samples.count) / Double(SpeechAudioFormat.sampleRate), 3)
-                var line = try JSONSerialization.data(
-                    withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes])
-                line.append(0x0A)
-                try handle.write(contentsOf: line)
-                if (index + 1) % 100 == 0 { print("\(set): \(index + 1) of \(cases.count)") }
-            }
-            try Self.mergeMeta(
-                at: runDirectory.appending(path: "meta.json"), set: set,
-                entry: [
+                return [
                     "limit": plan.limit.map { $0 as Any } ?? NSNull(), "engine": plan.engine, "engineId": spec.id,
                     "model": ["repo": spec.repo, "revision": spec.revision],
                     "cleanupModel": [
@@ -116,7 +114,8 @@ struct AsrBenchTests {
                     "commit": plan.commit,
                     "start": Self.timestamp(start), "end": Self.timestamp(Date()), "loadStart": loadStart,
                     "loadEnd": Self.loadAverage(), "power": Self.powerSource(),
-                ])
+                ]
+            }
             print("\(set): done \(cases.count) clips")
         }
     }
@@ -274,35 +273,13 @@ struct AsrBenchTests {
         return best?.centre
     }
 
-    /// Writes this set's entry into `meta.json`, keeping every other set's entry; the Mac fields are written once and
-    /// a run on a different Mac fails (D4).
-    static func mergeMeta(at url: URL, set: String, entry: [String: Any]) throws {
-        var meta: [String: Any] = [:]
-        if let data = try? Data(contentsOf: url) {
-            guard let existing = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw Failure(description: "meta.json is not an object")
-            }
-            meta = existing
-        }
-        let mac: [String: Any] = [
+    static func macIdentity() -> [String: Any] {
+        [
             "chip": sysctlString("machdep.cpu.brand_string"), "model": sysctlString("hw.model"),
             "memoryBytes": Int(ProcessInfo.processInfo.physicalMemory),
             "macOS": command("/usr/bin/sw_vers", ["-productVersion"]),
             "macOSBuild": command("/usr/bin/sw_vers", ["-buildVersion"]),
         ]
-        for (key, value) in mac {
-            if let old = meta[key], !(old as AnyObject).isEqual(value) {
-                throw Failure(description: "meta.json was written on another Mac (\(key) differs); use a new BENCH_RUN")
-            }
-            meta[key] = value
-        }
-        var sets = meta["sets"] as? [String: Any] ?? [:]
-        sets[set] = entry
-        meta["sets"] = sets
-        try JSONSerialization.data(
-            withJSONObject: meta, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
-        ).write(
-            to: url, options: .atomic)
     }
 
     static func milliseconds(_ duration: Duration) -> Int {
