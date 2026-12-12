@@ -1,11 +1,62 @@
+import CoreGraphics
 import Foundation
 import Testing
+
+import enum SwiftUI.ColorScheme
+import class SwiftUI.ImageRenderer
+import protocol SwiftUI.View
 
 @testable import HaloUI
 
 @Suite struct TimelineTests {
     private let losAngeles = LibraryTestSupport.calendar("America/Los_Angeles")
     private let now = LibraryTestSupport.now
+
+    @Test(arguments: [false, true])
+    @MainActor func copyConfirmationTakesPrecedenceWhileRetrying(dark: Bool) throws {
+        try HaloFonts.registerBundledFonts()
+        func rowImage(time: String = "10:00", copied: Bool, transcribing: Bool) throws -> CGImage {
+            let row = TimelineRowView(
+                time: time, title: "Dictation", caption: nil, copied: copied, label: "Dictation",
+                transcribing: transcribing, copy: {})
+            let renderer = ImageRenderer(
+                content: row.frame(width: 400, height: 48)
+                    .environment(\.colorScheme, dark ? .dark : .light))
+            renderer.scale = 1
+            return try #require(renderer.cgImage)
+        }
+        func pixels(_ image: CGImage) throws -> Data {
+            let context = try #require(
+                CGContext(
+                    data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                    bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return Data(bytes: try #require(context.data), count: image.width * image.height * 4)
+        }
+        func gutter(_ image: CGImage) throws -> Data {
+            let rect = CGRect(
+                x: HaloTokens.Layout.contentInset, y: 0, width: HaloTokens.Layout.transcriptTimestampGutter,
+                height: CGFloat(image.height))
+            return try pixels(#require(image.cropping(to: rect)))
+        }
+
+        let confirmation = try rowImage(copied: true, transcribing: false)
+        let retryConfirmation = try rowImage(copied: true, transcribing: true)
+        #expect(try pixels(retryConfirmation) == pixels(confirmation))
+        let retryWithoutConfirmation = try rowImage(copied: false, transcribing: true)
+        #expect(try pixels(retryWithoutConfirmation) != pixels(confirmation))
+        let idle = try rowImage(copied: false, transcribing: false)
+        #expect(try pixels(retryWithoutConfirmation) != pixels(idle))
+        let timestamp = try gutter(idle)
+        let blank = try rowImage(time: "", copied: false, transcribing: false)
+        #expect(try timestamp != gutter(blank), "The sampled gutter must contain a visible timestamp.")
+        let replaced = try rowImage(time: "Copied", copied: true, transcribing: false)
+        #expect(try timestamp != gutter(replaced), "The sample must detect replacing the timestamp with Copied.")
+        for image in [confirmation, retryConfirmation, retryWithoutConfirmation] {
+            #expect(try gutter(image) == timestamp, "Copy and retry must preserve the time gutter.")
+        }
+    }
 
     @Test func dayHeadersAtTheFixedInstant() {
         let snapshot = LibrarySnapshot(dictations: [

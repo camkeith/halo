@@ -22,7 +22,7 @@ struct LibraryTimelineView: View {
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                        copy: copyAction(row.kind, row.itemID, actions: actions),
+                        copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
                         open: open
                     )
                     .ledgerRow(selected: state.selection.contains(row.id), open: open)
@@ -38,7 +38,7 @@ struct LibraryTimelineView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand { copySelection(state: state, actions: actions) }
+        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
     }
 
 }
@@ -142,9 +142,9 @@ struct Keycap: View {
 /// Dictations list): the start time in a Martian Mono gutter, the title on one line over the caption (the kind, a
 /// note's folder or a dictation's app) or the search excerpt, and on the right a Martian Mono column with the length
 /// over the state (a dictation's marker with its glyph, or its fineness), as DESIGN.md's ledger puts the duration and
-/// the summary state. A copied row's time cross-fades to a checkmark for `quick` (D3). A row that can be copied shows
-/// Copy in a slot at its trailing edge while the pointer is over it or the row has the focused selection; the slot is
-/// reserved on every row, so the column never moves. The words turn `onGraphite` on the focused graphite selection
+/// the summary state. A row that can be copied shows Copy in a trailing slot while hovered or focused and keeps the
+/// slot visible while its copy confirmation is active. The slot is reserved on every row so the column never moves.
+/// The words turn `onGraphite` on the focused graphite selection
 /// (`RowInk`, `ledgerRow`).
 struct TimelineRowView: View {
     enum Caption {
@@ -180,26 +180,17 @@ struct TimelineRowView: View {
 
     @Environment(\.ledgerSelected) private var selected
     @Environment(\.ledgerOnGraphite) private var onGraphite
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            ZStack(alignment: .leading) {
-                Text(time)
-                    .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
-                    .opacity(copied ? 0 : 1)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                    .opacity(copied ? 1 : 0)
-            }
-            .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: copied)
-            .frame(minWidth: gutter, alignment: .leading)
+            Text(time)
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
+                .frame(minWidth: gutter, alignment: .leading)
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                 Text(onSelection(title))
                     .haloTextStyle(excerptTitle ? HaloTokens.Typography.body : HaloTokens.Typography.headline)
@@ -258,23 +249,10 @@ struct TimelineRowView: View {
     /// Copy, or the Writing motion while a transcription runs, in a slot every row reserves.
     @ViewBuilder private var trailingSlot: some View {
         ZStack {
-            if transcribing {
+            if let copy, copied || !transcribing {
+                LedgerCopyButton(copied: copied, hovered: hovering, action: copy)
+            } else if transcribing {
                 TranscribingMark(size: 16)
-            } else if let copy {
-                let shown = hovering || onGraphite
-                Button(action: copy) {
-                    Image(systemName: "doc.on.doc")
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                }
-                .buttonStyle(.borderless)
-                .help("Copy")
-                .opacity(shown ? 1 : 0)
-                .allowsHitTesting(shown)
-                .animation(
-                    reduceMotion
-                        ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
-                        : .easeInOut(duration: HaloTokens.Motion.quick),
-                    value: shown)
             }
         }
         .frame(width: Self.trailingSlot, alignment: .trailing)
@@ -318,9 +296,57 @@ struct LedgerColumn: View {
     }
 }
 
+struct DictationCopyGlyph: View {
+    let copied: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "doc.on.doc").opacity(copied ? 0 : 1)
+            Image(systemName: "checkmark").opacity(copied ? 1 : 0)
+        }
+        .animation(
+            reduceMotion
+                ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                : .easeInOut(duration: HaloTokens.Motion.quick),
+            value: copied
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LedgerCopyButton: View {
+    let copied: Bool
+    let hovered: Bool
+    let action: @MainActor () -> Void
+
+    @Environment(\.ledgerOnGraphite) private var onGraphite
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shown = hovered || onGraphite || copied
+        Button(action: action) {
+            DictationCopyGlyph(copied: copied)
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(copied ? DictationsCopy.copied : DictationsCopy.copy)
+        .help(DictationsCopy.copy)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(
+            reduceMotion
+                ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                : .easeInOut(duration: HaloTokens.Motion.quick),
+            value: shown
+        )
+    }
+}
+
 /// Copy for a dictation row, which has text to copy; nil for other kinds.
-@MainActor func copyAction(_ kind: ItemKind, _ id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
-    guard kind == .dictation else { return nil }
+@MainActor func copyAction(_ hasCopyText: Bool, id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
+    guard hasCopyText else { return nil }
     return { actions.copyDictations([id]) }
 }
 
@@ -371,10 +397,16 @@ extension View {
 
 /// Edit › Copy on the selection: the dictations' text, in row order (D3). The App writes the pasteboard after the
 /// store answers, so the empty provider list here never races it.
-@MainActor func copySelection(state: LibraryWindowState, actions: LibraryActions) -> [NSItemProvider] {
-    let ids = state.selectedDictationIDs
-    if !ids.isEmpty { actions.copyDictations(ids) }
-    return []
+@MainActor func copySelectionCommand(state: Binding<LibraryWindowState>, actions: LibraryActions)
+    -> (() -> [NSItemProvider])?
+{
+    let current = state.wrappedValue
+    guard !current.selection.isEmpty, !current.selectedDictationIDs.isEmpty else { return nil }
+    return {
+        let ids = state.wrappedValue.selectedDictationIDs
+        if !ids.isEmpty { actions.copyDictations(ids) }
+        return []
+    }
 }
 
 /// The row context menu (D3, D6): Open and Copy, then the note actions only when Notes ship. A note action is
@@ -387,10 +419,7 @@ struct RowMenu: View {
 
     var body: some View {
         let ordered = state.visibleRowIDs.filter(ids.contains).compactMap(LibraryWindowState.route(rowID:))
-        let dictations = ordered.compactMap { route -> String? in
-            guard case .item(.dictation, let id) = route else { return nil }
-            return id
-        }
+        let dictations = state.copyableDictationIDs(in: ordered)
         let notes = ordered.compactMap { route -> String? in
             guard case .item(.note, let id) = route else { return nil }
             return id
@@ -448,6 +477,7 @@ struct LibraryTableView: View {
     var body: some View {
         let showsNotes = state.registry.showsNoteActions
         let kinds = state.currentKinds.intersection(state.registry.kinds(in: state.section))
+        let createdWidth: CGFloat = kinds.contains(.dictation) ? 168 : 140
         Table(of: ListRow.self, selection: $state.selection, sortOrder: sortOrder) {
             TableColumn("Title", value: \.title) { row in
                 cell(row) {
@@ -473,21 +503,22 @@ struct LibraryTableView: View {
             }
             TableColumn("Created", value: \.createdAt) { row in
                 cell(row) {
-                    ZStack(alignment: .leading) {
+                    HStack(spacing: HaloTokens.Spacing.xs) {
                         Text(row.created)
                             .haloTextStyle(HaloTokens.Typography.monoMeta)
                             .monospacedDigit()
                             .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                            .opacity(state.copied.contains(row.id) ? 0 : 1)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                            .opacity(state.copied.contains(row.id) ? 1 : 0)
+                        if let copy = copyAction(row.hasCopyText, id: row.itemID, actions: actions) {
+                            Spacer(minLength: 0)
+                            LedgerCopyButton(
+                                copied: state.copied.contains(row.id), hovered: hoveredID == row.id, action: copy
+                            )
+                            .frame(width: TimelineRowView.trailingSlot, alignment: .trailing)
+                        }
                     }
-                    .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: state.copied.contains(row.id))
                 }
             }
-            .width(min: 140, ideal: 140)
+            .width(min: createdWidth, ideal: createdWidth)
             if showsNotes {
                 TableColumn("Folder") { row in
                     cell(row) { descriptionCell(row.folder).lineLimit(1) }
@@ -528,7 +559,7 @@ struct LibraryTableView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand { copySelection(state: state, actions: actions) }
+        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
     }
 
     private func cell<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {

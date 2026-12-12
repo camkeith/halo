@@ -238,17 +238,19 @@ import Testing
             rawText: "Book the venue walkthrough.", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("io.github.camkeith.halo.tests.\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
+        let copyClock = TestClock()
         let model = LibraryWindowModel(
             store: store.store, defaults: LibraryTestStore.defaults(), pasteboard: pasteboard,
-            calendar: LibraryFixtures.calendar)
+            calendar: LibraryFixtures.calendar, copyClock: copyClock)
         var announced: [String] = []
         model.announce = { announced.append($0) }
         await model.storeOpened()
         #expect(model.state.load == .ready)
 
-        model.state.selection = [
+        let selected: Set<String> = [
             LibraryWindowState.rowID(.dictation, older), LibraryWindowState.rowID(.dictation, newer),
         ]
+        model.state.selection = selected
         // The Timeline draws newest first, so the newer row comes first.
         #expect(model.state.selectedDictationIDs == [newer, older])
         await model.copyDictations(model.state.selectedDictationIDs)
@@ -258,6 +260,128 @@ import Testing
             model.state.copied == [
                 LibraryWindowState.rowID(.dictation, newer), LibraryWindowState.rowID(.dictation, older),
             ])
+
+        try await waitUntil { copyClock.sleepers == 2 }
+        copyClock.advance(by: .seconds(1))
+        let missing = UUID().uuidString.lowercased()
+        await model.copyDictations([newer, missing])
+        #expect(pasteboard.string(forType: .string) == "Book the venue walkthrough.")
+        #expect(announced == ["Copied 2 dictations", "Copied"])
+        #expect(model.state.selection == selected && model.state.copied == selected)
+        try await waitUntil { copyClock.sleepers == 2 }
+        await model.copyDictations([missing])
+        #expect(announced == ["Copied 2 dictations", "Copied"])
+        copyClock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied == [LibraryWindowState.rowID(.dictation, newer)] }
+        copyClock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied.isEmpty }
+        #expect(model.state.selection == selected)
+    }
+
+    @Test func copyingAnotherRowKeepsEachConfirmationUntilItsOwnDeadline() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let first = try await fixture.store.insertDictation(
+            rawText: "First", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let second = try await fixture.store.insertDictation(
+            rawText: "Second", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let board = NSPasteboard(name: .init("halo-library-copy-overlap-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let clock = TestClock()
+        let model = LibraryWindowModel(
+            store: fixture.store, defaults: LibraryTestStore.defaults(), pasteboard: board, copyClock: clock)
+        model.announce = { _ in }
+        await model.storeOpened()
+        let firstRow = LibraryWindowState.rowID(.dictation, first)
+        let secondRow = LibraryWindowState.rowID(.dictation, second)
+        model.state.selection = [firstRow]
+        await model.copyDictations([first])
+        try await waitUntil { clock.sleepers == 1 }
+        clock.advance(by: .seconds(1))
+        await model.copyDictations([second])
+        #expect(model.state.copied == [firstRow, secondRow])
+        #expect(model.state.selection == [firstRow])
+        #expect(board.string(forType: .string) == "Second")
+        try await waitUntil { clock.sleepers == 2 }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied == [secondRow] }
+        clock.advance(by: .seconds(1))
+        try await waitUntil { model.state.copied.isEmpty }
+        #expect(model.state.selection == [firstRow])
+    }
+
+    @Test func homeAndSearchCopyOnlyRowsWithStoredText() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let legacy = try await store.insertDictation(rawText: " \n", cleanedText: nil, bundleID: nil, createdAt: now)
+        let second = try await store.insertDictation(
+            rawText: "Second", cleanedText: nil, bundleID: nil, createdAt: now.addingTimeInterval(-2))
+        let audio = try await DictationsModelTests().untranscribed(store, at: now.addingTimeInterval(-1))
+        let payload = "\nDictation  "
+        let text = try await store.insertDictation(rawText: payload, cleanedText: "\t", bundleID: nil, createdAt: now)
+        let board = NSPasteboard(name: .init("halo-library-availability-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let model = LibraryWindowModel(store: store, defaults: LibraryTestStore.defaults(), pasteboard: board)
+        var announcements: [String] = []
+        model.announce = { announcements.append($0) }
+        await model.storeOpened()
+        let timeline = model.state.timelineDays.flatMap(\.rows)
+        #expect(Set(timeline.map(\.itemID)) == [legacy, audio, text, second])
+        #expect(timeline.filter(\.hasCopyText).map(\.itemID) == [text, second])
+        #expect(model.state.listRows.filter(\.hasCopyText).map(\.itemID) == [text, second])
+
+        let textRow = LibraryWindowState.rowID(.dictation, text)
+        let audioRows = Set([legacy, audio].map { LibraryWindowState.rowID(.dictation, $0) })
+        model.state.selection = audioRows
+        #expect(model.state.selectedDictationIDs.isEmpty)
+        let originalCount = board.changeCount
+        await model.copyDictations([audio, legacy])
+        #expect(board.changeCount == originalCount)
+        #expect(announcements.isEmpty)
+        #expect(model.state.copied.isEmpty)
+
+        model.state.lens.query = "type:dictation"
+        try await waitUntil { model.state.search?.query == "type:dictation" }
+        let searchRows = try #require(model.state.search?.groups.first?.rows)
+        #expect(Set(searchRows.map(\.itemID)) == [legacy, audio, text, second])
+        #expect(
+            searchRows.filter { model.state.item($0.kind, $0.itemID)?.hasCopyText == true }.map(\.itemID) == [
+                text, second,
+            ])
+        let secondRow = LibraryWindowState.rowID(.dictation, second)
+        model.state.selection = audioRows.union([textRow, secondRow])
+        #expect(model.state.selectedDictationIDs == [text, second])
+        await model.copyDictations([legacy, text, audio, second])
+        #expect(board.string(forType: .string) == payload + "\n\nSecond")
+        #expect(model.state.copied == [textRow, secondRow])
+        #expect(announcements == ["Copied 2 dictations"])
+
+        try await store.deleteDictation(id: second)
+        await model.copyDictations([second])
+        #expect(announcements == ["Copied 2 dictations"])
+        await model.reload()
+        try await waitUntil { model.state.search?.groups.first?.rows.count == 3 }
+        #expect(model.state.selectedDictationIDs == [text])
+    }
+
+    @Test func refusedRowCopyDoesNotConfirm() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let id = try await store.store.insertDictation(
+            rawText: "verse to copy", cleanedText: nil, bundleID: nil, createdAt: LibraryFixtures.now)
+        let model = LibraryWindowModel(
+            store: store.store, defaults: LibraryTestStore.defaults(),
+            pasteboard: DictationsModelTests.RefusingPasteboard(), calendar: LibraryFixtures.calendar)
+        var announced: [String] = []
+        model.announce = { announced.append($0) }
+        await model.storeOpened()
+        try #require(model.state.load == .ready)
+
+        await model.copyDictations([id])
+        #expect(model.state.copied.isEmpty)
+        #expect(announced.isEmpty)
     }
 
     // MARK: Undo and Redo (D12)
