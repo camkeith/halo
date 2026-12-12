@@ -254,6 +254,10 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The capture's smoothed level in dBFS, for a display link; not observable at display rate (D10).
     public var level: Double { capture.level }
 
+    /// The session-key chords registered right now, which onboarding's conflict probe skips
+    /// (add-onboarding-shortcuts D7).
+    public var sessionHotkeys: Set<SessionHotkey> { registrar?.registeredHotkeys ?? [] }
+
     /// Dual-band levels, gate-open edge and digital silence (add-notch-island D3 inputs 2 and 3).
     public var meterReading: CaptureMeterReading { capture.meterReading }
 

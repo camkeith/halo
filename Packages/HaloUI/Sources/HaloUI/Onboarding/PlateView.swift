@@ -4,13 +4,17 @@ import SwiftUI
 /// The onboarding window's leading plate (design.md D9): Lydite stone with a fixed grain in both appearances,
 /// inset 12 pt from the leading and bottom edges and starting 12 pt below the 28 pt titlebar (so the window
 /// buttons sit on the ground, clear of its corner), with the xl radius, holding the glossy mark, the step index
-/// and the model ledger (D8).
+/// and the model ledger (D8). While a microphone session shows (the Microphone step's meter, Try it's recording,
+/// writing, result or message), the glossy mark crossfades to the bar's live mark (onboarding-live-mark D4).
 public struct PlateView: View {
     private let state: OnboardingViewState
     private let actions: OnboardingActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: Double
+    /// The live mark's model and the input it was last stepped with (onboarding-live-mark D4).
+    @State private var mark = FloatingBarModel.hidden
+    @State private var markInput: FloatingBarInput.Kind?
 
     @MainActor private static let glossyMark = HaloBrand.glossyMark
     /// The window's titlebar band, which holds the close and minimize buttons.
@@ -25,19 +29,68 @@ public struct PlateView: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+        let input = OnboardingLiveMark.input(for: state)
         VStack(alignment: .leading, spacing: 0) {
-            if let mark = Self.glossyMark {
-                Image(nsImage: mark)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 96, height: 96)
-                    .rotationEffect(.degrees(turn))
-                    .accessibilityHidden(true)
+            if state.currentStep == .shortcuts, let step = state.shortcuts {
+                // The Shortcuts step's demonstration stands where the mark stands (add-onboarding-shortcuts D6).
+                ShortcutsDemoStage(step: step, actions: actions.shortcuts)
                     .padding(.top, HaloTokens.Spacing.xl)
+            } else {
+                ZStack {
+                    if let input {
+                        let shown = shownMark(for: input)
+                        let verdict = state.currentStep == .microphone ? state.levelVerdict : nil
+                        let value = OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict)
+                        LiveMarkView(model: shown, level: liveLevel, ribbonHeight: HaloBrand.plateMarkRibbonHeight)
+                            .frame(width: 96, height: 96)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Halo")
+                            .accessibilityValue(value ?? "", isEnabled: value != nil)
+                            .transition(.opacity)
+                    } else if let glossy = Self.glossyMark {
+                        Image(nsImage: glossy)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 96, height: 96)
+                            .rotationEffect(.degrees(turn))
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: 96, height: 96)
+                .animation(
+                    .easeInOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                    value: input == nil
+                )
+                .padding(.top, HaloTokens.Spacing.xl)
+                .onChange(of: input, initial: true) { _, input in
+                    guard let input else {
+                        mark = .hidden
+                        markInput = nil
+                        return
+                    }
+                    mark = OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date()).model
+                    markInput = input
+                }
+                .task(id: input) {
+                    guard let input,
+                        let after = OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date())
+                            .recheckAfter
+                    else { return }
+                    try? await Task.sleep(for: after)
+                    guard !Task.isCancelled, markInput == input else { return }
+                    // At least the writing delay after finalizing began, so an early wake still shows writing.
+                    let due = (mark.finalizingSince ?? Date()).addingTimeInterval(FloatingBarMotion.writingDelay)
+                    mark =
+                        OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: max(Date(), due))
+                        .model
+                }
             }
+            // The Shortcuts step is a sixth numbered row (add-onboarding-shortcuts D1); these two gaps give back its
+            // 24 pt so the plate stays inside the 520 pt window with Welcome's model checklist.
             StepIndexView(state: state)
-                .padding(.top, HaloTokens.Spacing.xl3)
-            Spacer(minLength: HaloTokens.Spacing.lg)
+                .padding(.top, HaloTokens.Spacing.lg)
+            Spacer(minLength: HaloTokens.Spacing.sm)
             LedgerView(
                 rows: state.ledger, recommendationLine: state.recommendationLine,
                 downloadTitle: state.ledgerDownloadTitle, downloadEnabled: state.ledgerDownloadEnabled,
@@ -64,6 +117,86 @@ public struct PlateView: View {
                 withAnimation(.easeInOut(duration: HaloTokens.Motion.turn)) { turn = 0 }
             }
         }
+    }
+
+    /// The model the live mark draws. The first frame for a new input is already stepped; `onChange` only stores it.
+    private func shownMark(for input: FloatingBarInput.Kind) -> FloatingBarModel {
+        guard input != markInput else { return mark }
+        return OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date()).model
+    }
+
+    /// The live level for the mark's display link: the app's capture when it supplies one (D9), else the state's.
+    private var liveLevel: @MainActor () -> Double {
+        if let level = actions.level { return level }
+        var level = state.level
+        if state.currentStep == .tryIt, case .listening(let tryLevel, _, _) = state.tryPhase { level = tryLevel }
+        return { [level] in level }
+    }
+}
+
+/// The Shortcuts step's stage (add-onboarding-shortcuts D6): the instructed key's cap with Replay, the floating
+/// bar in rehearsal ink (never gold: nothing listens), and the two labels that take ink with the phase they show.
+/// The cap, the bar and the labels are one accessibility element; Replay is its own button.
+private struct ShortcutsDemoStage: View {
+    let step: ShortcutsStepState
+    let actions: ShortcutsStepActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var barVisible: Bool { step.bar.kind != .hidden }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+            // No stack spacing besides the spacer's: `control` `option` and Replay fill the 220 pt column.
+            HStack(spacing: 0) {
+                KeyCapGroup(step.stageCaps, isDown: step.stageKeyDown)
+                    .accessibilityHidden(true)
+                Spacer(minLength: HaloTokens.Spacing.sm)
+                Button(action: actions.replay) {
+                    Label(ShortcutsStepState.replayTitle, systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(HaloButtonStyle(.plain, size: .small))
+            }
+            // An overlay, so the labeled bar (236 pt, wider than the plate's 220 pt column) overhangs the plate's
+            // padding by 8 pt a side instead of widening the plate.
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: FloatingBarFrame.barHeight)
+                .overlay {
+                    if barVisible {
+                        FloatingBarView(
+                            model: step.bar, level: actions.level, pause: {}, hide: {}, rehearsal: true
+                        )
+                        // The bar's transparent shadow room overhangs the plate's padding, not the stage's rows.
+                        .padding(-FloatingBarFrame.shadowMargin)
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 2)))
+                    }
+                }
+                .animation(
+                    .easeOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                    value: barVisible
+                )
+                .accessibilityHidden(true)
+            HStack(spacing: HaloTokens.Spacing.sm) {
+                ForEach(Array(step.stageLabels.enumerated()), id: \.offset) { index, label in
+                    if index > 0 { Spacer(minLength: HaloTokens.Spacing.sm) }
+                    Text(label.text)
+                        .haloTextStyle(HaloTokens.Typography.caption)
+                        .foregroundStyle(
+                            (step.stageEmphasis == label.emphasis ? HaloTokens.Color.ink : HaloTokens.Color.ink3).color
+                        )
+                        .animation(
+                            .easeOut(
+                                duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                            value: step.stageEmphasis)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(ShortcutsStepState.demoAccessibilityLabel)
     }
 }
 

@@ -215,6 +215,32 @@ import Testing
         #expect(NSApp.windows.filter { $0.contentViewController is NSTabViewController && $0.isVisible }.count == 1)
     }
 
+    /// Show All Shortcuts… in Settings › Dictation opens the Keyboard Shortcuts window in front of Settings
+    /// (add-onboarding-shortcuts D12, task 8.3).
+    @Test func showAllShortcutsOpensTheKeyboardShortcutsWindow() throws {
+        let world = FakeWorld()
+        var sources = Self.sources(world)
+        let settings = sources.settings
+        let sheet = ShortcutSheetWindowController(
+            makeSheet: {
+                ShortcutSheetInputs.make(settings: settings, globeActs: false, lookup: .fixed(), registry: .shipping)
+            },
+            showSettings: { _ in })
+        sources.showKeyboardShortcuts = { sheet.show() }
+        let controller = SettingsWindowController(sources: sources)
+        controller.show()
+        let settingsWindow = try #require(controller.window)
+        defer { settingsWindow.close() }
+        controller.dictationActions.showAllShortcuts()
+        let window = try #require(sheet.window)
+        defer { WindowSnapshot.dismiss(window) }
+        #expect(window.isVisible)
+        #expect(window.title == "Keyboard Shortcuts")
+        #expect(window !== settingsWindow)
+        // No z-order check: in the test host, which is not the active app, `NSApp.orderedWindows` listed Settings
+        // ahead of a window ordered front after it. `show()` orders the window front with makeKeyAndOrderFront.
+    }
+
     @Test func eachFormFillsTheWindow() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
         defer { window.close() }

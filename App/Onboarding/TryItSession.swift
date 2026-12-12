@@ -22,8 +22,9 @@ struct TryItCleanup {
     var clock: any InsertionClock = SystemInsertionClock()
 }
 
-/// The Try it step's local test (design.md D2, D10): Fn or Control and Option while the onboarding window is key,
-/// or the Hold to Talk control, records through the running capture, streams 16 kHz audio to the speech service
+/// The Try it step's local test (design.md D2, D10): the stored dictation key while the onboarding window is key,
+/// read through a `KeyMapper` built from the stored key, the fallback chord and VoiceOver (add-onboarding-shortcuts
+/// D14), or the Hold to Talk control, records through the running capture, streams 16 kHz audio to the speech service
 /// and shows the words, cleaned the way dictation cleans them (add-dictation-cleanup D15, no caret context), with the
 /// time from stop to cleaned text. The text lives only in `phase` and is never logged or stored; the language is the
 /// stored dictation language `dictation.language` (add-dictation D12).
@@ -49,7 +50,7 @@ struct TryItCleanup {
     private(set) var fastest: Double?
 
     private enum Activity: Equatable { case idle, recording, writing }
-    /// What started a recording: a key (Fn or Control and Option) or the Hold to Talk control.
+    /// What started a recording: the dictation key (or the fallback chord) or the Hold to Talk control.
     private enum Source { case key, control }
 
     private var activity = Activity.idle
@@ -81,7 +82,9 @@ struct TryItCleanup {
     @ObservationIgnored private var capTask: Task<Void, Never>?
     /// The press that stopped a hands-free recording; its release does nothing.
     @ObservationIgnored private var swallowRelease = false
-    @ObservationIgnored private var chordDown = false
+    @ObservationIgnored private let voiceOver: @MainActor () -> Bool
+    /// Built from the stored settings when the monitor installs, so a key chosen since then applies (D14).
+    @ObservationIgnored private var mapper: KeyMapper?
     @ObservationIgnored private var keyMonitor: Any?
 
     init(
@@ -93,7 +96,8 @@ struct TryItCleanup {
         clock: any Clock<Duration> = ContinuousClock(),
         minimumHold: Duration = .milliseconds(300),
         cap: Duration = .seconds(15),
-        meterInterval: Duration = .milliseconds(33)
+        meterInterval: Duration = .milliseconds(33),
+        voiceOver: @escaping @MainActor () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
     ) {
         self.capture = capture
         self.transcriber = transcriber
@@ -104,6 +108,7 @@ struct TryItCleanup {
         self.minimumHold = minimumHold
         self.cap = cap
         self.meterInterval = meterInterval
+        self.voiceOver = voiceOver
     }
 
     isolated deinit {
@@ -139,12 +144,12 @@ struct TryItCleanup {
 
     // MARK: Input (design.md D10 "Keys and the control")
 
-    /// Fn, or Control and Option, went down.
+    /// The dictation key, or the fallback chord, went down.
     func keyDown() {
         press(.key)
     }
 
-    /// Fn, or Control and Option, came up: a hold shorter than `minimumHold` is not sent.
+    /// The key or the chord came up: a hold shorter than `minimumHold` is not sent.
     func keyUp() {
         release(.key)
     }
@@ -367,12 +372,19 @@ struct TryItCleanup {
 
     // MARK: Keys (design.md D10)
 
-    /// Watches Fn, Control and Option and Esc in the onboarding window while Try it is visible. A local monitor
-    /// sees only Halo's own events, so it needs no Input Monitoring.
+    /// Watches the dictation key and Esc in the onboarding window while Try it is visible. A local monitor sees only
+    /// Halo's own events, so it needs no Input Monitoring.
     func installKeyMonitor() {
         guard keyMonitor == nil else { return }
+        mapper = nil
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
-            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            let consumed = MainActor.assumeIsolated {
+                guard let self, let window = event.window, window.isKeyWindow,
+                    window.identifier == OnboardingWindowController.identifier,
+                    let read = PracticeKeyReader(event)
+                else { return false }
+                return self.handleKey(read)
+            }
             return consumed ? nil : event
         }
     }
@@ -380,41 +392,29 @@ struct TryItCleanup {
     func removeKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
-        chordDown = false
+        mapper = nil
     }
 
-    /// Fn is key code 63 with `.function`; the chord is Control and Option both down. Esc while recording
-    /// cancels and is consumed (returns true). Events count only while the onboarding window is key.
-    private func handle(_ event: NSEvent) -> Bool {
-        guard let window = event.window, window.isKeyWindow,
-            window.identifier == OnboardingWindowController.identifier
-        else { return false }
-        switch event.type {
-        case .flagsChanged:
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if event.keyCode == 63 {
-                flags.contains(.function) ? keyDown() : keyUp()
-            } else {
-                // VoiceOver's own modifier is Control and Option, so the chord is left to it while it runs.
-                let chord = flags.contains([.control, .option]) && !NSWorkspace.shared.isVoiceOverEnabled
-                if chord, !chordDown {
-                    chordDown = true
-                    keyDown()
-                } else if !chord, chordDown {
-                    chordDown = false
-                    keyUp()
-                }
-            }
-            return false
-        case .keyDown:
-            if event.keyCode == 53, activity == .recording {
-                cancel()
-                return true
-            }
-            otherKey()
-            return false
-        default:
-            return false
+    /// One key event of the onboarding window while it is key, through a `KeyMapper` built from the stored key,
+    /// the fallback chord and VoiceOver (add-onboarding-shortcuts D14), as the global hotkey reads it. Esc while
+    /// recording cancels and is consumed (returns true).
+    func handleKey(_ read: PracticeKeyReader) -> Bool {
+        if read.kind == .keyDown, read.keyCode == 53, activity == .recording {
+            cancel()
+            return true
         }
+        var mapper = self.mapper ?? KeyMapper()
+        mapper.key = settings.key
+        mapper.controlOption = settings.controlOption
+        mapper.voiceOverRunning = voiceOver()
+        defer { self.mapper = mapper }
+        guard case .input(let input) = mapper.map(read.keyEvent) else { return false }
+        switch input {
+        case .keyDown: keyDown()
+        case .keyUp: keyUp()
+        case .otherKey: otherKey()
+        default: break
+        }
+        return false
     }
 }

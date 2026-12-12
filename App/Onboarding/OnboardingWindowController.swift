@@ -56,6 +56,15 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         super.init()
         window.delegate = self
         window.center()
+        // Change on the Shortcuts step opens a recorder; it takes focus once drawn, so recording starts at once
+        // (add-onboarding-shortcuts D8). KeyboardShortcuts keeps a new recorder from focusing until its next turn.
+        model.focusRecorder = { [weak window] in
+            Task { @MainActor [weak window] in
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let window, let field = Self.searchField(in: window.contentView) else { return }
+                window.makeFirstResponder(field)
+            }
+        }
         // Hiding Halo hides the window, so the microphone and the live checks stop with it (design.md D10).
         let center = NotificationCenter.default
         hideObservers = [
@@ -95,6 +104,16 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     func windowDidDeminiaturize(_ notification: Notification) {
         resumeIfShowing()
+    }
+
+    /// The first search field under `view`: the Shortcuts step's open recorder is the window's only one.
+    static func searchField(in view: NSView?) -> NSSearchField? {
+        guard let view else { return nil }
+        if let field = view as? NSSearchField { return field }
+        for subview in view.subviews {
+            if let field = searchField(in: subview) { return field }
+        }
+        return nil
     }
 
     private func resumeIfShowing() {

@@ -166,13 +166,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let settingsItem = NSMenuItem(
             title: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: "")
         let diagnosticsItem = NSMenuItem(title: "Diagnostics…", action: #selector(showDiagnostics), keyEquivalent: "")
+        /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D13).
+        let shortcutsItem = NSMenuItem(
+            title: "Keyboard Shortcuts…", action: #selector(showShortcuts), keyEquivalent: "")
 
         var actions: Actions?
         /// The dictation key's name, used for the Start dictation accessibility label.
         var chord = "Fn"
+        /// How to start dictating with the instructed key, under Start or Stop Dictation, from the shortcut sheet
+        /// (add-onboarding-shortcuts D13); nil shows none.
+        var subtitle: String?
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
+        var openShortcuts: () -> Void = {}
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true
@@ -195,21 +202,25 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             hideItem.setAccessibilityLabel(hideItem.title)
             insertItem.setAccessibilityLabel(insertItem.title)
             cancelItem.setAccessibilityLabel(cancelItem.title)
+            // Esc cancels a dictation wherever the user is (add-onboarding-shortcuts D13).
+            cancelItem.keyEquivalent = KeyChord.escape
+            cancelItem.keyEquivalentModifierMask = []
             pasteItem.setAccessibilityLabel("Paste last dictation again")
             copyItem.setAccessibilityLabel("Copy last dictation")
-            for item in [leadItem, recoveredItem] + dictationItems + [openItem, diagnosticsItem]
+            for item in [leadItem, recoveredItem] + dictationItems + [openItem, shortcutsItem, diagnosticsItem]
             where item.action != nil {
                 item.target = self
             }
             for item in [leadItem, recoveredItem] + dictationItems { menu.addItem(item) }
             menu.addItem(.separator())
-            for item in [openItem, settingsItem, diagnosticsItem] { menu.addItem(item) }
+            for item in [openItem, settingsItem, shortcutsItem, diagnosticsItem] { menu.addItem(item) }
             menu.addItem(.separator())
             menu.addItem(
                 NSMenuItem(title: "Quit Halo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         }
 
-        /// Shows the layout, the dictation content and the recorded chords of Paste and Copy Last.
+        /// Shows the layout, the dictation content, the instructed key's subtitle and the recorded chords of Start or
+        /// Stop (Toggle), Pause, Paste Last and Copy Last.
         func update(layout: Layout, onboardingComplete: Bool, content: Content, shortcuts: ShortcutLookup) {
             self.onboardingComplete = onboardingComplete
             self.content = content
@@ -220,6 +231,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             diagnosticsItem.isHidden = !layout.showsDiagnostics
             let dictation = actions != nil
             dictationItem.title = content.dictationTitle
+            dictationItem.subtitle = subtitle
             dictationItem.isHidden = !dictation
             pauseItem.title = content.pauseTitle ?? ""
             pauseItem.isHidden = !dictation || content.pauseTitle == nil
@@ -231,6 +243,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             pauseItem.setAccessibilityLabel(
                 content.pauseTitle == "Resume Dictation" ? "Resume dictation" : "Pause dictation")
             for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }
+            DictationShortcuts.apply(shortcuts.menuKey(.toggleDictation), to: dictationItem)
+            DictationShortcuts.apply(shortcuts.menuKey(.pauseDictation), to: pauseItem)
             DictationShortcuts.apply(shortcuts.menuKey(.pasteLastTranscript), to: pasteItem)
             DictationShortcuts.apply(shortcuts.menuKey(.copyLastTranscript), to: copyItem)
             DictationShortcuts.apply(shortcuts.menuKey(.teachHalo), to: teachItem)
@@ -279,6 +293,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if let id = content.recoveredID { openRecovered(id) }
         }
         @objc private func showDiagnostics() { openDiagnostics() }
+        @objc private func showShortcuts() { openShortcuts() }
     }
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

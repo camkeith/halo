@@ -3,32 +3,65 @@ import QuartzCore
 
 /// The live hourglass. Listening fills it from the bottom. Writing strokes one gold streak around the
 /// centerline. Ready fills the lower lobe and turns the ribbon halfway, once, while the fill mask stays
-/// upright. Paused freezes the mask and fades to ink-3. No shadow and no filter: gold is the ribbon, not a glow.
+/// upright. Paused freezes the mask and fades to ink-3. A notice is the still ink-3 ribbon with no gold. No shadow
+/// and no filter: gold is the ribbon, not a glow. A model with `reduceMotion` set gets per-state stills instead:
+/// the level steps without easing, writing is the full matte gold ribbon, ready plays no turn and paused does not fade.
+/// In rehearsal (the onboarding demo and practice, which do not listen) the same shapes and motion draw in
+/// `HourglassPalette.rehearsal`, never gold (add-onboarding-shortcuts D6).
 final class HourglassMarkView: NSView {
     var level: (@MainActor () -> Double)?
+    var rehearsal = false {
+        didSet {
+            guard rehearsal != oldValue else { return }
+            applyColors(gold: colorsAreGold)
+        }
+    }
+    private var palette: HourglassPalette { HourglassPalette.of(rehearsal: rehearsal) }
+
+    /// The ribbon's height in points, centred in the bounds. Paths are rebuilt at this size, never scaled by a
+    /// layer transform. Timings do not change with size.
+    var ribbonHeight: CGFloat = HourglassSamples.canvas {
+        didSet {
+            guard ribbonHeight != oldValue else { return }
+            applyGeometry()
+            layoutLayers()
+            setFill(fillFraction)
+            if streakWanted {
+                stopStreak()
+                startStreak()
+            }
+            needsLayout = true
+        }
+    }
+    /// True while the display link samples the level (listening only).
+    var isSampling: Bool { link != nil }
     private var kind: FloatingBarKind?
+    private var reduced = false
+    /// The fill the level mask shows, kept so a new ribbon height can redraw it.
+    private var fillFraction: CGFloat = 0
     /// True while finalizing is still showing the listening ribbon, before the streak.
     private var holdingFill = false
     /// The ribbon height to keep during that hold.
     private var heldFill: CGFloat = 0
     /// The last loudness sample the link drew. The stopped floor is never stored here.
     private var sampledFill: CGFloat?
-    private let host = CALayer()
+    // The internal layers below are exposed for LiveMarkTests.
+    let host = CALayer()
     /// Ribbon geometry that turns. The fill mask is not in this layer.
-    private let turn = CALayer()
-    private let ghost = CAGradientLayer()
+    let turn = CALayer()
+    let ghost = CAGradientLayer()
     private let ghostMask = CAShapeLayer()
-    private let ink = CAShapeLayer()
+    let ink = CAShapeLayer()
     /// Stays axis-aligned. Its mask is the lower-lobe window.
     private let goldWindow = CALayer()
-    private let levelMask = CALayer()
+    let levelMask = CALayer()
     /// The gold ribbon, turned with `turn` and clipped by `levelMask`.
     private let goldTurn = CALayer()
-    private let gold = CAGradientLayer()
+    let gold = CAGradientLayer()
     private let goldMask = CAShapeLayer()
     private let streakHost = CALayer()
     private let streakMask = CAShapeLayer()
-    private let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
+    let streaks = [CAShapeLayer(), CAShapeLayer(), CAShapeLayer()]
     nonisolated(unsafe) private var link: CADisplayLink?
     private var colorsAreGold = true
     /// Kept when the view leaves its window, so the streak can resume without another model update.
@@ -82,6 +115,7 @@ final class HourglassMarkView: NSView {
         if host.bounds.isEmpty { layoutLayers() }
         let previous = kind
         let wasHolding = holdingFill
+        let wasReduced = reduced
         let hold = Self.holdsListeningFill(model)
         if hold, !wasHolding {
             // The link has the ribbon on screen. model.fill is the reducer's freeze, used when
@@ -90,7 +124,8 @@ final class HourglassMarkView: NSView {
         }
         holdingFill = hold
         kind = model.kind
-        guard previous != model.kind else {
+        reduced = model.reduceMotion
+        guard previous != model.kind || wasReduced != reduced else {
             if case .listening = model.kind, hold != wasHolding {
                 if hold {
                     stopLink()
@@ -99,7 +134,7 @@ final class HourglassMarkView: NSView {
                     setFillFromLevel()
                     startLink()
                 }
-            } else if case .writing = model.kind, streakWanted != model.showStreak {
+            } else if case .writing = model.kind, !reduced, streakWanted != model.showStreak {
                 streakWanted = model.showStreak
                 if model.showStreak { startStreak() } else { stopStreak() }
             }
@@ -108,6 +143,8 @@ final class HourglassMarkView: NSView {
         switch model.kind {
         case .listening:
             showListening()
+        case .writing where reduced:
+            showReducedWriting()
         case .writing where model.showStreak:
             showWriting()
         case .writing:
@@ -115,8 +152,10 @@ final class HourglassMarkView: NSView {
         case .ready:
             showReady()
         case .paused:
-            showPaused()
-        case .notice, .hidden:
+            showPaused(frozenFill: sampledFill ?? model.fill)
+        case .notice:
+            showWriting(streak: false)
+        case .hidden:
             stopLink()
             streakWanted = false
             stopStreak()
@@ -164,6 +203,26 @@ final class HourglassMarkView: NSView {
         if streak { startStreak() } else { stopStreak() }
     }
 
+    /// Reduce Motion's writing still: the full matte gold ribbon, like the bar's processing glyph, so it never
+    /// reads as the ink-3 failure still.
+    private func showReducedWriting() {
+        stopLink()
+        streakWanted = false
+        stopStreak()
+        resetTurn()
+        removeColorFades()
+        colorsAreGold = true
+        applyColors(gold: true)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ghost.opacity = 0
+        gold.opacity = 1
+        ink.opacity = 0
+        goldWindow.isHidden = false
+        CATransaction.commit()
+        setFill(1)
+    }
+
     private func showReady() {
         stopLink()
         streakWanted = false
@@ -179,14 +238,35 @@ final class HourglassMarkView: NSView {
         goldWindow.isHidden = false
         CATransaction.commit()
         setFill(FloatingBarMotion.lowerLobeFraction)
-        playTurn()
+        if reduced {
+            resetTurn()
+        } else {
+            playTurn()
+        }
     }
 
-    private func showPaused() {
+    /// `frozenFill` is the last sampled fill, or the model's for a new view that never sampled (a Reduce Motion
+    /// change while paused builds one), so the frozen meter is never empty.
+    private func showPaused(frozenFill: CGFloat) {
         stopLink()
         streakWanted = false
         stopStreak()
-        fadeFillsToInk()
+        setFill(frozenFill)
+        if reduced {
+            removeColorFades()
+            colorsAreGold = false
+            let inkColor = resolve(HaloTokens.Color.ink3)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ghost.colors = [inkColor, inkColor]
+            ghost.opacity = Float(FloatingBarMotion.ghostOpacity)
+            gold.colors = [inkColor, inkColor]
+            gold.opacity = 1
+            ink.opacity = 0
+            CATransaction.commit()
+        } else {
+            fadeFillsToInk()
+        }
     }
 
     // MARK: Layers
@@ -202,8 +282,6 @@ final class HourglassMarkView: NSView {
         goldWindow.masksToBounds = false
         layer?.addSublayer(host)
         host.addSublayer(turn)
-        let ribbon = HourglassPath.ribbon()
-        ghostMask.path = ribbon
         ghostMask.fillRule = .nonZero
         ghostMask.fillColor = NSColor.black.cgColor
         ghostMask.shadowOpacity = 0
@@ -211,11 +289,9 @@ final class HourglassMarkView: NSView {
         ghost.shadowOpacity = 0
         configureGradient(ghost)
         turn.addSublayer(ghost)
-        ink.path = ribbon
         ink.fillRule = .nonZero
         ink.shadowOpacity = 0
         turn.addSublayer(ink)
-        goldMask.path = ribbon
         goldMask.fillRule = .nonZero
         goldMask.fillColor = NSColor.black.cgColor
         goldMask.shadowOpacity = 0
@@ -227,15 +303,12 @@ final class HourglassMarkView: NSView {
         goldWindow.addSublayer(goldTurn)
         goldTurn.addSublayer(gold)
         host.addSublayer(goldWindow)
-        streakMask.path = ribbon
         streakMask.fillColor = NSColor.black.cgColor
         streakMask.shadowOpacity = 0
         streakHost.mask = streakMask
         streakHost.isHidden = true
         turn.addSublayer(streakHost)
-        let line = HourglassPath.centerline()
         for shape in streaks {
-            shape.path = line
             shape.fillColor = nil
             shape.lineCap = .round
             shape.lineJoin = .round
@@ -244,12 +317,36 @@ final class HourglassMarkView: NSView {
             shape.opacity = 0
             streakHost.addSublayer(shape)
         }
+        applyGeometry()
         applyColors(gold: true)
     }
 
+    /// Above this ribbon height the mark draws the thick master's silhouette (ribbon and inner faces), so a large
+    /// live mark has the glossy mark's weight; the brand keeps its optical small renditions up to 32 pt.
+    static let silhouetteAbove: CGFloat = 32
+
+    /// The ribbon, its masks and the centerline at `ribbonHeight`, scaled from the 18 pt samples.
+    private func applyGeometry() {
+        var scale = CGAffineTransform(scaleX: scaleFactor, y: scaleFactor)
+        let outline = ribbonHeight > Self.silhouetteAbove ? HourglassPath.silhouette() : nil
+        let ribbon = (outline ?? HourglassPath.ribbon()).copy(using: &scale)
+        let line = HourglassPath.centerline().copy(using: &scale)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for shape in [ghostMask, ink, goldMask, streakMask] {
+            shape.path = ribbon
+        }
+        for shape in streaks {
+            shape.path = line
+        }
+        CATransaction.commit()
+    }
+
+    private var scaleFactor: CGFloat { ribbonHeight / HourglassSamples.canvas }
+
     private func layoutLayers() {
         guard let root = layer else { return }
-        let side = HourglassSamples.canvas
+        let side = ribbonHeight
         let box = CGRect(
             x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
         let local = CGRect(x: 0, y: 0, width: side, height: side)
@@ -277,39 +374,39 @@ final class HourglassMarkView: NSView {
         gradient.endPoint = CGPoint(x: 0.5, y: 0)
     }
 
+    /// `gold` is the fill state (listening, ready); otherwise the writing body color. Rehearsal swaps the tokens.
     private func applyColors(gold useGold: Bool) {
-        let inkColor = resolve(HaloTokens.Color.ink3)
-        let colors = useGold ? markColors() : [inkColor, inkColor]
+        let palette = palette
+        let bodyColor = resolve(palette.body)
+        let colors = useGold ? palette.fill.map(resolve) : [bodyColor, bodyColor]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ghost.colors = colors
         gold.colors = colors
-        ink.fillColor = inkColor
-        let mark = resolve(HaloTokens.Color.markLight)
+        ink.fillColor = bodyColor
+        let streak = resolve(palette.streak)
         for shape in streaks {
-            shape.strokeColor = mark
+            shape.strokeColor = streak
         }
         CATransaction.commit()
     }
 
-    private func markColors() -> [CGColor] {
-        [resolve(HaloTokens.Color.markLight), resolve(HaloTokens.Color.markShadow)]
-    }
-
     private func resolve(_ token: ColorToken) -> CGColor {
-        var color = token.nsColor
+        // The CGColor is taken inside the block: a dynamic colour resolves against the current appearance.
+        var color = token.nsColor.cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            color = token.nsColor
+            color = token.nsColor.cgColor
         }
-        return color.cgColor
+        return color
     }
 
     private func setFill(_ fill: CGFloat) {
-        let height = HourglassSamples.canvas * min(1, max(0, fill))
+        fillFraction = min(1, max(0, fill))
+        let height = ribbonHeight * fillFraction
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        levelMask.bounds = CGRect(x: 0, y: 0, width: HourglassSamples.canvas, height: height)
-        levelMask.position = CGPoint(x: HourglassSamples.canvas / 2, y: height / 2)
+        levelMask.bounds = CGRect(x: 0, y: 0, width: ribbonHeight, height: height)
+        levelMask.position = CGPoint(x: ribbonHeight / 2, y: height / 2)
         CATransaction.commit()
     }
 
@@ -395,15 +492,19 @@ final class HourglassMarkView: NSView {
     }
 
     private func startStreak() {
-        let length = max(HourglassPath.metrics().centerlineLength, 1)
-        let widths = FloatingBarMotion.streakWidths
+        let k = scaleFactor
+        let length = max(HourglassPath.metrics().centerlineLength * k, 1)
+        let widths = (
+            FloatingBarMotion.streakWidths.0 * k, FloatingBarMotion.streakWidths.1 * k,
+            FloatingBarMotion.streakWidths.2 * k
+        )
         let head = length * 0.16
         let specs: [(CGFloat, CGFloat, CGFloat)] = [
             (widths.0, head, 0),
             (widths.1, head * 0.62, head * 0.28),
             (widths.2, head * 0.34, head * 0.55),
         ]
-        let mark = resolve(HaloTokens.Color.markLight)
+        let mark = resolve(palette.streak)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         streakHost.isHidden = false
@@ -474,5 +575,37 @@ final class HourglassMarkView: NSView {
     private static func holdsListeningFill(_ model: FloatingBarModel) -> Bool {
         if case .listening = model.kind, model.finalizingSince != nil { return true }
         return false
+    }
+}
+
+/// The hourglass's colors (add-onboarding-shortcuts D6). Live: the matte gold two-stop fill and an ink-3 body with a
+/// gold streak. Rehearsal, for motion that is not listening: a graphite fill and a `border` body with an `ink`
+/// streak (4.27:1 light, 4.02:1 dark, `rehearsal_streak_3`), so gold keeps meaning only that Halo is listening.
+struct HourglassPalette: Equatable {
+    /// The listening and ready fill, top stop first.
+    let fill: [ColorToken]
+    /// The writing ribbon.
+    let body: ColorToken
+    /// The writing figure-eight.
+    let streak: ColorToken
+
+    static let live = HourglassPalette(
+        fill: [HaloTokens.Color.markLight, HaloTokens.Color.markShadow], body: HaloTokens.Color.ink3,
+        streak: HaloTokens.Color.markLight)
+    static let rehearsal = HourglassPalette(
+        fill: [HaloTokens.Color.graphite, HaloTokens.Color.graphite], body: HaloTokens.Color.border,
+        streak: HaloTokens.Color.ink)
+
+    static func of(rehearsal: Bool) -> HourglassPalette { rehearsal ? .rehearsal : .live }
+
+    /// The tint for a Reduce Motion still in rehearsal: the fill for listening and ready, the body for writing;
+    /// nil keeps the still's own colors (live, paused, notices).
+    func stillTint(for kind: FloatingBarKind) -> ColorToken? {
+        guard self == .rehearsal else { return nil }
+        switch kind {
+        case .listening, .ready: return fill[0]
+        case .writing: return body
+        case .paused, .notice, .hidden: return nil
+        }
     }
 }

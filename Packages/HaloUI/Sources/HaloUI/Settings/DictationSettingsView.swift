@@ -87,9 +87,11 @@ public struct DictationSettingsView: View {
             Picker(state.keyBehaviorTitle, selection: binding(state.keyBehavior, actions.setKeyBehavior)) {
                 ForEach(S.KeyBehavior.allCases) { Text($0.title).tag($0) }
             }
-            Toggle(isOn: binding(state.controlOption, actions.setControlOption)) {
-                Text(S.controlOptionTitle)
-                Text(S.controlOptionFootnote)
+            if state.showsControlOption {
+                Toggle(isOn: binding(state.controlOption, actions.setControlOption)) {
+                    Text(S.controlOptionTitle)
+                    Text(S.controlOptionFootnote)
+                }
             }
             if state.showsKeySpace { Toggle(S.keySpaceTitle, isOn: binding(state.keySpace, actions.setKeySpace)) }
             if let globe = state.globeLine {
@@ -105,6 +107,11 @@ public struct DictationSettingsView: View {
                 }
             }
             LabeledContent(S.cancelTitle, value: S.cancelValue)
+            // A push button: a borderless button in a grouped form draws in a secondary color that reads as disabled.
+            HStack {
+                Button(S.showAllShortcutsTitle, action: actions.showAllShortcuts)
+                Spacer(minLength: 0)
+            }
         }
     }
 

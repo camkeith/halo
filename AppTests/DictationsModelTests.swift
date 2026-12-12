@@ -39,7 +39,7 @@ import Testing
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
-        cleanup: DictationRetryCleanup? = nil
+        cleanup: DictationRetryCleanup? = nil, chord: @escaping @MainActor () -> String = { "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -50,6 +50,7 @@ import Testing
             pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
+                chord: chord,
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
                 isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) },
                 glossary: { personal?.snapshot.glossary ?? .empty },
@@ -409,6 +410,25 @@ import Testing
         #expect(await model.deleteAll() == false)
     }
 
+    @Test(arguments: [false, true])
+    func emptyStateNamesTheInstructedKeyWithAnActingGlobe(_ fallback: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let name = "DictationsModelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = DictationSettings(defaults: defaults, globe: { .emojiAndSymbols })
+        settings.key = .fn
+        settings.controlOption = fallback
+
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { DictationsModel.chordName(settings: settings) })
+        let expected = fallback ? "Control and Option" : "Fn"
+        let sentence = try #require(model.state.emptyKind.sentence)
+        #expect(sentence.hasPrefix("Hold \(expected) in any app and speak."))
+    }
+
     // MARK: Replacements, corrections and learning (add-personalization tasks 9.1 to 9.3)
 
     static let shivon = StoredReplacement(
@@ -753,10 +773,16 @@ import Testing
         #expect(model.state.detail?.markers.isEmpty == true)
     }
 
-    @Test func chordFollowsTheGlobeKey() {
-        #expect(DictationsModel.chordName(key: .fn, globeFree: true) == "Fn")
-        #expect(DictationsModel.chordName(key: .fn, globeFree: false) == "Control and Option")
-        #expect(DictationsModel.chordName(key: .rightOption, globeFree: true) == "Right Option")
+    @Test func chordFollowsTheGlobeKey() throws {
+        let name = "DictationsModelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let free = DictationSettings(defaults: defaults, globe: { .doNothing })
+        let acting = DictationSettings(defaults: defaults, globe: { .emojiAndSymbols })
+        #expect(DictationsModel.chordName(settings: free) == "Fn")
+        #expect(DictationsModel.chordName(settings: acting) == "Control and Option")
+        free.key = .rightOption
+        #expect(DictationsModel.chordName(settings: free) == "Right Option")
     }
 }
 

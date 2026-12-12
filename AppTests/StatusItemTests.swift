@@ -25,9 +25,10 @@ import Testing
 
     /// A menu with every dictation command attached, updated with `dictation`.
     static func menu(
-        _ dictation: Dictation, attention: Bool = false, shortcuts: ShortcutLookup = chords
+        _ dictation: Dictation, attention: Bool = false, shortcuts: ShortcutLookup = chords, subtitle: String? = nil
     ) -> StatusItemController.Menu {
         let menu = StatusItemController.Menu()
+        menu.subtitle = subtitle
         menu.actions = StatusItemController.Actions(
             start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
         menu.update(
@@ -42,7 +43,7 @@ import Testing
         menu.menu.items.filter { !$0.isHidden && !$0.isAlternate }.map { $0.isSeparatorItem ? "-" : $0.title }
     }
 
-    static let tail = ["-", "Open Halo", "Settings…", "Diagnostics…", "-", "Quit Halo"]
+    static let tail = ["-", "Open Halo", "Settings…", "Keyboard Shortcuts…", "Diagnostics…", "-", "Quit Halo"]
 
     @Test func idle() {
         let menu = Self.menu(Dictation(speech: Self.ultraReady))
@@ -362,5 +363,90 @@ import Testing
         // The sidebar's selection binding writes the destination.
         library.state.select(.section(.dictations))
         #expect(!recovery.hasUnseenRecovered)
+    }
+
+    // MARK: Keys in the menu bar menu (add-onboarding-shortcuts D13, task 8.2)
+
+    static let pause = MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift])
+    static let toggle = MenuKeyEquivalent(keyEquivalent: "d", modifierMask: [.control, .option])
+
+    /// The subtitle the sheet names for `key` and `behavior`, as the app sets it.
+    static func subtitle(
+        _ key: DictationSettingsViewState.Key = .fn, _ behavior: DictationSettingsViewState.KeyBehavior = .hold
+    ) -> String {
+        ShortcutSheet.menuSubtitle(key: key, behavior: behavior)
+    }
+
+    @Test func defaultMenuShowsEscOnCancelAndNoKeyOnStart() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady), subtitle: Self.subtitle())
+        #expect(menu.dictationItem.keyEquivalent == "")
+        #expect(menu.cancelItem.keyEquivalent == KeyChord.escape)
+        #expect(menu.cancelItem.keyEquivalentModifierMask == [])
+        #expect(menu.dictationItem.subtitle == "Hold Fn\ndouble-tap to lock")
+    }
+
+    @Test func recordedToggleShowsOnStartAndStop() {
+        var keys: [ShortcutAction: MenuKeyEquivalent] = [.toggleDictation: Self.toggle]
+        let idle = Self.menu(Dictation(), shortcuts: .fixed(menuKeys: keys))
+        #expect(idle.dictationItem.keyEquivalent == "d")
+        #expect(idle.dictationItem.keyEquivalentModifierMask == [.control, .option])
+        let listening = Self.menu(
+            Dictation(state: .listening(.toggle, sessionID: Self.session)), shortcuts: .fixed(menuKeys: keys))
+        #expect(listening.dictationItem.title == "Stop Dictation")
+        #expect(listening.dictationItem.keyEquivalent == "d")
+        keys[.toggleDictation] = nil
+        #expect(Self.menu(Dictation(), shortcuts: .fixed(menuKeys: keys)).dictationItem.keyEquivalent == "")
+    }
+
+    @Test func pauseShowsThePauseChord() {
+        let shortcuts = ShortcutLookup.fixed(menuKeys: [.pauseDictation: Self.pause])
+        let listening = Self.menu(
+            Dictation(state: .listening(.handsFree, sessionID: Self.session)), shortcuts: shortcuts)
+        #expect(!listening.pauseItem.isHidden)
+        #expect(listening.pauseItem.keyEquivalent == " ")
+        #expect(listening.pauseItem.keyEquivalentModifierMask == [.control, .shift])
+        let paused = Self.menu(Dictation(state: .paused(.handsFree, sessionID: Self.session)), shortcuts: shortcuts)
+        #expect(paused.pauseItem.title == "Resume Dictation")
+        #expect(paused.pauseItem.keyEquivalent == " ")
+    }
+
+    @Test func keyboardShortcutsItemFollowsSettingsAndOpensTheWindow() {
+        let menu = Self.menu(Dictation())
+        let titles = Self.titles(menu)
+        let settings = titles.firstIndex(of: "Settings…")
+        #expect(settings.map { titles[$0 + 1] } == "Keyboard Shortcuts…")
+        var opened = 0
+        menu.openShortcuts = { opened += 1 }
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.shortcutsItem))
+        #expect(opened == 1)
+        // Shown without dictation too: the window lists the keys whether or not a dictation runs.
+        let bare = StatusItemController.Menu()
+        bare.update(
+            layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
+            content: Content(), shortcuts: .fixed())
+        #expect(!bare.shortcutsItem.isHidden)
+    }
+
+    @Test func subtitleNamesTheInstructedKey() {
+        #expect(
+            Self.menu(Dictation(), subtitle: Self.subtitle()).dictationItem.subtitle == "Hold Fn\ndouble-tap to lock")
+        let tap = Self.menu(Dictation(), subtitle: Self.subtitle(.rightCommand, .tap))
+        #expect(tap.dictationItem.subtitle == "Tap Right Command\nto start and stop")
+        #expect(Self.menu(Dictation()).dictationItem.subtitle == nil)
+    }
+
+    /// No subtitle widens the menu: with every key and behavior, the menu is as wide as without a subtitle. The
+    /// menu's own layout measures it, in the font AppKit draws subtitles in.
+    @Test func longestSubtitlesDoNotWidenTheMenu() {
+        let dictation = Dictation(transcript: Self.transcript, speech: Self.ultraReady)
+        let base = Self.menu(dictation).menu.size.width
+        #expect(base > 0)
+        for key in DictationSettingsViewState.Key.allCases {
+            for behavior in DictationSettingsViewState.KeyBehavior.allCases {
+                let subtitle = Self.subtitle(key, behavior)
+                let width = Self.menu(dictation, subtitle: subtitle).menu.size.width
+                #expect(width <= base, "\(subtitle) widens the menu from \(base) to \(width)")
+            }
+        }
     }
 }

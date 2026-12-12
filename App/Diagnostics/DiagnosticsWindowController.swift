@@ -212,7 +212,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+            key: dictation?.settings.instructedKey ?? .fn, listener: dictation?.controller.listener ?? .off)
     }
 }
 

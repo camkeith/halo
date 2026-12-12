@@ -2,6 +2,7 @@
     import AVFoundation
     import AppKit
     import ApplicationServices
+    import HaloPlatform
 
     /// Debug-only permission probe: writes the app's current TCC state as one JSON object and exits, so an agent can
     /// show that a grant survives a rebuild under the self-signed Debug identity (add-permissions-onboarding D1).
@@ -17,6 +18,7 @@
             guard path.hasPrefix("/") else { fail("relativePath") }
             let state: [String: Any] = [
                 "accessibilityTrusted": AXIsProcessTrusted(),
+                "keyboards": keyboardsLine(),
                 "listenEventPreflight": CGPreflightListenEventAccess(),
                 "microphone": microphoneState(),
                 "postEventPreflight": CGPreflightPostEventAccess(),
@@ -30,6 +32,15 @@
             // Launched through `open`, which hides the exit status, so the caller checks this line.
             print("probe done")
             exit(0)
+        }
+
+        /// Codes only (add-onboarding-shortcuts spike S2): how many keyboards the IORegistry lists, whether one is
+        /// built in, and the Fn decision.
+        private static func keyboardsLine() -> String {
+            let keyboards = KeyboardInventory.attached()
+            let fn = KeyboardInventory.hasFnKeyboard(keyboards).map { $0 ? "1" : "0" } ?? "unknown"
+            let builtIn = keyboards.contains(where: \.builtIn) ? 1 : 0
+            return "keyboards=\(keyboards.count) builtIn=\(builtIn) fn=\(fn)"
         }
 
         private static func microphoneState() -> String {

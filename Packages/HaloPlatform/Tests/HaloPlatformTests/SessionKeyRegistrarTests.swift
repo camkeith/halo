@@ -36,6 +36,19 @@ struct SessionKeyRegistrarTests {
             })
     }
 
+    @Test func registeredHotkeysAreTheAppliedChords() {
+        let fake = FakeRegistering()
+        let registrar = SessionKeyRegistrar(fake, pauseChord: KeyWorld.pauseChord)
+        #expect(registrar.registeredHotkeys.isEmpty)
+        registrar.apply([.escape, .pause])
+        #expect(registrar.registeredHotkeys == [.escape, KeyWorld.pauseChord])
+        #expect(registrar.registeredHotkeys == fake.registered)
+        registrar.apply([.escape])
+        #expect(registrar.registeredHotkeys == [.escape])
+        registrar.apply([])
+        #expect(registrar.registeredHotkeys.isEmpty)
+    }
+
     @Test(arguments: HoldVariant.allCases)
     func registeredSetFollowsDesiredOverRandomEvents(variant: HoldVariant) {
         let fake = FakeRegistering()

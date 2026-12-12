@@ -4,6 +4,7 @@ import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
+import SwiftUI
 
 /// The model store as onboarding sees it (design.md D8); `ResourceCoordinator` is the real one.
 protocol ModelInstalling: AnyObject {
@@ -211,14 +212,35 @@ struct OnboardingDictation {
     /// Creates the key listener, so Halo can appear under Input Monitoring on 27.3 (D12).
     var startListener: @MainActor () -> Void
     var environment: @MainActor () -> InputEnvironment
+    /// The Shortcuts step (add-onboarding-shortcuts D4, D7, D8, D20): turns Toggle, Paste Last and Copy Last off
+    /// (`true`) or back on while the step shows, reads the conflicts of the stored chords (call it while they are
+    /// off), the recorded shortcuts, VoiceOver and Reduce Motion, whether a keyboard with Fn is attached (nil for
+    /// unknown), and makes a row's recorder.
+    var suspendShortcuts: @MainActor (Bool) -> Void = { _ in }
+    var shortcutConflicts: @MainActor () -> [ShortcutAction: ShortcutConflict] = { [:] }
+    var lookup: @MainActor () -> ShortcutLookup = { ShortcutLookup(menuKey: { _ in nil }, chord: { _ in nil }) }
+    var voiceOver: @MainActor () -> Bool = { false }
+    var reduceMotion: @MainActor () -> Bool = { false }
+    var hasFnKeyboard: @MainActor () -> Bool? = { nil }
+    var recorder: @MainActor (ShortcutAction, @escaping @MainActor () -> Void) -> AnyView = { _, _ in
+        AnyView(EmptyView())
+    }
 
     @MainActor static func live(_ wiring: DictationWiring) -> OnboardingDictation {
         let controller = wiring.controller
+        let shortcuts = DictationShortcuts.live
         return OnboardingDictation(
             settings: wiring.settings, cleanupSettings: wiring.cleanupSettings, cleaner: wiring.cleaner,
             lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled }, source: .live(controller),
             setSuspended: { controller.suspended = $0 },
-            startListener: { controller.startListening() }, environment: { InputEnvironment.current() })
+            startListener: { controller.startListening() }, environment: { InputEnvironment.current() },
+            suspendShortcuts: { shortcuts.suspend($0) },
+            shortcutConflicts: { shortcuts.conflicts(sessionHeld: controller.sessionHotkeys) },
+            lookup: { shortcuts.lookup },
+            voiceOver: { NSWorkspace.shared.isVoiceOverEnabled },
+            reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+            hasFnKeyboard: { KeyboardInventory.hasFnKeyboard(KeyboardInventory.attached()) },
+            recorder: { action, onChange in AnyView(InAppShortcuts.recorder(action, onChange: onChange)) })
     }
 }
 

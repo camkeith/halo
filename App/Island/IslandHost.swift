@@ -587,7 +587,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         return DialModel(
             layout: capturing ? .capturing : .rest, showLastDictation: live.showLastDictation,
             hasLastDictation: dictation.lastTranscript != nil, increaseContrast: increaseContrast,
-            chord: Self.chord(settings.key), stateLabel: machine.accessibilityValue,
+            chord: Self.chord(settings.instructedKey), stateLabel: machine.accessibilityValue,
             accessibilityValue: machine.accessibilityValue, lastText: dictation.lastTranscript?.text ?? "",
             hallmark: hallmarkText(), paused: machine.capture == .paused)
     }
@@ -940,6 +940,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .fn: "Fn"
         case .rightOption: "Right Option"
         case .rightCommand: "Right Command"
+        case .controlOption: "Control and Option"
         }
     }
 

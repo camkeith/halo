@@ -44,6 +44,19 @@ import Observation
         didSet { defaults.set(key.rawValue, forKey: Key.key) }
     }
 
+    /// Whether `dictation.key` was ever written (onboarding stores a starting key only when not,
+    /// add-onboarding-shortcuts D20).
+    public var hasStoredKey: Bool { defaults.object(forKey: Key.key) != nil }
+
+    /// The key Halo tells the user to press (add-onboarding-shortcuts D20): Control and Option while the stored
+    /// key is Fn, the fallback chord is on and the Globe key does something; otherwise the stored key.
+    public func instructedKey(globeActs: Bool) -> DictationKey {
+        key == .fn && controlOption && globeActs ? .controlOption : key
+    }
+
+    /// The instructed key with the Globe key's current action (the library, the island, Diagnostics).
+    public var instructedKey: DictationKey { instructedKey(globeActs: globe() != .doNothing) }
+
     /// Hold to talk (default) or tap to toggle.
     public var keyBehavior: DictationKeyBehavior {
         didSet { defaults.set(keyBehavior.rawValue, forKey: Key.keyBehavior) }
@@ -55,9 +68,11 @@ import Observation
     }
 
     /// The Control and Option chord also starts dictation. Without an explicit choice it is on when the Globe key
-    /// does something other than Do Nothing (then onboarding already leads with the chord), else off (D4).
+    /// does something other than Do Nothing (then onboarding already leads with the chord), else off (D4). It
+    /// reads true while the key is Control and Option (add-onboarding-shortcuts D2); the setter still stores the
+    /// explicit choice, which applies again when another key is chosen.
     public var controlOption: Bool {
-        get { controlOptionChoice ?? (globe() != .doNothing) }
+        get { key == .controlOption || (controlOptionChoice ?? (globe() != .doNothing)) }
         set { controlOptionChoice = newValue }
     }
 

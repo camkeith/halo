@@ -75,6 +75,21 @@ import Testing
         #expect(shipping.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
     }
 
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12): one bound menu row in every build.
+    @Test func keyboardShortcutsRowExistsOnce() {
+        for table in [shipping, fixture] {
+            let rows = table.filter { $0.chord == KeyChord("/", .command) }
+            #expect(rows.count == 1)
+            #expect(rows.first?.meaning == "Keyboard Shortcuts")
+            #expect(rows.first?.owner == "add-onboarding-shortcuts")
+            #expect(rows.first?.status == .bound)
+            #expect(rows.first?.scope == .menu)
+        }
+        #expect(LibraryShortcuts.keyboardShortcuts == KeyChord("/", .command))
+        let inApp = LibraryShortcuts.inAppChords(registry: .shipping)
+        #expect(inApp[LibraryShortcuts.keyboardShortcuts] == "Keyboard Shortcuts")
+    }
+
     @Test func noteChordsBindWithNotes() {
         let bound = Set(fixture.filter { $0.status == .bound }.map(\.chord))
         #expect(bound.contains(KeyChord("o", .command)))

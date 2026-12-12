@@ -385,6 +385,62 @@ import Testing
         }
     }
 
+    @Test func rehearsalDrawsGraphiteBorderAndInkWithoutGold() {
+        let rehearsal = HourglassPalette.rehearsal
+        #expect(rehearsal.fill == [HaloTokens.Color.graphite, HaloTokens.Color.graphite])
+        #expect(rehearsal.body == HaloTokens.Color.border)
+        #expect(rehearsal.streak == HaloTokens.Color.ink)
+        let gold = [
+            HaloTokens.Color.markLight, HaloTokens.Color.markShadow,
+            HaloTokens.Color.goldInk, HaloTokens.Color.goldWash,
+        ]
+        #expect(!(rehearsal.fill + [rehearsal.body, rehearsal.streak]).contains { gold.contains($0) })
+        #expect(HourglassPalette.of(rehearsal: true) == rehearsal)
+        #expect(rehearsal.stillTint(for: .listening(labeled: false)) == HaloTokens.Color.graphite)
+        #expect(rehearsal.stillTint(for: .ready(labeled: false)) == HaloTokens.Color.graphite)
+        #expect(rehearsal.stillTint(for: .writing(labeled: false)) == HaloTokens.Color.border)
+        #expect(rehearsal.stillTint(for: .paused(labeled: false)) == nil)
+    }
+
+    @Test func liveStyleIsUnchanged() {
+        let live = HourglassPalette.live
+        #expect(HourglassPalette.of(rehearsal: false) == live)
+        #expect(live.fill == [HaloTokens.Color.markLight, HaloTokens.Color.markShadow])
+        #expect(live.body == HaloTokens.Color.ink3)
+        #expect(live.streak == HaloTokens.Color.markLight)
+        #expect(live.stillTint(for: .listening(labeled: true)) == nil)
+        #expect(live.stillTint(for: .writing(labeled: true)) == nil)
+        #expect(HourglassMarkView(frame: .zero).rehearsal == false)
+    }
+
+    @Test func rehearsalViewTakesTheRehearsalColors() {
+        let view = HourglassMarkView(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        view.appearance = NSAppearance(named: .aqua)
+        view.level = { -12 }
+        view.rehearsal = true
+        view.apply(FloatingBarModel(kind: .listening(labeled: true), fill: 0.5, startedAt: t0))
+        let gradients = layers(in: view).compactMap { $0 as? CAGradientLayer }
+        #expect(gradients.count == 2)
+        for gradient in gradients {
+            let colors = (gradient.colors as? [CGColor]) ?? []
+            #expect(colors.map(rgb) == [HaloTokens.Color.graphite.light, HaloTokens.Color.graphite.light])
+        }
+        view.apply(FloatingBarModel(kind: .writing(labeled: true), fill: 0.5, showStreak: true, startedAt: t0))
+        let shapes = layers(in: view).compactMap { $0 as? CAShapeLayer }
+        let body = shapes.compactMap(\.fillColor)
+        #expect(body.map(rgb) == [HaloTokens.Color.border.light])
+        let strokes = shapes.filter { $0.animation(forKey: "dash") != nil }
+        #expect(strokes.count == 3)
+        #expect(strokes.compactMap(\.strokeColor).allSatisfy { rgb($0) == HaloTokens.Color.ink.light })
+    }
+
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func rehearsalStreakMeetsNonTextContrast(appearance: NSAppearance.Name) {
+        let ink = IslandContrast.channels(HaloTokens.Color.ink.value(for: appearance))
+        let border = IslandContrast.channels(HaloTokens.Color.border.value(for: appearance))
+        #expect(IslandContrast.ratio(ink, border) >= 3)
+    }
+
     @Test(arguments: [
         (FloatingBarKind.listening(labeled: true), true),
         (.writing(labeled: false), false),
@@ -398,6 +454,15 @@ import Testing
         #expect(FloatingBarGlyph.name(for: kind, dark: dark) != FloatingBarGlyph.name(for: kind, dark: !dark))
         #expect(other.size.width > 0)
         #expect(FloatingBarGlyph.name(for: .notice(.microphoneUnavailable), dark: true) == nil)
+    }
+
+    private func rgb(_ color: CGColor) -> UInt32 {
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+            let converted = color.converted(to: srgb, intent: .defaultIntent, options: nil),
+            let parts = converted.components, parts.count >= 3
+        else { return .max }
+        func byte(_ value: CGFloat) -> UInt32 { UInt32((value * 255).rounded()) }
+        return byte(parts[0]) << 16 | byte(parts[1]) << 8 | byte(parts[2])
     }
 
     private func ribbonFill(of view: NSView) -> CGFloat {
