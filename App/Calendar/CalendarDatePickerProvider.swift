@@ -401,21 +401,98 @@ final class SystemMiniMonth: NSObject, CalendarMiniMonth {
     }
 }
 
-/// Pin the system mini month in the sidebar; its band follows the visible columns, not the fetch range.
+/// The sidebar's mini month follows the visible columns throughout a strip move.
 struct CalendarMiniMonthView: View {
     let section: CalendarSection
+    @State private var browsedDay: Date?
+    @State private var hoveredDay: Date?
+    @FocusState private var focused: Bool
 
     var body: some View {
         let calendar = section.calendar
+        Group {
+            if section.datePicker is SharedCalendarDatePickerProvider {
+                sharedGrid
+            } else {
+                MiniMonthControl(section: section, calendar: calendar, period: visiblePeriod)
+            }
+        }
+        .id(calendar)
+        .fixedSize()
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .onChange(of: calendar) { resetBrowsing() }
+        .onChange(of: visiblePeriod) { resetBrowsing() }
+        .onChange(of: section.yearDateFocus) { resetBrowsing() }
+    }
+
+    private var visiblePeriod: DateInterval {
         let days = section.visibleDays
-        let period =
-            days.isEmpty
-            ? section.model.period.interval : CalendarWeekGrid.interval(of: days, calendar: calendar)
-        MiniMonthControl(section: section, calendar: calendar, period: period)
-            .id(calendar)
-            .fixedSize()
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, HaloTokens.Spacing.sm)
+        return days.isEmpty
+            ? section.model.period.interval : CalendarWeekGrid.interval(of: days, calendar: section.calendar)
+    }
+
+    private var anchorDay: Date {
+        if let date = section.yearDateFocus { return date }
+        if section.model.period.view == .year && visiblePeriod.contains(section.now) { return section.now }
+        return visiblePeriod.start
+    }
+
+    func monthModel(containing day: Date) -> MonthGridModel {
+        let grid = CalendarGrid.month(containing: day, calendar: section.calendar)
+        var model = MonthGridModel(
+            grid: grid, today: section.now, selection: visiblePeriod, selectionEnds: false,
+            increaseContrast: section.model.increaseContrast, reduceMotion: section.model.reduceMotion)
+        model.marks = CalendarSection.datePickerMarks(
+            in: model.interval, events: section.datePickerEvents, calendar: grid.calendar)
+        return model
+    }
+
+    private var sharedGrid: some View {
+        let day = browsedDay ?? anchorDay
+        var model = monthModel(containing: day)
+        model.focusedDay = focused ? model.calendar.startOfDay(for: day) : nil
+        model.hoveredDay = hoveredDay
+        let grid = model.grid
+        return DatePickerMonthGrid(
+            model: model, compact: true, select: { day, _ in choose(day) },
+            page: { page($0, in: grid) }, hover: { hoveredDay = $0 },
+            focus: $focused, onKey: { gridKey($0, from: day, in: grid) })
+    }
+
+    private func resetBrowsing() {
+        browsedDay = nil
+        hoveredDay = nil
+    }
+
+    private func choose(_ day: Date) {
+        resetBrowsing()
+        section.goToDate(day)
+    }
+
+    private func page(_ months: Int, in grid: CalendarGrid) {
+        hoveredDay = nil
+        browsedDay = grid.shifted(by: months).interval.start
+    }
+
+    private func gridKey(_ press: KeyPress, from day: Date, in grid: CalendarGrid) -> KeyPress.Result {
+        guard press.modifiers.isEmpty else { return .ignored }
+        let move: CalendarGrid.Move
+        switch press.key {
+        case .leftArrow: move = .left
+        case .rightArrow: move = .right
+        case .upArrow: move = .up
+        case .downArrow: move = .down
+        case .return, .space:
+            choose(day)
+            return .handled
+        case .pageUp, .pageDown:
+            page(press.key == .pageUp ? -1 : 1, in: grid)
+            return .handled
+        default: return .ignored
+        }
+        browsedDay = grid.move(move, from: day).focus
+        return .handled
     }
 }
 

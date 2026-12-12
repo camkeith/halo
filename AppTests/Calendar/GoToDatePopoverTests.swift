@@ -258,4 +258,37 @@ import Testing
         let reopened = try #require(provider.goToDateContent)
         #expect(reopened.chosenDay == chosen)
     }
+
+    @Test func sharedMiniMonthFitsTheSidebarAndFollowsVisibleDatesAndEvents() async throws {
+        let harness = CalendarSectionHarness(
+            events: [CalendarModelHarness.event("overnight", day: 9, hour: 23, minutes: 120)]
+        ) { $0.firstWeekday = 2 }
+        let provider = SharedCalendarDatePickerProvider(calendar: harness.section.calendar, now: harness.clock.now)
+        let section = CalendarSection(
+            model: harness.model.model, settingsStore: CalendarSettingsStore(defaults: harness.defaults),
+            clock: harness.clock, router: harness.router, datePicker: provider)
+        try #require(await harness.model.drawn(["overnight"]))
+
+        let miniMonth = CalendarMiniMonthView(section: section)
+        let first = miniMonth.monthModel(containing: FakeCalendar.date(7))
+        #expect(first.calendar.firstWeekday == 2)
+        #expect(first.selection == CalendarModelHarness.week)
+        #expect(first.position(of: FakeCalendar.date(7)) == .inRange)
+        #expect(first.position(of: FakeCalendar.date(13)) == .inRange)
+        #expect(first.isToday(FakeCalendar.date(9)))
+        #expect(first.marks == [FakeCalendar.date(9), FakeCalendar.date(10)])
+        let mounted = NSHostingView(rootView: miniMonth)
+        #expect(mounted.fittingSize.width > 0)
+        #expect(mounted.fittingSize.width <= HaloTokens.Layout.sidebarMin)
+
+        section.model.stripPosition = CalendarStripPosition(leadingDay: FakeCalendar.date(8))
+        let shifted = miniMonth.monthModel(containing: FakeCalendar.date(8))
+        #expect(shifted.selection == DateInterval(start: FakeCalendar.date(8), end: FakeCalendar.date(15)))
+        #expect(shifted.position(of: FakeCalendar.date(7)) == nil)
+        #expect(shifted.position(of: FakeCalendar.date(14)) == .inRange)
+
+        let work = try #require(section.model.service.calendars.first)
+        CalendarVisibility.click(work, .plain, in: section)
+        #expect(await eventually { miniMonth.monthModel(containing: FakeCalendar.date(8)).marks.isEmpty })
+    }
 }

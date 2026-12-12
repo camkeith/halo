@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The month grid (add-date-picker D8, D14): the month header with its arrows, the weekday initials and six rows of
-/// 36 by 32 pt days, drawn from a `MonthGridModel` and reporting clicks, drags, paging and hover through closures.
+/// days, drawn from a `MonthGridModel` and reporting clicks, drags, paging and hover through closures.
 /// It knows nothing about Apply, so the calendar's mini month uses it without a picker state. Keyboard focus and
 /// its keys belong to the owner, which passes `focusedDay` only while the grid has focus.
 public struct DatePickerMonthGrid: View {
@@ -11,6 +11,7 @@ public struct DatePickerMonthGrid: View {
     }
 
     private let model: MonthGridModel
+    private let compact: Bool
     private let select: @MainActor (Date, EventModifiers) -> Void
     private let drag: (@MainActor (DragPhase, Date) -> Void)?
     private let page: @MainActor (Int) -> Void
@@ -45,12 +46,13 @@ public struct DatePickerMonthGrid: View {
     /// `drag` nil turns dragging off (a press and release on a day is a click either way). With `focus` and `onKey`
     /// the days take keyboard focus (in the Tab loop like a text field, D7) and send their keys to the owner.
     public init(
-        model: MonthGridModel, select: @escaping @MainActor (Date, EventModifiers) -> Void,
+        model: MonthGridModel, compact: Bool = false, select: @escaping @MainActor (Date, EventModifiers) -> Void,
         drag: (@MainActor (DragPhase, Date) -> Void)? = nil, page: @escaping @MainActor (Int) -> Void,
         hover: @escaping @MainActor (Date?) -> Void = { _ in }, focus: FocusState<Bool>.Binding? = nil,
         onKey: ((KeyPress) -> KeyPress.Result)? = nil
     ) {
         self.model = model
+        self.compact = compact
         self.select = select
         self.drag = drag
         self.page = page
@@ -61,7 +63,12 @@ public struct DatePickerMonthGrid: View {
 
     private var colors: PickerColors { PickerColors(highContrast: model.increaseContrast) }
     private var month: Date { model.grid.interval.start }
-    private var gridWidth: CGFloat { DatePickerLayout.cellWidth * CGFloat(DatePickerLayout.columns) }
+    private var cellSize: CGSize {
+        compact
+            ? CGSize(width: 26, height: 25)
+            : CGSize(width: DatePickerLayout.cellWidth, height: DatePickerLayout.cellHeight)
+    }
+    private var gridWidth: CGFloat { cellSize.width * CGFloat(DatePickerLayout.columns) }
     fileprivate static let focusRingBleed: CGFloat = 1
 
     public var body: some View {
@@ -125,7 +132,7 @@ public struct DatePickerMonthGrid: View {
                 Text(initial)
                     .haloTextStyle(HaloTokens.Typography.caption)
                     .foregroundStyle(colors(HaloTokens.Color.ink))
-                    .frame(width: DatePickerLayout.cellWidth)
+                    .frame(width: cellSize.width)
             }
         }
         .frame(height: DatePickerLayout.weekdayHeight)
@@ -143,7 +150,7 @@ public struct DatePickerMonthGrid: View {
                 ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: 0) {
                         ForEach(row) { day in
-                            DayCell(model: model, day: day, select: select)
+                            DayCell(model: model, day: day, size: cellSize, compact: compact, select: select)
                         }
                     }
                 }
@@ -153,7 +160,7 @@ public struct DatePickerMonthGrid: View {
                 .asymmetric(
                     insertion: .offset(x: motion.slide * direction).combined(with: .opacity), removal: .opacity))
         }
-        .frame(width: gridWidth, height: DatePickerLayout.gridHeight, alignment: .top)
+        .frame(width: gridWidth, height: cellSize.height * CGFloat(DatePickerLayout.rows), alignment: .top)
         // Let the outside focus stroke fit inside the month transition's clip without enlarging the hit area.
         .padding(Self.focusRingBleed)
         .clipped()
@@ -203,8 +210,8 @@ public struct DatePickerMonthGrid: View {
     }
 
     private func day(at point: CGPoint) -> Date? {
-        let column = Int((point.x / DatePickerLayout.cellWidth).rounded(.down))
-        let row = Int((point.y / DatePickerLayout.cellHeight).rounded(.down))
+        let column = Int((point.x / cellSize.width).rounded(.down))
+        let row = Int((point.y / cellSize.height).rounded(.down))
         guard (0..<DatePickerLayout.columns).contains(column), (0..<DatePickerLayout.rows).contains(row) else {
             return nil
         }
@@ -227,29 +234,35 @@ public struct DatePickerMonthGrid: View {
 private struct DayCell: View {
     let model: MonthGridModel
     let day: CalendarDay
+    let size: CGSize
+    let compact: Bool
     let select: @MainActor (Date, EventModifiers) -> Void
 
     var body: some View {
         let colors = PickerColors(highContrast: model.increaseContrast)
         let position = model.position(of: day.date)
-        let isEnd = position == .selected || model.isSelectionEnd(day.date)
+        let today = model.isToday(day.date)
+        let graphite = position == .selected || model.isSelectionEnd(day.date) || (compact && today)
         let hovered = model.isHovered(day.date)
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
-        let numberColor = isEnd ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink
+        let numberColor = graphite ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink
+        let dotColor = compact ? HaloTokens.Color.ink3 : HaloTokens.Color.ink2
         ZStack {
             band(position: position, colors: colors)
-            if isEnd {
+            if graphite {
                 shape.fill(colors(HaloTokens.Color.graphite)).padding(2)
             } else if hovered {
                 shape.fill(colors(HaloTokens.Color.sunken)).padding(2)
             }
-            if model.strokesFills && !isEnd && hovered {
+            if compact && graphite && hovered {
+                shape.inset(by: 2).strokeBorder(colors(HaloTokens.Color.onGraphite), lineWidth: 1).padding(2)
+            } else if model.strokesFills && !graphite && hovered {
                 shape.strokeBorder(colors(HaloTokens.Color.border), lineWidth: 1).padding(2)
             }
-            if model.isToday(day.date) {
+            if !compact && today {
                 // An inset ring stays distinct from the fill and the outside keyboard focus ring.
-                let ringColor = isEnd ? HaloTokens.Color.onGraphite : HaloTokens.Color.graphite
-                shape.inset(by: isEnd ? 2 : 0)
+                let ringColor = graphite ? HaloTokens.Color.onGraphite : HaloTokens.Color.graphite
+                shape.inset(by: graphite ? 2 : 0)
                     .strokeBorder(colors(ringColor), lineWidth: model.todayRingWidth)
                     .padding(2)
             }
@@ -259,17 +272,17 @@ private struct DayCell: View {
             }
             VStack(spacing: 1) {
                 Text("\(day.dayNumber)")
-                    .haloTextStyle(HaloTokens.Typography.body)
-                    .fontWeight(model.isToday(day.date) ? .semibold : nil)
+                    .haloTextStyle(compact ? HaloTokens.Typography.caption : HaloTokens.Typography.body)
+                    .fontWeight(today ? .semibold : nil)
                     .foregroundStyle(colors(numberColor))
                 Circle()
-                    .fill(colors(isEnd ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink2))
+                    .fill(colors(graphite ? HaloTokens.Color.onGraphite : dotColor))
                     .frame(width: 3, height: 3)
                     .opacity(model.isMarked(day.date) ? 1 : 0)
             }
             .padding(.top, 3)
         }
-        .frame(width: DatePickerLayout.cellWidth, height: DatePickerLayout.cellHeight)
+        .frame(width: size.width, height: size.height)
         .quietHoverAnimation(hovered, reduceMotion: model.reduceMotion)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.accessibilityLabel(for: day.date))
@@ -287,9 +300,9 @@ private struct DayCell: View {
         case .inRange?:
             bandPiece(colors)
         case .start?:
-            bandPiece(colors).padding(.leading, DatePickerLayout.cellWidth / 2)
+            bandPiece(colors).padding(.leading, size.width / 2)
         case .end?:
-            bandPiece(colors).padding(.trailing, DatePickerLayout.cellWidth / 2)
+            bandPiece(colors).padding(.trailing, size.width / 2)
         case .selected?, nil:
             EmptyView()
         }
