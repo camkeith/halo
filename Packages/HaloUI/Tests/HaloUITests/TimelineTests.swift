@@ -1,7 +1,10 @@
 import CoreGraphics
 import Foundation
-import SwiftUI
 import Testing
+
+import enum SwiftUI.ColorScheme
+import class SwiftUI.ImageRenderer
+import protocol SwiftUI.View
 
 @testable import HaloUI
 
