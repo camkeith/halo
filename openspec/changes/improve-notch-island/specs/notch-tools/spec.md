@@ -35,6 +35,17 @@ The controls row SHALL have eight fixed slots at the same x positions and the sa
 - **WHEN** the dial swaps from rest to the capturing layout under a still pointer
 - **THEN** every remaining control keeps its x and y, and clicks are ignored for 300 ms
 
+### Requirement: Copy Last confirmation
+After an accepted Copy Last write, slot 3 SHALL show a checkmark and the label "Copied" for two seconds measured from the write. Another accepted write SHALL restart the interval. A refused write or a replacement dictation SHALL show the normal Copy icon.
+
+#### Scenario: Repeat the last dictation copy
+- **WHEN** the pasteboard accepts a second Copy Last while the checkmark is visible
+- **THEN** the checkmark remains in slot 3 until two seconds after the second write, then the copy icon returns
+
+#### Scenario: A different dictation becomes the last
+- **WHEN** a new dictation replaces the copied dictation before the checkmark expires
+- **THEN** the new dictation's Copy control shows its normal copy icon
+
 ### Requirement: No dead controls
 A control that would do nothing SHALL be absent, a control that is temporarily blocked SHALL be disabled with its reason, and the dial, the More menu, the status menu and Settings › Dictation › Shortcuts SHALL contain no control or shortcut row without a working action.
 

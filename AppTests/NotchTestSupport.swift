@@ -114,6 +114,7 @@ import Testing
         defaults: UserDefaults = NotchRig.scratchDefaults(),
         download: @escaping @MainActor () -> NotchDownload = { NotchDownload() },
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        copyClock: any Clock<Duration> = ContinuousClock(),
         popUpMenuOnScreen: @escaping @MainActor () -> Bool = { false },
         dialPinned: @escaping @MainActor (Bool) -> Void = { _ in },
         copyRow: @escaping @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in },
@@ -143,6 +144,7 @@ import Testing
         deps.monitors = pointer.monitors
         deps.flush = flush
         deps.clock = clock
+        deps.copyClock = copyClock
         deps.popUpMenuOnScreen = popUpMenuOnScreen
         deps.dialPinned = dialPinned
         deps.copyRow = copyRow

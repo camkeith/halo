@@ -33,8 +33,9 @@ import Testing
         #expect(rig.calls.last == "openDictations \(DictationHistory.key(rig.last!.sessionID!))")
     }
 
-    @Test func copyShowsTheCheckmarkForOneSecond() async throws {
-        let rig = NotchToolsRig(rig: NotchRig(perform: { $0 == .copyLast }))
+    @Test func copyShowsTheCheckmarkForTwoSecondsFromTheLatestWrite() async throws {
+        let clock = TestClock()
+        let rig = NotchToolsRig(rig: NotchRig(copyClock: clock, perform: { $0 == .copyLast }))
         rig.last = Self.transcript()
         rig.sync()
         let copy = try #require(rig.openDial()?.slots[2])
@@ -43,7 +44,32 @@ import Testing
         rig.rig.host.perform(copy.action)
         #expect(rig.dial?.slots[2]?.symbol == "checkmark")
         #expect(rig.dial?.slots[2]?.label == "Copied")
-        try await Task.sleep(for: .milliseconds(1_200))
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .milliseconds(999))
+        rig.rig.host.perform(copy.action)
+        try #require(await eventually { clock.sleepers == 1 })
+        clock.advance(by: .milliseconds(1_999))
+        #expect(clock.sleepers == 1)
+        #expect(rig.dial?.slots[2]?.symbol == "checkmark")
+        clock.advance(by: .milliseconds(1))
+        #expect(await eventually { rig.dial?.slots[2]?.symbol == "doc.on.doc" })
+
+        // Time spent waiting for the MainActor still counts from the accepted write.
+        rig.rig.host.perform(copy.action)
+        clock.advance(by: .seconds(2))
+        #expect(await eventually { rig.dial?.slots[2]?.symbol == "doc.on.doc" })
+    }
+
+    @Test func aNewTranscriptDoesNotInheritTheCopyCheckmark() throws {
+        let rig = NotchToolsRig(rig: NotchRig(perform: { $0 == .copyLast }))
+        rig.last = Self.transcript()
+        rig.sync()
+        let copy = try #require(rig.openDial()?.slots[2])
+        rig.rig.host.perform(copy.action)
+        try #require(rig.dial?.slots[2]?.symbol == "checkmark")
+
+        rig.last = Self.transcript(raw: "the next message", text: "The next message.")
+        rig.sync()
         #expect(rig.dial?.slots[2]?.symbol == "doc.on.doc")
     }
 

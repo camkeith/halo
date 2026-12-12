@@ -583,6 +583,7 @@ public enum DictationsCopy {
     public static let textLabel = "Dictation text"
     public static let copy = "Copy"
     public static let copied = "Copied"
+    public static let confirmationDuration: Duration = .seconds(2)
     public static let deleteCleanupIncomplete = "Removed from Dictations, but Halo couldn't finish erasing the data."
     public static let transcribed = "Transcribed"
     public static let correct = "Correct\u{2026}"

@@ -119,7 +119,7 @@ Listening fills the thick hourglass from the bottom with the smoothed level (15 
 
 ### D12. Icon tools in fixed slots (report 17 §4)
 
-Rules: icons only (28 × 28, 13 pt semibold SF Symbol, radius 8, ink-2-dark on `sunken-dark`; the one primary 40 × 28 on `graphite-dark` with an `on-graphite` glyph); help tag = VoiceOver label = hover caption; the caption adds the bound chord; disabled shows ink-3 with the reason as its label; Increase Contrast adds a 1 pt `border-hc-dark` stroke; Copy cross-fades to `checkmark` for 1 s and the caption says "Copied". Eight fixed slots in four groups, `[1 primary] · [2 3 4 last dictation] · [5 6 Halo] · [7 second thought, 8 More]`, at x 0 to 40, 48, 80, 112, 152, 184, 236 and 268 to 296 of the 296 pt content width. A slot that does not apply stays empty and reserved. The controls row sits at T + 8 in every layout.
+Rules: icons only (28 × 28, 13 pt semibold SF Symbol, radius 8, ink-2-dark on `sunken-dark`; the one primary 40 × 28 on `graphite-dark` with an `on-graphite` glyph); help tag = VoiceOver label = hover caption; the caption adds the bound chord; disabled shows ink-3 with the reason as its label; Increase Contrast adds a 1 pt `border-hc-dark` stroke; Copy cross-fades to `checkmark` for 2 s and the caption says "Copied". Eight fixed slots in four groups, `[1 primary] · [2 3 4 last dictation] · [5 6 Halo] · [7 second thought, 8 More]`, at x 0 to 40, 48, 80, 112, 152, 184, 236 and 268 to 296 of the 296 pt content width. A slot that does not apply stays empty and reserved. The controls row sits at T + 8 in every layout.
 
 | Layout | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
 |---|---|---|---|---|---|---|---|---|

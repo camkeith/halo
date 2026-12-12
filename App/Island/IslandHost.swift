@@ -129,6 +129,7 @@ struct NotchEnvironment: Equatable {
         var notices: NoticeCenter
         var clock: @MainActor () -> TimeInterval = { CACurrentMediaTime() }
         var date: @MainActor () -> Date = { Date() }
+        var copyClock: any Clock<Duration> = ContinuousClock()
         var pointer: @MainActor () -> NotchPointer = { .live() }
         var monitors: NotchHitTester.Monitors = .live
         var flush: @MainActor () -> Void = { CATransaction.flush() }
@@ -203,8 +204,8 @@ struct NotchEnvironment: Equatable {
     private var elapsedBeforeSegment: TimeInterval = 0
     private var focusTask: Task<Void, Never>?
 
-    /// Copy was chosen at this time (date clock): the slot shows the checkmark for 1 s (D12).
-    private var copiedAt: TimeInterval?
+    /// The accepted write's session, while its checkmark is active.
+    private var copiedSession: UUID?
     private var copyTask: Task<Void, Never>?
     /// Undo or Redo AI Edit ran: the meta row confirms it until `until` (date clock, D13).
     private var aiEditConfirmation: (session: UUID, undone: Bool, until: TimeInterval)?
@@ -982,11 +983,11 @@ struct NotchEnvironment: Equatable {
             let accepted = deps.perform(action)
             if case .copyLast = action {
                 if accepted {
-                    confirmCopy()
+                    confirmCopy(session: session, clock: deps.copyClock)
                 } else {
                     copyTask?.cancel()
                     copyTask = nil
-                    copiedAt = nil
+                    copiedSession = nil
                 }
             }
         case .showMore, .chooseMicrophone:
@@ -1001,15 +1002,16 @@ struct NotchEnvironment: Equatable {
         render(cause: .pointer)
     }
 
-    /// Copy cross-fades to a checkmark for 1 s (D12).
-    private func confirmCopy() {
-        copiedAt = deps.date().timeIntervalSinceReferenceDate
+    /// Copy confirms the accepted session for the shared interval (D12).
+    private func confirmCopy(session: UUID, clock: some Clock<Duration>) {
+        let deadline = clock.now.advanced(by: DictationsCopy.confirmationDuration)
+        copiedSession = session
         copyTask?.cancel()
         copyTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await clock.sleep(until: deadline, tolerance: nil)
             guard let self, !Task.isCancelled else { return }
             self.copyTask = nil
-            self.copiedAt = nil
+            self.copiedSession = nil
             self.render()
         }
     }
@@ -1054,7 +1056,11 @@ struct NotchEnvironment: Equatable {
         if snapshot.lastTranscript?.sessionID == session {
             snapshot.lastTranscript = nil
             snapshot.hallmark = nil
-            copiedAt = nil
+            if copiedSession == session {
+                copyTask?.cancel()
+                copyTask = nil
+                copiedSession = nil
+            }
             aiEditConfirmation = nil
         }
         render()
@@ -1762,7 +1768,8 @@ struct NotchEnvironment: Equatable {
             shelfRowCount: fittedShelfRowCount, hubOpen: hover.phase == .hub,
             speech: snapshot.speech == .notReady && download.speechIsDownloading ? .downloading : snapshot.speech,
             holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
-            microphone: snapshot.microphone, copyConfirmed: copiedAt.map { now - $0 < 1 } ?? false,
+            microphone: snapshot.microphone,
+            copyConfirmed: copiedSession.map { $0 == snapshot.lastTranscript?.sessionID } ?? false,
             chords: snapshot.chords, now: now)
     }
 
