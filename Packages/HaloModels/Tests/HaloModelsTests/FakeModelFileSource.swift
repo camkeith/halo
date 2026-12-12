@@ -20,6 +20,7 @@ final class FakeModelFileSource: ModelFileSource {
 
     private struct State {
         var requests: [Request] = []
+        var admissions: [(ModelEgressPolicy, ModelEgressPolicy.Permit)] = []
         var discardedRepos: [String] = []
         var failOnce: [String: FailurePoint] = [:]
         var wrongBytes: Set<String> = []
@@ -29,12 +30,20 @@ final class FakeModelFileSource: ModelFileSource {
 
     private let files: [String: Data]
     private let state = Mutex(State())
+    private let holdDiscard: @Sendable () throws -> Void
+    private let pauseCancellation: @Sendable () async -> Void
 
-    init(files: [String: Data]) {
+    init(
+        files: [String: Data], holdDiscard: @escaping @Sendable () throws -> Void = {},
+        pauseCancellation: @escaping @Sendable () async -> Void = {}
+    ) {
         self.files = files
+        self.holdDiscard = holdDiscard
+        self.pauseCancellation = pauseCancellation
     }
 
     var requests: [Request] { state.withLock { $0.requests } }
+    var admissions: [(ModelEgressPolicy, ModelEgressPolicy.Permit)] { state.withLock { $0.admissions } }
     var requestedPaths: [String] { requests.map(\.path) }
     var discardedRepos: [String] { state.withLock { $0.discardedRepos } }
 
@@ -70,8 +79,13 @@ final class FakeModelFileSource: ModelFileSource {
         }
     }
 
-    func download(repo: String, revision: String, path: String, to destination: URL, progress: Progress) async throws {
+    func download(
+        repo: String, revision: String, path: String, to destination: URL, progress: Progress,
+        egress: ModelEgressPolicy, permit: ModelEgressPolicy.Permit
+    ) async throws {
+        try egress.check(permit)
         let (failure, wrong, held) = state.withLock { state in
+            state.admissions.append((egress, permit))
             state.requests.append(Request(repo: repo, revision: revision, path: path))
             return (
                 state.failOnce.removeValue(forKey: path), state.wrongBytes.contains(path), state.held.contains(path)
@@ -103,16 +117,24 @@ final class FakeModelFileSource: ModelFileSource {
             progress.completedUnitCount = Int64(data.count / 2)
             state.withLock { _ = $0.suspended.insert(path) }
             defer { state.withLock { _ = $0.suspended.remove(path) } }
-            while state.withLock({ $0.held.contains(path) }) {
-                try await Task.sleep(for: .milliseconds(5))
+            do {
+                while state.withLock({ $0.held.contains(path) }) {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+            } catch is CancellationError {
+                await pauseCancellation()
+                throw CancellationError()
             }
         }
 
+        try Task.checkCancellation()
+        try egress.check(permit)
         try data.write(to: destination)
         progress.completedUnitCount = Int64(data.count)
     }
 
     func discardPartialData(repo: String) throws {
         state.withLock { $0.discardedRepos.append(repo) }
+        try holdDiscard()
     }
 }

@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
 import HaloCore
-import HaloModels
 import Testing
+
+@testable import HaloModels
 
 /// Test models with known bytes, shared by the queue and guard suites.
 enum TestModels {
@@ -52,7 +53,9 @@ enum TestModels {
 
         var store: ModelStore {
             let free = freeBytes
-            return ModelStore(root: root, source: source, availableCapacity: { _ in free })
+            return ModelStore(
+                root: root, source: source, egress: ModelEgressPolicy(isOffline: false),
+                availableCapacity: { _ in free })
         }
 
         func installDirectory(_ spec: ModelSpec) -> URL { ModelStoreLocation.installDirectory(for: spec, root: root) }

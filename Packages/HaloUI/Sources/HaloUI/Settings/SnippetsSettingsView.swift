@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Settings window's Snippets pane (add-personalization D16): the same header, table and footer layout as the
-/// Dictionary pane. Add, a double-click or ↩ open the edit sheet attached to the Settings window; ⌫ removes the
+/// Dictionary pane. Add, a click or ↩ open the edit sheet attached to the Settings window; ⌫ removes the
 /// selection. Nothing here is gold.
 public struct SnippetsSettingsView: View {
     private typealias S = SnippetsSettingsViewState
@@ -131,6 +131,7 @@ public struct SnippetsSettingsView: View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn(S.triggerTitle, value: \.trigger) { row in
                 Text(row.trigger)
+                    .settingsRowAction { open(row.id) }
                     .haloTextStyle(HaloTokens.Typography.body)
                     .foregroundStyle(HaloTokens.Color.ink.color)
             }
@@ -171,6 +172,7 @@ public struct SnippetsSettingsView: View {
     }
 
     private func open(_ id: String?) {
+        guard editor == nil else { return }
         editor = actions.editor(id)
     }
 

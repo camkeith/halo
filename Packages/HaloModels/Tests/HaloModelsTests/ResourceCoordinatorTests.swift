@@ -1,8 +1,9 @@
 import CryptoKit
 import Foundation
 import HaloCore
-import HaloModels
 import Testing
+
+@testable import HaloModels
 
 /// `ResourceCoordinator` against `FakeModelFileSource`, each test in its own temporary root.
 @Suite @MainActor struct ResourceCoordinatorTests {
@@ -43,7 +44,11 @@ import Testing
         let contents: [(path: String, data: Data)]
         let spec: ModelSpec
         let source: FakeModelFileSource
-        var store: ModelStore { ModelStore(root: root, source: source, availableCapacity: { _ in .max }) }
+        var store: ModelStore {
+            ModelStore(
+                root: root, source: source, egress: ModelEgressPolicy(isOffline: false),
+                availableCapacity: { _ in .max })
+        }
         var installDirectory: URL { ModelStoreLocation.installDirectory(for: spec, root: root) }
         var staging: URL { ModelStoreLocation.stagingDirectory(for: spec, root: root) }
 

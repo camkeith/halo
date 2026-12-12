@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import HaloCore
 import HaloModels
@@ -195,6 +196,51 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(result == .switched)
         #expect(service.calls == [.quickCheck(Self.model9B), .activate(Self.model9B)])
         #expect(coordinator.selectedModelID == Self.model9B)
+    }
+
+    @Test func aVerifiedLocalModelCanBeSelectedWhileOffline() async throws {
+        let suite = "halo-local-model-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "network.offline")
+        let settings = ModelEgressSettings(defaults: defaults)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = Data("Fixture weights".utf8)
+        let file = ModelFile(
+            path: "weights.bin", size: Int64(data.count),
+            sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+        let spec = ModelSpec(
+            id: "fixture-model", repo: "test/model", revision: String(repeating: "a", count: 40),
+            files: [file], license: "test", attribution: "test")
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: directory.appending(path: file.path))
+
+        let source = StartupFileSource()
+        let store = ModelStore(root: root, source: source, egress: settings.policy, availableCapacity: { _ in .max })
+        let resources = ResourceCoordinator(store: store, models: [spec], defaults: defaults)
+        let entry = CatalogEntry(
+            base: spec.name, displayName: spec.name, spec: spec, license: spec.license, openSource: true,
+            modelType: "fixture",
+            geometry: .init(
+                textWeightBytes: file.size, decodeBytesPerToken: file.size, kvBytesPerToken: 0, fixedStateBytes: 0,
+                maxContext: 16_000), results: [])
+        let catalog = ModelCatalog(
+            sequence: 1, generatedAt: .distantPast, promptVersion: 1, gateVersion: 1, selectionRule: "fixture",
+            entries: [entry])
+        let coordinator = LanguageModelCoordinator(
+            client: service, installs: resources, catalog: catalog, probes: probes(), defaults: defaults)
+
+        try #require(settings.isOffline)
+        await resources.verify(spec.id)
+        try #require(resources.readiness[spec.id] == .ready(directory))
+        #expect(await coordinator.useAsMainModel(spec.id) == .switched)
+        #expect(coordinator.selectedModelID == spec.id)
+        #expect(defaults.string(forKey: LanguageModelCoordinator.mainModelKey) == spec.id)
+        #expect(service.calls == [.quickCheck(spec.id), .activate(spec.id)])
+        #expect(settings.isOffline)
+        #expect(source.repos.isEmpty)
     }
 
     @Test func aFailedQuickCheckNeverActivates() async {

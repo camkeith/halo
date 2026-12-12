@@ -4,7 +4,7 @@
 
 The main window's information architecture: which sections exist and when they appear, how the keyboard reaches them, how a collection is viewed (Timeline, List, Calendar) through the shared Lens, how an item opens and who may supply its view, the load and empty states, keyboard and VoiceOver access, the command palette and quick switcher, the shortcut collision check, and the whole-window chrome and snapshots.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Section registry and visibility
 
@@ -112,7 +112,15 @@ Home's Timeline SHALL begin, when it lists dictations and the Lens sets no range
 
 ### Requirement: Detail navigation stack
 
-The detail column SHALL be a navigation stack whose root is the selected section's collection at full width. Opening an item with Return or a double click SHALL push the item. The toolbar back button and the View menu item Back (Command-[) SHALL return to the collection with the same selection and scroll position. Back SHALL be disabled at the root.
+The detail column SHALL be a navigation stack whose root is the selected section's full-width collection. A plain primary click or Return on an openable item SHALL push its detail. An unselected openable row SHALL show a neutral hover fill. Back SHALL restore selection and scroll position, and SHALL be disabled at the root.
+
+#### Scenario: Open a dictation with one click
+- **WHEN** the owner hovers over a dictation in Timeline, List or search results and clicks its row once
+- **THEN** the row shows a hover fill and the click opens the dictation detail
+
+#### Scenario: Secondary row interactions
+- **WHEN** the owner clicks Copy, drags a row, opens its context menu or selects with a modifier held
+- **THEN** the requested action runs without opening a detail
 
 #### Scenario: Push and back
 - **WHEN** an item is opened and View › Back is chosen with Command-[
@@ -136,11 +144,15 @@ The window SHALL ask the App for a view by reference, either an item (kind and i
 
 ### Requirement: Owned sections
 
-On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. An item of that section opened from anywhere else (Home, search results, the palette or the switcher) SHALL open in its section, over the owner's root, so Back returns there.
+On a section whose root the App supplies, the picker, the View menu and the palette SHALL offer the section's modes (Dictations: Timeline and List), the owner's root SHALL list only the rows inside the Lens range, and the section's count SHALL be the number of rows the owner shows, as the owner reports them. Items SHALL open over their owner's root except for search results and dictations opened from Home Timeline or List. Those rows SHALL open over the current section.
 
-#### Scenario: Owned item opened from Home
-- **WHEN** the App owns the Dictations section root and a dictation row on Home is opened
-- **THEN** the window shows Dictations with that dictation's item view pushed, and Back returns to the Dictations list
+#### Scenario: Dictation opened from Home
+- **WHEN** a dictation row in the Home Timeline or List is opened
+- **THEN** its detail is pushed over Home, and Back returns to the same Home row and scroll position
+
+#### Scenario: Dictation opened from Home search
+- **WHEN** a dictation row in Home search is opened and Back is chosen
+- **THEN** Home keeps the same search query, selected result and scroll position
 
 #### Scenario: Range set on Home
 - **WHEN** the Lens range is today on Home and the user selects the owned Dictations section
@@ -386,6 +398,8 @@ The palette SHALL list Copy Last Transcript only while a last transcript exists,
 
 In the overlay, Up and Down SHALL move, Return SHALL run, and Escape SHALL close and return focus, while the overlay's text field has focus. The overlay SHALL use an opaque surface fill, the popover radius and shadow, and no glass. Under Reduce Motion it SHALL appear and disappear as an opacity change only.
 
+Palette and Quick Switcher SHALL highlight an unselected row under the pointer with the neutral selection fill at 60 percent opacity.
+
 #### Scenario: Arrow keys in the field
 - **WHEN** the overlay's field has focus and Down Arrow is pressed twice
 - **THEN** the third row is selected
@@ -397,6 +411,19 @@ In the overlay, Up and Down SHALL move, Return SHALL run, and Escape SHALL close
 #### Scenario: Reduce Motion
 - **WHEN** Reduce Motion is on and the palette opens
 - **THEN** it fades in over 120 ms with no movement
+
+#### Scenario: Hover and leave row padding
+- **GIVEN** either overlay mode in light or dark appearance with the text field focused and a different row selected
+- **WHEN** the pointer enters an unselected row's padding and then leaves the row
+- **THEN** the neutral hover fill appears and clears, while the keyboard-selected row retains its full fill and VoiceOver selected trait, the field retains focus and the scroll position stays in place
+
+#### Scenario: Return while hovering another result
+- **WHEN** the pointer rests over one result and Return is pressed with another result selected
+- **THEN** the overlay runs the keyboard-selected result once
+
+#### Scenario: Click row padding
+- **WHEN** the user clicks the padding of a result with another result selected
+- **THEN** the overlay runs the clicked result once
 
 ### Requirement: Quick switcher
 
@@ -461,3 +488,15 @@ Every new column view SHALL own one scroll view that fills the column, SHALL pai
 #### Scenario: Snapshot list
 - **WHEN** the snapshot list is read
 - **THEN** it contains an entry for each library screen named in design.md D15
+
+### Requirement: Hover feedback in Trash and folder selection
+
+Trash and Move to a Folder SHALL show the ledger's neutral hover fill on the unselected row under the pointer. The selected row SHALL retain its full selection fill. A click SHALL select the clicked row, and restoring or moving an item SHALL require its corresponding explicit command.
+
+#### Scenario: Hover another choice
+- **WHEN** the pointer enters an unselected Trash row, a folder, or Top level and then leaves
+- **THEN** the hover fill appears and clears, the selected row retains its selection, and the current responder and scroll position are preserved
+
+#### Scenario: Select a destination and move
+- **WHEN** the user clicks a folder or Top level and then chooses Move
+- **THEN** the first click selects the destination and Move applies the selected destination once

@@ -36,11 +36,20 @@ def statuses(repo):
                    "--ignore-submodules=none").rstrip("\0").split("\0")) - {""}
 
 
-def check_sources(packages, pins, manifest, *, must_be_patched):
-    checkouts = {p.name.lower(): p for p in (packages / "checkouts").iterdir() if p.is_dir()}
-    require(checkouts.keys() == pins.keys(), "resolved checkouts differ from Package.resolved")
+def checkout_inventory(packages):
+    directory = packages / "checkouts"
+    require(directory.resolve() == directory, "unexpected linked checkouts directory")
+    if not directory.exists():
+        return {}
+    checkouts = {p.name.lower(): p for p in directory.iterdir() if p.is_dir()}
     for checkout in checkouts.values():
         require(checkout.resolve() == checkout, f"unexpected linked checkout: {checkout}")
+    return checkouts
+
+
+def check_sources(packages, pins, manifest, *, must_be_patched):
+    checkouts = checkout_inventory(packages)
+    require(checkouts.keys() == pins.keys(), "resolved checkouts differ from Package.resolved")
     wrapper = checkouts["mlx-swift"]
     core = wrapper / CORE
     require(core.resolve() == core, "unexpected linked MLX core")

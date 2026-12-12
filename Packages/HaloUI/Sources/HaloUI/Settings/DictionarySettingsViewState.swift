@@ -131,6 +131,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
 
     /// Why a download of the boosting model stopped, from the model store's failure.
     public enum DownloadFailure: Sendable, Equatable {
+        case offline
         /// Hugging Face could not be reached, or the transfer broke off.
         case network
         /// Not enough space on this Mac.
@@ -397,6 +398,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
             let megabytes = Int((Double(boostingBytes) / 1_000_000).rounded())
             let why =
                 switch reason {
+                case .offline: ModelDownloadCopy.offlineLine
                 case .network: "Halo couldn't reach Hugging Face."
                 case .space: "This Mac doesn't have room for the \(megabytes) MB model."
                 case .fileSystem: "Halo couldn't save the download."

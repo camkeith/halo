@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
@@ -12,8 +13,29 @@ import sys
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mlx_backport import (FROZEN, LOCKFILE, apply_backport, atomic_write, backport_inputs, build_receipt,
-                          check_committed_inputs, check_sources, digest, require)
+from mlx_backport import (CORE, FROZEN, LOCKFILE, apply_backport, atomic_write, backport_inputs, build_receipt,
+                          check_committed_inputs, check_sources, checkout_inventory, digest, git, require, statuses)
+
+
+BUILD_SETTING = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)(?:\[[^\]\n]+\])*=(.*)")
+# The signer cleanup and compiler receipts refer to the standard DerivedData layout.
+OUTPUT_SETTINGS = {
+    "OBJROOT", "SYMROOT", "BUILD_ROOT", "BUILD_DIR", "PROJECT_TEMP_ROOT", "PROJECT_TEMP_DIR", "CONFIGURATION_TEMP_DIR",
+    "TARGET_TEMP_DIR", "TEMP_ROOT", "TEMP_DIR", "OBJECT_FILE_DIR", "CONFIGURATION_BUILD_DIR",
+    "BUILT_PRODUCTS_DIR", "TARGET_BUILD_DIR", "DEPLOYMENT_LOCATION", "BUILD_VARIANTS", "CURRENT_VARIANT",
+    "CONFIGURATION", "EFFECTIVE_PLATFORM_NAME", "ENABLE_THREAD_SANITIZER", "ENABLE_ADDRESS_SANITIZER",
+    "ENABLE_UNDEFINED_BEHAVIOR_SANITIZER", "XCODE_XCCONFIG_FILE", "SDK_VARIANT",
+}
+
+
+def needs_core_checkout(wrapper):
+    core = wrapper / CORE
+    require(core.resolve() == core, "unexpected linked MLX core")
+    if (core / ".git").exists():
+        return False
+    require(not core.exists() or (core.is_dir() and not any(core.iterdir())),
+            "unexpected contents in uninitialized MLX core")
+    return True
 
 
 def prepare(directory, resolver, pins, manifest, patch, descriptors):
@@ -22,18 +44,44 @@ def prepare(directory, resolver, pins, manifest, patch, descriptors):
     require(packages.resolve() == packages, "prepared packages must have their own directory")
     require(packages != Path(".spm").resolve(), "cannot prepare the ordinary package cache")
     marker = directory / "prepared"
-    if not marker.exists():
-        if packages.exists() and not (directory / "resolving").exists():
-            raise ValueError(f"unrecognized preparation at {directory}")
-        if not packages.exists() or not (packages / "workspace-state.json").exists():
-            (directory / "resolving").touch()
+    resolving = directory / "resolving"
+    patching = directory / "patching"
+    resolving_phase = not marker.exists() and not patching.exists()
+    if resolving_phase:
+        require(not packages.exists() or resolving.exists(), f"unrecognized preparation at {directory}")
+        checkouts = checkout_inventory(packages)
+        wrapper = checkouts.get("mlx-swift")
+        core_missing = wrapper is None or needs_core_checkout(wrapper)
+        if checkouts.keys() != pins.keys() or core_missing or not (packages / "workspace-state.json").is_file():
+            # A failed resolver may already have written workspace state and several checkouts.
+            # Only resume a pristine subset of the requested graph; resolving can reset local changes.
+            require(checkouts.keys() <= pins.keys(), "unexpected checkouts in interrupted resolution")
+            for identity, repo in checkouts.items():
+                require(git(repo, "rev-parse", "HEAD").strip() == pins[identity], "unexpected pin: " + identity)
+                require(not statuses(repo), "unexpected checkout changes: " + identity)
+            resolving.touch()
             subprocess.run(resolver, check=True, pass_fds=descriptors)
+            require((packages / "workspace-state.json").is_file(), "resolver did not write workspace state")
+            checkouts = checkout_inventory(packages)
+            require(checkouts.keys() == pins.keys(), "resolver left an incomplete checkout inventory")
+            wrapper = checkouts["mlx-swift"]
+            if needs_core_checkout(wrapper):
+                # Xcode can successfully reuse a wrapper checkout without initializing its gitlink.
+                require(git(wrapper, "rev-parse", "HEAD").strip() == pins["mlx-swift"]
+                        and git(wrapper, "rev-parse", "HEAD:" + str(CORE)).strip() == manifest["core"]
+                        and not statuses(wrapper), "unexpected wrapper while restoring the MLX core")
+                subprocess.run(["git", "-C", wrapper, "submodule", "update", "--init", "--checkout", "--", CORE],
+                               check=True, pass_fds=descriptors)
+    require((packages / "workspace-state.json").is_file(), "missing SwiftPM workspace state")
     patched = check_sources(packages, pins, manifest, must_be_patched=marker.exists())
+    if resolving_phase:
+        # Re-resolution must stop before the first possible mutation to the MLX sources.
+        resolving.replace(patching)
     if not patched:
         apply_backport(packages, pins, manifest, patch)
     if not marker.exists():
         atomic_write(marker, manifest["patch"] + "\n")
-        (directory / "resolving").unlink(missing_ok=True)
+        patching.unlink(missing_ok=True)
     require(marker.read_text().strip() == manifest["patch"], "unexpected MLX preparation marker")
 
 
@@ -73,8 +121,55 @@ def maintain(action, derived, flags):
                             "-clonedSourcePackagesDirPath", ".spm"], check=True, pass_fds=descriptors)
 
 
-def validate_fixture(action, configuration, flags):
-    require(not os.environ.get("XCODE_XCCONFIG_FILE"), "unset XCODE_XCCONFIG_FILE before building fixtures")
+def validate_setting(key, value):
+    require(key not in OUTPUT_SETTINGS and not key.startswith("OBJECT_FILE_DIR_"),
+            f"build output override conflicts with guarded DerivedData: {key}")
+    value = value.strip()
+    if key == "ARCHS":
+        require(value == "arm64", "guarded MLX builds require explicit ARCHS=arm64")
+    elif key == "EXCLUDED_ARCHS":
+        require("arm64" not in value.split() and "$" not in value,
+                "EXCLUDED_ARCHS must not exclude the guarded arm64 architecture")
+    elif key == "VALID_ARCHS":
+        require("arm64" in value.split(), "VALID_ARCHS must include the guarded arm64 architecture")
+    elif key == "SDKROOT":
+        require(value == "macosx" or (Path(value).name.startswith("MacOSX") and Path(value).suffix == ".sdk"),
+                "guarded MLX builds require a macOS SDKROOT")
+    elif key in ("PLATFORM_NAME", "SUPPORTED_PLATFORMS"):
+        require(value == "macosx", f"guarded MLX builds require {key}=macosx")
+
+
+def validate_flags(action, configuration, derived, flags):
+    required = {"-derivedDataPath": derived, "-configuration": configuration, "-project": "Halo.xcodeproj",
+                "-scheme": "Halo", "-destination": "platform=macOS,arch=arm64"}
+    switches = {"-quiet", "-verbose", "-parallelizeTargets", "-showBuildTimingSummary"}
+    counts = {"-jobs"}
+    if action != "build":
+        counts.update(("-parallel-testing-worker-count", "-maximum-parallel-testing-workers"))
+    arguments = iter(flags)
+    for arg in arguments:
+        if arg in required:
+            expected = required.pop(arg)
+            value = next(arguments, "")
+            matches = Path(value).resolve() == derived if value and arg == "-derivedDataPath" else value == expected
+            require(matches, f"unexpected {arg}: {value}")
+        elif arg in counts:
+            value = next(arguments, "")
+            require(value.isascii() and value.isdecimal() and int(value) > 0, f"expected positive count for {arg}")
+        elif arg == "-parallel-testing-enabled" and action != "build":
+            require(next(arguments, "") in {"YES", "NO"}, "expected YES or NO for -parallel-testing-enabled")
+        elif arg in switches:
+            continue
+        elif action != "build" and arg.startswith(("-only-testing:", "-skip-testing:")):
+            require(arg.partition(":")[2], f"missing test identifier: {arg}")
+        elif match := BUILD_SETTING.fullmatch(arg):
+            validate_setting(*match.groups())
+        else:
+            raise ValueError(f"unsupported xcodebuild argument for {action}: {arg}")
+    require(not required, "missing required xcodebuild arguments: " + ", ".join(required))
+
+
+def validate_fixture(action, configuration, derived, flags):
     archive = action == "release-lane-archive"
     hosted = action == "build-for-testing"
     configurations = {"release-lane-archive": ("Distribution",), "build-for-testing": ("Debug",),
@@ -104,6 +199,13 @@ def validate_fixture(action, configuration, flags):
         values[key] = value
     required.update({"-packageAuthorizationProvider": "netrc", "-destination": "platform=macOS,arch=arm64"})
     require(all(values.get(key) == value for key, value in required.items()), "incorrect release fixture policy")
+    require(values.get("-project") == "Halo.xcodeproj" and values.get("-configuration") == configuration
+            and values.get("-scheme") == ("Distribution" if archive else "Halo"), "unexpected release fixture target")
+    require(values.get("-derivedDataPath") and Path(values["-derivedDataPath"]).resolve() == derived,
+            "unexpected release fixture DerivedData")
+    if "-jobs" in values:
+        jobs = values["-jobs"]
+        require(jobs.isascii() and jobs.isdecimal() and int(jobs) > 0, "expected positive count for -jobs")
     require(not archive or bool(values.get("-archivePath")), "missing Distribution archive path")
 
 
@@ -114,21 +216,15 @@ def invoke(action, configuration, derived, flags):
     fixture = action in ("release-lane-build", "release-lane-archive", "build-for-testing")
     archive = action == "release-lane-archive"
     scheme = "Distribution" if archive else "Halo"
-    if fixture:
-        validate_fixture(action, configuration, flags)
     require(configuration and Path(configuration).name == configuration and configuration not in (".", ".."),
             "invalid configuration")
-    for arg in flags:
-        require(arg.split("=")[0] not in ["-clonedSourcePackagesDirPath", "-resultBundlePath", *FROZEN],
-                f"guarded xcodebuild option supplied by caller: {arg}")
-    # Keep the command's output location consistent with its signer and compiler receipts.
-    for flag, expected in [("-derivedDataPath", derived), ("-configuration", configuration),
-                           ("-project", "Halo.xcodeproj"), ("-scheme", scheme)]:
-        indexes = [i for i, arg in enumerate(flags) if arg == flag]
-        require(len(indexes) == 1 and indexes[0] + 1 < len(flags), f"expected one {flag}")
-        value = flags[indexes[0] + 1]
-        matches = Path(value).resolve() == derived if flag == "-derivedDataPath" else value == expected
-        require(matches, f"unexpected {flag}: {value}")
+    for key, value in os.environ.items():
+        if value or key in ("ARCHS", "VALID_ARCHS"):
+            validate_setting(key, value)
+    if fixture:
+        validate_fixture(action, configuration, derived, flags)
+    else:
+        validate_flags(action, configuration, derived, flags)
 
     archive_path = Path(flags[flags.index("-archivePath") + 1]).resolve() if archive else None
     with output_locks(derived, archive_path) as descriptors:
@@ -136,6 +232,9 @@ def invoke(action, configuration, derived, flags):
             check_committed_inputs(Path.cwd().resolve(), "HEAD")
         require(Path(flags[flags.index("-derivedDataPath") + 1]).resolve() == derived,
                 "DerivedData path changed while waiting for the build lock; retry")
+        if archive:
+            require(Path(flags[flags.index("-archivePath") + 1]).resolve() == archive_path,
+                    "archive path changed while waiting for the build lock; retry")
         lock_bytes = LOCKFILE.read_bytes()
         pins, manifest, patch = backport_inputs(lock_bytes)
         toolchain = subprocess.check_output(["xcodebuild", "-version"]).decode().strip()
@@ -178,8 +277,10 @@ def invoke(action, configuration, derived, flags):
             cmd.extend(["CODE_SIGN_IDENTITY=" + signer, "CODE_SIGN_STYLE=Manual"])
         print(shlex.join(cmd), flush=True)
         run = subprocess.run(cmd, pass_fds=descriptors)
-        run.check_returncode()
+        if run.returncode:
+            check_sources(packages, pins, manifest, must_be_patched=True)
         require(LOCKFILE.read_bytes() == lock_bytes, "build replaced the committed dependency lock")
+        run.check_returncode()
         receipt = build_receipt(derived, configuration, packages, pins, manifest, lock_bytes, toolchain, action)
         atomic_write(receipt_path, json.dumps(receipt, indent=2) + "\n")
         if not fixture:

@@ -301,6 +301,7 @@ import Observation
     /// The footer's reason for a failed download.
     static func downloadFailure(_ failure: ModelStoreFailure) -> DictionarySettingsViewState.DownloadFailure {
         switch failure {
+        case .offline: .offline
         case .download: .network
         case .insufficientSpace: .space
         case .fileSystem: .fileSystem

@@ -15,6 +15,17 @@ Supported MLX build and test entry points SHALL use the pinned package graph wit
 - **WHEN** the prepared source has an unexpected revision, partial patch or unrelated change
 - **THEN** the command fails before building and leaves the ordinary package cache and dependency lock unchanged
 
+#### Scenario: Interrupted frozen resolution
+
+- **WHEN** SwiftPM has recorded the pinned package checkouts but left the verified MLX gitlink uninitialized
+- **THEN** the next invocation restores that gitlink in the isolated tree before applying the backport
+- **AND** an uninitialized checkout with unrelated contents is preserved and the invocation fails
+
+#### Scenario: Unsupported Xcode action
+
+- **WHEN** a guarded Make entry receives an Xcode query, dry run or additional action
+- **THEN** it fails before changing prepared sources, existing products or compiler and signer records
+
 #### Scenario: Concurrent invocations
 
 - **WHEN** two builds use the same prepared package directory

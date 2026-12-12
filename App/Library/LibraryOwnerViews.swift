@@ -69,7 +69,10 @@ enum LibraryOwnerViews {
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
-        actions.open = { [weak library] id in library?.state.open(.item(.dictation, id)) }
+        actions.open = { [weak library] id in
+            guard let library, library.state.path.isEmpty else { return }
+            library.state.open(.item(.dictation, id))
+        }
         actions.requestCorrect = { [weak library, weak dictations] id in
             guard let library, let dictations else { return }
             requestCorrect(id, library: library, dictations: dictations)

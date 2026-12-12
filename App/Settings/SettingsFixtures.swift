@@ -48,7 +48,8 @@
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input)
-            let privacy = PrivacySettingsView(state: privacy ?? privacyState, actions: PrivacySettingsActions())
+            let privacy = PrivacySettingsView(
+                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             var aboutActions = AboutSettingsActions()
             if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
@@ -118,6 +119,10 @@
         static func privacyWindow() -> NSWindow { paneWindow(6) }
         static func advancedWindow() -> NSWindow { paneWindow(7) }
         static func aboutWindow() -> NSWindow { paneWindow(8) }
+        /// About scrolled to its end, so the acknowledgements are in frame (add-license D8).
+        static func aboutCreditsWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        /// About scrolled so the License section and both of its buttons are in frame (add-license D8).
+        static func aboutLicenseWindow() -> NSWindow { paneWindow(8, down: 300) }
 
         static func aboutSparkleNoticeWindow() -> NSWindow {
             let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)

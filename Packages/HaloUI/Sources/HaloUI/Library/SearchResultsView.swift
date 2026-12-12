@@ -54,6 +54,7 @@ struct SearchResultsView: View {
         ForEach(rows) { row in
             let excerptIsTitle = row.kind == .dictation && row.excerpt != nil
             let item = state.item(row.kind, row.itemID)
+            let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
             TimelineRowView(
                 time: gutter(row),
                 title: excerptIsTitle
@@ -63,9 +64,10 @@ struct SearchResultsView: View {
                     ?? DictationLedger(),
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel, excerptTitle: excerptIsTitle,
                 gutter: width,
-                copy: copyAction(row.kind, row.itemID, actions: actions)
+                copy: copyAction(row.kind, row.itemID, actions: actions),
+                open: open
             )
-            .ledgerRow(selected: state.selection.contains(row.id))
+            .ledgerRow(selected: state.selection.contains(row.id), open: open)
             .tag(row.id)
             .draggable(row.id)
         }

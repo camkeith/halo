@@ -285,13 +285,9 @@ import Testing
         await eventually("ultra ready") { await state(engine, .ultra) == .ready }
         let (_, session) = try await engine.beginSession(language: .en, kind: .history).get()
         await session.append([Float](repeating: 0, count: 1_600))
-        // Detached low, like AneSchedulerTests.historyPassRunsAtUtility: awaiting from the suite would escalate it.
-        let done = Mutex(false)
-        Task.detached(priority: .low) {
+        try await atLowPriority {
             _ = try await session.finish()
-            done.withLock { $0 = true }
         }
-        await eventually("history final ran") { done.withLock { $0 } }
         #expect(ultra.calls.withLock { $0.transcribePriorities.last } == .utility)
     }
 

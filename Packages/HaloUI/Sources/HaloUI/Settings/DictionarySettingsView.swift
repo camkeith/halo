@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Settings window's Dictionary pane (add-personalization D16): a header (the line, search, the All and Learned
 /// filter, Add, Import… and the menu), a sortable `Table` as the pane's only scroll view, and the word-boosting
-/// footer. Add opens an inline new row; ↩ or a double-click edits a row in place; ⌫ removes the selection. The
+/// footer. Add opens an inline new row; a click or ↩ edits a row in place; ⌫ removes the selection. The
 /// confirmations and the import sheet are attached to the Settings window. Nothing here is gold.
 public struct DictionarySettingsView: View {
     private typealias S = DictionarySettingsViewState
@@ -178,6 +178,7 @@ public struct DictionarySettingsView: View {
             .width(24)
             TableColumn(S.wordTitle, value: \.word) { item in
                 wordCell(item)
+                    .settingsRowAction(editAction(for: item))
             }
             .width(min: 120, ideal: 170)
             TableColumn(S.soundsLikeTitle, value: \.soundsLike) { item in
@@ -221,13 +222,13 @@ public struct DictionarySettingsView: View {
             let entries = entryIDs(ids)
             if entries.count == 1, let row = state.rows.first(where: { $0.id == entries[0] }) {
                 Button(S.editTitle) { startEditing(row) }
+                    .disabled(editing != nil || draft != nil)
                 Button(row.starred ? "Unstar" : "Star") { actions.setStarred(row.id, !row.starred) }
             }
             if !entries.isEmpty {
                 Button(S.removeTitle, role: .destructive) { actions.remove(entries) }
             }
         } primaryAction: { ids in
-            // A double-click or Return edits the row in place.
             let entries = entryIDs(ids)
             if entries.count == 1, let row = state.rows.first(where: { $0.id == entries[0] }) { startEditing(row) }
         }
@@ -239,7 +240,8 @@ public struct DictionarySettingsView: View {
     }
 
     private var entryItems: [Item] {
-        let entries = state.visibleRows.map(Item.init(row:))
+        let editingID = editing?.id ?? draft?.id
+        let entries = state.visibleRows.map { Item(row: $0, editingID: editingID) }
         return userSorted ? entries.sorted(using: sortOrder) : entries
     }
 
@@ -278,7 +280,7 @@ public struct DictionarySettingsView: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .accessibilityLabel(suggestion.title)
         case .entry(let row):
-            if editing?.id == row.id {
+            if item.editingID == row.id {
                 VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
                     TextField(S.wordTitle, text: editField(\.word))
                         .textFieldStyle(.roundedBorder)
@@ -314,7 +316,7 @@ public struct DictionarySettingsView: View {
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .accessibilityHidden(true)
         case .entry(let row):
-            if editing?.id == row.id {
+            if item.editingID == row.id {
                 TextField(S.soundsLikeTitle, text: editField(\.aliases), prompt: Text(S.soundsLikePlaceholder))
                     .textFieldStyle(.roundedBorder)
                     .labelsHidden()
@@ -347,7 +349,7 @@ public struct DictionarySettingsView: View {
             }
             .buttonStyle(HaloButtonStyle(.secondary, size: .small))
         case .entry(let row):
-            if editing?.id == row.id {
+            if item.editingID == row.id {
                 commitButtons(commit: commitEdit, cancel: cancelEdit)
             } else {
                 Text(state.addedText(row))
@@ -458,7 +460,13 @@ public struct DictionarySettingsView: View {
         actions.clearDuplicate()
     }
 
+    private func editAction(for item: Item) -> (@MainActor () -> Void)? {
+        guard case .entry(let row) = item.kind, item.editingID == nil else { return nil }
+        return { startEditing(row) }
+    }
+
     private func startEditing(_ row: S.Row) {
+        guard editing == nil, draft == nil else { return }
         actions.clearDuplicate()
         draft = nil
         editing = Draft(id: row.id, word: row.word, aliases: row.soundsLike)
@@ -587,6 +595,8 @@ public struct DictionarySettingsView: View {
         }
 
         let id: String
+        // Table cells refresh when their item changes, including when another entry opens an editor.
+        let editingID: String?
         let kind: Kind
         let word: String
         let soundsLike: String
@@ -595,6 +605,7 @@ public struct DictionarySettingsView: View {
         let uses: Int
 
         init(draft: Draft) {
+            editingID = nil
             id = Self.draftID
             kind = .draft
             word = draft.word
@@ -605,6 +616,7 @@ public struct DictionarySettingsView: View {
         }
 
         init(suggestion: DictionarySettingsViewState.Suggestion) {
+            editingID = nil
             id = "suggestion-\(suggestion.id)"
             kind = .suggestion(suggestion)
             word = suggestion.right
@@ -614,7 +626,8 @@ public struct DictionarySettingsView: View {
             uses = 0
         }
 
-        init(row: DictionarySettingsViewState.Row) {
+        init(row: DictionarySettingsViewState.Row, editingID: String?) {
+            self.editingID = editingID
             id = row.id
             kind = .entry(row)
             word = row.word

@@ -184,6 +184,8 @@ struct LanguageModelFacts {
             return .verifying
         case .ready:
             return .ready
+        case .failed(.offline):
+            return .downloadFailed(.offline, kept: kept, total: size)
         case .failed(.download):
             return .downloadFailed(.network, kept: kept, total: size)
         case .failed(.integrity):

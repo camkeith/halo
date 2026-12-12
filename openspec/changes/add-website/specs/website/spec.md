@@ -229,7 +229,7 @@ The sticky dictation plate SHALL be centered in the viewport with a fixed height
 - **THEN** the whole plate, including its bottom edge, is inside the viewport in every step
 
 ### Requirement: Text lands where you type
-The Lands step SHALL show each destination receiving text: tiles that rise empty with a caret and then receive their text in one piece, a document receiving a list after the Said lane shows its spoken form, a terminal with the text pasted and the note "Pasted. Return not pressed.", and the notice "No text field. Saved to Dictations and Today."
+The Lands step SHALL show each destination receiving text: tiles that rise empty with a caret and then receive their text in one piece, a document receiving a list after the Said lane shows its spoken form, a terminal with the text pasted and the note "Pasted. Return not pressed.", and the notice "No text field. Saved to Dictations."
 
 #### Scenario: Lands tiles
 - **WHEN** the Lands step finishes
@@ -349,11 +349,16 @@ The site SHALL describe only features recorded in the synthesis or research repo
 - **THEN** it contains "The demonstrations on this page are illustrations; the figures in them are examples, not measurements." and "This page sets no cookies and loads nothing from other sites."
 
 ### Requirement: No overclaiming
-The features page SHALL NOT promise more than the design: dictation works "in the apps you already type in", notes have "version history", notes and meetings export "as plain Markdown", answers cite "the passages" they come from, the recording indicator is in the bar or the menu bar, and the page SHALL disclose automatic update checks.
+The features page SHALL NOT promise more than the design: dictation works "in the apps you already type in", notes have "version history", notes and meetings export "as plain Markdown", answers cite "the passages" they come from, the recording indicator is in the bar or the menu bar, and the page SHALL distinguish planned capabilities and automatic update checks from what the current build does.
+
+#### Scenario: Demo availability
+- **WHEN** a visitor reads about Meetings, Notes, Ask, model swapping or outbound tool confirmation
+- **THEN** the page frames those capabilities as previews or planned work
+- **AND** current behavior is described consistently with the Privacy Policy
 
 #### Scenario: Overclaim phrases
 - **WHEN** the built features page (`website/dist/index.html`) is searched for "any app", "full version history", "every claim", "take everything out" and "the whole time"
-- **THEN** there is no match, and the On this Mac body mentions update checks
+- **THEN** there is no match, and the On this Mac body says automatic update checks are planned
 
 ### Requirement: Metadata, icons and 404
 Every page SHALL have a title, a description, an absolute canonical URL built from `SITE_URL` (except the 404 page, which is `noindex` with no canonical), Open Graph and Twitter card tags with an image made from Halo's banner, two `theme-color` values for light and dark, a favicon and an apple-touch-icon made from Halo's icon.

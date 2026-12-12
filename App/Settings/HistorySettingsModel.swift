@@ -5,7 +5,7 @@ import HaloUI
 import Observation
 
 /// The counts the Privacy pane needs before a shorter window applies. `LocalStore` conforms; tests pass a fake.
-protocol HistorySettingsStore: Sendable {
+nonisolated protocol HistorySettingsStore: Sendable {
     func dictationCount(createdBefore date: Date) async throws -> Int
     func dictationAudioCount(createdBefore date: Date) async throws -> Int
 }
