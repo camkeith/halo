@@ -62,13 +62,13 @@ import Testing
         defer { host.dismiss() }
         let originalViews = container.subviews.map(ObjectIdentifier.init)
 
-        func positionedHeight(replacing previous: NSView? = nil) async throws -> CGFloat {
+        func positionedHeight(id: UUID) async throws -> CGFloat {
             try await waitUntil {
                 container.layoutSubtreeIfNeeded()
-                guard let view = marker(in: content), view !== previous else { return false }
+                guard let view = marker(in: content, id: id) else { return false }
                 return !view.bounds.isEmpty
             }
-            let view = try #require(marker(in: content))
+            let view = try #require(marker(in: content, id: id))
             container.layoutSubtreeIfNeeded()
             let safe = content.convert(content.safeAreaRect, to: nil)
             let frame = view.convert(view.bounds, to: nil)
@@ -80,22 +80,20 @@ import Testing
             return frame.height
         }
 
-        try #require(
-            host.show(
-                marked(NotificationToast(message: "Recovered a dictation.", onDismiss: {})), id: UUID(), in: window))
-        let shortHeight = try await positionedHeight()
-        let firstMarker = try #require(marker(in: content))
+        let first = UUID()
+        let short = NotificationToast(message: "Recovered a dictation.", onDismiss: {})
+        try #require(host.show(marked(short, id: first), id: first, in: window))
+        let shortHeight = try await positionedHeight(id: first)
         #expect(window.firstResponder === responder)
         #expect(content.hitTest(pointOutsideCard) === hitBeforeToast)
 
         let detail = Array(
             repeating: "The draft and original audio are available in your Dictations library.", count: 4
         ).joined(separator: " ")
-        try #require(
-            host.show(
-                marked(NotificationToast(message: "Recovered a dictation.", detail: detail, onDismiss: {})), id: UUID(),
-                in: window))
-        let detailHeight = try await positionedHeight(replacing: firstMarker)
+        let second = UUID()
+        let detailed = NotificationToast(message: "Recovered a dictation.", detail: detail, onDismiss: {})
+        try #require(host.show(marked(detailed, id: second), id: second, in: window))
+        let detailHeight = try await positionedHeight(id: second)
         #expect(detailHeight > shortHeight)
         #expect(window.contentViewController === controller)
         #expect(window.firstResponder === responder)
@@ -103,16 +101,16 @@ import Testing
         let oversized = String(repeating: "Unusually long external device name ", count: 200)
         let actionToast = NotificationToast(
             message: oversized, detail: oversized, actionTitle: "Choose a microphone", onAction: {}, onDismiss: {})
-        let secondMarker = try #require(marker(in: content))
-        try #require(host.show(marked(actionToast), id: UUID(), in: window))
+        let third = UUID()
+        try #require(host.show(marked(actionToast, id: third), id: third, in: window))
         window.setContentSize(NSSize(width: 240, height: 480))
-        let narrowHeight = try await positionedHeight(replacing: secondMarker)
+        let narrowHeight = try await positionedHeight(id: third)
         #expect(narrowHeight <= 220)
 
         host.dismiss()
         try await waitUntil {
             container.layoutSubtreeIfNeeded()
-            return marker(in: content) == nil
+            return marker(in: content, id: third) == nil
         }
         #expect(container.subviews.map(ObjectIdentifier.init) == originalViews)
         #expect(window.contentView === content)
@@ -133,18 +131,18 @@ import Testing
         let owner = try #require(window as? ToastContentWindow)
         let host = WindowNotificationToast()
         let id = UUID()
-        let toast = marked(NotificationToast(message: "Ready", onDismiss: {}))
+        let toast = marked(NotificationToast(message: "Ready", onDismiss: {}), id: id)
         try #require(host.show(toast, id: id, in: window))
 
         try await waitUntil {
             content.layoutSubtreeIfNeeded()
-            return marker(in: firstPane)?.window === window
+            return marker(in: firstPane, id: id)?.window === window
         }
-        #expect(marker(in: secondPane)?.window !== window)
+        #expect(marker(in: secondPane, id: id)?.window !== window)
         tabs.selectedTabViewItemIndex = 1
         try await waitUntil {
             content.layoutSubtreeIfNeeded()
-            return marker(in: secondPane)?.window === window && marker(in: firstPane)?.window !== window
+            return marker(in: secondPane, id: id)?.window === window && marker(in: firstPane, id: id)?.window !== window
         }
         #expect(owner.toastPresentation.item?.id == id)
         #expect(window.contentViewController === tabs)
@@ -152,7 +150,7 @@ import Testing
         host.dismiss()
         try await waitUntil {
             content.layoutSubtreeIfNeeded()
-            return marker(in: content) == nil
+            return marker(in: content, id: id) == nil
         }
     }
 
@@ -193,24 +191,30 @@ import Testing
         #expect(owner.toastPresentation.item == nil)
     }
 
-    private func marked(_ toast: NotificationToast) -> some View {
-        toast.background { CardMarker().allowsHitTesting(false) }
+    private func marked(_ toast: NotificationToast, id: UUID) -> some View {
+        toast.background { CardMarker(id: id).allowsHitTesting(false) }
     }
 
-    private func marker(in view: NSView) -> NSView? {
-        allViews(in: view).first { $0.identifier == CardMarker.identifier }
+    private func marker(in view: NSView, id: UUID) -> NSView? {
+        allViews(in: view).first { $0.identifier == CardMarker.identifier(for: id) }
     }
 
     private struct CardMarker: NSViewRepresentable {
-        static let identifier = NSUserInterfaceItemIdentifier("toast-card-marker")
+        let id: UUID
+
+        static func identifier(for id: UUID) -> NSUserInterfaceItemIdentifier {
+            NSUserInterfaceItemIdentifier("toast-card-" + id.uuidString)
+        }
 
         func makeNSView(context: Context) -> NSView {
             let view = NSView()
-            view.identifier = Self.identifier
+            view.identifier = Self.identifier(for: id)
             return view
         }
 
-        func updateNSView(_ nsView: NSView, context: Context) {}
+        func updateNSView(_ nsView: NSView, context: Context) {
+            nsView.identifier = Self.identifier(for: id)
+        }
     }
 
     enum Destination: CaseIterable {

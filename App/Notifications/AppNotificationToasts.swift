@@ -35,13 +35,19 @@ import HaloUI
         let events = [
             NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
             NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
-            SettingsTabViewController.selectionDidChange,
         ]
         observers = events.map { event in
             NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.render() }
             }
         }
+        // Settings publishes on the main actor. Retire the old card before the new pane can report interaction.
+        observers.append(
+            NotificationCenter.default.addObserver(
+                forName: SettingsTabViewController.selectionDidChange, object: nil, queue: nil
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.render() }
+            })
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] _ in
