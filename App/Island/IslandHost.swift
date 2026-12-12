@@ -130,6 +130,7 @@ struct NotchEnvironment: Equatable {
         var clock: @MainActor () -> TimeInterval = { CACurrentMediaTime() }
         var date: @MainActor () -> Date = { Date() }
         var copyClock: any Clock<Duration> = ContinuousClock()
+        var dialWakeClock: any Clock<Duration> = ContinuousClock()
         var pointer: @MainActor () -> NotchPointer = { .live() }
         var monitors: NotchHitTester.Monitors = .live
         var flush: @MainActor () -> Void = { CATransaction.flush() }
@@ -807,12 +808,22 @@ struct NotchEnvironment: Equatable {
         hoverTask = nil
         hoverWake = deadline
         guard let deadline else { return }
-        hoverTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(max(0, deadline - now) + 0.001))
+        let delay = max(0, deadline + 0.001 - deps.clock())
+        hoverTask = dialWake(after: .seconds(delay), clock: deps.dialWakeClock) { host in
+            host.hoverTask = nil
+            host.hoverWake = nil
+            host.hoverTick(at: host.deps.clock())
+        }
+    }
+
+    private func dialWake(
+        after delay: Duration, clock: some Clock<Duration>, action: @escaping @MainActor (IslandHost) -> Void
+    ) -> Task<Void, Never> {
+        let deadline = clock.now.advanced(by: delay)
+        return Task { @MainActor [weak self] in
+            try? await clock.sleep(until: deadline, tolerance: nil)
             guard let self, !Task.isCancelled else { return }
-            self.hoverTask = nil
-            self.hoverWake = nil
-            self.hoverTick(at: self.deps.clock())
+            action(self)
         }
     }
 
@@ -1665,13 +1676,11 @@ struct NotchEnvironment: Equatable {
     private func scheduleDownloadSample() {
         guard downloadTask == nil, let downloadSampleAt else { return }
         let delay = max(0, downloadSampleAt + 1 - deps.clock())
-        downloadTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled else { return }
-            self.downloadTask = nil
-            let previous = self.download
-            self.sampleDownload()
-            if self.download != previous { self.render() }
+        downloadTask = dialWake(after: .seconds(delay), clock: deps.dialWakeClock) { host in
+            host.downloadTask = nil
+            let previous = host.download
+            host.sampleDownload()
+            if host.download != previous { host.render() }
         }
     }
 

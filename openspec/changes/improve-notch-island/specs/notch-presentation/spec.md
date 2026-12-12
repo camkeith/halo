@@ -116,6 +116,10 @@ An unpinned dial SHALL close 240 ms after the pointer leaves its shape and 10 pt
 - **WHEN** the pointer leaves an unpinned dial and its keep zone and stays out for 240 ms
 - **THEN** the dial closes, and returning within 400 ms does not reopen it by hover
 
+#### Scenario: The hover wake starts after the exit grace
+- **WHEN** the queued wake starts after the unpinned dial's exit grace has elapsed and the pointer is still outside
+- **THEN** the dial closes on that wake using the original pointer exit time
+
 #### Scenario: Leaving at the screen's top edge
 - **WHEN** the pointer leaves the keep zone at the screen's top edge
 - **THEN** Halo counts an exit only after two outside samples

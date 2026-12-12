@@ -93,6 +93,7 @@ Conventions for every task:
 - [x] 10.6 The status figure (D12): the right band shows the D12 item and a click swaps in that notice; the download figure updates at most once a second, only while open. Verify: `make build` exits 0.
 - [ ] 10.8 Verify Copy Last holds its checkmark for two seconds after the latest accepted write and scopes it to the copied dictation.
 - [ ] 10.9 Verify that closing during Copy Last leaves zero timers at sensor-only rest and that reopening honors the original expiry.
+- [ ] 10.10 Verify that a late hover wake uses the original exit deadline and a late download refresh reads once, preserves the one-second cadence, and stops on close.
 
 ## 11. Keyboard and shortcuts
 

@@ -119,6 +119,10 @@ An open dial or hub SHALL show at most one clickable figure in the band right of
 - **WHEN** Parakeet Ultra is 62 percent downloaded and the dial is open
 - **THEN** the band shows "62%" and a click on it shows the download notice
 
+#### Scenario: A download refresh starts late
+- **WHEN** the download refresh task starts after its deadline while the dial is still open
+- **THEN** the dial reads progress once on that wake and schedules the next refresh one second after the actual read
+
 ### Requirement: Recent dictations shelf
 When "Show recent dictations in the notch" is on (default off) and history has items, slot 5 SHALL be Recent; a click on it, or the shortcut while the dial is pinned, SHALL open the hub with up to three dictations before the last one, newest first, from a cache refreshed on history change events, with no store read when it opens. The hub SHALL never open on hover.
 

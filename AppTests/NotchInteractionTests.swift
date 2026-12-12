@@ -304,16 +304,46 @@ import Testing
         let dial = try #require(rig.openDial())
         #expect(dial.statusFigure == .download(modelName: "Parakeet Ultra", percent: 41))
         #expect(reads.count == 1)
-        try await Task.sleep(for: .milliseconds(1_300))
-        #expect(reads.count == 2)
-        #expect(rig.dial?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 42))
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { reads.count >= 2 }
+        #expect(rig.dial?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 40 + reads.count))
         // Closed: the reading stops.
         rig.rig.host.pointer(.leftDown, NotchPointer(location: rig.rig.global(x: 400, y: 400), buttons: 1))
         rig.rig.pointer.location = rig.rig.global(x: 400, y: 400)
-        try await Task.sleep(for: .milliseconds(1_300))
         let settled = reads.count
         try await Task.sleep(for: .milliseconds(1_300))
         #expect(reads.count == settled)
+    }
+
+    @Test func lateDownloadWakeRefreshesOnceAndKeepsTheActualReadCadence() async throws {
+        let clock = TestClock()
+        var reads = 0
+        let mounted = NotchRig(
+            download: {
+                reads += 1
+                return NotchDownload(figure: .download(modelName: "Parakeet Ultra", percent: 40 + reads))
+            }, clock: { Double(clock.now.offset.milliseconds) / 1000 }, dialWakeClock: clock)
+        let tools = NotchToolsRig(rig: mounted)
+        defer { mounted.host.setScreenSuppressed(true) }
+        try #require(tools.openDial()?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 41))
+        #expect(reads == 1)
+
+        clock.advance(by: .milliseconds(2_500))
+        try #require(await eventually { reads == 2 && clock.sleepers == 1 })
+        #expect(tools.dial?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 42))
+        clock.advance(by: .milliseconds(999))
+        #expect(reads == 2 && clock.sleepers == 1)
+        clock.advance(by: .milliseconds(1))
+        try #require(await eventually { reads == 3 && clock.sleepers == 1 })
+
+        let away = mounted.global(x: 400, y: 400)
+        mounted.pointer.location = away
+        mounted.host.pointer(.leftDown, NotchPointer(location: away, buttons: 1))
+        #expect(tools.dial == nil)
+        #expect(clock.sleepers == 0)
+        mounted.host.downloadAvailabilityChanged()
+        clock.advance(by: .seconds(5))
+        await Task.yield()
+        #expect(clock.sleepers == 0 && reads == 3)
     }
 
     // MARK: More (task 10.3)
@@ -623,7 +653,7 @@ import Testing
         #expect(!rig.rig.canvas.acceptsBodyClicks)
     }
 
-    @Test func aPinnedDialStaysOpenAfterThePointerLeavesAndAnUnpinnedOneCloses() async {
+    @Test func aPinnedDialStaysOpenAfterThePointerLeavesAndAnUnpinnedOneCloses() async throws {
         // Pinned: the pointer comes and goes, the dial stays.
         let pinned = NotchRig()
         pinned.host.showControls()
@@ -640,13 +670,53 @@ import Testing
         unpinned.rig.pointer.location = away
         unpinned.rig.host.pointer(.moved, NotchPointer(location: away, buttons: 0))
         #expect(unpinned.dial != nil, "closed before the exit grace")
-        let deadline = ContinuousClock.now + timingBudget(.milliseconds(240 + 400))
-        while unpinned.dial != nil, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(unpinned.dial == nil, "an unpinned dial stayed open after the pointer left")
+        try await waitUntil(timeout: timingBudget(.seconds(2))) { unpinned.dial == nil }
         #expect(Self.isDial(Self.shape(pinned)))
         #expect(pinned.host.pinned)
+    }
+
+    enum HoverWakeTiming: CaseIterable {
+        case onTime, lateTask, lateRender
+    }
+
+    @Test(arguments: HoverWakeTiming.allCases)
+    func hoverWakeClosesAtTheOriginalPointerExitDeadline(timing: HoverWakeTiming) async throws {
+        let clock = TestClock()
+        let mounted = NotchRig(clock: { Double(clock.now.offset.milliseconds) / 1000 }, dialWakeClock: clock)
+        let tools = NotchToolsRig(rig: mounted)
+        defer {
+            mounted.canvas.afterCommit = nil
+            mounted.host.setScreenSuppressed(true)
+        }
+        try #require(tools.openDial() != nil)
+        if timing == .lateRender {
+            let anchor = try #require(mounted.host.anchor(of: .start))
+            let control = CGPoint(x: anchor.x + 16, y: anchor.y + 18)
+            mounted.pointer.location = control
+            mounted.host.pointer(.moved, NotchPointer(location: control, buttons: 0))
+            try #require(mounted.host.committedContent?.hoveredControl == .start)
+            mounted.canvas.afterCommit = {
+                mounted.canvas.afterCommit = nil
+                clock.advance(by: .milliseconds(500))
+            }
+        }
+        let away = mounted.global(x: 400, y: 400)
+        mounted.pointer.location = away
+        mounted.host.pointer(.moved, NotchPointer(location: away, buttons: 0))
+        switch timing {
+        case .onTime:
+            try #require(await eventually { clock.sleepers == 1 })
+            clock.advance(by: .milliseconds(239))
+            #expect(tools.dial != nil && clock.sleepers == 1)
+            clock.advance(by: .milliseconds(2))
+        case .lateTask:
+            clock.advance(by: .milliseconds(500))
+        case .lateRender:
+            try #require(clock.now.offset == .milliseconds(500))
+        }
+
+        try #require(await eventually { tools.dial == nil })
+        #expect(clock.sleepers == 0)
     }
 
     @Test func anotherAppBecomingFrontmostClosesAPinnedDial() {
