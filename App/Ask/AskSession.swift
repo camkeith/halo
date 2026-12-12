@@ -93,6 +93,7 @@ import Observation
 
     struct WebReview {
         let query: AskWebSearch.Review
+        var requiresVisibleSurface: Bool { configurationRevision != nil }
         fileprivate let search: AskWebSearch
         fileprivate let configurationRevision: UUID?
         fileprivate let chatID: String?
@@ -207,6 +208,12 @@ import Observation
         return current
     }
 
+    func currentWebReply(
+        for version: AskVersion, in chatID: String, revealing versionID: String?
+    ) -> AskRunner.SessionWebReply? {
+        currentReply(version, in: chatID, revealing: versionID).flatMap(sessionWebReply)
+    }
+
     func copyReply(
         _ version: AskVersion, in chatID: String, revealing versionID: String?, requiresWebAnswer: Bool = false
     ) -> Bool {
@@ -234,8 +241,8 @@ import Observation
     func openWebCitation(
         _ index: Int, url: URL, from version: AskVersion, in chatID: String, revealing versionID: String?
     ) -> Bool {
-        guard let current = currentReply(version, in: chatID, revealing: versionID),
-            let web = sessionWebReply(for: current), web.citations.indices.contains(index),
+        guard let web = currentWebReply(for: version, in: chatID, revealing: versionID),
+            web.citations.indices.contains(index),
             web.citations[index].url == url, let liveWebConfiguration
         else { return false }
         liveWebConfiguration.openCitation(url)

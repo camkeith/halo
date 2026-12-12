@@ -208,7 +208,9 @@ import SwiftUI
     func send(_ webReview: AskSession.WebReview? = nil) {
         let id = chatID
         Task {
-            @MainActor func stillInComposer() -> Bool { isPresented && chatID == id }
+            @MainActor func stillInComposer() -> Bool {
+                isPresented && chatID == id && (webReview?.requiresVisibleSurface != true || webSurfaceIsCurrent)
+            }
             guard stillInComposer() else { return }
             if let id {
                 guard session.canSendFollowUp(in: id) else { return }
@@ -224,6 +226,8 @@ import SwiftUI
     }
 
     var canNewChat: Bool { isPresented && panel.attachedSheet == nil && session.canMoveDraft }
+
+    fileprivate var webSurfaceIsCurrent: Bool { isPresented && panel.isVisible && field.window === panel }
 
     func newChat() {
         guard canNewChat else { return }
@@ -312,7 +316,8 @@ private struct QuickAskContent: View {
                                     moveToTrash: nil,
                                     isShowingChat: { [weak controller] in
                                         controller?.isPresented == true && controller?.chatID == id
-                                    }, allowsFailedReplyRetry: true)
+                                    }, isShowingWeb: { [weak controller] in controller?.webSurfaceIsCurrent == true },
+                                    allowsFailedReplyRetry: true)
                                     + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
                     }

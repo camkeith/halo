@@ -116,8 +116,10 @@ struct AskOwnerView: View {
                                             await session.attachEditFiles(editID, in: window)
                                         }
                                     },
-                                    showCitation: { record, source, anchor in
-                                        showCitation(record, source: source, anchor: anchor, chat: id)
+                                    showCitation: { record, source, anchor, isReplyCurrent in
+                                        showCitation(
+                                            record, source: source, anchor: anchor, chat: id,
+                                            isReplyCurrent: isReplyCurrent)
                                     }) + queuedRows(in: id, transcript: transcript, appearance: appearance)
                             } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
@@ -294,8 +296,11 @@ struct AskOwnerView: View {
         }
     }
 
-    private func showCitation(_ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String) {
-        guard record.kind == ItemKind.dictation.rawValue, chatID == chat else { return }
+    private func showCitation(
+        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String,
+        isReplyCurrent: @escaping @MainActor () -> Bool
+    ) {
+        guard record.kind == ItemKind.dictation.rawValue, chatID == chat, isReplyCurrent() else { return }
         citationLookup?.cancel()
         if record.excerptRemoved {
             citationPresenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
@@ -305,7 +310,7 @@ struct AskOwnerView: View {
         let isCurrent: @MainActor () -> Bool = { [weak library] in
             guard let state = library?.state else { return false }
             return state.destination == .section(.ask) && state.path.last == .item(.chat, chat)
-                && state.askSearchVersionID == reveal
+                && state.askSearchVersionID == reveal && isReplyCurrent()
         }
         citationLookup = Task { [weak anchor] in
             let dictation: DictationRecord?

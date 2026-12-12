@@ -96,12 +96,22 @@ import Testing
         let readable = ReadAloud.Reply(versionID: version.id, text: "Public fixture answer", voiceID: "fixture")
         viewer.readReply(readable, from: version, in: id, revealing: nil, requiresWebAnswer: true)
         #expect(spoken == ["Public fixture answer"])
-        if quick {
-            #expect(browser.accessibilityPerformPress())
-        } else {
-            #expect(viewer.openWebCitation(0, url: url, from: version, in: id, revealing: nil))
-        }
+        #expect(!window.isVisible)
+        _ = browser.accessibilityPerformPress()
+        #expect(opened.isEmpty)
+        #expect(viewer.openWebCitation(0, url: url, from: version, in: id, revealing: nil))
         #expect(opened == [url])
+
+        let sibling = AskVersion(
+            id: UUID().uuidString, turnID: version.turnID, ordinal: 2, text: "Sibling version", sentAt: .now,
+            lookIn: version.lookIn, attachments: [])
+        try await fixture.store.addVersion(turnID: version.turnID, version: sibling, attachments: [], select: true)
+        try await waitUntil { viewer.transcript(in: id)?.thread.selectedPath().last?.id == sibling.id }
+        #expect(viewer.currentWebReply(for: version, in: id, revealing: nil) == nil)
+        #expect(!viewer.openWebCitation(0, url: url, from: version, in: id, revealing: nil))
+        #expect(!viewer.copyReply(version, in: id, revealing: nil, requiresWebAnswer: true))
+        try await fixture.store.selectVersion(id: version.id)
+        try await waitUntil { viewer.currentWebReply(for: version, in: id, revealing: nil) != nil }
 
         viewer.setWebEnabled(false)
         #expect(!author.webEnabled && stopped == 1)

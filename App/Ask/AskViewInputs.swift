@@ -124,7 +124,7 @@ enum AskViewInputs {
         allowsFailedReplyRetry: Bool = false,
         branch: (@MainActor (String) -> Void)? = nil,
         addEditFiles: (@MainActor (UUID) -> Void)? = nil,
-        showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
+        showCitation: ((AskSourceRecord, AskSourceInput, NSView, @escaping @MainActor () -> Bool) -> Void)? = nil
     ) -> [AskThreadRow] {
         let versions = transcript.thread.selectedPath()
         let counts = Dictionary(uniqueKeysWithValues: transcript.thread.turns.map { ($0.id, $0.versions.count) })
@@ -316,11 +316,16 @@ enum AskViewInputs {
                         Task { await session.stepVersion(version.id, by: delta) }
                     },
                     citation: { number, anchor in
-                        guard isShowingChat(),
-                            !hasWebAnswer || (isShowingWeb() && session.sessionWebReply(for: version) != nil),
-                            let index = sources.firstIndex(where: { $0.id == number })
-                        else { return }
-                        showCitation?(shown[index], sources[index], anchor)
+                        let isCurrent: @MainActor () -> Bool = {
+                            guard isShowingChat() else { return false }
+                            if !hasWebAnswer { return true }
+                            return isShowingWeb()
+                                && session.currentWebReply(
+                                    for: version, in: transcript.thread.id,
+                                    revealing: transcript.requestedRevealID) != nil
+                        }
+                        guard isCurrent(), let index = sources.firstIndex(where: { $0.id == number }) else { return }
+                        showCitation?(shown[index], sources[index], anchor, isCurrent)
                     },
                     openWebCitation: { index in
                         guard isShowingChat(), isShowingWeb(), let web, web.citations.indices.contains(index),
