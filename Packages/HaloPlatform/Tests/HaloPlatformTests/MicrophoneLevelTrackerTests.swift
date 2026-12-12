@@ -47,6 +47,15 @@ import Testing
         #expect(run(&tracker, level: -80, from: 0.51, through: 3.51) == .good)
     }
 
+    @Test(arguments: [-24.0, -45.0])
+    func silenceKeepsTheLoudVerdictAfterASofterTail(tail: Double) {
+        var tracker = MicrophoneLevelTracker()
+        #expect(run(&tracker, level: -8, through: 0.4) == .tooLoud)
+        #expect(run(&tracker, level: tail, from: 0.41, through: 0.45) == .tooLoud)
+        #expect(run(&tracker, level: -80, from: 0.46, through: 1.41) == .tooLoud)
+        #expect(tracker.update(level: -24, at: start + .milliseconds(1_600)) == .good)
+    }
+
     @Test func loudBurstLeavesTheWindow() {
         var tracker = MicrophoneLevelTracker()
         #expect(run(&tracker, level: -8, through: 0.1) == .tooLoud)
