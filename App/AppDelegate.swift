@@ -866,8 +866,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = settingsStore.load()
         let calendar = settings.calendar(base: baseCalendar)
         let dictationSource = localStore.map { DictationCalendarSource(store: $0, history: history) }
-        let dictationText: CalendarDictationTextReader? = localStore.map { store in
-            { id in try await store.dictationTexts(ids: [id])[id] }
+        let dictationText: CalendarDictationTextReader?
+        if let localStore {
+            dictationText = { id in
+                let texts = try await localStore.dictationTexts(ids: [id])
+                return texts[id]
+            }
+        } else {
+            dictationText = nil
         }
         let model = CalendarModel(
             service: service,
