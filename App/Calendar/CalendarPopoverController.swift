@@ -705,12 +705,20 @@ import SwiftUI
     }
 }
 
-private struct CalendarDictationDetails: View {
+struct CalendarDictationDetails: View {
     let model: CalendarModel
     let id: String
     let calendar: Calendar
     let router: (any CalendarLinkRouter)?
     let close: () -> Void
+    @State private var copied = false
+    @State private var copiedTask: Task<Void, Never>?
+    @State private var lifetime: UUID?
+
+    private var canCopy: Bool {
+        model.openPopover == .halo(.dictation, id)
+            && model.haloItems.contains(where: { $0.id == id && $0.kind == .dictation && $0.state == .ready })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
@@ -722,6 +730,15 @@ private struct CalendarDictationDetails: View {
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .lineLimit(3)
                     .textSelection(.enabled)
+                if item.state == .ready, let router,
+                    case .shown(let help) = router.availability(.copyDictation(id))
+                {
+                    CalendarDetailActionButton(
+                        title: copied ? "Copied" : "Copy", help: help,
+                        copySymbol: copied ? "checkmark" : "doc.on.doc", action: copy
+                    )
+                    .fixedSize()
+                }
                 let action = CalendarAction.openDictation(id)
                 if let router, case .shown(let help) = router.availability(action) {
                     CalendarDetailActionButton(title: "Open in Dictations", help: help, isPrimary: true) {
@@ -740,6 +757,30 @@ private struct CalendarDictationDetails: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
+        .onAppear { lifetime = UUID() }
+        .onDisappear {
+            lifetime = nil
+            copiedTask?.cancel()
+            copiedTask = nil
+            copied = false
+        }
+    }
+
+    private func copy() {
+        guard let lifetime, canCopy, let router,
+            case .shown = router.availability(.copyDictation(id))
+        else { return }
+        Task { @MainActor in
+            guard self.lifetime == lifetime, canCopy else { return }
+            guard await router.perform(.copyDictation(id)), self.lifetime == lifetime, canCopy else { return }
+            copiedTask?.cancel()
+            copied = true
+            copiedTask = Task { @MainActor in
+                try? await Task.sleep(for: LibraryWindowModel.copiedHold)
+                guard !Task.isCancelled, self.lifetime == lifetime else { return }
+                copied = false
+            }
+        }
     }
 }
 
@@ -1392,11 +1433,17 @@ private struct CalendarDetailActionButton: NSViewRepresentable {
     let title: String
     let help: String
     var isPrimary = false
+    var copySymbol: String?
     let action: () -> Void
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(
-            title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        let button: NSButton
+        if copySymbol != nil {
+            button = CalendarDictationCopyButton(
+                title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        } else {
+            button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        }
         button.controlSize = .small
         return button
     }
@@ -1406,6 +1453,13 @@ private struct CalendarDetailActionButton: NSViewRepresentable {
         button.isBordered = isPrimary
         button.bezelColor = isPrimary ? HaloTokens.Color.graphite.nsColor : nil
         button.keyEquivalent = isPrimary ? "\r" : ""
+        if let copySymbol {
+            button.image = NSImage(systemSymbolName: copySymbol, accessibilityDescription: title)
+            button.imagePosition = .imageOnly
+            button.keyEquivalent = "c"
+            button.keyEquivalentModifierMask = .command
+            button.setAccessibilityLabel(title)
+        }
         button.toolTip = help
         button.setAccessibilityHelp(help)
         context.coordinator.action = action
@@ -1416,5 +1470,17 @@ private struct CalendarDetailActionButton: NSViewRepresentable {
     final class Coordinator: NSObject {
         var action: (() -> Void)?
         @objc func press() { action?() }
+    }
+}
+
+private final class CalendarDictationCopyButton: NSButton {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.windowNumber == window?.windowNumber else { return false }
+        if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "c",
+            let text = window?.firstResponder as? NSTextView, text.selectedRange().length > 0
+        {
+            return false
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

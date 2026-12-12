@@ -61,6 +61,7 @@ final class LibraryWindowModel {
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
     @ObservationIgnored private let pasteboard: NSPasteboard
+    @ObservationIgnored private let writeCopy: @MainActor (NSPasteboard, String) -> Bool
     @ObservationIgnored private var storeIsOpen = false
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
@@ -75,7 +76,8 @@ final class LibraryWindowModel {
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
-        defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current
+        defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current,
+        writeCopy: @escaping @MainActor (NSPasteboard, String) -> Bool = { $0.setString($1, forType: .string) }
     ) {
         self.store = store
         self.search =
@@ -87,6 +89,7 @@ final class LibraryWindowModel {
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
         self.pasteboard = pasteboard
+        self.writeCopy = writeCopy
         let modes = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, memory.mode(for: $0)) })
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
@@ -366,21 +369,23 @@ final class LibraryWindowModel {
     /// Copies the dictations' text (cleaned, else raw) in the given row order, joined by one blank line, as a normal
     /// pasteboard string: the user asked for this copy (D3). The rows confirm by motion, with no toast, and
     /// VoiceOver hears "Copied".
-    func copyDictations(_ ids: [String]) async {
-        guard let store, !ids.isEmpty else { return }
+    @discardableResult func copyDictations(_ ids: [String]) async -> Bool {
+        guard let store, !ids.isEmpty else { return false }
         let texts: [String: String]
         do {
             texts = try await store.dictationTexts(ids: ids)
         } catch {
             HaloLog.store.notice("dictation copy failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return
+            return false
         }
-        let joined = ids.compactMap { texts[$0] }.joined(separator: "\n\n")
-        guard !joined.isEmpty else { return }
+        let copiedIDs = ids.filter { !(texts[$0] ?? "").isEmpty }
+        let joined = copiedIDs.compactMap { texts[$0] }.joined(separator: "\n\n")
+        guard !joined.isEmpty else { return false }
         pasteboard.clearContents()
-        pasteboard.setString(joined, forType: .string)
-        showCopied(ids.map { LibraryWindowState.rowID(.dictation, $0) })
-        announce(ids.count == 1 ? "Copied" : "Copied \(ids.count) dictations")
+        guard writeCopy(pasteboard, joined) else { return false }
+        showCopied(copiedIDs.map { LibraryWindowState.rowID(.dictation, $0) })
+        announce(copiedIDs.count == 1 ? "Copied" : "Copied \(copiedIDs.count) dictations")
+        return true
     }
 
     private func showCopied(_ rowIDs: [String]) {

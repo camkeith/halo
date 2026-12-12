@@ -213,7 +213,7 @@ final class CalendarDefaultRouter: CalendarLinkRouter {
         case .openDictation(let id):
             library.showDictations(selecting: id)
         case .copyDictation(let id):
-            await library.copyDictations([id])
+            return await library.copyDictations([id])
         case .openMeeting, .openRecording, .openNote, .recordIntent, .setRecordIntent, .forgetRecordIntent:
             return false
         }
