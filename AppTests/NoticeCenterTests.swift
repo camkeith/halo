@@ -135,8 +135,10 @@ import Testing
         }
         try await fixture.store.deleteDictation(id: id, onCommit: onCommit)
         rig.update { $0.hide = .shown }
-        #expect(toast.shown == nil)
-        #expect(rig.announcements.texts == (deleteWhilePresenting ? [] : [message]))
+        #expect(toast.shown?.notice.row == .c2)
+        #expect(
+            rig.announcements.texts
+                == ["Halo hidden while presenting"] + (deleteWhilePresenting ? [] : [message]) + ["Halo showing again"])
     }
 
     @Test(arguments: [false, true])
