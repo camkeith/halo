@@ -195,6 +195,7 @@ import SwiftUI
     private let presenter: CalendarPopoverController
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
+    private let dictationText: CalendarDictationTextReader?
     private weak var eventAnchor: NSView?
     private weak var eventPositioning: NSView?
     private var weekAnchors: [OccurrenceKey: CalendarAnchor] = [:]
@@ -227,11 +228,12 @@ import SwiftUI
     init(
         datePicker: (any CalendarDatePickerProvider)? = nil, router: (any CalendarLinkRouter)? = nil,
         keyboardNavigation: @escaping () -> Bool = { NSApp.isFullKeyboardAccessEnabled },
-        popover: NSPopover = NSPopover()
+        popover: NSPopover = NSPopover(), dictationText: CalendarDictationTextReader? = nil
     ) {
         self.keyboardNavigation = keyboardNavigation
         self.datePicker = datePicker
         self.router = router
+        self.dictationText = dictationText
         presenter = CalendarPopoverController(popover: popover)
     }
 
@@ -574,7 +576,9 @@ import SwiftUI
         let period = model.period
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
         root.addSubview(positioning)
-        let content = CalendarDictationDetails(model: model, id: item.id, calendar: calendar, router: router) {
+        let content = CalendarDictationDetails(
+            model: model, id: item.id, calendar: calendar, router: router, readText: dictationText
+        ) {
             [weak self] in
             guard let self, dictationPositioning === positioning else { return }
             presenter.close(immediately: true)
@@ -787,9 +791,25 @@ struct CalendarDictationDetails: View {
     let calendar: Calendar
     let router: (any CalendarLinkRouter)?
     let close: () -> Void
+    private let readText: CalendarDictationTextReader?
+    @State private var excerpt: CalendarDictationExcerptState
     @State private var copied = false
     @State private var copiedTask: Task<Void, Never>?
     @State private var lifetime: UUID?
+
+    init(
+        model: CalendarModel, id: String, calendar: Calendar, router: (any CalendarLinkRouter)?,
+        readText: CalendarDictationTextReader? = nil,
+        excerpt: CalendarDictationExcerptState = CalendarDictationExcerptState(), close: @escaping () -> Void
+    ) {
+        self.model = model
+        self.id = id
+        self.calendar = calendar
+        self.router = router
+        self.readText = readText
+        self.close = close
+        _excerpt = State(initialValue: excerpt)
+    }
 
     private var liveItem: CalendarHaloItem? {
         model.haloItems.first { $0.id == id && $0.kind == .dictation }
