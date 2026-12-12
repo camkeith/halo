@@ -176,7 +176,7 @@ import Vision
         defer { store.remove() }
         let id = try await store.store.insertDictation(
             rawText: "Raw words", cleanedText: "Cleaned words", bundleID: nil, createdAt: FakeCalendar.date(9, 10))
-        let full = String(repeating: "ill ", count: 200)
+        let full = String(repeating: "fit ", count: 200)
         try await store.store.setCorrectedText(id: id, text: full)
         let harness = CalendarModelHarness()
         let popover = OffscreenPopover()
@@ -195,6 +195,7 @@ import Vision
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: .titled, backing: .buffered,
             defer: false)
         window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
         let anchor = NSView(frame: NSRect(x: 100, y: 200, width: 24, height: 28))
         try #require(window.contentView).addSubview(anchor)
         defer {
@@ -207,32 +208,40 @@ import Vision
         let body = try #require(popover.child.contentView)
         var caption: [VNRecognizedTextObservation] = []
         var captured: CGImage?
-        try #require(
-            await eventually {
-                body.layoutSubtreeIfNeeded()
-                guard let bitmap = body.bitmapImageRepForCachingDisplay(in: body.bounds) else { return false }
-                body.cacheDisplay(in: body.bounds, to: bitmap)
-                guard let image = bitmap.cgImage,
-                    let opaque = CGContext(
-                        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
-                else { return false }
-                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-                opaque.setFillColor(CGColor(gray: 1, alpha: 1))
-                opaque.fill(bounds)
-                opaque.draw(image, in: bounds)
-                guard let image = opaque.makeImage() else { return false }
-                let recognition = VNRecognizeTextRequest()
-                recognition.usesLanguageCorrection = false
-                do { try VNImageRequestHandler(cgImage: image).perform([recognition]) } catch { return false }
-                caption = (recognition.results ?? []).filter {
-                    let letters = ($0.topCandidates(1).first?.string.lowercased() ?? "").filter(\.isLetter)
-                    return letters.count > 4 && letters.allSatisfy { "il".contains($0) }
-                }
-                captured = image
-                return caption.count == 3
-            })
+        var recognized: [String] = []
+        let rendered = await eventually {
+            body.layoutSubtreeIfNeeded()
+            guard let bitmap = body.bitmapImageRepForCachingDisplay(in: body.bounds) else { return false }
+            body.cacheDisplay(in: body.bounds, to: bitmap)
+            guard let image = bitmap.cgImage,
+                let opaque = CGContext(
+                    data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+            else { return false }
+            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            opaque.setFillColor(CGColor(gray: 1, alpha: 1))
+            opaque.fill(bounds)
+            opaque.draw(image, in: bounds)
+            guard let image = opaque.makeImage() else { return false }
+            let recognition = VNRecognizeTextRequest()
+            recognition.usesLanguageCorrection = false
+            do { try VNImageRequestHandler(cgImage: image).perform([recognition]) } catch { return false }
+            recognized = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            caption = (recognition.results ?? []).filter {
+                let text = $0.topCandidates(1).first?.string.lowercased() ?? ""
+                return text.contains("fit") || text.contains("tit")
+            }
+            captured = image
+            let last = caption.min { $0.boundingBox.midY < $1.boundingBox.midY }
+            return caption.count == 3 && (last?.boundingBox.width ?? 0) * body.bounds.width >= 216
+        }
         let image = try #require(captured)
+        if let path = ProcessInfo.processInfo.environment["HALO_EXCERPT_SNAPSHOT"] {
+            try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                .write(to: URL(filePath: path))
+        }
+        if !rendered { print("Factory excerpt recognition: ", recognized) }
+        try #require(rendered)
         let union = caption.reduce(CGRect.null) { $0.union($1.boundingBox) }
         let scale = CGFloat(image.width) / body.bounds.width
         #expect(union.height * CGFloat(image.height) / scale <= 45.5)
