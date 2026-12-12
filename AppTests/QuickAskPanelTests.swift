@@ -642,6 +642,53 @@ import Testing
         #expect(try await fixture.store.recentConversations(limit: 5).map(\.id) == [threadID])
     }
 
+    @Test func firstThreeQuickAskSummonsShowTheEscapeHintThenNameTheCurrentScope() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let session = AskSession(
+            store: fixture.store,
+            runner: AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials))
+        let frame = CGRect(x: 100, y: 40, width: 1512, height: 940)
+        var visibleFrame: CGRect?
+        let controller = QuickAskController(
+            session: session, visibleFrame: { visibleFrame }, dictationKey: { "Fn" },
+            present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        let panel = controller.panel
+        controller.summon()
+        #expect(!controller.isPresented)
+
+        visibleFrame = frame
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Earlier question", sentAt: .now, lookIn: session.scope)
+        let chat = try await fixture.store.createConversation(
+            title: "Earlier chat", firstVersion: version, attachments: [], at: version.sentAt)
+        try #require(controller.openChat(chat))
+        controller.hide()
+
+        let hint = "Ask Halo. Esc hides this and keeps your draft."
+        for _ in 1...3 {
+            controller.summon()
+            let composer = try await field(in: panel)
+            try await wait(in: panel) { composer.visiblePlaceholder == hint }
+            // The no-op presenter leaves the panel non-key. Refocusing it should not use another summon.
+            controller.summon()
+            controller.hide()
+        }
+
+        session.updateScope("dictations")
+        controller.summon()
+        let composer = try await field(in: panel)
+        try await wait(in: panel) { composer.visiblePlaceholder == "Ask about your chats" }
+        session.presetScope(for: "dictations")
+        try await wait(in: panel) { composer.visiblePlaceholder == "Ask about your dictations" }
+        composer.insertText("Unsent draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        controller.hide()
+        controller.summon()
+        try await wait(in: panel) { composer.string == "Unsent draft" }
+        #expect(session.draft == "Unsent draft")
+    }
+
     @Test func idleSummonKeepsRunningChatThenStartsFreshWithItsDraft() async throws {
         _ = NSApplication.shared
         let fixture = try await TemporaryStore()

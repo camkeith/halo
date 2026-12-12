@@ -22,7 +22,10 @@ import SwiftUI
     private static let idleTimeout: Duration = .seconds(15 * 60)
     private(set) var chatID: String?
     private(set) var isPresented = false
-    private(set) var summons = 0
+    private var summons = 0
+    var onboardingPlaceholder: String? {
+        summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil
+    }
     private var display: Display?
     private(set) var composerHeight: CGFloat = 0
     let panel = QuickAskPanel()
@@ -81,7 +84,7 @@ import SwiftUI
         }
         guard let display = currentDisplay(), !display.visibleFrame.isEmpty else { return }
         guard !isPresented, let chatID, let hiddenAt, now() - hiddenAt >= Self.idleTimeout else {
-            show(on: display)
+            show(on: display, isSummon: true)
             return
         }
         idleSummon?.cancel()
@@ -93,7 +96,7 @@ import SwiftUI
                 // Keep the composer intact and detach only from the old conversation.
                 self.chatID = nil
             }
-            show(on: display)
+            show(on: display, isSummon: true)
         }
     }
 
@@ -106,18 +109,18 @@ import SwiftUI
             session.attachmentPreview.close()
             chatID = id
         }
-        show(on: display)
+        show(on: display, isSummon: false)
         return true
     }
 
-    private func show(on display: Display) {
+    private func show(on display: Display, isSummon: Bool) {
         idleSummon?.cancel()
         idleSummon = nil
         hiddenAt = nil
         rememberMovedOrigin()
         self.display = display
         appliedOrigin = nil
-        summons += 1
+        if isSummon, !isPresented { summons += 1 }
         isPresented = true
         applyFrame()
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -308,7 +311,7 @@ private struct QuickAskContent: View {
                     session: session, field: controller.field, chatID: id, appearance: appearance,
                     dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
                     canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
-                    placeholder: "Ask Halo",
+                    placeholder: controller.onboardingPlaceholder,
                     escape: { [weak controller] in controller?.hide() },
                     openInHalo: { [weak controller] in controller?.openInHalo() },
                     undoQueuedRemoval: undoAction(in: id),
