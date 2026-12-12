@@ -1,7 +1,8 @@
 """Summarize Halo's end-to-end latency log lines (add-asr-benchmarks design.md D11, task 6.1).
 
 usage:
-  log show ... | latency.py summarize --fixture NAME [--load-start "{ 1 5 15 }"] [--out FILE] [--target BUNDLE]
+  log show ... | latency.py summarize --fixture NAME [--expect-trials N] [--target BUNDLE] [--out FILE]
+                                      [--load-start "{ 1 5 15 }"]
   latency.py selftest      (also run by bench.py selftest, so make bench-check covers it)
 
 `make bench-latency` pipes one launch's `log show` output into `summarize` per fixture. Only the `dictation done`
@@ -27,7 +28,7 @@ from bench import LATENCY_NOTE, LATENCY_TARGET, ROOT, percentile  # noqa: E402
 
 OUT = ROOT / "build" / "bench" / "latency.json"
 TARGET = LATENCY_TARGET
-FIELD = re.compile(r"(?:^|\s)(outcome|route|endToInsertMs)=(\S+)")
+FIELD = re.compile(r"(?:^|\s)(outcome|route|verify|endToInsertMs)=(\S+)")
 
 
 def parse_load(text: Optional[str]) -> Optional[List[float]]:
@@ -37,10 +38,11 @@ def parse_load(text: Optional[str]) -> Optional[List[float]]:
 
 
 def summarize(lines: Iterable[str], fixture: str, target: str, load_start: Optional[List[float]],
-              load_end: Optional[List[float]], power: str) -> dict:
+              load_end: Optional[List[float]], power: str, expect_trials: Optional[int] = None) -> dict:
     outcomes: Dict[str, int] = {}
     routes: Dict[str, int] = {}
     inserted: List[float] = []
+    verified_ax = 0
     count = 0
     for line in lines:
         if "dictation done" not in line:
@@ -54,8 +56,19 @@ def summarize(lines: Iterable[str], fixture: str, target: str, load_start: Optio
         milliseconds = fields.get("endToInsertMs", "none")
         if outcome == "inserted" and milliseconds.isdigit():
             inserted.append(float(milliseconds))
-    return {"fixture": fixture, "count": count, "inserted": len(inserted), "p50": percentile(inserted, 50),
-            "p95": percentile(inserted, 95), "max": max(inserted) if inserted else None, "outcomes": outcomes,
+            if route == "axWrite" and fields.get("verify") == "verified":
+                verified_ax += 1
+    p50, p95 = percentile(inserted, 50), percentile(inserted, 95)
+    if expect_trials is not None and not (
+        target == TARGET and expect_trials > 0 and count == verified_ax == expect_trials
+        and p50 is not None and p50 <= 300 and p95 is not None and p95 <= 500
+    ):
+        raise ValueError(f"{fixture}: expected {expect_trials} timed, verified axWrite trials into {TARGET}, "
+                         f"p50 <= 300 ms and p95 <= 500 ms. Got target={target} count={count} "
+                         f"inserted={len(inserted)} verifiedAxWrite={verified_ax} p50={p50} p95={p95} "
+                         f"outcomes={outcomes} routes={routes}")
+    return {"fixture": fixture, "count": count, "inserted": len(inserted), "p50": p50,
+            "p95": p95, "max": max(inserted) if inserted else None, "outcomes": outcomes,
             "routes": routes, "target": target, "loadAverage": {"start": load_start, "end": load_end},
             "power": power, "note": LATENCY_NOTE}
 
@@ -84,11 +97,7 @@ def power_source() -> str:
 
 def cmd_summarize(args: argparse.Namespace) -> int:
     entry = summarize(sys.stdin, args.fixture, args.target, parse_load(args.load_start),
-                      parse_load(command(["/usr/sbin/sysctl", "-n", "vm.loadavg"])), power_source())
-    if args.expect_trials is not None and entry["count"] != args.expect_trials:
-        print(f"error: {entry['fixture']}: collected {entry['count']} of {args.expect_trials} expected trials",
-              file=sys.stderr)
-        return 1
+                      parse_load(command(["/usr/sbin/sysctl", "-n", "vm.loadavg"])), power_source(), args.expect_trials)
     merge(Path(args.out), entry)
     print(f"{entry['fixture']}: count={entry['count']} inserted={entry['inserted']} p50={entry['p50']} "
           f"p95={entry['p95']} max={entry['max']} outcomes={entry['outcomes']} routes={entry['routes']}")
@@ -99,7 +108,8 @@ def cmd_summarize(args: argparse.Namespace) -> int:
 
 def done_line(outcome: str, route: str, milliseconds: str) -> str:
     return ("2026-12-06 10:00:00.000000-0800 0x1 Default 0x0 1 0 Halo: [io.github.camkeith.halo:app] dictation done "
-            f"mode=pushToTalk outcome={outcome} reason=none route={route} class=native verify=verified restore=none "
+            f"mode=pushToTalk outcome={outcome} reason=none route={route} class=native "
+            f"verify={'verified' if outcome == 'inserted' else 'none'} restore=none "
             f"receipt=no engine=ultra audioMs=3000 endToInsertMs={milliseconds} pauses=0 cleanup=model "
             "cleanupReason=none cleanupTrip=none cleanupMs=120")
 
