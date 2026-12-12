@@ -84,7 +84,9 @@ else:
             variant = "Objects-normal-tsan" if "-enableThreadSanitizer" in args else "Objects-normal"
             root = next((Path(arg.split("=", 1)[1]) for arg in args if arg.startswith("OBJROOT=")),
                         dd / "Build/Intermediates.noindex")
-            objects = root / "mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / architecture
+            version = os.environ.get("FAKE_XCODE_VERSION", "Xcode 26.0.1")
+            target = "Cmlx-t.build" if version.startswith("Xcode 27.") else "Cmlx.build"
+            objects = root / "mlx-swift.build" / arg("-configuration") / target / variant / architecture
             objects.mkdir(parents=True, exist_ok=True)
             for stem in ["allocator", "scheduler"]:
                 sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
@@ -375,6 +377,27 @@ class GuardedBuild(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, out)
         self.assertEqual(len(set((self.root / "resolve.log").read_text().splitlines())), 2)
         self.assertEqual(sha(self.lock), self.original_lock)
+
+    def test_xcode_27_uses_its_own_target_evidence(self):
+        self.command("build")
+        derived = self.root / "build/DerivedData"
+        receipt = derived / "mlx-Debug-build.json"
+        ordinary_source = json.loads(receipt.read_text())["source"]
+
+        xcode27 = dict(self.env, FAKE_XCODE_VERSION="Xcode 27.2\nBuild version 27B52")
+        self.command("build", env=xcode27)
+        updated = json.loads(receipt.read_text())
+        self.assertNotEqual(updated["source"], ordinary_source)
+        (self.root / "warm").touch()
+        self.command("build", env=xcode27)
+        self.assertEqual(json.loads(receipt.read_text()), updated)
+
+        objects = derived / "Build/Intermediates.noindex/mlx-swift.build/Debug"
+        (objects / "Cmlx-t.build/Objects-normal/arm64/allocator.d").unlink()
+        self.assertTrue((objects / "Cmlx.build/Objects-normal/arm64/allocator.d").is_file())
+        message = self.command("build", env=xcode27, success=False)
+        self.assertIn("missing Cmlx compiler evidence for allocator", message)
+        self.assertFalse(receipt.exists())
 
     def test_maintenance_waits_for_build(self):
         self.command("build")

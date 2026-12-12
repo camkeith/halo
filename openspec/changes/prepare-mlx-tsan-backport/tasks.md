@@ -10,6 +10,8 @@ Architecture fixtures verify that contradictory architecture and platform overri
 
 The preparation regressions also exercise all outer checkouts present with an empty MLX gitlink. A pinned local Xcode 26.0.1 probe confirmed that frozen resolution can reuse the wrapper without initializing the gitlink. Recovery restores only the verified, empty gitlink and refuses unrelated contents. Query, dry-run and extra action arguments are refused before changing warm artifacts. Nine build-driver tests passed, including supported build settings, parallelism and test selection.
 
+The Xcode 27.2 canary compiled the patched target under `Cmlx-t.build`. The build driver now verifies that directory for Xcode 27 and the original directory for Xcode 26. A regression leaves the two toolchains' objects in the same DerivedData and requires current evidence on fresh and incremental builds. Missing Xcode 27 evidence still fails when the Xcode 26 files remain. [Canary finding](https://github.com/camkeith/halo/actions/runs/48934924694)
+
 ## 2. Qualify the Capture candidate
 
 - [x] 2.1 Independently review the exact applied files and verify compiler dependency paths and sanitizer linkage. Run the original Generator and Loader CPU regressions twice each with zero skips and zero race reports.
