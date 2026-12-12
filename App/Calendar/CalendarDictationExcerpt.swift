@@ -101,6 +101,7 @@ struct CalendarDictationExcerptRequest: Equatable {
         manager.usesFontLeading = false
         let container = NSTextContainer(size: NSSize(width: max(1, width), height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = 4
         storage.addLayoutManager(manager)
         manager.addTextContainer(container)
         manager.ensureLayout(for: container)

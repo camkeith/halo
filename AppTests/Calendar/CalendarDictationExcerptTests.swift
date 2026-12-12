@@ -5,6 +5,7 @@ import HaloUI
 import SwiftUI
 import Synchronization
 import Testing
+import Vision
 
 @testable import Halo
 
@@ -124,6 +125,126 @@ import Testing
         #expect(fixture.reader.calls.withLock { $0 } == [fixture.id])
     }
 
+    @Test func geometryChangesReflowWithoutAnotherRead() async throws {
+        let fixture = try await Fixture.make()
+        defer { fixture.close() }
+        fixture.mount()
+        try #require(await eventually { fixture.excerpt.text == fixture.fullText })
+        try #require(
+            await eventually {
+                fixture.host.layoutSubtreeIfNeeded()
+                return fixture.excerpt.width == 288
+            })
+        let wide = fixture.excerpt.displayedText
+        fixture.window.setContentSize(NSSize(width: 240, height: 240))
+        try #require(
+            await eventually {
+                fixture.host.layoutSubtreeIfNeeded()
+                return fixture.excerpt.width == 208
+            })
+        #expect(fixture.excerpt.displayedText.count < wide.count)
+        #expect(fixture.reader.calls.withLock { $0 } == [fixture.id])
+        await fixture.store.store.close()
+    }
+
+    @Test func anUntranscribedItemDoesNotReadWords() async throws {
+        let date = FakeCalendar.date(9, 10)
+        let item = CalendarHaloItem(
+            id: "audio", kind: .dictation, start: date, end: date, title: "Audio", state: .untranscribed)
+        let model = CalendarModelHarness(haloSources: [CalendarFixtureSource(kind: .dictation, items: [item])]).model
+        try #require(await eventually { model.haloItems.count == 1 })
+        model.openPopover = .halo(.dictation, item.id)
+        let reader = HeldReader()
+        let state = CalendarDictationExcerptState()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: .borderless, backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(
+            rootView: CalendarDictationDetails(
+                model: model, id: item.id, calendar: .current, router: nil, readText: { await reader.read($0) },
+                excerpt: state
+            ) {})
+        window.contentView = host
+        defer { window.close() }
+        for _ in 0..<30 { await Task.yield() }
+        #expect(reader.calls.withLock { $0 }.isEmpty && state.text == nil)
+    }
+
+    @Test func theRealFactoryRendersThreeLinesBeyondTheGridPreview() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let id = try await store.store.insertDictation(
+            rawText: "Raw words", cleanedText: "Cleaned words", bundleID: nil, createdAt: FakeCalendar.date(9, 10))
+        let full = String(repeating: "ill ", count: 200)
+        try await store.store.setCorrectedText(id: id, text: full)
+        let harness = CalendarModelHarness()
+        let popover = OffscreenPopover()
+        let library = LibraryWindowModel(store: store.store, defaults: LibraryTestStore.defaults())
+        let section = AppDelegate.makeCalendarSection(
+            library: library, service: harness.service,
+            settingsStore: CalendarSettingsStore(defaults: LibraryTestStore.defaults()),
+            clock: FakeCalendarClock(now: FakeCalendar.date(9, 11)), baseCalendar: .current, localStore: store.store,
+            history: nil, popover: popover)
+        section.setVisible(true)
+        section.setWindowVisible(true)
+        try #require(await eventually { section.model.haloItems.map(\.id) == [id] })
+        let item = try #require(section.model.haloItems.first)
+        #expect(item.title.count == 200 && full.count > 200)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: .titled, backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        let anchor = NSView(frame: NSRect(x: 100, y: 200, width: 24, height: 28))
+        try #require(window.contentView).addSubview(anchor)
+        defer {
+            section.popovers.dismissGridPopovers()
+            window.close()
+            popover.child.close()
+        }
+        section.popovers.openDictation(item, in: section.model, calendar: section.calendar, at: anchor)
+        try #require(popover.isShown)
+        let body = try #require(popover.child.contentView)
+        var caption: [VNRecognizedTextObservation] = []
+        var captured: CGImage?
+        try #require(
+            await eventually {
+                body.layoutSubtreeIfNeeded()
+                guard let bitmap = body.bitmapImageRepForCachingDisplay(in: body.bounds) else { return false }
+                body.cacheDisplay(in: body.bounds, to: bitmap)
+                guard let image = bitmap.cgImage,
+                    let opaque = CGContext(
+                        data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                else { return false }
+                let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                opaque.setFillColor(CGColor(gray: 1, alpha: 1))
+                opaque.fill(bounds)
+                opaque.draw(image, in: bounds)
+                guard let image = opaque.makeImage() else { return false }
+                let recognition = VNRecognizeTextRequest()
+                recognition.usesLanguageCorrection = false
+                do { try VNImageRequestHandler(cgImage: image).perform([recognition]) } catch { return false }
+                caption = (recognition.results ?? []).filter {
+                    let letters = ($0.topCandidates(1).first?.string.lowercased() ?? "").filter(\.isLetter)
+                    return letters.count > 4 && letters.allSatisfy { "il".contains($0) }
+                }
+                captured = image
+                return caption.count == 3
+            })
+        let image = try #require(captured)
+        let union = caption.reduce(CGRect.null) { $0.union($1.boundingBox) }
+        let scale = CGFloat(image.width) / body.bounds.width
+        #expect(union.height * CGFloat(image.height) / scale <= 45.5)
+        #expect(caption.allSatisfy { $0.boundingBox.width * CGFloat(image.width) / scale <= 288.5 })
+        if let path = ProcessInfo.processInfo.environment["HALO_EXCERPT_SNAPSHOT"] {
+            try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])).write(
+                to: URL(filePath: path))
+        }
+        #expect(!window.isVisible && !popover.child.isVisible)
+        await store.store.close()
+    }
+
     @MainActor private final class Fixture {
         let store: LibraryTestStore
         let id: String
@@ -203,5 +324,27 @@ import Testing
         }
         func completeFirst(_ text: String) { pending.withLock { $0.removeFirst() }.resume(returning: text) }
         func completeLast(_ text: String) { pending.withLock { $0.removeLast() }.resume(returning: text) }
+    }
+
+    @MainActor private final class OffscreenPopover: NSPopover {
+        private var presented = false
+        let child: NSWindow = {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 360), styleMask: .borderless, backing: .buffered,
+                defer: false)
+            window.isReleasedWhenClosed = false
+            return window
+        }()
+        override var isShown: Bool { presented }
+        override func show(relativeTo positioningRect: NSRect, of positioningView: NSView, preferredEdge: NSRectEdge) {
+            child.contentView = contentViewController?.view
+            presented = true
+        }
+        override func close() {
+            guard presented else { return }
+            presented = false
+            child.contentView = nil
+            delegate?.popoverDidClose?(Notification(name: NSPopover.didCloseNotification, object: self))
+        }
     }
 }
