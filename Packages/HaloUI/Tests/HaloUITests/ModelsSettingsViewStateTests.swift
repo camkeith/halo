@@ -101,6 +101,42 @@ import Testing
         #expect(empty.recommendationLine == nil)
     }
 
+    @Test func offlineChecklistKeepsTheSelectionAndExplainsDownloadAvailability() {
+        var facts = input(models: [
+            model(phase: .missing), model(id: "cleanup", kind: .cleanup, phase: .missing),
+        ])
+        facts.modelDownloadsOffline = true
+        let offline = ModelsSettingsViewState.make(facts)
+        #expect(offline.speechRows[0].checked)
+        #expect(offline.cleanupRows[0].checked)
+        #expect(!offline.downloadEnabled)
+        #expect(offline.downloadNotice == ModelDownloadCopy.offlineLine)
+
+        facts.models[0].checked = false
+        facts.models[1].checked = false
+        let cleared = ModelsSettingsViewState.make(facts)
+        #expect(cleared.downloadTitle == "Select a model")
+        #expect(!cleared.downloadEnabled)
+        #expect(cleared.downloadNotice == ModelDownloadCopy.offlineLine)
+
+        facts.models[1].checked = true
+        facts.modelDownloadsOffline = false
+        let online = ModelsSettingsViewState.make(facts)
+        #expect(!online.speechRows[0].checked)
+        #expect(online.cleanupRows[0].checked)
+        #expect(online.downloadEnabled)
+        #expect(online.downloadNotice == nil)
+    }
+
+    @Test func offlineNoticeAppearsOnlyWhenThereIsAChecklist() {
+        var facts = input(models: [model(phase: .ready)])
+        facts.modelDownloadsOffline = true
+        let installed = ModelsSettingsViewState.make(facts)
+        #expect(installed.downloadTitle == nil)
+        #expect(installed.downloadNotice == nil)
+        #expect(!installed.downloadEnabled)
+    }
+
     @Test func v2PinOnGermanSaysEnglishOnly() {
         let state = ModelsSettingsViewState.make(
             input(choice: .parakeetV2, english: false, routed: "Parakeet Ultra", models: []))
