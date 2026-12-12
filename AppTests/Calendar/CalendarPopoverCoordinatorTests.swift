@@ -26,13 +26,14 @@ import Testing
         section.model.selection = .event(key)
         section.popovers.openWeekEvent(event, in: section.model, calendar: section.calendar, at: anchor)
         try #require(section.model.openPopover == .event(key))
-        let child = try #require(window.childWindows?.first(where: \.isVisible))
+        let visibleChild = window.childWindows?.first { $0.isVisible }
+        let child = try #require(visibleChild)
 
         let sheet = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 250, height: 160), styleMask: [.titled], backing: .buffered,
             defer: false)
         sheet.isReleasedWhenClosed = false
-        window.beginSheet(sheet)
+        window.beginSheet(sheet, completionHandler: nil)
         defer {
             if window.attachedSheet === sheet { window.endSheet(sheet) }
             sheet.orderOut(nil)
