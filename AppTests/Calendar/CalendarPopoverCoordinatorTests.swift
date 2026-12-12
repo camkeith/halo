@@ -6,6 +6,44 @@ import Testing
 
 @MainActor @Suite(.serialized) struct CalendarPopoverCoordinatorTests {
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func aLibrarySheetClosesTheOpenCalendarEvent() async throws {
+        let harness = CalendarSectionHarness(events: [CalendarModelHarness.event("review", day: 9, hour: 10)])
+        harness.model.setAccessibility(reduceMotion: true)
+        let section = harness.section
+        let library = LibraryWindowModel(store: nil, defaults: harness.defaults)
+        let controller = MainWindowController(model: library, calendar: section)
+        let window = controller.window
+        defer { window.close() }
+        library.state.select(.section(.calendar))
+        try await PickerRig.activate(window)
+        try #require(await harness.model.drawn(["review"]))
+
+        let root = try #require(window.contentView)
+        let anchor = NSView(frame: NSRect(x: 180, y: 130, width: 120, height: 40))
+        root.addSubview(anchor)
+        let key = CalendarModelHarness.key("review")
+        let event = try #require(section.model.occurrences[key])
+        section.model.selection = .event(key)
+        section.popovers.openWeekEvent(event, in: section.model, calendar: section.calendar, at: anchor)
+        try #require(section.model.openPopover == .event(key))
+        let child = try #require(window.childWindows?.first(where: \.isVisible))
+
+        let sheet = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 250, height: 160), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        sheet.isReleasedWhenClosed = false
+        window.beginSheet(sheet)
+        defer {
+            if window.attachedSheet === sheet { window.endSheet(sheet) }
+            sheet.orderOut(nil)
+        }
+        try #require(await eventually { window.attachedSheet === sheet })
+        #expect(!child.isVisible)
+        #expect(section.model.openPopover == nil)
+        #expect(section.model.selection == .event(key))
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func weekEventAndGoToDateCloseBeforeReplacingEachOther() async throws {
         let harness = CalendarModelHarness(events: [
             CalendarModelHarness.event("review", title: "Review", day: 9, hour: 10)

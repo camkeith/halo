@@ -193,6 +193,11 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         calendar?.setWindowVisible(window.occlusionState.contains(.visible))
     }
 
+    func windowWillBeginSheet(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        calendar?.dismissGridPopovers()
+    }
+
     /// Playback and Calendar observation stop when the window closes.
     func windowWillClose(_ notification: Notification) {
         calendar?.setWindowVisible(false)

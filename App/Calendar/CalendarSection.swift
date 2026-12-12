@@ -110,7 +110,7 @@ import SwiftUI
         updateSurfaceVisibility()
     }
 
-    private func dismissGridPopovers() {
+    func dismissGridPopovers() {
         popovers.dismissGridPopovers()
         model.openPopover = nil
     }
