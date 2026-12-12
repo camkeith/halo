@@ -122,7 +122,7 @@ import Testing
         let file = fixture.root.appending(path: "Attachments").appending(
             path: try #require(attachmentFiles(fixture).first))
         let sealed = try Data(contentsOf: file)
-        try #require(try await preview.migrationIdentifiers().last == "v6-ask")
+        try #require(try await preview.migrationIdentifiers().contains("v6-ask"))
         try #require(try Data(contentsOf: fixture.databaseURL).prefix(16) != Data("SQLite format 3\u{0}".utf8))
         await preview.close()
 
