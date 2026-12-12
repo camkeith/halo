@@ -1,5 +1,6 @@
 import AppKit
 import HaloCore
+import HaloUI
 import SwiftUI
 import Synchronization
 import Testing
@@ -336,28 +337,25 @@ import Testing
         try #require(await eventually { hasStrip(columns: 7, snap: 1) })
 
         fixture.pane.layoutSubtreeIfNeeded()
-        let start = try #require(descendant(NSDatePicker.self, in: fixture.pane, label: "Day starts at"))
-        let end = try #require(descendant(NSDatePicker.self, in: fixture.pane, label: "Day ends at"))
+        let start = try #require(CalendarSettingsTimeInput.field("Day starts at", in: fixture.pane))
+        let end = try #require(CalendarSettingsTimeInput.field("Day ends at", in: fixture.pane))
         let days = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "Days per week"))
         let swipe = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "Swipe moves by"))
         let weekday = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "First day of week"))
-        func pickerTime(_ minute: Int) -> Date {
-            Date(timeIntervalSinceReferenceDate: Double(minute) * 60)
-        }
-        #expect(start.dateValue == pickerTime(8 * 60))
-        #expect(end.dateValue == pickerTime(18 * 60))
+        #expect(start.stringValue == CalendarSettingsTimeInput.formatted(8 * 60))
+        #expect(end.stringValue == CalendarSettingsTimeInput.formatted(18 * 60))
         #expect(days.titleOfSelectedItem == "7")
         #expect(swipe.titleOfSelectedItem == "Day")
         #expect(weekday.titleOfSelectedItem == "System")
 
-        start.dateValue = pickerTime(9 * 60)
-        #expect(start.sendAction(start.action, to: start.target))
-        end.dateValue = pickerTime(17 * 60)
-        #expect(end.sendAction(end.action, to: end.target))
+        try await CalendarSettingsTimeInput.enter("9:17am", in: start)
+        try #require(await eventually { section.settings.dayStart == 557 })
+        try await CalendarSettingsTimeInput.enter("17:43", in: end)
+        try #require(await eventually { section.settings.dayEnd == 1063 })
         let grid = CalendarWeekGrid(
             days: [section.calendar.startOfDay(for: section.now)], occurrences: [], calendar: section.calendar,
             settings: section.settings, dayWidth: 112, allDayOpen: false)
-        #expect(grid.grounds(column: 0, now: section.now).map(\.minutes) == [0..<540, 540..<1020, 1020..<1440])
+        #expect(grid.grounds(column: 0, now: section.now).map(\.minutes) == [0..<557, 557..<1063, 1063..<1440])
 
         days.selectItem(withTitle: "5")
         #expect(days.sendAction(days.action, to: days.target))
@@ -366,8 +364,8 @@ import Testing
         #expect(swipe.sendAction(swipe.action, to: swipe.target))
         #expect(await eventually { hasStrip(columns: 5, snap: 5) })
         let saved = CalendarSettingsStore(defaults: fixture.defaults).load()
-        #expect(saved.dayStart == 540)
-        #expect(saved.dayEnd == 1020)
+        #expect(saved.dayStart == 557)
+        #expect(saved.dayEnd == 1063)
         #expect(saved.daysPerWeek == 5)
         #expect(saved.swipeByWeek)
     }
@@ -432,5 +430,35 @@ import Testing
             if let button = view as? NSButton, button.title == title { return button }
             return view.subviews.lazy.compactMap { self.button(titled: title, in: $0) }.first
         }
+    }
+}
+
+@MainActor enum CalendarSettingsTimeInput {
+    static func field(_ label: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable, !field.isHiddenOrHasHiddenAncestor,
+            field.accessibilityLabel() == label || field.placeholderString == label
+        {
+            return field
+        }
+        return view.subviews.lazy.compactMap { field(label, in: $0) }.first
+    }
+
+    static func formatted(_ minute: Int) -> String {
+        DateEntryFormat.timeText(
+            Date(timeIntervalSinceReferenceDate: Double(minute) * 60), timeZone: .gmt, calendar: .autoupdatingCurrent)
+    }
+
+    static func enter(_ text: String, in field: NSTextField) async throws {
+        let window = try #require(field.window)
+        try #require(!field.bounds.isEmpty)
+        try #require(window.makeFirstResponder(field))
+        try #require(await eventually { field.currentEditor() != nil })
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        for character in text {
+            window.sendEvent(Key.character(String(character)).event(in: window))
+        }
+        try #require(editor.string == text)
+        window.sendEvent(Key.returnKey.event(in: window))
     }
 }

@@ -177,13 +177,13 @@ import Testing
         try #require(
             await eventually {
                 pane.layoutSubtreeIfNeeded()
-                return self.descendants(NSDatePicker.self, in: pane).count == 2
+                return CalendarSettingsTimeInput.field("Day starts at", in: pane) != nil
+                    && CalendarSettingsTimeInput.field("Day ends at", in: pane) != nil
             })
-        let pickers = descendants(NSDatePicker.self, in: pane)
-        let start = try #require(pickers.first { $0.accessibilityLabel() == "Day starts at" })
-        let end = try #require(pickers.first { $0.accessibilityLabel() == "Day ends at" })
-        #expect(start.dateValue.timeIntervalSinceReferenceDate == 8 * 3600)
-        #expect(end.dateValue.timeIntervalSinceReferenceDate == 18 * 3600)
+        let start = try #require(CalendarSettingsTimeInput.field("Day starts at", in: pane))
+        let end = try #require(CalendarSettingsTimeInput.field("Day ends at", in: pane))
+        #expect(start.stringValue == CalendarSettingsTimeInput.formatted(8 * 60))
+        #expect(end.stringValue == CalendarSettingsTimeInput.formatted(18 * 60))
         try #require(
             await eventually {
                 grid.layoutSubtreeIfNeeded()
@@ -200,10 +200,10 @@ import Testing
         let before = try workingHoursSamples(grid.rootView.section.settings)
         #expect(before == [off, off, work, off, off])
 
-        for (picker, hour) in [(start, 6), (end, 20)] {
-            picker.dateValue = Date(timeIntervalSinceReferenceDate: Double(hour) * 3600)
-            #expect(picker.sendAction(picker.action, to: picker.target))
-        }
+        try await CalendarSettingsTimeInput.enter("6:00am", in: start)
+        try #require(await eventually { section.settings.dayStart == 6 * 60 })
+        try await CalendarSettingsTimeInput.enter("20:00", in: end)
+        try #require(await eventually { section.settings.dayEnd == 20 * 60 })
         let saved = CalendarSettingsStore(defaults: harness.defaults).load()
         #expect(saved.dayStart == 6 * 60)
         #expect(saved.dayEnd == 20 * 60)

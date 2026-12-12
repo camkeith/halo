@@ -1,6 +1,80 @@
 import AppKit
 import SwiftUI
 
+/// Edits a recurring wall-clock time stored as minutes after midnight.
+public struct WallClockTimeField: View {
+    private let label: String
+    @Binding private var minutes: Int
+    @State private var state: DatePickerState
+    @FocusState private var focused: Bool
+    @Environment(\.locale) private var locale
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(_ label: String, minutes: Binding<Int>) {
+        self.label = label
+        _minutes = minutes
+        _state = State(initialValue: Self.makeState(minutes.wrappedValue, locale: .autoupdatingCurrent))
+    }
+
+    public var body: some View {
+        DatePickerTimeField(
+            state: $state, focused: $focused,
+            submit: {
+                state.commitTimeText()
+                persist()
+            },
+            committed: persist, standaloneLabel: label
+        )
+        .onChange(of: minutes) { _, newValue in
+            guard selectedMinutes != newValue else { return }
+            state = Self.makeState(newValue, locale: locale)
+            updateAppearance()
+        }
+        .onChange(of: locale, initial: true) {
+            state.refresh(now: Self.referenceDay, calendar: Self.calendar(locale))
+        }
+        .onChange(of: contrast, initial: true) { updateAppearance() }
+        .onChange(of: reduceMotion) { updateAppearance() }
+    }
+
+    private var selectedMinutes: Int? {
+        state.value.map { Int($0.timeIntervalSince(Self.referenceDay) / 60) }
+    }
+
+    private func persist() {
+        if let announcement = state.takeAnnouncement(at: .now) {
+            AccessibilityNotification.Announcement(announcement).post()
+        }
+        guard state.timeError == nil, let selectedMinutes,
+            (0..<1440).contains(selectedMinutes), minutes != selectedMinutes
+        else { return }
+        minutes = selectedMinutes
+    }
+
+    private func updateAppearance() {
+        state.increaseContrast = contrast == .increased
+        state.reduceMotion = reduceMotion
+    }
+
+    // A fixed civil day keeps every wall-clock minute representable, even on days with a DST change.
+    private static let referenceDay = Date(timeIntervalSinceReferenceDate: 0)
+
+    private static func calendar(_ locale: Locale) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = .gmt
+        return calendar
+    }
+
+    private static func makeState(_ minutes: Int, locale: Locale) -> DatePickerState {
+        let minute = min(1439, max(0, minutes))
+        return DatePickerState(
+            mode: .dateAndTime, value: referenceDay.addingTimeInterval(Double(minute) * 60),
+            now: referenceDay, calendar: calendar(locale))
+    }
+}
+
 /// The time row of a `.dateAndTime` picker (add-date-picker D9): the time in the Mac's hour cycle, typed or
 /// stepped by 5 minutes (Shift: an hour), the zone's short name only when it differs from the Mac's, and the error
 /// line reserved under it so a message never resizes the popover.
@@ -10,16 +84,19 @@ struct DatePickerTimeField: View {
     let submit: @MainActor () -> Void
     /// After a typed time is committed, so a new error is announced.
     let committed: @MainActor () -> Void
+    var standaloneLabel: String? = nil
 
     private var colors: PickerColors { PickerColors(highContrast: state.increaseContrast) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: HaloTokens.Spacing.sm) {
-                Text("Time")
-                    .haloTextStyle(HaloTokens.Typography.body)
-                    .foregroundStyle(colors(HaloTokens.Color.ink2))
-                    .accessibilityHidden(true)
+                if standaloneLabel == nil {
+                    Text("Time")
+                        .haloTextStyle(HaloTokens.Typography.body)
+                        .foregroundStyle(colors(HaloTokens.Color.ink2))
+                        .accessibilityHidden(true)
+                }
                 field
                 steppers
                 if let zone {
@@ -46,7 +123,8 @@ struct DatePickerTimeField: View {
 
     private var field: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
-        return TextField("Time", text: $state.timeText)
+        let label = standaloneLabel ?? "Time"
+        return TextField(label, text: $state.timeText)
             .textFieldStyle(.plain)
             .labelsHidden()
             .haloTextStyle(HaloTokens.Typography.body)
@@ -67,7 +145,7 @@ struct DatePickerTimeField: View {
                 step(up: press.key == .upArrow, hour: press.modifiers.contains(.shift))
                 return .handled
             }
-            .accessibilityLabel("Time")
+            .accessibilityLabel(label)
             .accessibilityIdentifier(DatePickerIdentifier.time)
     }
 
