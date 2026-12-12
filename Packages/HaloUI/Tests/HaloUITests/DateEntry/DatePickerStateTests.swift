@@ -769,6 +769,35 @@ import Testing
         #expect(state.pressReturn() == .apply)
     }
 
+    @Test(arguments: [false, true])
+    func selectingATrailingRangeDayPagesFromItsMonth(drag: Bool) throws {
+        var state = DatePickerState(range: nil, now: now, calendar: us)
+        let december = F.date(2026, 12, 1)
+        let january = F.date(2027, 1, 1)
+        let february = F.date(2027, 2, 1)
+        let cell = try #require(state.displayedMonth.days.first { $0.date == january && !$0.isInPeriod })
+        let anchor = drag ? F.date(2026, 12, 31) : january
+        let selection = DateInterval(start: anchor, end: F.date(2027, 1, 2))
+
+        if drag {
+            state.beginDrag(at: anchor)
+            state.drag(to: cell.date)
+            #expect(state.displayedMonth.interval.start == december)
+            #expect(state.range == selection)
+            state.endDrag()
+        } else {
+            #expect(state.select(day: cell.date) == .stay)
+        }
+
+        #expect(state.focusedDay == january)
+        #expect(state.displayedMonth.interval.start == january)
+        state.page(by: 1)
+        #expect(state.focusedDay == february)
+        #expect(state.displayedMonth.interval.start == february)
+        #expect(state.anchor == anchor)
+        #expect(state.applyValue == .range(selection))
+    }
+
     @Test func shiftArrowsExtendFromTheAnchor() {
         var state = DatePickerState(range: nil, now: now, calendar: us)
         state.select(day: F.date(2026, 12, 3))
