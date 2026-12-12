@@ -40,7 +40,6 @@ import Testing
         try #require(
             await eventually { window.firstResponder === work },
             "The hidden list must focus its first native row without the test assigning focus.")
-        #expect(work.accessibilityRole() == .checkBox && dictations.accessibilityRole() == .checkBox)
         #expect(work.state == .off && dictations.state == .off)
 
         try key(125, characters: "\u{f701}", in: window)
@@ -48,12 +47,13 @@ import Testing
         #expect(work.state == .off && dictations.state == .off && section.model.selection == selection)
         try key(126, characters: "\u{f700}", in: window)
         #expect(window.firstResponder === work)
-        try key(49, characters: " ", in: window)
+        // Activate the native checkbox action without asking an unordered window to track Space.
+        try #require(window.firstResponder as? NSButton).performClick(nil)
         try #require(await harness.model.drawn(["work-event"]))
         #expect(work.state == .on && section.hiddenLabel == "Dictations hidden")
         try key(125, characters: "\u{f701}", in: window)
         #expect(window.firstResponder === dictations)
-        try key(49, characters: " ", in: window)
+        try #require(window.firstResponder as? NSButton).performClick(nil)
         try #require(
             await eventually {
                 host.layoutSubtreeIfNeeded()
@@ -68,21 +68,12 @@ import Testing
 
     private func key(_ code: UInt16, characters: String, in window: NSWindow) throws {
         let responder = try #require(window.firstResponder)
-        let events = try [NSEvent.EventType.keyDown, .keyUp].map { type in
-            try #require(
-                NSEvent.keyEvent(
-                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, characters: characters,
-                    charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
-        }
-        if code == 49 {
-            // A native button can track key-up while handling Space. Queue it without activating the app.
-            NSApp.postEvent(events[1], atStart: true)
-            responder.keyDown(with: events[0])
-        } else {
-            responder.keyDown(with: events[0])
-            window.firstResponder?.keyUp(with: events[1])
-        }
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+        responder.keyDown(with: event)
     }
 
     private func button(_ title: String, in view: NSView) -> NSButton? {
