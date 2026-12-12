@@ -3,19 +3,23 @@ import Testing
 
 @testable import Halo
 
+private let goToDateSnapshots = ["calendar-popover-go-to-date-empty", "calendar-popover-go-to-date-typed"]
+
 @MainActor @Suite(.serialized) struct PopoverSnapshotHarnessTests {
-    @Test func realCalendarPopoverIsRegistered() {
-        let matches = WindowSnapshot.windows.filter { $0.name == "calendar-popover-go-to-date-system" }
-        #expect(matches.count == 1)
+    @Test(arguments: goToDateSnapshots)
+    func realCalendarPopoverIsRegistered(snapshot: String) throws {
+        let matches = WindowSnapshot.windows.filter { $0.name == snapshot }
+        try #require(matches.count == 1)
+        #expect(matches[0].afterShow != nil)
     }
 
     @Test(
         .disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"),
-        arguments: ["light", "dark"]
+        arguments: goToDateSnapshots, ["light", "dark"]
     )
-    func capturesTheNativePopoverOutsideTheParentFrame(appearance: String) async throws {
+    func capturesTheNativePopoverOutsideTheParentFrame(snapshot: String, appearance: String) async throws {
         let name: NSAppearance.Name = appearance == "dark" ? .darkAqua : .aqua
-        let entry = try #require(WindowSnapshot.windows.first { $0.name == "calendar-popover-go-to-date-system" })
+        let entry = try #require(WindowSnapshot.windows.first { $0.name == snapshot })
         let window = entry.make()
         defer { WindowSnapshot.dismiss(window) }
         let cleanup = try await WindowSnapshot.show(window, entry: entry, appearance: name)
