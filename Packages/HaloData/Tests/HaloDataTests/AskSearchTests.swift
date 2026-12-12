@@ -131,6 +131,13 @@ import Testing
             #expect(own.groups.first?.hits.map(\.id) == [thread.id])
             let local = try await reopened.searchLibrary(query("localfallback"), kinds: [.chat], calendar: calendar)
             #expect(local.isEmpty == approved)
+
+            let branch = try await reopened.branchConversation(
+                throughVersionID: version.id, at: finishTime.addingTimeInterval(1))
+            let branched = try #require(try await reopened.conversation(id: branch)?.selectedPath().first)
+            #expect(branched.id != version.id)
+            #expect(branched.reply?.state == saved.state && branched.reply?.text == saved.text)
+            #expect(try await reopened.replyDetails(conversationID: branch)[branched.id]?.sources == [source])
             await reopened.close()
         }
     }
