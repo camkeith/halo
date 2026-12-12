@@ -71,7 +71,6 @@ import Testing
         let notice = try #require(notices.shown.first)
         #expect(notice.notice == .teachHaloConfirm(text: "Siobhan"))
         #expect(notice.notice.actionTitle == "Add")
-        #expect(notice.notice.cancelTitle == "Cancel")
         #expect(try await library.store.dictionaryEntries().isEmpty)
 
         let add = try #require(notice.action)
@@ -85,7 +84,7 @@ import Testing
         let library = try await TemporaryStore()
         defer { library.remove() }
         for (outcome, expected) in [
-            (TeachOutcome.needsSelection, FloatingBarNotice.teachHaloNeedsSelection),
+            (TeachOutcome.needsSelection, PersonalNotice.Kind.teachHaloNeedsSelection),
             (.needsCopy, .teachHaloNeedsCopy), (.tooLong, .teachHaloTooLong),
         ] {
             let (wiring, notices) = make(library, read: outcome)

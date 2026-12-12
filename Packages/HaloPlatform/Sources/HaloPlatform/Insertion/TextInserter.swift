@@ -37,11 +37,12 @@ public enum VerifyCode: String, Sendable {
 /// What happened to the user's clipboard, the `restore=` log code (D15).
 public enum RestoreCode: String, Sendable {
     case restored
+    case rejected
     /// macOS 27 and the access behavior is not Allow: the clipboard was not read.
     case skippedPolicy
     /// The user copied something after Halo's write.
     case skippedChanged
-    /// The snapshot was over 64 MB or not ready 100 ms after the paste was.
+    /// No usable snapshot was ready for the restore.
     case skippedLarge
     /// The words were left on the clipboard on purpose (clipboard only, or a failed paste).
     case kept
@@ -134,8 +135,8 @@ public final class TextInserter {
 
     /// Inserts `text` into `target` (captured at insertion time) by the D8 route.
     /// - Parameters:
-    ///   - snapshot: the clipboard snapshot started earlier in the session, if any; taken
-    ///     again when the clipboard changed since, and cancelled when the route does not paste.
+    ///   - snapshot: the clipboard snapshot started earlier in the session, if any; refreshed
+    ///     when needed for a paste, or used without waiting to roll back a rejected fallback copy.
     ///   - onLanded: called once with the outcome as soon as it is known, before the 1 s wait
     ///     of an unverified restore. Not called when `proceed` stopped the insertion.
     ///   - proceed: false once the session was cancelled. Read again after every await, and on
@@ -181,8 +182,9 @@ public final class TextInserter {
     }
 
     /// Copy Last Transcript (D9): a normal string with no markers, because the user chose to copy.
-    public func copy(_ text: String) {
-        _ = pasteboard.writePlain(text, markers: false)
+    public func copy(_ text: String) -> Bool {
+        if case .written = pasteboard.writePlain(text, markers: false) { return true }
+        return false
     }
 
     // MARK: Routes
@@ -207,7 +209,7 @@ public final class TextInserter {
             result.outcome = .failed(.notInserted(.secureField, appName: appName))
         case .clipboardOnly(let reason):
             guard proceed() else { return stopped(&result) }
-            copyInstead(text, reason: reason, appName: appName, &result)
+            copyInstead(text, reason: reason, appName: appName, snapshot: snapshot, &result)
         case .axWrite(let fallback):
             guard let token = target.element?.token else {
                 return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
@@ -243,7 +245,17 @@ public final class TextInserter {
             guard proceed() else { return stopped(&result) }
             _ = await poster.waitForModifierRelease(proceed: proceed)
             guard proceed() else { return stopped(&result) }
-            let written = pasteboard.writePromise(shaped)
+            let written: Int
+            switch pasteboard.writePromise(shaped) {
+            case .written(let count):
+                written = count
+            case .rejected(let previous, let prepared):
+                result.restore = rollbackRejectedWrite(
+                    previous: previous, prepared: prepared, saved: saved, allowed: allowed)
+                guard proceed() else { return stopped(&result) }
+                result.outcome = .failed(.notInserted(.pasteboardRejected, appName: appName))
+                return (result, nil)
+            }
             let posted = await poster.postPaste(keyCode: keyCode, to: target.app.pid, proceed: proceed)
             guard posted else { return stoppedAfterPromise(&result, saved: saved, written: written) }
             result.dispatchedAt = clock.now
@@ -269,7 +281,7 @@ public final class TextInserter {
             let verify = await readBackKeyed(token, before: before, text: text, terminal: false)
             if verify == .failed {
                 result.verify = .failed
-                copyInstead(text, reason: .couldNotType, appName: appName, &result)
+                copyInstead(text, reason: .couldNotType, appName: appName, snapshot: snapshot, &result)
             } else {
                 settle(verify, &result)
             }
@@ -289,22 +301,30 @@ public final class TextInserter {
     private func stoppedAfterPromise(
         _ result: inout InsertionResult, saved: ClipboardSnapshot?, written: Int
     ) -> (InsertionResult, PlannedRestore?) {
-        if let saved, pasteboard.changeCount == written {
-            pasteboard.restore(saved)
-            result.restore = .restored
-        } else if saved == nil {
-            result.restore = .skippedLarge
-        } else {
-            result.restore = .skippedChanged
-        }
+        result.restore = restoreIfOwned(saved, written: written, allowed: true)
         result.outcome = .cancelled
         return (result, nil)
     }
 
-    private func copyInstead(_ text: String, reason: CopyReason, appName: String?, _ result: inout InsertionResult) {
-        _ = pasteboard.writePlain(text, markers: true)
-        result.restore = .kept
-        result.outcome = .failed(.copiedInstead(reason, appName: appName))
+    private func copyInstead(
+        _ text: String, reason: CopyReason, appName: String?, snapshot: PendingSnapshot?,
+        _ result: inout InsertionResult
+    ) {
+        let allowed = ClipboardPolicy.mayRestore(osVersion: osVersion, accessBehavior: pasteboard.accessBehavior)
+        if !allowed { snapshot?.cancel() }
+        // Fallback copy never starts or waits on a read. Only a completed session snapshot can roll it back.
+        let saved = allowed ? snapshot?.readySnapshot : nil
+        switch pasteboard.writePlain(text, markers: true) {
+        case .written:
+            result.restore = .kept
+            result.outcome = .failed(.copiedInstead(reason, appName: appName))
+        case .rejected(let previous, let prepared):
+            result.restore = rollbackRejectedWrite(
+                previous: previous, prepared: prepared, saved: saved, allowed: allowed)
+            // Keep the no-field outcome distinct so its notice can report a saved dictation.
+            let failure: HoldReason = reason == .noTextField ? .clipboardUnavailable : .pasteboardRejected
+            result.outcome = .failed(.notInserted(failure, appName: appName))
+        }
     }
 
     private func settle(_ verify: VerifyCode, _ result: inout InsertionResult) {
@@ -358,6 +378,14 @@ public final class TextInserter {
 
     // MARK: Clipboard
 
+    private func rollbackRejectedWrite(
+        previous: Int, prepared: Int?, saved: ClipboardSnapshot?, allowed: Bool
+    ) -> RestoreCode {
+        guard let prepared, prepared != previous else { return .none }
+        if allowed, let saved, saved.changeCount != previous { return .skippedChanged }
+        return restoreIfOwned(saved, written: prepared, allowed: allowed)
+    }
+
     /// The session's snapshot, or a new one when there is none or the clipboard changed since;
     /// nil when it is over the limit or not ready within 100 ms in all.
     private func resolveSnapshot(_ pending: PendingSnapshot?) async -> ClipboardSnapshot? {
@@ -377,14 +405,19 @@ public final class TextInserter {
         -> RestoreCode
     {
         guard restore.allowed else { return .skippedPolicy }
-        guard let snapshot = restore.snapshot else { return .skippedLarge }
+        guard restore.snapshot != nil else { return .skippedLarge }
         if verify == .unverified, let dispatchedAt {
             let wait = dispatchedAt + Self.unverifiedRestoreDelay - clock.now
             if wait > .zero { await clock.sleep(for: wait) }
         }
-        guard pasteboard.changeCount == restore.written else { return .skippedChanged }
-        pasteboard.restore(snapshot)
-        return .restored
+        return restoreIfOwned(restore.snapshot, written: restore.written, allowed: true)
+    }
+
+    private func restoreIfOwned(_ snapshot: ClipboardSnapshot?, written: Int, allowed: Bool) -> RestoreCode {
+        guard allowed else { return .skippedPolicy }
+        guard let snapshot else { return .skippedLarge }
+        guard pasteboard.changeCount == written else { return .skippedChanged }
+        return pasteboard.restore(snapshot) ? .restored : .rejected
     }
 
     // MARK: Pure matching

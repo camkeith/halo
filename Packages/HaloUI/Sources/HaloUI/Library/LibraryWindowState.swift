@@ -101,29 +101,13 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
     public var id: Self { self }
 }
 
-/// A confirmation on the main window (D6, D13), or what an Undo could not do (D12).
+/// A confirmation on the main window (D6, D13).
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
     case deleteNow(id: String)
     case emptyTrash
-    /// The store's reason the change can no longer be undone ("This change is too old to undo.").
-    case undoUnavailable(String)
-    /// Undo kept a field that changed after the change.
-    case undoKeptLaterChange
-    /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
-    /// sentence says why.
-    case changeNotMade(String)
-
     public var id: Self { self }
-
-    /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
-    public var isNotice: Bool {
-        switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade: true
-        case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
-        }
-    }
 }
 
 /// The words and buttons of a `LibraryAlert`. Undoable changes are not destructive-styled; Delete Now and Empty
@@ -587,17 +571,6 @@ public struct LibraryWindowState: Equatable, Sendable {
             return LibraryAlertCopy(
                 title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
-        case .undoUnavailable(let reason):
-            return LibraryAlertCopy(
-                title: "Nothing was undone", message: reason, confirm: "OK", isDestructive: false)
-        case .undoKeptLaterChange:
-            return LibraryAlertCopy(
-                title: "Part of this change was kept",
-                message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
-                isDestructive: false)
-        case .changeNotMade(let reason):
-            return LibraryAlertCopy(
-                title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)
         }
     }
 }

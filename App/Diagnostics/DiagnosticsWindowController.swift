@@ -17,15 +17,15 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private static func makeWindow(rootView: some View) -> NSWindow {
         let size = NSSize(
             width: HaloTokens.Layout.diagnosticsWindowWidth, height: HaloTokens.Layout.diagnosticsWindowHeight)
-        let hosting = NSHostingController(rootView: rootView)
-        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
-        hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(rootView))
+        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
+        hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = "Halo Diagnostics"
         // A window created in code is released on close by default, which would break reopening it.
@@ -138,6 +138,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             Relaunch.quitAndReopen()
         case .install(let model):
             coordinator?.install(model)
+        case .openMenuBar:
+            if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
         }
     }
 
@@ -212,7 +214,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off,
+            menuBarIconHidden: StatusItemPlacement.current.hidden)
     }
 }
 

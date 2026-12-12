@@ -145,7 +145,14 @@ import Testing
         #expect(
             S.Shortcut.allCases.map(\.title) == [
                 "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
+                "Show Halo controls", "Hide while presenting", "Undo AI edit", "Open Dictations",
                 "Teach Halo the selected word",
+            ])
+        // Each raw value names HaloPlatform's `ShortcutAction` case, which the App's recorder looks up.
+        #expect(
+            S.Shortcut.allCases.map(\.rawValue) == [
+                "toggleDictation", "pauseDictation", "pasteLastTranscript", "copyLastTranscript", "showHaloControls",
+                "hideWhilePresenting", "undoAIEdit", "openDictations", "teachHalo",
             ])
         #expect(S.Shortcut.pauseDictation.footnote == "Works while a hands-free dictation runs.")
         #expect(S.cancelTitle == "Cancel")
@@ -300,6 +307,47 @@ import Testing
             }
         }
     }
+
+    // MARK: Notch (improve-notch-island D20, task 13.2)
+
+    @Test func notchFootersNameTheBoundChords() {
+        let bound = state {
+            $0.showControlsChord = "⌃⇧⌘N"
+            $0.presentingChord = "⌃⇧⌘H"
+        }
+        #expect(bound.presentingFootnote == "Screen sharing can capture the notch. Presenting? ⌃⇧⌘H hides Halo.")
+        #expect(
+            bound.openNotchFootnote
+                == "Point at the notch, or press ⌃⇧⌘N, for Paste, Copy and more. Full-screen apps and an auto-hiding "
+                + "menu bar always open on click.")
+        var click = bound
+        click.openNotch = .click
+        #expect(click.openNotchFootnote == "Click the notch, or press ⌃⇧⌘N, for Paste, Copy and more.")
+        let unbound = state()
+        #expect(unbound.openNotch == .hover)
+        #expect(
+            unbound.openNotchFootnote
+                == "Point at the notch for Paste, Copy and more. Full-screen apps and an auto-hiding menu bar always "
+                + "open on click.")
+        #expect(unbound.presentingFootnote.hasPrefix("Screen sharing can capture the notch."))
+        #expect(S.OpenNotch.allCases.map(\.title) == ["On hover", "On click"])
+        #expect(S.OpenNotch.allCases.map(\.rawValue) == ["hover", "click"])
+        #expect(
+            S.showHaloInFootnote
+                == "Automatic uses the notch on a notched built-in display, otherwise the floating bar.")
+    }
+
+    @Test func notchDefaultsAndRecentNeedsHistory() {
+        let fresh = state()
+        #expect(fresh.trackpadFeedback)
+        #expect(!fresh.showRecentDictations)
+        #expect(fresh.showRecentEnabled)
+        #expect(!state { $0.historyOn = false }.showRecentEnabled)
+        #expect(S.showRecentOffLine == "Turn on Keep dictations in Privacy")
+        #expect(S.trackpadFeedbackTitle == "Trackpad feedback when the notch opens")
+        #expect(S.openNotchTitle == "Open the notch")
+        #expect(S.showRecentTitle == "Show recent dictations in the notch")
+    }
 }
 
 /// The Dictation pane's Learning section and the Teach Halo shortcut row (add-personalization D13, D16).
@@ -356,5 +404,28 @@ import Testing
         #expect(state.openAtLogin)
         #expect(state.approvalLine == "macOS needs your approval in Login Items.")
         #expect(S.openLoginItemsTitle == "Open Login Items Settings")
+    }
+
+    @Test func generalNoticesRowsAndDefaults() {
+        typealias G = S
+        let notices = G(loginItem: .enabled).notices
+        #expect(notices.showAttention)
+        #expect(notices.showBackground)
+        #expect(notices.keep == .standard)
+        #expect(notices.announceListening == .headphonesElseTone)
+        #expect(G.KeepNotices.allCases.map(\.title) == ["Standard", "Longer", "Until I close them"])
+        #expect(G.KeepNotices.allCases.map(\.rawValue) == ["standard", "longer", "untilClosed"])
+        #expect(
+            G.AnnounceListening.allCases.map(\.title) == [
+                "Speak on headphones, tone on speakers", "Always speak", "Tone only", "Never",
+            ])
+        #expect(G.AnnounceListening.allCases.map(\.rawValue) == ["headphonesElseTone", "always", "tone", "never"])
+        #expect(G.noticesFooter == "Notices about a dictation you just made always show.")
+    }
+
+    @Test func announcementFootnoteDescribesTheDefaultNotTheCurrentChoice() {
+        #expect(
+            S.announceFootnote
+                == "By default, Halo plays a tone on speakers: the microphone may hear VoiceOver and type its words.")
     }
 }

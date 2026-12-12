@@ -16,7 +16,7 @@ import Testing
 
     @Test func passingOneHourWidensTheWingsOnce() {
         var machine = IslandMachine()
-        _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: nil))
+        _ = machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: nil))
         let before = machine.handle(.tick(elapsed: 3_599))
         #expect(before.leading == HaloTokens.Island.wingCapturing)
         #expect(TimerFormat.dictation(3_599) == "59:59")

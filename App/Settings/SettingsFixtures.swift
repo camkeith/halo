@@ -20,6 +20,7 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
+            general: GeneralSettingsViewState? = nil,
             privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
@@ -35,7 +36,7 @@
                 },
                 appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
-                state: GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+                state: general ?? GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
@@ -108,6 +109,33 @@
 
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
+
+        /// General with the Notices rows changed from their defaults, or with Halo's menu bar icon behind the camera
+        /// (improve-notch-island D7, D20).
+        static func generalNoticesWindow(iconHidden: Bool = false) -> NSWindow {
+            let notices = GeneralSettingsViewState.Notices(
+                showAttention: true, showBackground: false, keep: .longer, announceListening: .always)
+            let general = GeneralSettingsViewState(
+                loginItem: .enabled, menuBarIconHidden: iconHidden,
+                notices: iconHidden ? GeneralSettingsViewState.Notices() : notices)
+            // The hidden-icon line is in the Menu bar section at the pane's end.
+            let window = SettingsFixtures.window(dictation, startsAtBottom: iconHidden, general: general)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            return window
+        }
+
+        /// Dictation scrolled to the Notch rows, with the two notch chords bound (D20). `historyOn` false is
+        /// Privacy keeping no dictations, which disables Show recent dictations.
+        static func notchWindow(historyOn: Bool = true) -> NSWindow {
+            window(notchInputs(historyOn: historyOn), shortcuts: notchShortcuts, startsAtBottom: true)
+        }
+
+        /// Dictation scrolled to the four notch shortcut rows (D20).
+        static func notchShortcutsWindow() -> NSWindow {
+            window(
+                notchInputs(historyOn: true), shortcuts: notchShortcuts,
+                scrollsTo: DictationSettingsViewState.Shortcut.showHaloControls.id)
+        }
 
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
         static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
@@ -341,12 +369,6 @@
             return state
         }
 
-        static var dictionaryImportRefusedState: DictionarySettingsViewState {
-            var state = dictionaryState
-            state.importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
-            return state
-        }
-
         /// The sheet editing a snippet with a variable, its preview on the fixed day.
         static var snippetEditor: SnippetEditorState {
             snippetEditor(id: "4", trigger: "booked", expansion: "Booked for {date} at {time}. Reply here: {clipboard}")
@@ -406,6 +428,15 @@
             .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
             .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+        ])
+
+        /// The defaults with Show Halo Controls (⌃⇧⌘N) and Hide While Presenting (⌃⇧⌘H) bound, as they ship.
+        static let notchShortcuts = ShortcutLookup.fixed(menuKeys: [
+            .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
+            .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
+            .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+            .showHaloControls: MenuKeyEquivalent(keyEquivalent: "n", modifierMask: [.control, .shift, .command]),
+            .hideWhilePresenting: MenuKeyEquivalent(keyEquivalent: "h", modifierMask: [.control, .shift, .command]),
         ])
 
         /// The defaults with a Teach Halo chord recorded (add-personalization D13).
@@ -481,6 +512,14 @@
             SettingsInputs(
                 settings: settings(), report: OnboardingFixtures.granted, environment: environment,
                 backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps, cleanupModel: s1Ready)
+        }
+
+        /// Everything granted, with the notch chords bound and the recent dictations shelf turned on.
+        static func notchInputs(historyOn: Bool) -> SettingsInputs {
+            SettingsInputs(
+                settings: settings { $0.showRecentDictations = true }, report: OnboardingFixtures.granted,
+                environment: environment, backgroundDelivery: .seen, speech: readySpeech, level: -24, apps: apps,
+                cleanupModel: s1Ready, historyOn: historyOn, shortcuts: notchShortcuts)
         }
 
         /// Right Command tapped, Control and Option on, German, the Shure microphone, recorded chords.

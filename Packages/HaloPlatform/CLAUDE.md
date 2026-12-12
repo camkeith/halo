@@ -49,6 +49,14 @@ The caret context read: `AccessibilityClient.caretContext(token:)` reads, on the
 | `StagingRing`, `CaptureHistory`, `CaptureTiming`, `CaptureDevices` | internal | `Sources/HaloPlatform/Capture/` | lock-free 1 s mono ring written by the realtime block; 30 s 16 kHz history with host-time anchors; finish, stall and retry timings; device lookups (D3, D5, D9, D14) |
 | `PairedVerdict` | package | `Sources/HaloPlatform/Capture/PairedVerdict.swift` | nearest-rank p50 and p95 and the "Dictation never gets slower" gate over per-path, per-condition samples, in synthetic, device and real-app modes; returns summaries and failed rule names (D12) |
 
+### Notch controls and announcements
+
+`DictationAnnouncer` owns capture announcements across surfaces. The previous `islandOwnsAnnouncements` switch is gone. By default Halo speaks “Listening” on headphones. On speakers it plays the Tink tone when VoiceOver is running and otherwise stays silent.
+
+`Capture/OutputRoute.swift` caches the headphone classification so key-down needs no CoreAudio lookup. While the dial is pinned, Carbon session hot keys handle arrows, Return and Escape. The listen-only `KeyEventTap` observes other key-downs to dismiss the dial while the foreground app receives the key.
+
+`DictationSettings.Key` stores `showRecentDictations`, `notchOpenOn`, `trackpadFeedback`, `presentingHintShown` and `tipShown` for notch behavior and hint state. Notice preferences use `announceListening`, `showAttentionNotices`, `showBackgroundNotices` and `keepNoticesOnScreen`. The shortcut rows are Show Halo controls (⌃⇧⌘N), Hide while presenting (⌃⇧⌘H), Undo AI edit and Open Dictations. The last two start unbound.
+
 ### Personalization (add-personalization)
 
 | Type | File (under `Sources/HaloPlatform/`) | Role |

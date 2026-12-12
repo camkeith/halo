@@ -336,9 +336,12 @@ public actor LocalStore {
         }
     }
 
-    public func deleteDictation(id: String) async throws {
+    /// Publishes only rows deleted by the committed write. A later checkpoint or unlink can still throw.
+    public func deleteDictation(
+        id: String, onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws {
         try await exclusive {
-            try await self.deleteDictationNow(id: id)
+            try await self.deleteDictationNow(id: id, includingRecording: false, onCommit: onCommit)
         }
     }
 
@@ -770,17 +773,29 @@ public actor LocalStore {
         try await requireFullTruncate()
     }
 
-    func deleteDictationNow(id: String) async throws {
-        closeJournal(id)
+    func deleteDictationNow(
+        id: String, includingRecording: Bool = true,
+        onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws {
+        if includingRecording { closeJournal(id) }
         try await shred(
-            pathsSQL: "SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
-            arguments: [id]
+            pathsSQL: """
+                SELECT relative_path FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?
+                AND (? OR NOT EXISTS (SELECT 1 FROM dictation WHERE id = ? AND state = 'recording'))
+                """,
+            arguments: [id, includingRecording, id], onCommit: onCommit
         ) { db in
             try db.execute(
-                sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?",
-                arguments: [id]
+                sql: """
+                    DELETE FROM recording WHERE subject_kind = 'dictation' AND subject_id = ?
+                    AND (? OR NOT EXISTS (SELECT 1 FROM dictation WHERE id = ? AND state = 'recording'))
+                    """,
+                arguments: [id, includingRecording, id]
             )
-            try db.execute(sql: "DELETE FROM dictation WHERE id = ?", arguments: [id])
+            let ids = try String.fetchAll(
+                db, sql: "DELETE FROM dictation WHERE id = ? AND (? OR state != 'recording') RETURNING id",
+                arguments: [id, includingRecording])
+            return Set(ids)
         }
     }
 
@@ -1306,18 +1321,22 @@ public actor LocalStore {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    func shred(
-        pathsSQL: String, arguments: StatementArguments, delete: @escaping @Sendable (Database) throws -> Void
-    ) async throws {
-        let paths = try await write { db -> [String] in
+    @discardableResult func shred<Result: Sendable>(
+        pathsSQL: String, arguments: StatementArguments,
+        onCommit: (@MainActor @Sendable (Result) -> Void)? = nil,
+        delete: @escaping @Sendable (Database) throws -> Result
+    ) async throws -> Result {
+        let (paths, result) = try await write { db in
             let paths = try String.fetchAll(db, sql: pathsSQL, arguments: arguments)
-            try delete(db)
-            return paths
+            return (paths, try delete(db))
         }
+        // The database write has committed. Revoke UI actions without waiting for secure cleanup.
+        await onCommit?(result)
         try await requireFullTruncate()
         for path in paths {
             try removeRelative(path)
         }
+        return result
     }
 
     /// The journal handler has to be registered before retention, so a due trash purge drops versions.

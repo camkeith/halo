@@ -27,16 +27,65 @@ struct DictationShortcutsTests {
                 == "Halo already uses this shortcut for Copy last transcript.")
     }
 
+    /// The notch's two bound defaults (improve-notch-island D20, task 11.1).
+    private static let controlShiftCommandN = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_N), carbonModifiers: UInt32(controlKey | shiftKey | cmdKey))
+    private static let controlShiftCommandH = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_H), carbonModifiers: UInt32(controlKey | shiftKey | cmdKey))
+
     @Test func defaultsAreTheGlobalChords() {
         let controlShiftSpace = SessionHotkey(
             keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
         #expect(
             DictationShortcuts.defaultChords == [
                 .pauseDictation: controlShiftSpace, .pasteLastTranscript: Self.controlCommandV,
-                .copyLastTranscript: Self.controlCommandC,
+                .copyLastTranscript: Self.controlCommandC, .showHaloControls: Self.controlShiftCommandN,
+                .hideWhilePresenting: Self.controlShiftCommandH,
             ])
         #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
         #expect(DictationShortcuts.defaultChords[.teachHalo] == nil)
+    }
+
+    @Test func notchDefaultsAreRefusedByNothingAndAvoidControlOption() throws {
+        let defaults = DictationShortcuts.defaultChords
+        for action in [ShortcutAction.showHaloControls, .hideWhilePresenting] {
+            let chord = try #require(defaults[action])
+            var others = defaults
+            others[action] = nil
+            #expect(DictationShortcuts.refusal(for: chord, action: action, others: others) == nil, "\(action)")
+            let controlOption = UInt32(controlKey | optionKey)
+            #expect(chord.carbonModifiers & controlOption != controlOption, "\(action) uses Control-Option")
+        }
+    }
+
+    @Test func undoAIEditAndOpenDictationsHaveNoDefault() {
+        #expect(DictationShortcuts.defaultChords[.undoAIEdit] == nil)
+        #expect(DictationShortcuts.defaultChords[.openDictations] == nil)
+    }
+
+    @Test func eachActionDispatchesToItsHandler() {
+        var calls: [String] = []
+        var handlers = ShortcutHandlers()
+        handlers.dictation = { calls.append("dictation \($0.rawValue)") }
+        handlers.showHaloControls = { calls.append("showHaloControls") }
+        handlers.hideWhilePresenting = { calls.append("hideWhilePresenting") }
+        handlers.undoAIEdit = { calls.append("undoAIEdit") }
+        handlers.openDictations = { calls.append("openDictations") }
+        for action in ShortcutAction.allCases { handlers.handle(action) }
+        #expect(
+            calls == [
+                "dictation toggleDictation", "dictation pauseDictation", "dictation pasteLastTranscript",
+                "dictation copyLastTranscript", "dictation teachHalo", "showHaloControls",
+                "hideWhilePresenting", "undoAIEdit", "openDictations",
+            ])
+    }
+
+    @Test func aNotchChordIsRefusedForAnotherAction() {
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.controlShiftCommandN, action: .toggleDictation,
+                others: [.showHaloControls: Self.controlShiftCommandN])
+                == "Halo already uses this shortcut for Show Halo Controls.")
     }
 
     @Test func inAppChordIsRefusedWithItsMeaning() {
@@ -88,6 +137,7 @@ struct DictationShortcutsTests {
         let titles = [
             "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
             "Teach Halo the selected word",
+            "Show Halo Controls", "Hide While Presenting", "Undo AI Edit", "Open Dictations",
         ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)
     }

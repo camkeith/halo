@@ -1,969 +1,2080 @@
 import AppKit
-import Darwin
+import HaloCore
 import HaloPlatform
-import HaloUI
+@_spi(NotchDiagnostics) import HaloUI
 import QuartzCore
-import SwiftUI
+import os
 
-/// Borderless notch panel. Never key or main (design.md 9.1).
-final class IslandPanel: NSPanel {
-    override var canBecomeKey: Bool { IslandPanelSpec.canBecomeKey }
-    override var canBecomeMain: Bool { IslandPanelSpec.canBecomeMain }
+// MARK: - Seams
 
-    init(frame: NSRect) {
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
-        collectionBehavior = [
-            .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle,
-        ]
-        isFloatingPanel = true
-        hidesOnDeactivate = false
-        hasShadow = false
-        isOpaque = false
-        backgroundColor = .clear
-        ignoresMouseEvents = false
+/// What the renderer draws through (improve-notch-island D5). Live: `LiveNotchCanvas` over `NotchPanel` and
+/// `NotchSensorWindow`; tests pass a fake.
+@MainActor protocol NotchCanvas: AnyObject {
+    var ignoresMouseEvents: Bool { get set }
+    func update(metrics: NotchMetrics)
+    /// The hull currently on screen, in panel coordinates; nil uses the committed target.
+    var presentedHullPath: CGPath? { get }
+    /// Event-free re-tests during an in-flight hull spring only.
+    func observeHullFrames(_ onFrame: @escaping () -> Void)
+    /// Commits one frame: the content and the hull's target in one transaction, and orders the panel in.
+    func commit(_ content: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval)
+    /// The transition settled: the static shadow of an expanded shape fades in.
+    func settle()
+    /// Nothing is drawn: the panel leaves the screen at once, with no farewell frame.
+    func orderOut()
+    var isShown: Bool { get }
+    /// The housing sensor, the only pointer source at rest (D6).
+    var sensorActive: Bool { get set }
+    /// `BodyClickGate`'s answer for the SwiftUI content.
+    var acceptsBodyClicks: Bool { get set }
+}
+
+extension NotchCanvas {
+    var presentedHullPath: CGPath? { nil }
+    func observeHullFrames(_ onFrame: @escaping () -> Void) {}
+}
+
+/// The floating bar as the renderer drives it (D7, D8).
+@MainActor protocol NotchBarSink: AnyObject {
+    func setPresentation(_ presentation: FloatingBarStateMap.Presentation)
+}
+
+/// The status item as the renderer drives it (D7, D8).
+@MainActor protocol NotchStatusSink: AnyObject {
+    /// Hide While Presenting's visible state: the template image with an `eye.slash` badge.
+    func setPresentingBadge(_ on: Bool)
+    /// The notice line for a notice that was not drawn (presenting, hidden, routed), kept 120 s.
+    func setNoticeLine(_ notice: HaloNotice?, center: NoticeCenter)
+}
+
+extension FloatingBarController: NotchBarSink {}
+
+/// Where Halo draws and what it may draw (improve-notch-island D3, D7, D8; report 17 §2.7). Pure.
+struct NotchEnvironment: Equatable {
+    var surface: HaloSurface
+    var hide: CaptureHideState
+    /// Screen locked or asleep.
+    var locked: Bool
+    var statusItemHidden: Bool
+    /// A dictation captures (listening or paused): the microphone is live.
+    var capturing: Bool
+
+    var presenting: Bool { hide == .hiddenWhilePresenting }
+    /// Hidden for 1 hour or until Halo relaunches.
+    var hiddenByUser: Bool { hide == .hiddenForOneHour || hide == .hiddenUntilNextLaunch }
+    /// The notch may draw at all: P0 notices and C1 even while hidden; nothing while presenting or locked.
+    var notchDraws: Bool { surface == .island && !presenting && !locked }
+    /// Capture wings, Aware and the dial: not while hidden.
+    var notchShowsCapture: Bool { notchDraws && !hiddenByUser }
+    var sensorOn: Bool { notchShowsCapture }
+
+    /// Presenting suppresses all notices; user hide keeps admitted blockers and the hide confirmation.
+    /// Either mode keeps a mark-only capture indicator when the status item is hidden (O16).
+    var bar: FloatingBarStateMap.Presentation {
+        if locked { return .screenUnavailable }
+        let captureIndicator = statusItemHidden && capturing
+        if presenting { return captureIndicator ? .captureOnly : .presenting }
+        if hiddenByUser { return .hidden(captureIndicator: captureIndicator) }
+        return surface == .island ? .yieldsToIsland : .shows
     }
 }
 
-/// Body hosting view. Clicks wait for the gate, and a closed gate swallows them (design.md D6).
-final class IslandHostView: NSHostingView<IslandBodyView> {
-    var acceptsClicks = false
+// MARK: - Renderer
 
-    override func hitTest(_ point: NSPoint) -> NSView? { acceptsClicks ? super.hitTest(point) : self }
-
-    override func mouseDown(with event: NSEvent) {
-        guard acceptsClicks else { return }
-        super.mouseDown(with: event)
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-/// Housing hit target. The tracking area is the only pointer source at rest.
-@MainActor final class IslandSensorView: NSView {
-    var onMouse: ((NSEvent) -> Void)?
-    var onClick: (() -> Void)?
-    var onEnter: (() -> Void)?
-    var onExit: (() -> Void)?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        let options: NSTrackingArea.Options = [.activeAlways, .mouseEnteredAndExited, .mouseMoved, .inVisibleRect]
-        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        onEnter?()
-        onMouse?(event)
-    }
-
-    override func mouseMoved(with event: NSEvent) { onMouse?(event) }
-    override func mouseExited(with event: NSEvent) {
-        onExit?()
-        onMouse?(event)
-    }
-
-    override func mouseDown(with event: NSEvent) { onClick?() }
-}
-
-/// The notch island beside the floating bar. Panels are ordered front only from `start`, which a test host never
-/// reaches. Meetings and always-on stay on the floating bar (D17).
+/// The notch island's renderer (improve-notch-island D5, D9, D10, D11, D16). It turns the dictation state, the
+/// notices and the pointer into one shape and one content value per frame and commits them through the canvas.
+/// Nothing is ordered front until the island is the surface and there is something to draw; a test host never
+/// creates the live link that feeds it.
 @MainActor final class IslandHost {
-    private struct Notice {
-        enum Effect {
-            case dismiss
-            case paste
-            /// The main window on Dictations, selecting the dictation (add-dictation-history D13).
-            case open(String?)
-            /// A learning or Teach Halo notice's Undo or Add (add-personalization D17).
-            case personal
-        }
-
-        var kind: NoticeKind
-        var title: String
-        var action: String
-        var effect: Effect
+    /// Everything the renderer reads from the rest of the App, as values.
+    struct Snapshot: Equatable {
+        var state: DictationState = .idle
+        var hide: CaptureHideState = .shown
+        var surface: HaloSurface = .floatingBar
+        var metrics: NotchMetrics?
+        var locked = false
+        /// Environment requires click or shortcut: full screen, unknown, or an auto-hiding menu bar.
+        var clickOnly = false
+        var fullScreen = false
+        var fullScreenUnconfirmed = false
+        var settings = IslandSettings.defaults
+        var reduceMotion = false
+        var increaseContrast = false
+        var lastTranscript: LastTranscript?
+        var lastTranscriptDisposition: DictationController.TranscriptDisposition?
+        var lastOutcome: DictationOutcome?
+        var lastOutcomeDate: Date?
+        var focus: HotkeyFocusSnapshot?
+        var historyOn = true
+        var speech = DialInputs.Speech.ready
+        var holdToTalk = true
+        var frontmostApp: String?
+        var microphone: String?
+        var chords = DialInputs.Chords()
+        /// The last dictation's hallmark: "on this Mac · <engine> · <seconds>", the cleanup model in its help.
+        var hallmark: NotchContentState.Hallmark?
+        var expectsToKeepDictations = false
+        var savedDictationSession: UUID?
+        /// The bound Hide While Presenting chord, for the one-time hint; nil when unbound.
+        var presentingChord: String?
+        /// The one-time presenting hint has shown (D8, `dictation.notch.presentingHintShown`).
+        var presentingHintShown = false
     }
 
-    private let dictation: DictationController
-    private let settings: DictationSettings
-    private let bar: FloatingBarController
-    /// Whether a dictation is kept in Dictations now (add-dictation-history D13).
-    private let keepsDictations: @MainActor () -> Bool
-    private let openDictations: @MainActor (String?) -> Void
-    /// Whether the current no-field notice's dictation was saved, read when the notice appears.
-    private var noFieldSaved = false
-    /// The recovered notice's count and the dictation its Open selects (D4).
-    private var recovered: (count: Int, id: String)?
-    /// The learning or Teach Halo notice on the island, and one asked for during a dictation, shown when the island
-    /// is back at rest (add-personalization D17).
-    private var personal: PersonalNotice?
-    private var pendingPersonal: PersonalNotice?
+    struct Dependencies {
+        var makeCanvas: @MainActor (NotchMetrics, NotchContentActions) -> NotchCanvas
+        var bar: NotchBarSink?
+        var status: NotchStatusSink?
+        /// The notice queue's owner and the one poster of notice announcements (D16).
+        var notices: NoticeCenter
+        var clock: @MainActor () -> TimeInterval = { CACurrentMediaTime() }
+        var date: @MainActor () -> Date = { Date() }
+        var copyClock: any Clock<Duration> = ContinuousClock()
+        var dialWakeClock: any Clock<Duration> = ContinuousClock()
+        var pointer: @MainActor () -> NotchPointer = { .live() }
+        var monitors: NotchHitTester.Monitors = .live
+        var flush: @MainActor () -> Void = { CATransaction.flush() }
+        /// A level-101 pop-up menu is on screen; read for pointer intent, never on the dictation hotkey path.
+        var popUpMenuOnScreen: @MainActor () -> Bool = { IslandHost.popUpMenuOnScreen() }
+        var signpost: @MainActor (StaticString) -> (@MainActor () -> Void) = { name in
+            let signposter = HaloLog.signposter
+            let interval = signposter.beginInterval(name, id: signposter.makeSignpostID())
+            return { signposter.endInterval(name, interval) }
+        }
+        /// A dial control (`StatusItemController.Actions` behind it).
+        var perform: @MainActor (DialAction) -> Bool = { _ in false }
+        var canUseLiveTranscript: @MainActor (UUID) -> Bool = { _ in true }
+        /// A secondary click on the black, or on the housing at rest: the status menu at the notch.
+        var secondaryClick: @MainActor (CGPoint) -> Void = { _ in }
+        /// The periodic menu bar gaps read runs only while a compact wing or Aware shows (D6).
+        var gapsPeriodic: @MainActor (Bool) -> Void = { _ in }
+        /// A shelf row's body was clicked: that dictation opens in Dictations (D15).
+        var openRow: @MainActor (String) -> Void = { _ in }
+        /// A shelf row's Copy (D15).
+        var copyRow: @MainActor (String, @escaping @MainActor () -> Bool) -> Void = { _, _ in }
+        /// The model download running now, for the status figure (D12); read at most once a second while open.
+        var download: @MainActor () -> NotchDownload = { NotchDownload() }
+        /// The dial was pinned or unpinned (D17): `DictationController.setDialPinned` registers its keys.
+        var dialPinned: @MainActor (Bool) -> Void = { _ in }
+        /// The one trackpad haptic of a hover open (O12), aligned with the frame that draws it.
+        var haptic: @MainActor () -> Void = {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .drawCompleted)
+        }
+        /// The dial showed the one-time presenting hint (D8): `DictationSettings.presentingHintShown` is set.
+        var presentingHintSeen: @MainActor () -> Void = {}
+    }
+
+    /// The pointer reached the sensor: the live link refreshes the full-screen fact for click-only (never on the
+    /// hotkey path).
+    var onReachedSensor: (@MainActor () -> Void)?
+
+    private(set) var snapshot = Snapshot()
+    private var deps: Dependencies
     private var machine = IslandMachine()
     private var hover = HoverGate()
-    private var strike = StrikeDirector()
-    private var applyGate = IslandSettingsApply()
+    private var captureHovered = false
+    /// The notices, owned by `NoticeCenter`.
+    var queue: NoticeQueue { deps.notices.queue }
     private var clickGate = BodyClickGate()
-    private var lowFollower = MeterFollower()
-    private var highFollower = MeterFollower()
-    private var started = false
-    private var locked = false
-    private var token: IslandMotionToken = .none
-    private var live = IslandSettings.defaults
-    private var lastLatency: Double?
-    private var microphone = "Microphone"
-    private var menuIsOpen = false
-    private var bodyVisible = false
-    private var noticeHovering = false
-    private var bodyWasNotice = false
-    private var sensorFrame = NSRect.zero
-    private var bodyFrame = NSRect.zero
-    private var probeGeneration = 0
-    private let axReader = AXReader()
-    private let meterLink = IslandMeterLink()
-    private var canvas: IslandPanel?
-    private var sensor: IslandPanel?
-    private var body: IslandPanel?
-    private var sensorView: IslandSensorView?
-    private var hostView: IslandHostView?
-    private var tree: IslandLayerTree?
-    private var globalMonitor: Any?
-    private var localMonitor: Any?
-    private var holdTask: Task<Void, Never>?
-    private var noticeTask: Task<Void, Never>?
-    private var focusTask: Task<Void, Never>?
+    private var wing = FloatingBarModel.hidden
+    private(set) var canvas: NotchCanvas?
+    private(set) var hitTester: NotchHitTester?
+    /// The shape last committed, nil when the panel is out.
+    private(set) var committed: NotchShapeState?
+    private(set) var committedContent: NotchContentState?
+    private var hovered: DialControlID?
+    private var openedByClick = false
+    private var trackingNotchMenu = false
+    private var statusItemHidden = false
+    private var gapL: CGFloat = 0
+    private var gapR: CGFloat = 0
+    /// Ready's hold, then the wings land.
+    private var readyTask: Task<Void, Never>?
+    private var writingTask: Task<Void, Never>?
+    private var gateTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
+    /// Outgoing words may be retained only for this visual transition, never after invalidation.
+    private enum BodyFade { case rest, compact }
+    private var bodyFade: BodyFade?
+    private var hoverTask: Task<Void, Never>?
+    private var hoverWake: TimeInterval?
+    private var previewExpiryTask: Task<Void, Never>?
+    private var previewExpiry: Date?
     private var elapsedTask: Task<Void, Never>?
-    private var silenceCheck: Task<Void, Never>?
-    private var lastMeterTick: TimeInterval?
-    private var observers: [NSObjectProtocol] = []
+    private var elapsedStartedAt: TimeInterval?
+    private var elapsedBeforeSegment: TimeInterval = 0
+    private var focusTask: Task<Void, Never>?
 
-    init(
-        dictation: DictationController, settings: DictationSettings, bar: FloatingBarController,
-        keepsDictations: @escaping @MainActor () -> Bool = { false },
-        openDictations: @escaping @MainActor (String?) -> Void = { _ in }
-    ) {
-        self.dictation = dictation
-        self.settings = settings
-        self.bar = bar
-        self.keepsDictations = keepsDictations
-        self.openDictations = openDictations
+    /// Both closures use the same monotonic deadline, including while the dial is closed.
+    private var copyConfirmation:
+        (session: UUID, isUnexpired: () -> Bool, waitForExpiry: @MainActor () async throws -> Void)?
+    private var copyTask: Task<Void, Never>?
+    /// Undo or Redo AI Edit ran: the meta row confirms it until `until` (date clock, D13).
+    private var aiEditConfirmation: (session: UUID, undone: Bool, until: TimeInterval)?
+    private var aiEditTask: Task<Void, Never>?
+    /// The shelf's rows from `RecentDictationsCache`, newest first (D15); read from memory only.
+    private(set) var shelfRows: [NotchShelfRow] = []
+    private var hoveredRow: String?
+    /// The last dictation the user deleted: its words leave the dial at once (D14).
+    private var deletedSession: UUID?
+    /// The status figure's download reading, sampled once a second while a dial is open (D12, D23).
+    private var download = NotchDownload()
+    private var downloadSampleAt: TimeInterval?
+    private var downloadTask: Task<Void, Never>?
+    /// The pinned dial's keyboard focus (D17); nil unless the dial is pinned.
+    private var pinnedFocus: PinnedFocus?
+    /// The pinned state last handed to `deps.dialPinned`.
+    private(set) var pinned = false
+    /// The clock time of the last haptic (at most one per 0.5 s, O12).
+    private var hapticAt: TimeInterval?
+    /// This dial open shows the one-time presenting hint (D8) until it closes.
+    private var presentingHintOpen = false
+
+    init(_ deps: Dependencies) {
+        self.deps = deps
+        deps.notices.onChange = { [weak self] in self?.render() }
     }
 
-    /// Shows the recovered notice once, from rest only (D4); the machine ignores it during a dictation.
-    func showRecovered(count: Int, newestID: String) {
-        recovered = (count, newestID)
-        post(machine.handle(.recovered(count: count)))
-        guard machine.capture == .fault(.recovered) else { return }
-        armNotice()
-        refresh()
-    }
+    // MARK: Inputs
 
-    /// Shows a learning or Teach Halo notice from rest; during a dictation it waits until the island is at rest again
-    /// (add-personalization D12, D17). A confirmation has no Cancel here: letting it close is Cancel.
-    func showPersonal(_ notice: PersonalNotice) {
-        pendingPersonal = notice
-        flushPersonal()
-        refresh()
-    }
-
-    private func flushPersonal() {
-        guard let notice = pendingPersonal, machine.capture == .rest else { return }
-        pendingPersonal = nil
-        personal = notice
-        post(machine.handle(.personal(message: notice.notice.message)))
-        guard machine.capture == .fault(.personal) else { return }
-        armNotice()
-    }
-
-    /// Builds the three panels. Nothing is ordered front until the island is the surface and there is something to draw.
-    func start() {
-        guard !started else { return }
-        started = true
-        let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 200, height: 40)
-        canvas = makePanel(frame)
-        sensor = makePanel(frame)
-        body = makePanel(frame)
-        canvas?.ignoresMouseEvents = IslandPanelSpec.canvasIgnoresMouse
-        canvas?.contentView?.wantsLayer = true
-        canvas?.contentView?.layer?.isGeometryFlipped = true
-        sensor?.ignoresMouseEvents = false
-        sensor?.unregisterDraggedTypes()
-        sensor?.backgroundColor = HaloTokens.Color.islandHull.nsColor.withAlphaComponent(IslandPanelSpec.sensorAlpha)
-        let view = IslandSensorView(frame: frame)
-        view.onEnter = { [weak self] in self?.pointerEnteredSensor() }
-        view.onExit = { [weak self] in self?.samplePointer(NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
+    /// The App's facts changed. Dictation edges drive the capture machine; then one frame is rendered.
+    func update(_ next: Snapshot) {
+        let old = snapshot
+        snapshot = next
+        if bodyFade != nil,
+            (old.settings.showLastDictation && !next.settings.showLastDictation)
+                || (old.settings.showRecentDictations && !next.settings.showRecentDictations)
+                || (old.historyOn && !next.historyOn)
+        {
+            hideAll()
         }
-        view.onMouse = { [weak self] _ in
-            self?.samplePointer(NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
+        if next.locked && !old.locked {
+            // Disable the bar before the notice queue can clear its current card and trigger a redraw.
+            deps.bar?.setPresentation(.screenUnavailable)
+            if deps.notices.usesToasts { syncConditions() }
+            hover.dismiss(at: deps.clock())
+            hideAll()
         }
-        view.onClick = { [weak self] in self?.sensorClicked() }
-        sensorView = view
-        sensor?.contentView = view
-        let host = IslandHostView(
-            rootView: IslandBodyView(content: .dial(DialModel()), onAction: { [weak self] id in self?.perform(id) }))
-        host.appearance = NSAppearance(named: .darkAqua)
-        hostView = host
-        body?.contentView = host
-        body?.allowsToolTipsWhenApplicationIsInactive = true
-        body?.backgroundColor = .clear
-        if let layer = canvas?.contentView?.layer {
-            let tree = IslandLayerTree(size: frame.size)
-            layer.addSublayer(tree.root)
-            self.tree = tree
+        if next.metrics == nil && old.metrics != nil && !next.locked {
+            hover.dismiss(at: deps.clock())
+            hideAll()
         }
-        meterLink.onWake = { [weak self] in self?.noteGateOpened() }
-        let wake = meterLink.wake
-        meterLink.connect(MeterSinkReceiver.make(wake: wake))
-        meterLink.startWaiter()
-        dictation.setGateOpenedHook { [wake] in wake.signal() }
-        dictation.beforeCapturePaint = { [weak self] in self?.commitListeningFrame() }
-        observeAppearance()
-        observe()
-    }
-
-    /// Hotkey path: the wing animation is committed and flushed before capture starts (D4).
-    private func commitListeningFrame() {
-        let show = currentSurface() == .island && dictation.hideState == .shown && !locked
-        dictation.islandOwnsAnnouncements = show
-        guard show else { return }
-        if machine.capture == .listening || machine.capture == .warming { return }
-        holdTask?.cancel()
-        let name = dictation.hotkeyFocus?.appName
-        let step = machine.handle(
-            .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: name))
-        post(step)
-        microphone = InputDevice.current()?.name ?? "Microphone"
-        guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland
-        else { return }
-        layout(geometry, on: screen, spring: .morph)
-        IslandMachine.commitHotkey(flush: { CATransaction.flush() }, capture: {})
-        armFocus()
-        armElapsed()
-        syncMeterLink()
-    }
-
-    private func makePanel(_ frame: NSRect) -> IslandPanel {
-        let panel = IslandPanel(frame: frame)
-        panel.contentView?.wantsLayer = true
-        return panel
-    }
-
-    private func observe() {
-        withObservationTracking {
-            _ = dictation.state
-            _ = dictation.hideState
-            _ = settings.showHaloIn
-            _ = settings.showLatency
-            _ = settings.showLastDictation
-            refresh()
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.observe() }
+        if next.metrics != old.metrics, let metrics = next.metrics {
+            if bodyFade != nil { hideAll() }
+            captureHovered = false
+            canvas?.update(metrics: metrics)
+            Self.logMetrics(metrics)
         }
+        machine.showLatency = next.settings.showLatency
+        machine.reduceMotion = next.reduceMotion
+        hover.setClickOnly(next.clickOnly || next.settings.openOnClick)
+        if next.hide != old.hide { hideChanged(from: old.hide, to: next.hide) }
+        if next.state != old.state { drive(from: old.state, to: next.state) }
+        if next.focus != old.focus, next.focus != nil { resolveFocus() }
+        syncConditions()
+        render()
     }
 
-    private func observeAppearance() {
-        let center = NotificationCenter.default
-        let workspace = NSWorkspace.shared.notificationCenter
-        let names: [(NotificationCenter, Notification.Name)] = [
-            (workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
-            (workspace, NSWorkspace.screensDidSleepNotification), (workspace, NSWorkspace.screensDidWakeNotification),
-            (center, NSApplication.didChangeScreenParametersNotification),
-            (center, Notification.Name.NSProcessInfoPowerStateDidChange),
-        ]
-        for (source, name) in names {
-            let token = source.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let posted = note.name
-                Task { @MainActor in self?.note(posted) }
+    /// A lifecycle edge must hide immediately, without waiting to refresh other live inputs.
+    func setScreenSuppressed(_ suppressed: Bool) {
+        var next = snapshot
+        next.locked = suppressed
+        update(next)
+    }
+
+    /// The dictation key went down (the hotkey path, D11): the queue retracts, the hover gate closes, and the first
+    /// wing frame (hull keyframes and the mark's state) is committed and flushed before capture starts. Reads no
+    /// window list and no accessibility attribute.
+    func hotkey(modelCold: Bool, microphoneReady: Bool, appName: String?, surface: HaloSurface? = nil) {
+        if let surface { snapshot.surface = surface }
+        let endSignpost = microphoneReady && hotkeyShowsWings ? deps.signpost("notchFirstFrame") : nil
+        let now = deps.clock()
+        deps.notices.hotkeyDown()
+        hover.dismiss(at: now)
+        captureHovered = false
+        openedByClick = false
+        readyTask?.cancel()
+        let step = machine.handle(.hotkey(modelCold: modelCold, microphoneReady: microphoneReady, appName: appName))
+        if let notice = step.notice { deps.notices.post(notice, redraw: false, surface: selectedNoticeSurface) }
+        if step.capture == .warming || step.capture == .listening {
+            stepWing(.listening(labeled: false))
+            armFocus()
+            startElapsed(at: now)
+        }
+        render(cause: .hotkey)
+        deps.flush()
+        endSignpost?()
+    }
+
+    private var hotkeyShowsWings: Bool {
+        // The hotkey retracts the current notice, so its surface is not the new frame's surface.
+        return selectedSurface == .island && snapshot.hide == .shown && !snapshot.locked
+    }
+
+    /// Posts a Halo notice through `NoticeCenter` (D16), which redraws.
+    func post(_ notice: HaloNotice) {
+        deps.notices.post(notice)
+    }
+
+    /// Halo's status item is parked behind the housing (D7).
+    func setStatusItemHidden(_ hidden: Bool) {
+        guard statusItemHidden != hidden else { return }
+        statusItemHidden = hidden
+        render()
+    }
+
+    /// A transfer started or ended. Wake the figure sampler only if a dial is actually visible.
+    func downloadAvailabilityChanged() {
+        guard case .dial? = committedContent?.body else { return }
+        scheduleDownloadSample()
+    }
+
+    /// The cached menu bar gaps (unknown counts as 0, D6). A refresh re-tests the still pointer.
+    func setGaps(left: CGFloat, right: CGFloat) {
+        guard gapL != left || gapR != right else { return }
+        gapL = left
+        gapR = right
+        if let metrics = snapshot.metrics, let shape = committed {
+            hitTester?.setBands(NotchLayout.coveredBands(shape, gapL: left, gapR: right, metrics: metrics))
+            if captureHovered, hitTester?.retainsCaptureHover(at: deps.pointer().location) != true {
+                captureHovered = false
+                render()
             }
-            observers.append(token)
+            recheckNoticeHover()
         }
-        let lockedName = Notification.Name("com.apple.screenIsLocked")
-        let unlockedName = Notification.Name("com.apple.screenIsUnlocked")
-        for name in [lockedName, unlockedName] {
-            let token = DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) {
-                [weak self] note in
-                let posted = note.name
-                Task { @MainActor in self?.note(posted) }
+    }
+
+    // MARK: Environment
+
+    private var selectedSurface: HaloSurface { snapshot.metrics == nil ? .floatingBar : snapshot.surface }
+
+    private var selectedNoticeSurface: NoticeQueue.Surface {
+        selectedSurface == .island ? .notch : .floatingBar
+    }
+
+    var environment: NotchEnvironment {
+        let drawnSurface: HaloSurface =
+            switch legacyVisibleNotice?.surface {
+            case .notch: snapshot.metrics == nil ? .floatingBar : .island
+            case .floatingBar: .floatingBar
+            case nil: selectedSurface
             }
-            observers.append(token)
+        return NotchEnvironment(
+            surface: drawnSurface, hide: snapshot.hide,
+            locked: snapshot.locked, statusItemHidden: statusItemHidden, capturing: Self.capturing(snapshot.state))
+    }
+
+    private func hideChanged(from old: CaptureHideState, to new: CaptureHideState) {
+        if new == .hiddenWhilePresenting {
+            // Nothing is drawn, P0 included, and no farewell frame (D8).
+            deps.bar?.setPresentation(environment.bar)
+            hideAll()
+            if deps.notices.usesToasts { syncConditions() }
+            deps.notices.announce(Self.presentingOn)
+        } else if old == .hiddenWhilePresenting, new == .shown {
+            // C2 carries the one "showing again" announcement (D8).
+            var c2 = NoticeCatalog.c2()
+            c2.announce = .init(text: Self.presentingOff, priority: .medium)
+            syncConditions()
+            deps.notices.post(c2, redraw: false)
+        } else if old == .hiddenWhilePresenting {
+            deps.notices.announce(Self.presentingOff)
+        }
+        if new == .hiddenForOneHour || new == .hiddenUntilNextLaunch {
+            // Retire the old panel hit target before drawing the farewell card.
+            hover.dismiss(at: deps.clock())
+            hideAll()
+            syncConditions()
+            deps.notices.post(NoticeCatalog.c1(untilRelaunch: new == .hiddenUntilNextLaunch), redraw: false)
+        }
+        if new == .shown, machine.capture == .hidden {
+            machine.handle(.show)
+        } else if new != .shown, machine.capture != .hidden {
+            machine.handle(.hide)
         }
     }
 
-    private func note(_ name: Notification.Name) {
-        switch name {
-        case NSWorkspace.screensDidSleepNotification, Notification.Name("com.apple.screenIsLocked"):
-            locked = name.rawValue == "com.apple.screenIsLocked" ? true : locked
-            if name == NSWorkspace.screensDidSleepNotification || locked { hidePanels() }
-        case NSWorkspace.screensDidWakeNotification: refresh()
-        case Notification.Name("com.apple.screenIsUnlocked"):
-            locked = false
-            refresh()
-        case Notification.Name.NSProcessInfoPowerStateDidChange: applyFrameCap()
-        default:
-            machine.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            refresh()
-        }
+    static let presentingOn = "Halo hidden while presenting"
+    static let presentingOff = "Halo showing again"
+
+    private func syncConditions() {
+        let env = environment
+        var conditions = queue.conditions
+        conditions.dictationActive = Self.active(snapshot.state) || machine.capture == .warming
+        conditions.locked = snapshot.locked
+        conditions.presenting = env.presenting
+        conditions.hidden = env.hiddenByUser
+        conditions.fullScreen = snapshot.fullScreen
+        conditions.fullScreenUnconfirmed = snapshot.fullScreenUnconfirmed
+        conditions.dialOpen = !deps.notices.usesToasts && (hover.phase == .open || hover.phase == .hub)
+        conditions.surface = selectedNoticeSurface
+        conditions.notchAvailable = snapshot.metrics != nil
+        snapshot.settings.apply(to: &conditions)
+        deps.notices.apply(conditions)
     }
 
-    private func refresh() {
-        let preference = HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic
-        let staged = IslandSettings(
-            showHaloIn: preference, showLatency: settings.showLatency, showLastDictation: settings.showLastDictation)
-        let capturing = Self.capturing(dictation.state)
-        applyGate.capturing = capturing
-        applyGate.edit(staged)
-        if !capturing { applyGate.stateBoundary() }
-        live = applyGate.live
-        machine.showLatency = live.showLatency
-        machine.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let surface = currentSurface()
-        let showIsland = surface == .island && dictation.hideState == .shown && !locked
-        dictation.islandOwnsAnnouncements = showIsland
-        bar.setYieldsToIsland(showIsland)
-        guard showIsland else {
-            hidePanels()
-            return
-        }
-        drive(dictation.state)
-        flushPersonal()
-        guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen), geometry.allowsIsland
-        else {
-            hidePanels()
-            return
-        }
-        hover.setClickOnly(hover.clickOnly || geometry.menuBarAutoHides)
-        layout(geometry, on: screen, spring: spring(for: token))
-    }
+    // MARK: Dictation
 
-    private func hidePanels() {
-        for panel in [canvas, sensor, body] { panel?.orderOut(nil) }
-        removeMonitors()
-        meterLink.pause()
-        bodyVisible = false
-    }
-
-    private func drive(_ state: DictationState) {
-        if dictation.hideState != .shown {
-            if machine.capture != .hidden { post(machine.handle(.hide)) }
-            return
-        }
-        if machine.capture == .hidden { post(machine.handle(.show)) }
-        let name = dictation.hotkeyFocus?.appName ?? machine.appName
+    private func drive(from old: DictationState, to state: DictationState) {
+        let name = snapshot.focus?.appName ?? machine.appName
         switch state {
         case .idle:
+            stopElapsed()
             switch machine.capture {
-            case .strike, .fault, .rest, .hidden: break
-            default:
-                holdTask?.cancel()
-                post(machine.handle(.cancel))
+            case .warming, .listening, .paused:
+                machine.handle(.cancel)
+                stepWing(.idle)
+            case .writing:
+                machine.handle(.ended)
+                stepWing(.idle)
+            case .rest, .ready, .hidden:
+                break
             }
         case .listening:
             if machine.capture == .paused {
-                post(machine.handle(.resume))
-            } else if machine.capture != .listening && machine.capture != .warming {
-                holdTask?.cancel()
-                post(
-                    machine.handle(
-                        .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: name)))
-                microphone = InputDevice.current()?.name ?? microphone
+                machine.handle(.resume)
+                machine.handle(.tick(elapsed: elapsedBeforeSegment))
+            } else if machine.capture == .warming {
+                // Capture has started. Keep the destination read pending (or already resolved).
+                machine.handle(.modelReady)
+            } else if machine.capture != .listening {
+                // A start the hotkey path did not paint (a menu start before `beforeCapturePaint`).
+                machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: name))
                 armFocus()
+                startElapsed(at: deps.clock())
             }
-            armElapsed()
-            syncMeterLink()
+            stepWing(.listening(labeled: false))
+            if elapsedStartedAt == nil { armElapsed(at: deps.clock()) }
         case .paused:
-            if machine.capture == .listening {
-                post(machine.handle(.pause))
-            } else if machine.capture != .paused {
-                post(
-                    machine.handle(
-                        .hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: name)))
-                post(machine.handle(.pause))
+            machine.handle(.silenceCleared)
+            if machine.capture == .listening || machine.capture == .warming {
+                machine.handle(.pause)
             }
-            meterLink.pause()
-            elapsedTask?.cancel()
-            elapsedTask = nil
+            stopElapsed(freeze: true)
+            stepWing(.paused)
         case .finalizing:
             if machine.capture == .listening || machine.capture == .paused || machine.capture == .warming {
-                post(machine.handle(.release(over150ms: true)))
-                meterLink.pause()
+                machine.handle(.release(over150ms: true))
             }
+            stopElapsed(freeze: true)
+            stepWing(.finalizing)
+            scheduleWritingStreak()
         case .inserted(_, let app):
-            guard machine.capture != .strike, machine.capture != .rest else { return }
-            let latency = latencySeconds()
-            if let latency { lastLatency = latency }
-            post(machine.handle(.pasteDispatched(latencySeconds: live.showLatency ? latency : nil, appName: app)))
-            beginHold()
-        case .failed(let failure): driveFailure(failure, app: name)
+            stopElapsed()
+            guard machine.capture != .rest, machine.capture != .ready else { return }
+            machine.handle(.pasteDispatched(appName: app))
+            stepWing(.inserted)
+            beginReadyHold()
+        case .failed:
+            stopElapsed()
+            machine.handle(.ended)
+            stepWing(.idle)
         }
     }
 
-    private func driveFailure(_ failure: DictationFailure, app: String?) {
-        meterLink.pause()
-        switch failure {
-        case .microphoneUnavailable:
-            guard machine.capture != .fault(.microphone) else { return }
-            post(machine.handle(.microphoneLost))
-        case .noSpeechEngine:
-            guard machine.capture != .fault(.model) else { return }
-            post(machine.handle(.modelFailed))
-        case .transcriptionFailed:
-            guard machine.capture != .fault(.transcriptionFailed) else { return }
-            post(machine.handle(.transcriptionFailed))
-        case .nothingHeard:
-            guard machine.capture != .fault(.heardNothing) else { return }
-            post(machine.handle(.nothingHeard))
-        case .copiedInstead(.noTextField, _):
-            guard machine.capture != .fault(.noField) else { return }
-            noFieldSaved = keepsDictations()
-            post(machine.handle(.noTextField))
-        case .copiedInstead(.couldNotType, let appName):
-            guard machine.capture != .fault(.couldNotType) else { return }
-            post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
-        case .copiedInstead(_, let appName), .notInserted(_, let appName):
-            guard machine.capture != .fault(.couldNotType) else { return }
-            post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
-        }
-        armNotice()
+    /// The leading wing's mark follows the bar's reducer, so Writing's streak and Ready's turn are the bar's (O4).
+    private func stepWing(_ kind: FloatingBarInput.Kind) {
+        let input = FloatingBarInput(kind: kind, levelDBFS: -100, reduceMotion: snapshot.reduceMotion, at: deps.date())
+        wing = FloatingBarReducer.step(wing, input)
     }
 
-    private func post(_ step: IslandStep) {
-        token = step.token
-        guard let text = step.announcement, dictation.islandOwnsAnnouncements else { return }
-        let priority: NSAccessibilityPriorityLevel = step.highPriority ? .high : .medium
-        NSAccessibility.post(
-            element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: text, .priority: priority.rawValue])
-    }
-
-    private func layout(_ geometry: NotchGeometry, on screen: NSScreen, spring: IslandSpring?) {
-        let reveal = currentReveal()
-        let now = Date().timeIntervalSinceReferenceDate
-        if bodyVisible != (reveal == .open || reveal == .notice) {
-            if reveal == .open || reveal == .notice {
-                clickGate.closeAt = nil
-                if clickGate.openStarted == nil { clickGate.openStarted = now }
-            } else {
-                clickGate.openStarted = nil
-                clickGate.closeAt = now
-            }
-        }
-        let noticeNow = currentNotice() != nil
-        if bodyVisible, noticeNow != bodyWasNotice { clickGate.swappedAt = now }
-        bodyWasNotice = noticeNow
-        bodyVisible = reveal == .open || reveal == .notice
-        let wingsOut = wingWidth() > 0
-        let sensorRect = IslandPanelSpec.sensorRect(geometry: geometry, peeking: reveal == .peek, wingsOut: wingsOut)
-        sensorFrame = NSRect(
-            x: geometry.housing.minX, y: screen.frame.maxY - sensorRect.height, width: sensorRect.width,
-            height: sensorRect.height)
-        sensor?.setFrame(sensorFrame, display: false)
-        sensorView?.frame = NSRect(origin: .zero, size: sensorFrame.size)
-        let bodySize = bodySize(for: reveal)
-        bodyFrame = NSRect(
-            x: geometry.housing.midX - bodySize.width / 2, y: screen.frame.maxY - geometry.m - bodySize.height,
-            width: bodySize.width, height: bodySize.height)
-        if bodyVisible { body?.setFrame(bodyFrame, display: false) }
-        let canvasFrame = canvasRect(screen: screen)
-        canvas?.setFrame(canvasFrame, display: false)
-        if let root = tree?.root { root.position = CGPoint(x: geometry.housing.midX - canvasFrame.minX, y: 0) }
-        let shape = IslandLayerTree.LiveShape(
-            wing: wingWidth(), peek: reveal == .peek ? geometry.peekDrop : 0,
-            bodyWidth: bodyVisible ? bodySize.width : 0, bodyHeight: bodyVisible ? bodySize.height : 0)
-        let picture = picture(for: reveal)
-        tree?.showLive(
-            picture, geometry: geometry, shape: shape, spring: machine.reduceMotion ? nil : spring,
-            reduceMotion: machine.reduceMotion)
-        caption()
-        let clicks = clickGate.accepts(at: now, reveal: reveal == .notice ? .notice : (bodyVisible ? .open : .closed))
-        hostView?.acceptsClicks = clicks
-        body?.ignoresMouseEvents = !bodyVisible
-        hostView?.rootView = IslandBodyView(content: bodyContent(), onAction: { [weak self] id in self?.perform(id) })
-        hostView?.appearance = NSAppearance(named: increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
-        sensor?.orderFrontRegardless()
-        if picture == .rest { canvas?.orderOut(nil) } else { canvas?.orderFrontRegardless() }
-        if bodyVisible { body?.orderFrontRegardless() } else { body?.orderOut(nil) }
-        syncMonitors()
-        if machine.capture == .listening || machine.capture == .warming { syncMeterLink() }
-    }
-
-    private func canvasRect(screen: NSScreen) -> NSRect {
-        let wing = wingWidth()
-        var minX = sensorFrame.minX - wing
-        var maxX = sensorFrame.maxX + wing
-        var minY = sensorFrame.minY
-        if bodyVisible {
-            minX = min(minX, bodyFrame.minX)
-            maxX = max(maxX, bodyFrame.maxX)
-            minY = min(minY, bodyFrame.minY)
-        }
-        return NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, screen.frame.maxY - minY))
-    }
-
-    private func currentReveal() -> IslandReveal {
-        if case .fault = machine.capture { return .notice }
-        switch hover.phase {
-        case .rest: return .closed
-        case .peek: return .peek
-        case .open: return .open
+    private func scheduleWritingStreak() {
+        writingTask?.cancel()
+        writingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let self, !Task.isCancelled else { return }
+            self.writingTask = nil
+            guard self.machine.capture == .writing else { return }
+            self.stepWing(.finalizing)
+            self.render()
         }
     }
 
-    private func picture(for reveal: IslandReveal) -> IslandLayerTree.Picture {
-        switch machine.capture {
-        case .rest, .hidden:
-            if reveal == .peek { return hover.clickOnly ? .peekClickOnly : .peek }
-            if reveal == .open { return .dialRest }
-            return .rest
-        case .warming: return reveal == .open ? .dialListening : .warming
-        case .listening:
-            if reveal == .open { return .dialListening }
-            return machine.destination == .noInput ? .noInput : .listening
-        case .paused: return .paused
-        case .processing: return machine.reduceMotion ? .processingReduceMotion : .processing
-        case .strike: return .strike
-        case .fault: return .fault
+    /// Ready: the half turn and the latency stamp, `hold`, then the wings land.
+    private func beginReadyHold() {
+        readyTask?.cancel()
+        let delay = HaloTokens.Motion.turn + HaloTokens.Motion.hold
+        readyTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.readyTask = nil
+            guard self.machine.capture == .ready else { return }
+            self.machine.handle(.holdFinished)
+            self.stepWing(.idle)
+            // T1 unfolds from the landing wings, once ever (D16).
+            if self.environment.notchShowsCapture { self.deps.notices.readyOnNotch(redraw: false) }
+            self.render(cause: .landing)
         }
     }
 
-    private func wingWidth() -> CGFloat {
-        switch machine.capture {
-        case .rest, .hidden: 0
-        default: machine.elapsed >= 3_600 ? HaloTokens.Island.wingMeeting : HaloTokens.Island.wingCapturing
-        }
-    }
-
-    private func bodySize(for reveal: IslandReveal) -> CGSize {
-        if case .fault = machine.capture { return CGSize(width: BodyWidth.noticeFloor, height: BodyWidth.noticeHeight) }
-        guard reveal == .open else { return .zero }
-        let height = dialModel().bodyHeight
-        return CGSize(width: BodyWidth.dialNeed, height: height)
-    }
-
-    private func bodyContent() -> IslandBodyView.Content {
-        if let notice = currentNotice() { return .notice(notice.kind, notice.title, notice.action) }
-        return .dial(dialModel())
-    }
-
-    private func currentNotice() -> Notice? {
-        guard case .fault(let fault) = machine.capture else { return nil }
-        let app = machine.appName ?? "the app"
-        switch fault {
-        case .couldNotType:
-            return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", effect: .paste)
-        case .noField:
-            let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
-            let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
-            return Notice(
-                kind: .noField, title: copy.title, action: copy.action,
-                effect: noFieldSaved ? .open(session) : .paste)
-        case .transcriptionFailed:
-            return Notice(kind: .transcriptionFailed, title: "Couldn't transcribe.", action: "OK", effect: .dismiss)
-        case .microphone:
-            return Notice(kind: .microphone, title: "Microphone unavailable", action: "OK", effect: .dismiss)
-        case .accessibility:
-            return Notice(kind: .accessibility, title: "Halo can't type into apps yet", action: "OK", effect: .dismiss)
-        case .heardNothing:
-            return Notice(kind: .heardNothing, title: "Halo heard nothing.", action: "OK", effect: .dismiss)
-        case .model:
-            return Notice(
-                kind: .transcriptionFailed, title: "The speech model isn't ready yet.", action: "OK", effect: .dismiss)
-        case .recovered:
-            return Notice(
-                kind: .noField, title: FloatingBarNotice.recovered(count: recovered?.count ?? 1).message,
-                action: "Open", effect: .open(recovered?.id))
-        case .personal:
-            let notice = personal?.notice ?? .teachHaloNeedsSelection
-            return Notice(
-                kind: .noField, title: notice.message, action: notice.actionTitle ?? "OK",
-                effect: notice.actionTitle == nil ? .dismiss : .personal)
-        }
-    }
-
-    private func dialModel() -> DialModel {
-        let capturing =
-            Self.capturing(dictation.state) || machine.capture == .listening || machine.capture == .paused
-            || machine.capture == .warming || machine.capture == .processing
-        return DialModel(
-            layout: capturing ? .capturing : .rest, showLastDictation: live.showLastDictation,
-            hasLastDictation: dictation.lastTranscript != nil, increaseContrast: increaseContrast,
-            chord: Self.chord(settings.key), stateLabel: machine.accessibilityValue,
-            accessibilityValue: machine.accessibilityValue, lastText: dictation.lastTranscript?.text ?? "",
-            hallmark: hallmarkText(), paused: machine.capture == .paused)
-    }
-
-    private func hallmarkText() -> String {
-        guard let lastLatency else { return "on this Mac · Parakeet" }
-        return "on this Mac · Parakeet · \(TimerFormat.latency(lastLatency))"
-    }
-
-    private func caption() {
-        let timer: String? = {
-            guard machine.destination == .timer || machine.capture == .paused else { return nil }
-            return TimerFormat.dictation(Int(machine.elapsed))
-        }()
-        let figure: NSAttributedString? = {
-            guard machine.capture == .strike, machine.showLatency, let lastLatency else { return nil }
-            return LatencyFigure.attributed(seconds: lastLatency)
-        }()
-        tree?.setCaption(timer: timer, figure: figure)
-        guard machine.capture == .listening || machine.capture == .warming || machine.capture == .processing else {
-            return
-        }
-        if machine.reduceMotion, machine.capture == .processing { tree?.setMeter(low: 1, high: 1) }
-    }
-
-    private var increaseContrast: Bool { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
-
-    private func spring(for token: IslandMotionToken) -> IslandSpring? {
-        if machine.reduceMotion { return nil }
-        if hover.phase == .peek, machine.capture == .rest { return .detent }
-        switch token {
-        case .morph: return .morph
-        case .retract: return .retract
-        case .wingsLead: return .wingsLead
-        case .land: return IslandSpring(duration: 0.18, bounce: 0)
-        case .none, .quick, .reduceMotionFade: return nil
-        }
-    }
-
-    private func currentSurface() -> HaloSurface {
-        let pointer = pointerScreen()
-        let builtIn = NSScreen.screens.first { NotchGeometry.live(screen: $0)?.allowsIsland == true }
-        let selector = SurfaceSelector(
-            preference: live.showHaloIn, modelIdentifier: Self.modelIdentifier(), longRunningCaptureActive: false)
-        return selector.surface(
-            pointerGeometry: pointer.flatMap { NotchGeometry.live(screen: $0) },
-            builtInGeometry: builtIn.flatMap { NotchGeometry.live(screen: $0) },
-            pointerIsBuiltIn: pointer?.frame == builtIn?.frame, clamshell: ClamshellState.read() == .closed)
-    }
-
-    private func pointerScreen() -> NSScreen? {
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
-    }
-
-    private func pointerEnteredSensor() {
-        menuIsOpen = Self.menuLayerOpen()
-        if let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
-            refreshClickOnly(geometry, screen: screen)
-        }
-        samplePointer(NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
-    }
-
-    private func sensorClicked() {
-        hover.click(at: Date().timeIntervalSinceReferenceDate)
-        if let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
-            layout(geometry, on: screen, spring: hover.phase == .open ? .settle : .retract)
-        }
-    }
-
-    private func samplePointer(_ mouse: NSPoint, buttons: Int) {
-        guard let screen = pointerScreen(), let geometry = NotchGeometry.live(screen: screen) else { return }
-        let yFromTop = screen.frame.maxY - mouse.y
-        let menuBottom = screen.frame.maxY - geometry.m
-        let insideSensor = sensorFrame.contains(mouse)
-        var keep = sensorFrame.insetBy(dx: -10, dy: -10)
-        if bodyVisible { keep = keep.union(bodyFrame.insetBy(dx: -10, dy: -10)) }
-        let sample = HoverGate.Sample(
-            time: Date().timeIntervalSinceReferenceDate, location: CGPoint(x: mouse.x, y: yFromTop),
-            insideSensor: insideSensor, insideKeepZone: keep.contains(mouse), pressedButtons: buttons,
-            menuOpen: menuIsOpen, yBelowNotch: menuBottom - mouse.y)
-        let before = hover.phase
-        hover.handle(sample)
-        if hover.phase != before {
-            layout(geometry, on: screen, spring: spring(for: token))
-        } else if bodyVisible {
-            let inside = bodyFrame.contains(mouse)
-            if inside, !noticeHovering { pointerEnteredNotice() }
-            if !inside, noticeHovering { pointerLeftNotice() }
-        }
-    }
-
-    private func refreshClickOnly(_ geometry: NotchGeometry, screen: NSScreen) {
-        if geometry.menuBarAutoHides {
-            hover.setClickOnly(true)
-            return
-        }
-        hover.setClickOnly(true)
-        probeGeneration += 1
-        let generation = probeGeneration
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
-        let frame = screen.frame
-        let reader = axReader
-        Task { @MainActor in
-            let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
-                IslandFullScreenProbe.fact(pid: pid, screen: frame)
-            }
-            guard generation == self.probeGeneration else { return }
-            let fact: IslandFullScreenFact
-            switch outcome {
-            case .value(let value): fact = value
-            case .unknown: fact = .timeout
-            }
-            let click = IslandFullScreen.clickOnly(fact, menuBarAutoHides: false)
-            self.hover.setClickOnly(click)
-            if let screen = self.pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {
-                self.layout(geometry, on: screen, spring: nil)
-            }
-        }
-    }
-
-    private func syncMonitors() {
-        let wanted = bodyVisible || HoverMonitors.installed(phase: hover.phase).global
-        if wanted, globalMonitor == nil { installMonitors() }
-        if !wanted { removeMonitors() }
-    }
-
-    private func installMonitors() {
-        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseDragged]
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.monitor(event) }
-        }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.monitor(event) }
-            return event
-        }
-    }
-
-    private func removeMonitors() {
-        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
-        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
-        globalMonitor = nil
-        localMonitor = nil
-    }
-
-    private func monitor(_ event: NSEvent) {
-        if event.type == .leftMouseDown, hover.phase == .open {
-            let point = NSEvent.mouseLocation
-            let inside = sensorFrame.contains(point) || (bodyVisible && bodyFrame.contains(point))
-            if !inside { hover.click(at: Date().timeIntervalSinceReferenceDate) }
-        }
-        samplePointer(NSEvent.mouseLocation, buttons: NSEvent.pressedMouseButtons)
-    }
-
-    private func beginHold() {
-        holdTask?.cancel()
-        let ending = strike.resolve(.dispatched)
-        guard let offset = strike.closeOffset(for: ending) else { return }
-        let milliseconds = Int((offset * 1_000).rounded())
-        holdTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(milliseconds))
-            guard !Task.isCancelled, self.machine.capture == .strike else { return }
-            self.strike.beginLanding()
-            self.post(self.machine.handle(.holdFinished))
-            self.refresh()
-        }
-    }
-
-    private func armNotice() {
-        noticeTask?.cancel()
-        noticeHovering = false
-        noticeTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, !self.noticeHovering else { return }
-            self.dismissNotice()
-        }
-    }
-
-    private func pointerEnteredNotice() {
-        guard case .fault = machine.capture else { return }
-        noticeHovering = true
-        noticeTask?.cancel()
-    }
-
-    private func pointerLeftNotice() {
-        guard noticeHovering else { return }
-        noticeHovering = false
-        noticeTask?.cancel()
-        noticeTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(240))
-            guard !Task.isCancelled, !self.noticeHovering else { return }
-            self.dismissNotice()
-        }
-    }
-
-    private func dismissNotice() {
-        guard case .fault = machine.capture else { return }
-        post(machine.handle(.noticeEnded))
-        refresh()
-    }
-
+    /// The destination is known within 100 ms of the hotkey, or the reading stays unknown.
     private func armFocus() {
         focusTask?.cancel()
-        focusTask = Task { @MainActor in
-            let start = ContinuousClock.now
-            while self.dictation.hotkeyFocus == nil, start.duration(to: .now) < .milliseconds(100) {
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-            guard !Task.isCancelled else { return }
-            guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
-            if let focus = self.dictation.hotkeyFocus {
-                let field = focus.hasTextField && !focus.isSecure
-                self.machine.savesToDictations = self.keepsDictations()
-                self.noFieldSaved = self.machine.savesToDictations
-                self.post(self.machine.handle(.focusResolved(hasField: field)))
-            } else {
-                self.post(self.machine.handle(.focusTimedOut))
-            }
-            self.refresh()
+        focusTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self, !Task.isCancelled else { return }
+            self.focusTask = nil
+            self.focusReadDeadlineReached()
         }
     }
 
-    private func armElapsed() {
-        guard machine.capture == .listening || machine.capture == .warming else {
-            elapsedTask?.cancel()
-            elapsedTask = nil
+    func focusReadDeadlineReached() {
+        guard machine.capture == .listening || machine.capture == .warming, machine.destination == .pending else {
             return
         }
-        guard elapsedTask == nil else { return }
-        let started = Date()
-        elapsedTask = Task { @MainActor in
+        machine.handle(.focusTimedOut)
+        render()
+    }
+
+    private func resolveFocus() {
+        guard machine.capture == .listening || machine.capture == .warming, machine.destination == .pending,
+            let focus = snapshot.focus
+        else { return }
+        focusTask?.cancel()
+        machine.handle(.focusResolved(hasField: focus.hasTextField && !focus.isSecure))
+    }
+
+    private func startElapsed(at now: TimeInterval) {
+        stopElapsed()
+        elapsedBeforeSegment = 0
+        machine.elapsed = 0
+        armElapsed(at: now)
+    }
+
+    private func armElapsed(at now: TimeInterval) {
+        elapsedStartedAt = now
+        elapsedTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
                 guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
-                let step = self.machine.handle(.tick(elapsed: Date().timeIntervalSince(started)))
-                self.post(step)
-                self.refresh()
+                self.captureElapsedTick()
             }
         }
     }
 
-    private func syncMeterLink() {
-        let liveCapture = machine.capture == .listening || machine.capture == .warming
-        guard liveCapture, !meterLink.silencePaused else {
-            meterLink.pause()
+    func captureElapsedTick() {
+        guard let started = elapsedStartedAt else { return }
+        machine.handle(.tick(elapsed: elapsedBeforeSegment + (deps.clock() - started)))
+        render()
+    }
+
+    private func stopElapsed(freeze: Bool = false) {
+        // Capture the transition time, not the last one-second display sample.
+        if freeze, let started = elapsedStartedAt {
+            elapsedBeforeSegment += deps.clock() - started
+            machine.handle(.tick(elapsed: elapsedBeforeSegment))
+        }
+        elapsedStartedAt = nil
+        elapsedTask?.cancel()
+        elapsedTask = nil
+    }
+
+    /// The microphone stayed digitally silent (S4): the reading turns to `mic.slash`.
+    func silence() {
+        machine.handle(.silence)
+        render()
+    }
+
+    func silenceCleared() {
+        machine.handle(.silenceCleared)
+        render()
+    }
+
+    var capture: IslandCapture { machine.capture }
+
+    // MARK: Pointer
+
+    /// A pointer event from the sensor (at rest) or the monitors (a shape shows).
+    func pointer(
+        _ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, region hit: HoverGate.Region? = nil,
+        sensorEntry: Bool = false
+    ) {
+        guard !snapshot.locked, !trackingNotchMenu else { return }
+        let now = deps.clock()
+        defer { scheduleHover(at: now) }
+        let region = hit ?? region(of: pointer.location)
+        switch kind {
+        case .leftDown:
+            click(pointer, region: region, at: now)
+            return
+        case .rightDown:
+            if region == .target { deps.secondaryClick(pointer.location) }
+            return
+        case .moved, .dragged:
+            break
+        }
+        guard let metrics = snapshot.metrics else { return }
+        let y = metrics.top - pointer.location.y
+        if hover.menuGuardActive && y - metrics.h >= HaloTokens.Island.gateMenuGuardDropPts {
+            refreshMenuGuard(at: now, point: pointer.location)
+        }
+        if case .compactCapture = committed {
+            updateCaptureHover(kind, pointer, region: region, at: now)
             return
         }
-        ensureLink()
-        meterLink.unpause()
-    }
-
-    private func ensureLink() {
-        guard let sensorView else { return }
-        if !meterLink.hasLink {
-            meterLink.attach(to: sensorView, target: self, selector: #selector(tickMeter(_:)))
+        let before = hover.phase
+        let entering =
+            before == .rest && !hover.armed && (!hover.menuGuardActive || sensorEntry)
+            && region == .target && pointer.buttons == 0
+        if entering { refreshMenuGuard(at: now, point: pointer.location, sensorEntry: sensorEntry) }
+        let sample = HoverGate.Sample(
+            time: now, location: CGPoint(x: pointer.location.x, y: y), region: region,
+            pressedButtons: pointer.buttons)
+        advanceHover(from: before, at: now, point: pointer.location, menuChecked: entering) {
+            $0.pointerMoved(sample)
         }
-        applyFrameCap()
+        hovered = control(at: pointer.location)
+        hoveredRow = row(at: pointer.location)
+        syncNoticeHover(inside: region == .target, moved: true)
+        hoverChanged(from: before, at: now)
     }
 
-    private func applyFrameCap() {
-        let cap: Float = ProcessInfo.processInfo.isLowPowerModeEnabled ? 60 : 120
-        meterLink.setFrameCap(cap)
+    /// Capture uses an entry/exit latch, not the dial's dwell. Growth is visual only outside the base target.
+    private func updateCaptureHover(
+        _ kind: NotchHitTester.Event.Kind, _ pointer: NotchPointer, region: HoverGate.Region, at now: TimeInterval
+    ) {
+        let inside =
+            region == .target
+            || (captureHovered && hitTester?.retainsCaptureHover(at: pointer.location) == true)
+        guard inside != captureHovered else { return }
+        if inside {
+            guard kind == .moved, pointer.buttons == 0, menuAllowsReveal(at: now, point: pointer.location) else {
+                return
+            }
+        }
+        captureHovered = inside
+        render(cause: .pointer)
     }
 
-    /// Side effects of a gate-open wake. The link itself is already unpaused by `IslandMeterLink`.
-    private func noteGateOpened() {
-        silenceCheck?.cancel()
-        silenceCheck = nil
-        guard machine.capture == .listening || machine.capture == .warming else {
-            meterLink.pause()
+    /// Motion acquires a pause; the notice owns it even when a dwell disarms the reveal gate.
+    private func syncNoticeHover(inside: Bool, moved: Bool = false) {
+        guard let shown = notchNotice else { return }
+        let paused = shown.pausedRemaining != nil
+        let inside = inside && !hover.menuGuardActive
+        if paused && !inside {
+            deps.notices.setHovering(false)
+        } else if moved && inside && hover.armed && shown.deadline != nil {
+            deps.notices.setHovering(true)
+        }
+    }
+
+    /// Shape and gap changes can end a pause, but a still pointer cannot acquire one.
+    private func recheckNoticeHover() {
+        guard notchNotice?.pausedRemaining != nil else { return }
+        syncNoticeHover(inside: hitTester?.contains(deps.pointer().location) == true)
+    }
+
+    /// The pointer entered the housing sensor at rest.
+    func reachedSensor() {
+        onReachedSensor?()
+        pointer(.moved, deps.pointer(), sensorEntry: true)
+    }
+
+    /// Check a possible reveal or reset. A sensor entry can reset without a sample below the housing.
+    private func refreshMenuGuard(at now: TimeInterval, point: CGPoint, sensorEntry: Bool = false) {
+        guard let metrics = snapshot.metrics else { return }
+        let yBelowNotch = metrics.top - point.y - metrics.h
+        hover.updateMenuGuard(
+            menuOpen: deps.popUpMenuOnScreen(), yBelowNotch: yBelowNotch, sensorEntry: sensorEntry, at: now)
+    }
+
+    private func region(of point: CGPoint) -> HoverGate.Region {
+        guard let metrics = snapshot.metrics else { return .outside }
+        if let hitTester, committed != nil, committed != .rest {
+            return hitTester.region(at: point)
+        }
+        let housing = metrics.housing
+        if housing.contains(point) { return .target }
+        return housing.insetBy(dx: -10, dy: -10).contains(point) ? .keepZone : .outside
+    }
+
+    private func click(_ pointer: NotchPointer, region: HoverGate.Region, at now: TimeInterval) {
+        if region == .target || hover.phase != .rest {
+            guard menuAllowsReveal(at: now, point: pointer.location) else { return }
+        }
+        let expanded = committed?.isExpanded == true
+        if expanded {
+            guard region != .target || inExpandedBand(pointer.location) else { return }
+            if legacyVisibleNotice?.form == .expanded {
+                deps.notices.close()
+            } else {
+                hover.click(at: now)
+            }
+            render(cause: .pointer)
             return
         }
-        if machine.destination == .noInput { post(machine.handle(.silenceCleared)) }
-        ensureLink()
-        meterLink.unpause()
+        guard region == .target else { return }
+        if legacyVisibleNotice?.form == .compact {
+            deps.notices.expand()
+        } else {
+            openedByClick = true
+            hover.click(at: now)
+        }
+        render(cause: .pointer)
     }
 
-    @objc private func tickMeter(_ sender: CADisplayLink) {
-        let reading = dictation.meterReading
-        let now = sender.timestamp
-        if meterLink.ingest(reading: reading, timestamp: now) {
-            armSilenceCheck()
+    private func menuAllowsReveal(at now: TimeInterval, point: CGPoint) -> Bool {
+        let before = hover.phase
+        refreshMenuGuard(at: now, point: point)
+        guard !hover.menuGuardActive else {
+            hoverChanged(from: before, at: now)
+            scheduleHover(at: now)
+            return false
+        }
+        return true
+    }
+
+    /// The band beside the housing of an open dial or hub (y ≤ T, |x| > N/2), except the status figure.
+    private func inExpandedBand(_ point: CGPoint) -> Bool {
+        guard let metrics = snapshot.metrics, let local = hitTester?.local(point) else { return false }
+        guard local.y <= metrics.t, abs(local.x) > metrics.n / 2 else { return false }
+        return committedContent?.statusFigureButtonFrame?.contains(local) != true
+    }
+
+    /// The slot under the pointer, from the panel's tracking (never a SwiftUI hover handler, D10).
+    private func control(at point: CGPoint) -> DialControlID? {
+        guard let content = committedContent, let metrics = snapshot.metrics, let local = hitTester?.local(point)
+        else { return nil }
+        let slots: [DialSlot?]
+        switch content.body {
+        case .dial(let dial): slots = dial.slots
+        case .notice: slots = content.noticeSlots
+        case .none: return nil
+        }
+        let column = content.column
+        let x = local.x + content.panelSize.width / 2 - column.x
+        let y = local.y - metrics.t - NotchContentState.rowTop
+        guard y >= 0, y <= 28 else { return nil }
+        for (index, slot) in slots.enumerated() {
+            guard let slot else { continue }
+            let frame = content.controlSlotFrame(index)
+            if x >= frame.x, x <= frame.x + frame.width { return slot.id }
+        }
+        return nil
+    }
+
+    /// The shelf row under the pointer, from the panel's tracking (D15).
+    private func row(at point: CGPoint) -> String? {
+        guard let content = committedContent, let metrics = snapshot.metrics, case .dial(let dial) = content.body,
+            !dial.shelf.isEmpty, let local = hitTester?.local(point)
+        else { return nil }
+        let column = content.column
+        let x = local.x + content.panelSize.width / 2 - column.x
+        let y = local.y - metrics.t - NotchLayout.hubBase(withText: dial.text != nil)
+        guard x >= 0, x <= column.width, y >= 0 else { return nil }
+        let index = Int(y / HaloTokens.Island.shelfRow)
+        return dial.shelf.indices.contains(index) ? dial.shelf[index].id : nil
+    }
+
+    private func hoverChanged(from before: HoverGate.Phase, at now: TimeInterval) {
+        let after = hover.phase
+        if after == .open, before == .aware || before == .rest {
+            // A fresh dwell never inherits a previous dial's click or shortcut exemption.
+            openedByClick = false
+            if legacyVisibleNotice?.form == .compact {
+                // A dwell over a compact notice opens the notice, not the dial.
+                deps.notices.expand()
+                hover.dismiss(at: now)
+            }
+        }
+        if after != before || committedContent?.hoveredControl != hovered || committedContent?.hoveredRow != hoveredRow
+        {
+            render(cause: .pointer)
+        }
+    }
+
+    /// Commit a prospective reveal only after a fresh menu check, including stationary dwell.
+    private func advanceHover(
+        from before: HoverGate.Phase, at now: TimeInterval, point: CGPoint, menuChecked: Bool = false,
+        _ step: (inout HoverGate) -> Void
+    ) {
+        step(&hover)
+        if !menuChecked, hover.phase != before, hover.phase == .aware || hover.phase == .open {
+            refreshMenuGuard(at: now, point: point)
+        }
+    }
+
+    /// Sleep to the next hover decision. A menu latch has no deadline; it waits for pointer events.
+    private func scheduleHover(at now: TimeInterval) {
+        let deadline: TimeInterval? =
+            if !environment.notchShowsCapture || trackingNotchMenu {
+                nil
+            } else {
+                hover.nextDeadline(at: now)
+            }
+        guard deadline != hoverWake else { return }
+        hoverTask?.cancel()
+        hoverTask = nil
+        hoverWake = deadline
+        guard let deadline else { return }
+        let delay = max(0, deadline + 0.001 - deps.clock())
+        hoverTask = dialWake(after: .seconds(delay), clock: deps.dialWakeClock) { host in
+            host.hoverTask = nil
+            host.hoverWake = nil
+            host.hoverTick(at: host.deps.clock())
+        }
+    }
+
+    private func dialWake(
+        after delay: Duration, clock: some Clock<Duration>, action: @escaping @MainActor (IslandHost) -> Void
+    ) -> Task<Void, Never> {
+        let deadline = clock.now.advanced(by: delay)
+        return Task { @MainActor [weak self] in
+            try? await clock.sleep(until: deadline, tolerance: nil)
+            guard let self, !Task.isCancelled else { return }
+            action(self)
+        }
+    }
+
+    /// One tick with no pointer event.
+    func hoverTick(at now: TimeInterval) {
+        defer { scheduleHover(at: now) }
+        guard environment.notchShowsCapture, !trackingNotchMenu, !hover.menuGuardActive, snapshot.metrics != nil else {
             return
         }
-        let dt = lastMeterTick.map { now - $0 } ?? (1.0 / 120)
-        lastMeterTick = now
-        let lowChanged = lowFollower.tick(target: Self.unit(reading.lowDBFS), dt: dt)
-        let highChanged = highFollower.tick(target: Self.unit(reading.highDBFS), dt: dt)
-        if lowChanged || highChanged {
-            tree?.setMeter(low: CGFloat(lowFollower.value), high: CGFloat(highFollower.value))
+        let before = hover.phase
+        let pointer = deps.pointer()
+        let point = pointer.location
+        if hover.armed, before == .rest || before == .aware, pointer.buttons != 0 {
+            hover.dismiss(at: now)
+        } else {
+            advanceHover(from: before, at: now, point: point) { $0.tick(at: now) }
         }
+        if notchNotice?.pausedRemaining != nil {
+            syncNoticeHover(inside: hitTester?.contains(point) == true)
+        }
+        if before == .open || before == .hub, let deadline = hover.nextDeadline(at: now), now >= deadline {
+            hover.pollTopEdge(outside: hitTester?.inKeepZone(point) != true, at: now)
+        }
+        hoverChanged(from: before, at: now)
     }
 
-    private func armSilenceCheck() {
-        guard silenceCheck == nil else { return }
-        silenceCheck = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(2_200))
-            guard !Task.isCancelled else { return }
-            self.silenceCheck = nil
-            let reading = self.dictation.meterReading
-            guard reading.digitalSilence, self.machine.capture == .listening, self.machine.destination != .noInput
+    #if DEBUG
+        /// Observes the renderer's resources, not the policy table's expected state.
+        var restCost: (eventMonitors: Int, displayLinkRunning: Bool, scheduledTimers: Int) {
+            let timers = [
+                readyTask, writingTask, gateTask, settleTask, hoverTask, elapsedTask, focusTask,
+                copyTask, aiEditTask, downloadTask, previewExpiryTask,
+            ].compactMap { $0 }.filter { !$0.isCancelled }
+            let liveCanvas = canvas as? LiveNotchCanvas
+            let meterLinkRunning = liveCanvas.map { NotchWingMark.hasRunningDisplayLink(in: $0.panel.content.host) }
+            return (
+                hitTester?.eventMonitorCount ?? 0,
+                liveCanvas?.hullLinkRunning == true || meterLinkRunning == true,
+                timers.count + deps.notices.scheduledTimerCount
+            )
+        }
+    #endif
+
+    // MARK: Keyboard (D17)
+
+    /// "Show Halo Controls": opens the dial pinned; pressed again it opens the hub when the shelf is on, else it
+    /// closes, and from the hub it closes. A dial the pointer opened is pinned instead; a compact notice expands, as a
+    /// click would.
+    func showControls() {
+        guard environment.notchShowsCapture, !trackingNotchMenu else { return }
+        let now = deps.clock()
+        guard menuAllowsReveal(at: now, point: deps.pointer().location) else { return }
+        if let visible = notchNotice {
+            if visible.form == .compact { deps.notices.expand() } else { deps.notices.close() }
+            render(cause: .state)
+            return
+        }
+        let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
+        let phase = hover.phase
+        if phase == .rest || phase == .aware || (phase == .open && !hover.pinned) {
+            hover.openPinned(at: now)
+            openedByClick = true
+            pinnedFocus = PinnedFocus(slots: DialCatalog.slots(for: inputs))
+        } else if phase == .open, inputs.recentAvailable {
+            hover.recentClicked(at: now)
+        } else {
+            hover.dismiss(at: now)
+        }
+        render(cause: .state)
+    }
+
+    /// A pinned dial's key from the session hot keys or the listen-only key tap: the arrows move the focus ring,
+    /// Return runs the focused control, Esc and any other key close the dial.
+    func dialKey(_ key: DialKey) {
+        guard pinned, case .dial(let dial)? = committedContent?.body else { return }
+        let now = deps.clock()
+        var focus = pinnedFocus ?? PinnedFocus(slots: dial.slots)
+        switch key {
+        case .left: focus.move(.left, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .right: focus.move(.right, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .up: focus.move(.up, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .down: focus.move(.down, slots: dial.slots, shelfRows: dial.shelf.count)
+        case .close:
+            hover.dismiss(at: now)
+            render(cause: .state)
+            return
+        case .activate:
+            pinnedFocus = focus
+            switch focus.position {
+            case .slot(let index)?:
+                if dial.slots.indices.contains(index), let slot = dial.slots[index], slot.enabled {
+                    perform(slot.action, transcriptSession: dial.transcriptSession)
+                    return
+                }
+            case .shelfRow(let index)?:
+                if dial.shelf.indices.contains(index) { deps.openRow(dial.shelf[index].id) }
+            case nil:
+                break
+            }
+        }
+        pinnedFocus = focus
+        render(cause: .state)
+    }
+
+    /// Another app became frontmost: a pinned dial unpins and closes (D17), for Macs without the key tap.
+    func frontmostChanged() {
+        guard hover.pinned else { return }
+        hover.dismiss(at: deps.clock())
+        render(cause: .state)
+    }
+
+    /// Release the dial's keys before it disappears or a notice takes its place. Dismissing the notice does not
+    /// reopen the dial or reclaim the keys without fresh intent.
+    private func syncPinned(at time: TimeInterval) {
+        let displaced = hover.pinned && (!environment.notchShowsCapture || notchNotice != nil)
+        if displaced { hover.dismiss(at: time) }
+        let now = hover.pinned && (hover.phase == .open || hover.phase == .hub)
+        if !now { pinnedFocus = nil }
+        if now != pinned {
+            pinned = now
+            deps.dialPinned(now)
+        }
+        if displaced { syncConditions() }
+    }
+
+    // MARK: Dial actions
+
+    /// A dial control was chosen.
+    func perform(_ action: DialAction, transcriptSession: UUID? = nil) {
+        guard bodyFade == nil else { return }
+        let now = deps.clock()
+        switch action {
+        case .closeNotice(let presentationID):
+            guard let presentationID, environment.notchDraws, notchNotice?.form == .expanded,
+                committedContent?.noticePresentationID == presentationID
             else { return }
-            self.post(self.machine.handle(.silence(microphone: self.microphone)))
-            self.refresh()
+            deps.notices.closeCard(presentationID: presentationID, surface: .notch)
+        case .notice(let notice, let presentationID):
+            guard let presentationID, environment.notchDraws, notchNotice?.form == .expanded,
+                committedContent?.noticePresentationID == presentationID
+            else { return }
+            deps.notices.actOnCard(notice, presentationID: presentationID, surface: .notch)
+        case .toggleRecent:
+            guard
+                hover.phase == .hub
+                    || (hover.phase == .open
+                        && dialInputs(now: deps.date().timeIntervalSinceReferenceDate).recentAvailable)
+            else { return }
+            let opening = hover.phase == .open
+            hover.recentClicked(at: now)
+            render(cause: .pointer, openingRecent: opening)
+            return
+        case .showNoticeFigure(let notice):
+            guard environment.notchShowsCapture,
+                let content = committedContent, content.contentShown,
+                case .dial(let dial) = content.body, dial.statusFigure?.action == action
+            else { return }
+            if notice.row == .b4 {
+                guard !queue.conditions.dictationActive, case .download? = dial.statusFigure else { return }
+                deps.notices.post(notice, surface: .notch)
+            } else {
+                guard queue.statusFigure(at: now) == notice else { return }
+                deps.notices.showStatusFigure()
+            }
+        case .pasteLast, .copyLast, .pasteLastAsSpoken, .copyLastAsSpoken:
+            guard let session = transcriptSession ?? snapshot.lastTranscript?.sessionID,
+                canUseTranscript(session)
+            else { return }
+            let accepted = deps.perform(action)
+            if case .copyLast = action {
+                if accepted {
+                    confirmCopy(session: session, clock: deps.copyClock)
+                } else {
+                    stopCopyExpiry()
+                    copyConfirmation = nil
+                }
+            }
+        case .showMore, .chooseMicrophone:
+            // The tool's synchronous AppKit menu tracks in a nested run loop. Keep its anchor alive.
+            trackingNotchMenu = true
+            defer { trackingNotchMenu = false }
+            _ = deps.perform(action)
+        default:
+            _ = deps.perform(action)
+            if case .startDictation = action { hover.dismiss(at: now) }
+        }
+        render(cause: .pointer)
+    }
+
+    /// Copy confirms the accepted session for the shared interval (D12).
+    private func confirmCopy(session: UUID, clock: some Clock<Duration>) {
+        let deadline = clock.now.advanced(by: DictationsCopy.confirmationDuration)
+        stopCopyExpiry()
+        copyConfirmation = (
+            session, { clock.now < deadline }, { try await clock.sleep(until: deadline, tolerance: nil) }
+        )
+    }
+
+    private func syncCopyExpiry() {
+        guard let copyConfirmation, committedContent?.contentShown == true,
+            case .dial(let dial)? = committedContent?.body,
+            dial.transcriptSession == copyConfirmation.session,
+            dial.slots.contains(where: { $0?.id == .copy && $0?.symbol == "checkmark" })
+        else {
+            stopCopyExpiry()
+            if let copyConfirmation, !copyConfirmation.isUnexpired() { self.copyConfirmation = nil }
+            return
+        }
+        // A deadline that passed during commit still needs to repaint the displayed checkmark.
+        guard copyTask == nil else { return }
+        copyTask = Task { @MainActor [weak self] in
+            try? await copyConfirmation.waitForExpiry()
+            guard let self, !Task.isCancelled else { return }
+            self.copyTask = nil
+            self.copyConfirmation = nil
+            self.render()
         }
     }
+
+    private func stopCopyExpiry() {
+        copyTask?.cancel()
+        copyTask = nil
+    }
+
+    /// Undo or Redo AI Edit ran (D13): the dial's meta row says what Paste and Copy now use, for 4 s.
+    func confirmAIEdit(session: UUID, undone: Bool) {
+        aiEditConfirmation = (session, undone, deps.date().timeIntervalSinceReferenceDate + Self.aiEditConfirmationLife)
+        aiEditTask?.cancel()
+        aiEditTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.aiEditConfirmationLife))
+            guard let self, !Task.isCancelled else { return }
+            self.aiEditTask = nil
+            self.aiEditConfirmation = nil
+            self.render()
+        }
+        render()
+    }
+
+    static let aiEditConfirmationLife: TimeInterval = 4
+
+    /// The meta row's confirmation while it lasts, else nil.
+    var aiEditMeta: NotchContentState.Meta? {
+        guard let confirmation = aiEditConfirmation,
+            snapshot.lastTranscript?.sessionID == confirmation.session,
+            deps.date().timeIntervalSinceReferenceDate < confirmation.until
+        else { return nil }
+        return .aiEdit(undone: confirmation.undone)
+    }
+
+    /// The recent dictations cache refreshed (D15). Drawn only when the hub shows; nothing is read here.
+    func setShelf(_ rows: [NotchShelfRow]) {
+        guard rows != shelfRows else { return }
+        if bodyFade != nil { hideAll() }
+        shelfRows = rows
+        render()
+    }
+
+    /// The user deleted the last dictation (D14): its words and Paste, Copy and Paste as Spoken leave the dial.
+    func lastDictationDeleted(_ session: UUID) {
+        if bodyFade != nil { hideAll() }
+        deletedSession = session
+        if snapshot.lastTranscript?.sessionID == session {
+            snapshot.lastTranscript = nil
+            snapshot.hallmark = nil
+            if copyConfirmation?.session == session {
+                stopCopyExpiry()
+                copyConfirmation = nil
+            }
+            aiEditConfirmation = nil
+        }
+        render()
+    }
+
+    /// The global point under a dial slot's left edge, where its menu pops up (D12); nil when no dial shows.
+    func anchor(of id: DialControlID) -> CGPoint? {
+        guard let content = committedContent, let metrics = snapshot.metrics, case .dial(let dial) = content.body,
+            let index = dial.slots.firstIndex(where: { $0?.id == id })
+        else { return nil }
+        let x = content.column.x + DialCatalog.slotFrame(index).x - content.panelSize.width / 2
+        let y = metrics.t + NotchContentState.rowTop + 28 + 4
+        return CGPoint(x: metrics.cx + x, y: metrics.top - y)
+    }
+
+    // MARK: Rendering
+
+    private enum Cause {
+        case state, pointer, hotkey, landing
+    }
+
+    private func render(cause: Cause = .state, openingRecent: Bool = false) {
+        let now = deps.clock()
+        defer {
+            syncCopyExpiry()
+            scheduleHover(at: now)
+        }
+        if hover.phase == .hub {
+            let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
+            if !inputs.recentAvailable {
+                hover.recentClicked(at: now)
+                hoveredRow = nil
+                if case .shelfRow? = pinnedFocus?.position {
+                    pinnedFocus = PinnedFocus(slots: DialCatalog.slots(for: inputs))
+                }
+            }
+        }
+        syncConditions()
+        syncPinned(at: now)
+        let env = environment
+        deps.status?.setPresentingBadge(env.presenting)
+        guard env.notchDraws, let metrics = snapshot.metrics else {
+            presentingHintOpen = false
+            hideAll()
+            deps.bar?.setPresentation(env.bar)
+            syncNoticeHover(inside: false)
+            return
+        }
+        deps.bar?.setPresentation(env.bar)
+        let canvas = self.canvas ?? makeCanvas(metrics)
+        canvas.sensorActive = env.sensorOn && committed == nil
+        let shape = shapeState(env: env)
+        if bodyFade != nil, cause == .hotkey || !env.notchShowsCapture {
+            // A new capture or privacy boundary must not inherit a closing body.
+            hideAll()
+        }
+        switch shape {
+        case .dial(withText: true), .hub(_, withText: true):
+            schedulePreviewExpiry(at: openedByClick ? nil : snapshot.lastTranscript.map(transcriptPreviewDeadline))
+        default:
+            schedulePreviewExpiry(at: nil)
+        }
+        if bodyFade == .compact, !shape.isExpanded { return }
+        switch shape {
+        case .compactCapture: break
+        default: captureHovered = false
+        }
+        updatePresentingHint(shape)
+        switch shape {
+        case .dial, .capturingDial, .hub: break
+        default: stopDownloadSampling()
+        }
+        guard shape != .rest else {
+            retractToRest(canvas, metrics: metrics, now: now, cause: cause)
+            return
+        }
+        if !shape.isExpanded, cause != .hotkey, env.notchShowsCapture,
+            let outgoing = committedContent, outgoing.shape.isExpanded
+        {
+            retractToCompact(canvas, from: outgoing, to: shape, now: now, cause: cause)
+            return
+        }
+        let from = committed
+        let open = shape.isExpanded && from?.isExpanded != true
+        let endSignpost: (@MainActor () -> Void)?
+        if openingRecent, case .hub(let rows, _) = shape, rows > 0, from != shape {
+            endSignpost = deps.signpost("notchHubOpen")
+        } else if open, cause == .pointer, notchNotice == nil {
+            endSignpost = deps.signpost("notchOpen")
+        } else {
+            endSignpost = nil
+        }
+        var content = contentState(shape: shape, metrics: metrics, now: now)
+        content.animatesBodyEntrance = shape.isExpanded
+        guard shape != from || content != committedContent else { return }
+        // A compact destination is logical during the fade, but its content and hit path are not installed yet.
+        let shapeChanged = from != shape || committedContent?.metrics != metrics
+        let target = NotchLayout.target(shape, metrics: metrics)
+        let spring = shapeChanged ? springFor(from: from ?? .rest, to: shape, cause: cause) : nil
+
+        updateClickGate(from: from, to: shape, content: content, now: now)
+        if shapeChanged {
+            settleTask?.cancel()
+            bodyFade = nil
+        }
+        canvas.sensorActive = false
+        canvas.commit(content, target: target, spring: spring, at: now)
+        if let endSignpost {
+            deps.flush()
+            endSignpost()
+        }
+        if open, cause == .pointer { hapticForHoverOpen(shape, now: now) }
+        if from != shape {
+            let byPointer = cause == .pointer
+            hover.shapeChanged(to: gateContent(shape), byPointer: byPointer, at: now)
+        }
+        committed = shape
+        committedContent = content
+        deps.gapsPeriodic(Self.isCompact(shape))
+        if shapeChanged {
+            let clickShape =
+                shape == .compactCapture(hovered: true)
+                ? NotchLayout.target(.compactCapture(hovered: false), metrics: metrics) : nil
+            hitTester?.setShape(
+                target,
+                bands: NotchLayout.coveredBands(shape, gapL: gapL, gapR: gapR, metrics: metrics),
+                metrics: metrics, clickShape: clickShape)
+            armSettle(spring)
+        }
+        recheckNoticeHover()
+        canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
+    }
+
+    /// The first dial ever opened shows "Presenting? <chord> hides Halo" as its meta row until it closes, once
+    /// ever and only with the chord bound (D8); later opens show the meta row.
+    private func updatePresentingHint(_ shape: NotchShapeState) {
+        func isDial(_ shape: NotchShapeState?) -> Bool {
+            switch shape {
+            case .dial?, .capturingDial?, .hub?: true
+            default: false
+            }
+        }
+        guard isDial(shape) else {
+            presentingHintOpen = false
+            return
+        }
+        if case .hub = shape { return }
+        guard !isDial(committed), !snapshot.presentingHintShown, snapshot.presentingChord != nil else { return }
+        presentingHintOpen = true
+        snapshot.presentingHintShown = true
+        deps.presentingHintSeen()
+    }
+
+    /// One generic haptic when a hover, not a click, opens the dial while nothing captures and no button is down,
+    /// at most once per 0.5 s, only with "Trackpad feedback when the notch opens" on (O12; v1's trackpad haptic).
+    private func hapticForHoverOpen(_ shape: NotchShapeState, now: TimeInterval) {
+        guard case .dial = shape, !openedByClick, snapshot.settings.trackpadFeedback,
+            !Self.capturing(snapshot.state), deps.pointer().buttons == 0
+        else { return }
+        if let hapticAt, now - hapticAt < 0.5 { return }
+        hapticAt = now
+        deps.haptic()
+    }
+
+    private func makeCanvas(_ metrics: NotchMetrics) -> NotchCanvas {
+        let actions = NotchContentActions(
+            perform: { [weak self] action in MainActor.assumeIsolated { self?.perform(action) } },
+            openRow: { [weak self] id in
+                MainActor.assumeIsolated {
+                    guard let self, self.bodyFade == nil else { return }
+                    self.deps.openRow(id)
+                }
+            },
+            copyRow: { [weak self] id in
+                MainActor.assumeIsolated {
+                    guard let self, self.canCopyShelfRow(id) else { return }
+                    self.deps.copyRow(id) { [weak self] in self?.canCopyShelfRow(id) == true }
+                }
+            },
+            performTranscript: { [weak self] action, session in
+                MainActor.assumeIsolated {
+                    self?.perform(action, transcriptSession: session)
+                }
+            })
+        let canvas = deps.makeCanvas(metrics, actions)
+        self.canvas = canvas
+        let tester = NotchHitTester(target: canvas, pointer: deps.pointer, monitors: deps.monitors)
+        canvas.observeHullFrames { [weak tester] in tester?.retest() }
+        tester.onEvent = { [weak self] event, region in self?.pointer(event.kind, event.pointer, region: region) }
+        hitTester = tester
+        Self.logMetrics(metrics)
+        return canvas
+    }
+
+    private func canCopyShelfRow(_ id: String) -> Bool {
+        guard bodyFade == nil, let content = committedContent, content.contentShown,
+            case .hub = content.shape, case .dial(let dial) = content.body
+        else { return false }
+        // Copy is available through accessibility even when the hover button is not shown.
+        return dial.shelf.contains { $0.id == id && $0.accessibilityActions.contains("Copy") }
+    }
+
+    /// Retracts to the housing and orders the panel out when it settles; at rest only the sensor stays.
+    private func retractToRest(_ canvas: NotchCanvas, metrics: NotchMetrics, now: TimeInterval, cause: Cause) {
+        // The closed body has no click gate to refresh.
+        gateTask?.cancel()
+        gateTask = nil
+        guard let from = committed else {
+            canvas.sensorActive = environment.sensorOn
+            return
+        }
+        let spring = springFor(from: from, to: .rest, cause: cause)
+        let outgoing = committedContent
+        hover.shapeChanged(to: .none, byPointer: cause == .pointer, at: now)
+        clickGate.openStarted = nil
+        clickGate.closeAt = now
+        canvas.acceptsBodyClicks = false
+        committed = nil
+        committedContent = nil
+        deps.gapsPeriodic(false)
+        hitTester?.setShape(nil, bands: [], metrics: metrics)
+        settleTask?.cancel()
+        let rest = NotchLayout.target(.rest, metrics: metrics)
+        let fadeBody = from.isExpanded && cause != .hotkey && environment.notchShowsCapture
+        bodyFade = fadeBody ? .rest : nil
+        // Ordinary close lets the outgoing fade run for 40 ms before retargeting the hull (D9).
+        let lead: TimeInterval = fadeBody ? (snapshot.reduceMotion ? HaloTokens.Motion.reduceMotionFade : 0.04) : 0
+        var leaving = outgoing ?? NotchContentState(metrics: metrics, shape: from)
+        leaving.reduceMotion = snapshot.reduceMotion
+        if cause == .landing, case .compactCapture = from, spring != nil {
+            leaving.fadesReadyWings = true
+        } else {
+            leaving.leading = nil
+            leaving.trailing = nil
+        }
+        leaving.accessibilityValue = ""
+        leaving.contentShown = false
+        if !fadeBody { leaving.body = .none }
+        if fadeBody {
+            canvas.commit(leaving, target: NotchLayout.target(from, metrics: leaving.metrics), spring: nil, at: now)
+        } else {
+            canvas.commit(leaving, target: rest, spring: spring, at: now)
+        }
+        let delay = settleDelay(spring)
+        let retractAt = ContinuousClock.now + .seconds(lead)
+        settleTask = Task { @MainActor [weak self] in
+            if fadeBody {
+                try? await Task.sleep(until: retractAt, clock: .continuous)
+                guard let self, !Task.isCancelled, self.committed == nil else { return }
+                // With Reduce Motion the old body fades in place, then the panel orders out without a spring.
+                if let spring {
+                    canvas.commit(leaving, target: rest, spring: spring, at: self.deps.clock())
+                }
+            }
+            if !fadeBody || spring != nil { try? await Task.sleep(for: .seconds(delay)) }
+            guard let self, !Task.isCancelled, self.committed == nil else { return }
+            self.settleTask = nil
+            self.bodyFade = nil
+            canvas.orderOut()
+            canvas.sensorActive = self.environment.sensorOn
+        }
+    }
+
+    /// End input now, keep the outgoing controls mounted for their fade, and retarget the still-moving hull
+    /// after the lead. Re-read the compact destination rather than replaying stale capture or notice state.
+    private func retractToCompact(
+        _ canvas: NotchCanvas, from outgoing: NotchContentState, to shape: NotchShapeState,
+        now: TimeInterval, cause: Cause
+    ) {
+        let metrics = outgoing.metrics
+        gateTask?.cancel()
+        gateTask = nil
+        settleTask?.cancel()
+        clickGate = BodyClickGate()
+        clickGate.closeAt = now
+        canvas.acceptsBodyClicks = false
+        hitTester?.setShape(nil, bands: [], metrics: metrics)
+        hover.shapeChanged(to: gateContent(shape), byPointer: cause == .pointer, at: now)
+        committed = shape
+        committedContent = nil
+        bodyFade = .compact
+        deps.gapsPeriodic(false)
+
+        var leaving = outgoing
+        leaving.reduceMotion = snapshot.reduceMotion
+        leaving.accessibilityValue = ""
+        leaving.contentShown = false
+        canvas.commit(leaving, target: NotchLayout.target(outgoing.shape, metrics: metrics), spring: nil, at: now)
+
+        let start = ContinuousClock.now
+        let fade = leaving.reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.contentOut
+        settleTask = Task { @MainActor [weak self] in
+            if !leaving.reduceMotion {
+                try? await Task.sleep(until: start + .milliseconds(40), clock: .continuous)
+                guard let self, !Task.isCancelled else { return }
+                let next = self.shapeState(env: self.environment)
+                let spring = self.springFor(from: outgoing.shape, to: next, cause: cause)
+                canvas.commit(
+                    leaving, target: NotchLayout.target(next, metrics: metrics), spring: spring,
+                    at: self.deps.clock())
+            }
+            try? await Task.sleep(until: start + .seconds(fade), clock: .continuous)
+            guard let self, !Task.isCancelled else { return }
+            self.settleTask = nil
+            self.bodyFade = nil
+            self.render()
+        }
+        recheckNoticeHover()
+    }
+
+    private func hideAll() {
+        stopDownloadSampling()
+        stopCopyExpiry()
+        schedulePreviewExpiry(at: nil)
+        captureHovered = false
+        bodyFade = nil
+        settleTask?.cancel()
+        settleTask = nil
+        deps.gapsPeriodic(false)
+        canvas?.acceptsBodyClicks = false
+        canvas?.ignoresMouseEvents = true
+        canvas?.orderOut()
+        canvas?.sensorActive = false
+        committed = nil
+        committedContent = nil
+        hitTester?.setShape(nil, bands: [], metrics: snapshot.metrics ?? .thisMac)
+    }
+
+    /// How long a shape change takes to settle: the spring's duration with a margin, or Reduce Motion's `wind`
+    /// cross-fade, so the panel never orders out under a fade.
+    private func settleDelay(_ spring: IslandSpring?) -> TimeInterval {
+        if let spring { return spring.duration * 1.2 }
+        return snapshot.reduceMotion ? HaloTokens.Motion.wind : 0
+    }
+
+    /// The settled shape: the static shadow fades in and the still pointer is re-tested.
+    private func armSettle(_ spring: IslandSpring?) {
+        let delay = settleDelay(spring)
+        settleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            self.settleTask = nil
+            self.canvas?.settle()
+            self.hitTester?.retest()
+        }
+    }
+
+    private func updateClickGate(
+        from: NotchShapeState?, to shape: NotchShapeState, content: NotchContentState, now: TimeInterval
+    ) {
+        if shape.isExpanded, from?.isExpanded != true {
+            clickGate = BodyClickGate()
+            clickGate.openStarted = now
+        } else if shape.isExpanded, let old = committedContent, Self.swapsControls(from: old, to: content) {
+            clickGate.swappedAt = now
+            canvas?.acceptsBodyClicks = false
+        }
+        gateTask?.cancel()
+        gateTask = nil
+        let opens = [
+            clickGate.openStarted.map { $0 + BodyClickGate.openDelay },
+            clickGate.swappedAt.map { $0 + BodyClickGate.swapDelay },
+        ].compactMap { $0 }.filter { $0 > now }
+        guard let at = opens.max() else { return }
+        gateTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(at - now + 0.001))
+            guard let self, !Task.isCancelled else { return }
+            self.gateTask = nil
+            guard let content = self.committedContent else { return }
+            self.canvas?.acceptsBodyClicks = self.clickGate.accepts(at: self.deps.clock(), reveal: self.reveal(content))
+            self.hitTester?.retest()
+        }
+    }
+
+    private static func swapsControls(from old: NotchContentState, to new: NotchContentState) -> Bool {
+        switch (old.body, new.body) {
+        case (.dial(let oldDial), .dial(let newDial)):
+            // Compare what each slot does, not its timer, caption, hover state or glyph.
+            return oldDial.slots.map { $0?.action } != newDial.slots.map { $0?.action }
+        case (.notice(let oldNotice), .notice(let newNotice)):
+            return old.noticePresentationID != new.noticePresentationID
+                || oldNotice.action?.effect != newNotice.action?.effect
+        case (.none, .none):
+            return false
+        default:
+            return true
+        }
+    }
+
+    private func reveal(_ content: NotchContentState) -> IslandReveal {
+        switch content.body {
+        case .none: .closed
+        case .notice: .notice
+        case .dial: .open
+        }
+    }
+
+    /// A compact wing or Aware: the shapes whose covered bands the periodic gaps read keeps fresh (D6).
+    static func isCompact(_ shape: NotchShapeState) -> Bool {
+        switch shape {
+        case .compactCapture, .compactNotice, .aware: true
+        case .rest, .notice, .dial, .capturingDial, .hub: false
+        }
+    }
+
+    private func gateContent(_ shape: NotchShapeState) -> HoverGate.Content {
+        switch shape {
+        case .compactNotice: .compactNotice
+        case .compactCapture, .aware(notice: true): .compact
+        case .notice: .expandedNotice
+        case .rest, .aware, .dial, .capturingDial, .hub: .none
+        }
+    }
+
+    // MARK: Scene
+
+    private var wingsOut: Bool {
+        switch machine.capture {
+        case .warming, .listening, .paused, .writing, .ready: environment.notchShowsCapture
+        case .rest, .hidden: false
+        }
+    }
+
+    private var notchNotice: NoticeQueue.Shown? {
+        guard let visible = legacyVisibleNotice, visible.surface == .notch else { return nil }
+        return visible
+    }
+
+    private var legacyVisibleNotice: NoticeQueue.Shown? {
+        deps.notices.usesToasts ? nil : queue.visible
+    }
+
+    private var notchAwareNotice: HaloNotice? {
+        deps.notices.usesToasts ? nil : queue.awareNotice
+    }
+
+    /// The one shape for this frame (report 17 §3): a notice first, then the hub or dial, the capture wings, Aware.
+    private func shapeState(env: NotchEnvironment) -> NotchShapeState {
+        if let notice = notchNotice {
+            if notice.form == .expanded { return .notice(width: Self.noticeWidth(notice.notice)) }
+            return .compactNotice(hovered: hover.acknowledging)
+        }
+        guard env.notchShowsCapture else { return .rest }
+        switch hover.phase {
+        case .hub:
+            return .hub(
+                rows: fittedShelfRowCount,
+                withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
+        case .open:
+            if wingsOut { return .capturingDial }
+            return .dial(withText: dialText(now: deps.date().timeIntervalSinceReferenceDate) != nil)
+        case .aware, .rest:
+            if wingsOut { return .compactCapture(hovered: captureHovered) }
+            if hover.phase == .aware { return .aware(notice: notchAwareNotice != nil) }
+            return .rest
+        }
+    }
+
+    private func contentState(shape: NotchShapeState, metrics: NotchMetrics, now: TimeInterval) -> NotchContentState {
+        var state = NotchContentState(
+            metrics: metrics, shape: shape, hoveredControl: hovered, hoveredRow: hoveredRow,
+            focus: pinnedFocus?.position, increaseContrast: snapshot.increaseContrast,
+            reduceMotion: snapshot.reduceMotion, lowerEdge: lowerEdge(shape, metrics: metrics),
+            accessibilityValue: accessibilityValue())
+        if let shown = notchNotice {
+            let notice = shown.notice
+            state.leading = .still(badge: notice.role)
+            if shown.form == .compact, hover.acknowledging {
+                state.trailing = .symbol("chevron.down")
+            } else {
+                state.trailing = notice.trailing.map(Self.trailing)
+            }
+            if shown.form == .expanded {
+                state.body = .notice(notice)
+                state.noticePresentationID = shown.presentationID
+            }
+            return state
+        }
+        switch shape {
+        case .aware(notice: true):
+            if let notice = notchAwareNotice {
+                state.leading = .still(badge: notice.role)
+                state.trailing = notice.trailing.map(Self.trailing)
+            }
+        case .compactCapture(let hovered):
+            state.leading = .live(wing)
+            state.warmingSince = machine.capture == .warming ? elapsedStartedAt : nil
+            state.trailing = captureReading()
+            state.trailingLifted = hovered && machine.capture != .paused
+        case .dial, .capturingDial, .hub:
+            state.leading = wingsOut ? .live(wing) : .still(badge: nil)
+            state.warmingSince = wingsOut && machine.capture == .warming ? elapsedStartedAt : nil
+            state.trailing = wingsOut ? captureReading() : nil
+            state.body = .dial(dial(shape: shape))
+        case .rest, .aware, .notice, .compactNotice:
+            break
+        }
+        return state
+    }
+
+    static func trailing(_ trailing: HaloNotice.Trailing) -> NotchContentState.Trailing {
+        switch trailing {
+        case .symbol(let name): .symbol(name)
+        case .figure(let text): .text(text)
+        }
+    }
+
+    /// The capture wing's one reading (report 17 §3.2, S2 to S7).
+    private func captureReading() -> NotchContentState.Trailing? {
+        let timer = TimerFormat.dictation(Int(machine.elapsed))
+        switch machine.capture {
+        case .warming, .listening:
+            switch machine.destination {
+            case .field: return .symbol("character.cursor.ibeam")
+            case .tray: return .symbol("tray.and.arrow.down")
+            case .noInput: return .symbol("mic.slash")
+            case .timer: return .text(timer)
+            case .pending, .unknown, .figure, .empty: return nil
+            }
+        case .paused, .writing:
+            return .text(timer)
+        case .ready:
+            guard snapshot.settings.showLatency, let latency = latencySeconds() else { return nil }
+            return .text(TimerFormat.latency(latency))
+        case .rest, .hidden:
+            return nil
+        }
+    }
+
+    private func dial(shape: NotchShapeState) -> NotchContentState.Dial {
+        let date = deps.date().timeIntervalSinceReferenceDate
+        if downloadSampleAt == nil { sampleDownload() }
+        let inputs = dialInputs(now: date)
+        let noticeFigure = deps.notices.usesToasts ? nil : queue.statusFigure(at: deps.clock())
+        let figure = noticeFigure.map(StatusFigure.notice) ?? download.figure
+        // The hub keeps the dial's words and hallmark above the shelf (report 17 S13).
+        let showsText: Bool =
+            switch shape {
+            case .dial(withText: true), .hub: true
+            default: false
+            }
+        let text = showsText ? dialText(now: date) : nil
+        var shelf: [NotchShelf.Item] = []
+        if case .hub(let rows, _) = shape {
+            shelf = NotchShelf.items(
+                rows: shelfRows, lastDictationID: lastDictationID, limit: rows,
+                showWords: snapshot.settings.showLastDictation, hovered: hoveredRow, focused: focusedRowID(limit: rows))
+        }
+        let meta: NotchContentState.Meta =
+            if case .rest = inputs.layout, let aiEditMeta {
+                aiEditMeta
+            } else if presentingHintOpen, let chord = snapshot.presentingChord {
+                .presentingHint(chord: chord)
+            } else {
+                .text(metaRow(inputs))
+            }
+        return NotchContentState.Dial(
+            slots: DialCatalog.slots(for: inputs), meta: meta, text: text,
+            hallmark: text == nil ? nil : snapshot.hallmark, shelf: shelf, statusFigure: figure,
+            transcriptSession: snapshot.lastTranscript?.sessionID)
+    }
+
+    /// The shelf row the pinned focus ring is on, by id.
+    private func focusedRowID(limit: Int) -> String? {
+        guard case .shelfRow(let index)? = pinnedFocus?.position else { return nil }
+        let ids = shelfRows.filter { $0.id != lastDictationID }.prefix(max(0, limit)).map(\.id)
+        return ids.indices.contains(index) ? ids[index] : nil
+    }
+
+    /// The last dictation's id in Dictations, which the shelf leaves out (D15).
+    private var lastDictationID: String? {
+        snapshot.lastTranscript?.sessionID.map { $0.uuidString.lowercased() }
+    }
+
+    /// Cache even an empty reading. Poll only while a transfer is active; an availability edge can restart polling.
+    private func sampleDownload() {
+        downloadSampleAt = deps.clock()
+        download = deps.download()
+        if download.figure != nil || download.speechIsDownloading { scheduleDownloadSample() }
+    }
+
+    private func scheduleDownloadSample() {
+        guard downloadTask == nil, let downloadSampleAt else { return }
+        let delay = max(0, downloadSampleAt + 1 - deps.clock())
+        downloadTask = dialWake(after: .seconds(delay), clock: deps.dialWakeClock) { host in
+            host.downloadTask = nil
+            let previous = host.download
+            host.sampleDownload()
+            if host.download != previous { host.render() }
+        }
+    }
+
+    private func stopDownloadSampling() {
+        downloadTask?.cancel()
+        downloadTask = nil
+        downloadSampleAt = nil
+        download = NotchDownload()
+    }
+
+    /// The hull's 1 pt lower edge (D10): Aware in click-only environments or under Increase Contrast, and the
+    /// compact hover acknowledgement at the housing line or under Reduce Motion.
+    private func lowerEdge(_ shape: NotchShapeState, metrics: NotchMetrics) -> Bool {
+        Self.lowerEdge(
+            shape, metrics: metrics, clickOnly: snapshot.clickOnly, increaseContrast: snapshot.increaseContrast,
+            reduceMotion: snapshot.reduceMotion)
+    }
+
+    static func lowerEdge(
+        _ shape: NotchShapeState, metrics: NotchMetrics, clickOnly: Bool = false, increaseContrast: Bool,
+        reduceMotion: Bool
+    ) -> Bool {
+        let atHousingLine = metrics.t - metrics.h < 0.5
+        switch shape {
+        case .aware: return clickOnly || increaseContrast || atHousingLine
+        case .compactCapture(hovered: true), .compactNotice(hovered: true): return reduceMotion || atHousingLine
+        default: return false
+        }
+    }
+
+    /// The "Halo" group's value (report 17 §6.1): a notice's title; Ready's "Inserted into Slack, 0.38 seconds";
+    /// otherwise the meta row in words ("Listening, into Slack", "Dictation paused", "Writing").
+    private func accessibilityValue() -> String {
+        if let notice = notchNotice?.notice { return notice.accessibilityTitle }
+        if machine.capture == .ready {
+            guard let app = machine.appName else { return "Inserted" }
+            guard let seconds = latencySeconds() else { return "Inserted into \(app)" }
+            return IslandCaptureCopy.inserted(app: app, seconds: seconds)
+        }
+        return metaRow(dialInputs(now: deps.date().timeIntervalSinceReferenceDate))
+            .replacingOccurrences(of: " \u{00B7} ", with: ", ")
+    }
+
+    /// The capture layouts' meta row; at rest the catalog's (D14).
+    private func metaRow(_ inputs: DialInputs) -> String {
+        switch inputs.layout {
+        case .rest, .notice:
+            return DialCatalog.metaRow(for: inputs)
+        case .capturing(_, let paused):
+            if paused { return IslandCaptureCopy.paused }
+            switch machine.destination {
+            case .field: return "Listening \u{00B7} into \(machine.appName ?? NoticeMapping.unknownApp)"
+            case .tray:
+                return snapshot.expectsToKeepDictations
+                    ? "Listening \u{00B7} no text field, saving to Dictations"
+                    : "Listening \u{00B7} no text field, copying instead"
+            case .noInput: return IslandCaptureCopy.noInput(microphone: snapshot.microphone ?? "the microphone")
+            case .pending, .unknown, .timer, .figure, .empty: return "Listening"
+            }
+        case .writing:
+            return IslandCaptureCopy.writing
+        }
+    }
+
+    /// The last dictation's words in S10: only when they may be pasted, "Show last dictation in the notch" is on,
+    /// and within 120 s for a hover; a click or the shortcut always shows them (D14, O13).
+    private func dialText(now: TimeInterval) -> String? {
+        guard snapshot.settings.showLastDictation, let transcript = snapshot.lastTranscript,
+            let last = lastDictation(now: now), last.mayBePasted
+        else { return nil }
+        let deadline = transcriptPreviewDeadline(for: transcript)
+        guard openedByClick || now < deadline.timeIntervalSinceReferenceDate else { return nil }
+        return transcript.text
+    }
+
+    private func transcriptPreviewDeadline(for transcript: LastTranscript) -> Date {
+        transcript.time.addingTimeInterval(DialCatalog.freshWindow)
+    }
+
+    /// Redraw a displayed hover preview even if the pointer and the dictation state have not moved.
+    private func schedulePreviewExpiry(at deadline: Date?) {
+        guard previewExpiry != deadline else { return }
+        previewExpiryTask?.cancel()
+        previewExpiryTask = nil
+        previewExpiry = deadline
+        guard let deadline else { return }
+        let wake = ContinuousClock.now + .seconds(max(0, deadline.timeIntervalSince(deps.date())))
+        previewExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: wake, clock: .continuous)
+            guard let self, !Task.isCancelled else { return }
+            self.previewExpiryTask = nil
+            self.previewExpiry = nil
+            self.render()
+        }
+    }
+
+    private var fittedShelfRowCount: Int {
+        guard let metrics = snapshot.metrics else { return 0 }
+        let lastID = lastDictationID
+        return min(NotchLayout.shelfRows(metrics: metrics), shelfRows.count { $0.id != lastID })
+    }
+
+    func dialInputs(now: TimeInterval) -> DialInputs {
+        let layout: DialInputs.Layout
+        switch machine.capture {
+        case .warming, .listening:
+            layout = .capturing(pushToTalk: Self.mode(snapshot.state) == .pushToTalk, paused: false)
+        case .paused:
+            layout = .capturing(pushToTalk: Self.mode(snapshot.state) == .pushToTalk, paused: true)
+        case .writing, .ready:
+            layout = .writing
+        case .rest, .hidden:
+            layout = .rest
+        }
+        return DialInputs(
+            layout: layout, lastDictation: lastDictation(now: now), historyOn: snapshot.historyOn,
+            showRecent: snapshot.settings.showRecentDictations,
+            shelfRowCount: fittedShelfRowCount, hubOpen: hover.phase == .hub,
+            speech: snapshot.speech == .notReady && download.speechIsDownloading ? .downloading : snapshot.speech,
+            holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
+            microphone: snapshot.microphone,
+            copyConfirmed: copyConfirmation.map { $0.session == snapshot.lastTranscript?.sessionID && $0.isUnexpired() }
+                ?? false,
+            chords: snapshot.chords, now: now)
+    }
+
+    /// The last dictation as the dial reads it now (D14), for More's rows.
+    var lastDictationInput: LastDictationInput? {
+        lastDictation(now: deps.date().timeIntervalSinceReferenceDate)
+    }
+
+    /// Buttons, pinned Return and More recheck the displayed session before using the controller's words.
+    func canUseTranscript(_ session: UUID) -> Bool {
+        snapshot.lastTranscript?.sessionID == session && lastDictationInput?.mayBePasted == true
+            && deps.canUseLiveTranscript(session)
+    }
+
+    /// The last dictation as the dial may use it (D14): the in-memory outcome decides; a password-field dictation is
+    /// never shown or pasted.
+    private func lastDictation(now: TimeInterval) -> LastDictationInput? {
+        guard let transcript = snapshot.lastTranscript else {
+            if case .failed(.transcriptionFailed)? = snapshot.lastOutcome, let date = snapshot.lastOutcomeDate {
+                return LastDictationInput(
+                    status: .notTranscribed, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
+            }
+            return nil
+        }
+        if snapshot.lastTranscriptDisposition == .pending { return nil }
+        if snapshot.lastTranscriptDisposition == .passwordField {
+            return LastDictationInput(
+                status: .passwordField, time: Self.time(transcript.time),
+                endedAt: transcript.time.timeIntervalSinceReferenceDate)
+        }
+        let date = snapshot.lastOutcomeDate ?? transcript.time
+        let status: LastDictationInput.Status
+        var destination: String?
+        if let deletedSession, transcript.sessionID == deletedSession {
+            return LastDictationInput(
+                status: .deleted, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
+        }
+        let saved = snapshot.savedDictationSession == transcript.sessionID
+        switch snapshot.lastOutcome {
+        case .failed(.notInserted(.secureField, _))?:
+            status = .passwordField
+        case .failed(.transcriptionFailed)?:
+            status = .notTranscribed
+        case .failed(.copiedInstead(.noTextField, _))?:
+            status = .pasteable(prefix: saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.copied)
+        case .failed(.notInserted(.clipboardUnavailable, _))?:
+            status = .pasteable(prefix: saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.notInserted)
+        case .failed(.copiedInstead(_, let app))?:
+            status = .pasteable(prefix: DialCatalog.Prefix.copied)
+            destination = app
+        case .failed(.notInserted(_, let app))?:
+            status = .pasteable(prefix: DialCatalog.Prefix.notInserted)
+            destination = app
+        case .cancelled?:
+            status = transcript.cancelled ? .pasteable(prefix: DialCatalog.Prefix.cancelled) : .deleted
+        default:
+            status = .pasteable(prefix: nil)
+            destination = machine.appName
+        }
+        return LastDictationInput(
+            status: status, cleanedDiffers: transcript.rawText != transcript.text, destination: destination,
+            time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
+    }
+
+    /// The spring for one shape change (D9): `unfold` into an expanded view, `retract` for every collapse,
+    /// `detent` for Aware and the hover acknowledgement, `land` after Ready, `morph` otherwise; none under Reduce
+    /// Motion.
+    private func springFor(from: NotchShapeState, to: NotchShapeState, cause: Cause) -> IslandSpring? {
+        if snapshot.reduceMotion { return nil }
+        if to == .rest {
+            if cause == .landing { return IslandSpring(duration: HaloTokens.Motion.land, bounce: 0) }
+            if case .aware = from { return .detent }
+            return .retract
+        }
+        if to.isExpanded {
+            if !from.isExpanded { return .unfold }
+            if case .hub = to { return .unfold }
+            return .morph
+        }
+        if from.isExpanded { return .retract }
+        switch (from, to) {
+        case (.rest, .aware), (.aware, .aware): return .detent
+        case (.compactCapture, .compactCapture), (.compactNotice, .compactNotice): return .detent
+        default: return .morph
+        }
+    }
+
+    // MARK: Helpers
 
     private func latencySeconds() -> Double? {
-        guard let start = dictation.insertionTiming.keyReleaseHostTime,
-            let end = dictation.insertionTiming.pasteDispatchHostTime, end > start
-        else { return nil }
-        let milliseconds = MachTimebase.live.milliseconds(from: start, to: end)
-        guard milliseconds > 0 else { return nil }
-        return Double(milliseconds) / 1_000
+        guard snapshot.settings.showLatency else { return nil }
+        return lastLatency
     }
 
-    private func perform(_ id: String) {
-        switch id {
-        case "dictate": dictation.startFromMenu()
-        case "repaste": dictation.pasteLast()
-        case "copy": dictation.copyLast()
-        case "record": break
-        case "mode": settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold
-        case "hide": dictation.setHideState(.hiddenUntilNextLaunch)
-        case "pause": dictation.togglePause()
-        case "insert": dictation.stop()
-        case "cancel": dictation.cancelFromMenu()
-        case "notice":
-            switch currentNotice()?.effect {
-            case .paste: dictation.pasteLast()
-            case .open(let id): openDictations(id)
-            case .personal: personal?.action?()
-            case .dismiss, nil: break
-            }
-            dismissNotice()
-        default: break
+    /// The last dictation's key-release-to-paste time, from the hallmark's source.
+    var lastLatency: Double?
+
+    static func noticeWidth(_ notice: HaloNotice) -> CGFloat {
+        let title = (notice.title as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium)
+        ])
+        let detail = ((notice.detail ?? "") as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
+        return NotchLayout.noticeWidth(title: title.width, detail: detail.width)
+    }
+
+    private static func time(_ date: Date) -> String {
+        date.formatted(date: .omitted, time: .shortened)
+    }
+
+    static func capturing(_ state: DictationState) -> Bool {
+        switch state {
+        case .listening, .paused: true
+        case .idle, .finalizing, .inserted, .failed: false
         }
     }
 
-    private static func capturing(_ state: DictationState) -> Bool {
+    private static func active(_ state: DictationState) -> Bool {
         switch state {
         case .listening, .paused, .finalizing: true
         case .idle, .inserted, .failed: false
         }
     }
 
-    private static func chord(_ key: DictationKey) -> String {
-        switch key {
-        case .fn: "Fn"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
+    private static func mode(_ state: DictationState) -> DictationMode? {
+        switch state {
+        case .listening(let mode, _), .paused(let mode, _): mode
+        case .idle, .finalizing, .inserted, .failed: nil
         }
     }
 
-    private static func modelIdentifier() -> String {
-        var size = 0
-        sysctlbyname("hw.model", nil, &size, nil, 0)
-        guard size > 1 else { return "" }
-        var bytes = [CChar](repeating: 0, count: size)
-        sysctlbyname("hw.model", &bytes, &size, nil, 0)
-        let units = bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-        return String(decoding: units, as: UTF8.self)
+    /// `notch metrics N= cx= H= M=`, numbers only, at launch and on every metrics change.
+    static func logMetrics(_ metrics: NotchMetrics) {
+        HaloLog.ui.notice("\(metricsLine(metrics), privacy: .public)")
     }
 
-    private static func menuLayerOpen() -> Bool {
+    static func metricsLine(_ metrics: NotchMetrics, prefix: String = "notch metrics") -> String {
+        func number(_ value: CGFloat) -> String { String(format: "%g", Double(value)) }
+        return
+            "\(prefix) N=\(number(metrics.n)) cx=\(number(metrics.cx)) H=\(number(metrics.h)) M=\(number(metrics.m))"
+    }
+
+    /// Whether a level-101 pop-up menu is on screen (the menu guard). A window-list read: never on the hotkey path.
+    static func popUpMenuOnScreen() -> Bool {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
         let popup = Int(CGWindowLevelForKey(.popUpMenuWindow))
         return info.contains { ($0[kCGWindowLayer as String] as? Int) == popup }
     }
+}
 
-    private static func unit(_ db: Double) -> Double {
-        let floor = MicrophoneCapture.floor
-        let clamped = min(0, max(floor, db))
-        return (clamped - floor) / (0 - floor)
+// MARK: - Live canvas
+
+/// `NotchPanel` and its sensor as the renderer's canvas.
+@MainActor final class LiveNotchCanvas: NotchCanvas {
+    let panel: NotchPanel
+    let sensorWindow: NotchSensorWindow
+    private var onHullFrame: (() -> Void)?
+    private var hullLink: CADisplayLink?
+    private var lastHullPath: CGPath?
+    private var awaitingHullFrame = false
+
+    #if DEBUG
+        var hullLinkRunning: Bool { hullLink != nil }
+    #endif
+
+    @MainActor private final class HullFrameTarget: NSObject {
+        weak var canvas: LiveNotchCanvas?
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let canvas else {
+                link.invalidate()
+                return
+            }
+            canvas.hullFrame()
+        }
+    }
+
+    init(
+        metrics: NotchMetrics, level: @escaping @MainActor () -> Double, actions: NotchContentActions,
+        meterActivity: NotchMeterActivity? = nil,
+        sensor: (NotchSensorView) -> Void
+    ) {
+        panel = NotchPanel(metrics: metrics, level: level, actions: actions, meterActivity: meterActivity)
+        sensorWindow = NotchSensorWindow(metrics: metrics)
+        sensor(sensorWindow.sensor)
+    }
+
+    func update(metrics: NotchMetrics) {
+        stopHullFrames()
+        panel.update(metrics: metrics)
+        sensorWindow.update(metrics: metrics)
+    }
+
+    func commit(_ content: NotchContentState, target: NotchShape, spring: IslandSpring?, at time: TimeInterval) {
+        let hull = panel.content.hull
+        let changesPath = target != hull.target || hull.hull.path == nil
+        let previousPath = changesPath ? presentedHullPath : nil
+        panel.content.show(content, target: target, spring: spring, at: time)
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        guard changesPath else { return }
+        if spring != nil {
+            // Until Core Animation presents a frame, the model path already points at the destination.
+            lastHullPath =
+                previousPath
+                ?? NotchHullLayer.path(
+                    NotchLayout.target(.rest, metrics: content.metrics), metrics: content.metrics,
+                    panelSize: hull.panelSize)
+            awaitingHullFrame = true
+            if hullLink == nil {
+                let receiver = HullFrameTarget()
+                receiver.canvas = self
+                let link = panel.content.displayLink(target: receiver, selector: #selector(HullFrameTarget.tick(_:)))
+                link.add(to: .main, forMode: .common)
+                hullLink = link
+            }
+        } else {
+            stopHullFrames()
+        }
+    }
+
+    var presentedHullPath: CGPath? {
+        let layer = panel.content.hull.hull
+        if hullLink == nil { return layer.path }
+        if awaitingHullFrame { return lastHullPath }
+        return layer.presentation()?.path ?? lastHullPath
+    }
+
+    func observeHullFrames(_ onFrame: @escaping () -> Void) { onHullFrame = onFrame }
+
+    private func hullFrame() {
+        let layer = panel.content.hull.hull
+        if layer.animation(forKey: "path") == nil {
+            stopHullFrames()
+        } else if let path = layer.presentation()?.path {
+            lastHullPath = path
+            awaitingHullFrame = false
+        }
+        onHullFrame?()
+    }
+
+    private func stopHullFrames() {
+        hullLink?.invalidate()
+        hullLink = nil
+        lastHullPath = nil
+        awaitingHullFrame = false
+    }
+
+    func settle() { panel.content.hull.settle() }
+    func orderOut() {
+        stopHullFrames()
+        panel.orderOut(nil)
+        panel.content.clearContent()
+    }
+    var isShown: Bool { panel.isVisible }
+
+    var sensorActive: Bool {
+        get { sensorWindow.isVisible }
+        set {
+            guard newValue != sensorWindow.isVisible else { return }
+            if newValue { sensorWindow.orderFrontRegardless() } else { sensorWindow.orderOut(nil) }
+        }
+    }
+
+    var ignoresMouseEvents: Bool {
+        get { panel.ignoresMouseEvents }
+        set { panel.ignoresMouseEvents = newValue }
+    }
+
+    var acceptsBodyClicks: Bool {
+        get { panel.content.host.acceptsClicks }
+        set { panel.content.host.acceptsClicks = newValue }
     }
 }

@@ -131,6 +131,7 @@
 
         private func makeController(defaults: UserDefaults) -> DictationController {
             let accessibility = LiveAccessibilityClient()
+            let clock = SystemInsertionClock()
             return DictationController(
                 DictationController.Dependencies(
                     source: keys,
@@ -151,8 +152,8 @@
                     frontmost: { FrontmostApp.current() },
                     isActive: { NSApp.isActive },
                     voiceOverRunning: { false },
-                    announcer: Announcer { _ in },
-                    clock: SystemInsertionClock(),
+                    announcer: .silent(clock: clock),
+                    clock: clock,
                     history: .none,
                     personalization: PersonalizationSettings(defaults: defaults),
                     commonWords: SpellCheckerCommonWords()))

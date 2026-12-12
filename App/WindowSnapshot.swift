@@ -11,7 +11,14 @@
     enum WindowSnapshot {
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
+        static let windows = fixed + notch
+
+        /// The notch states (improve-notch-island task 15.1), one entry each, named `notch-<state>`.
+        private static let notch = NotchFixtures.names.map { name -> (name: String, make: @MainActor () -> NSWindow) in
+            (name: "notch-\(name)", make: { NotchFixtures.window(name) })
+        }
+
+        private static let fixed: [(name: String, make: @MainActor () -> NSWindow)] = [
             ("main-window", { MainWindowController.makeWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
@@ -110,7 +117,13 @@
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
             ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
+            ("diagnostics-hidden-icon", { F.tallDiagnosticsWindow(F.diagnosticsHiddenIcon) }),
             ("settings-general", { S.generalWindow() }),
+            ("settings-general-notices", { S.generalNoticesWindow() }),
+            ("settings-general-notices-hidden-icon", { S.generalNoticesWindow(iconHidden: true) }),
+            ("settings-dictation-notch", { S.notchWindow() }),
+            ("settings-dictation-notch-history-off", { S.notchWindow(historyOn: false) }),
+            ("settings-dictation-shortcuts-notch", { S.notchShortcutsWindow() }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
             ("settings-dictation-attention", { S.window(S.dictationAttention) }),
@@ -173,6 +186,11 @@
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("floating-bar-notice-d12", { FloatingBarFixtures.window(.noticeD12) }),
+            ("floating-bar-notice-b2-long", { FloatingBarFixtures.window(.noticeB2Long) }),
+            ("floating-bar-notice-d5-word", { FloatingBarFixtures.window(.noticeD5Word) }),
+            ("floating-bar-notice-m4", { FloatingBarFixtures.window(.noticeM4) }),
+            ("floating-bar-ptt-hidden-indicator", { FloatingBarFixtures.window(.pttHiddenIndicator) }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
@@ -215,7 +233,7 @@
             ("settings-dictionary-boost-service-failed", { S.dictionaryWindow(boosting: .serviceFailed) }),
             ("settings-dictionary-import", { S.dictionaryWindow(S.dictionaryImportState) }),
             ("settings-dictionary-import-over-limit", { S.dictionaryWindow(S.dictionaryImportOverLimitState) }),
-            ("settings-dictionary-import-refused", { S.dictionaryWindow(S.dictionaryImportRefusedState) }),
+            ("settings-dictionary-import-refused", { dictionaryRefusalWindow() }),
             ("settings-dictionary-clear-learned", { S.dictionaryWindow(S.dictionaryState, opening: .clearLearned) }),
             ("settings-dictionary-delete-all", { S.dictionaryWindow(S.dictionaryState, opening: .deleteAll) }),
             ("settings-snippets", { S.snippetsWindow() }),
@@ -236,17 +254,31 @@
             ("dictations-correct", { D.window(.correct) }),
             ("dictations-learned", { D.window(.learned) }),
             ("dictations-corrected", { D.window(.corrected) }),
-            ("floating-bar-learned", { B.window(.personal(B.personal("learned"))) }),
-            ("floating-bar-teach-confirm", { B.window(.personal(B.personal("teach-confirm"))) }),
-            ("floating-bar-teach-needs-selection", { B.window(.personal(B.personal("teach-needs-selection"))) }),
-            ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
-            ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
-            ("island-learned", { IslandFixtures.window(B.personal("learned")) }),
-            ("island-teach-confirm", { IslandFixtures.window(B.personal("teach-confirm")) }),
-            ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
-            ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
-            ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
+            ("notification-toast-learned", { personalToastWindow(.learned(term: "Siobhan", alias: "Shivon")) }),
+            ("notification-toast-teach-confirm", { personalToastWindow(.teachHaloConfirm(text: "Mairéad")) }),
+            ("notification-toast-teach-needs-selection", { personalToastWindow(.teachHaloNeedsSelection) }),
+            ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
+            ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
         ]
+
+        private static func dictionaryRefusalWindow() -> NSWindow {
+            let window = SettingsFixtures.dictionaryWindow()
+            let notice = SettingsPaneOutcome.refused(.words, .unsupportedFormat).notice
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
+            precondition(WindowNotificationToast().show(toast, id: UUID(), in: window))
+            return window
+        }
+
+        private static func personalToastWindow(_ notice: PersonalNotice.Kind) -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let toast = NotificationToast(
+                message: notice.message, actionTitle: notice.actionTitle, actionHint: notice.actionHint,
+                onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
 
         private static func legal(_ name: String) -> String {
             LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."
@@ -267,7 +299,6 @@
         private typealias L = LibraryFixtures
         private typealias D = DictationsFixtures
         private typealias LM = LanguageModelFixtures
-        private typealias B = FloatingBarFixtures
 
         private enum SnapshotError: String, Error {
             case relativeFolder

@@ -54,10 +54,13 @@ public struct DiagnosticsViewState: Sendable, Equatable {
     public struct Fix: Sendable, Equatable {
         public var id: String
         public var title: String
+        /// A symbol before the title, `arrow.up.forward.app` for a fix that leaves Halo.
+        public var symbol: String?
 
-        public init(id: String, title: String) {
+        public init(id: String, title: String, symbol: String? = nil) {
             self.id = id
             self.title = title
+            self.symbol = symbol
         }
     }
 

@@ -10,6 +10,8 @@ enum DiagnosticsFix: Equatable {
     case open(SystemSettingsPane)
     case quitAndReopen
     case install(ModelSpec.ID)
+    /// System Settings › Menu Bar, for Halo's icon parked behind the camera (improve-notch-island D7).
+    case openMenuBar
 
     var id: String {
         switch self {
@@ -17,6 +19,7 @@ enum DiagnosticsFix: Equatable {
         case .open(let pane): "open.\(pane.rawValue)"
         case .quitAndReopen: "quitAndReopen"
         case .install(let model): "install.\(model)"
+        case .openMenuBar: "openMenuBar"
         }
     }
 
@@ -25,6 +28,8 @@ enum DiagnosticsFix: Equatable {
             self = .requestMicrophone
         } else if id == "quitAndReopen" {
             self = .quitAndReopen
+        } else if id == "openMenuBar" {
+            self = .openMenuBar
         } else if id.hasPrefix("open."), let pane = SystemSettingsPane(rawValue: String(id.dropFirst(5))) {
             self = .open(pane)
         } else if id.hasPrefix("install.") {
@@ -52,6 +57,8 @@ struct DiagnosticsInputs: Equatable {
     var key: DictationKey = .fn
     /// The key listener's own state (add-dictation D13).
     var listener: ListenerState = .off
+    /// Halo's status item is parked behind the camera housing (improve-notch-island D7).
+    var menuBarIconHidden = false
 
     // MARK: View state
 
@@ -65,7 +72,12 @@ struct DiagnosticsInputs: Equatable {
                     rows: [inputs.microphoneRow, inputs.typingRow, inputs.hotkeyRow]),
                 Section(title: titles[1], rows: [inputs.globeRow, inputs.secureInputRow]),
                 Section(title: titles[2], rows: ModelRegistry.onboarding.map(inputs.modelRow) + [inputs.speechRow]),
-                Section(title: titles[3], rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]),
+                Section(
+                    title: titles[3],
+                    rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]
+                        + [inputs.menuBarRow].compactMap {
+                            $0
+                        }),
             ],
             checkedAt: inputs.checkedAt
         )
@@ -248,6 +260,17 @@ struct DiagnosticsInputs: Equatable {
 
     private var macOSRow: Row {
         Row(id: "macos", name: "macOS", status: .info, words: "\(report.osVersion) · \(report.regime.typingListName)")
+    }
+
+    /// Only while the status item is hidden behind the camera (D7 (3)).
+    private var menuBarRow: Row? {
+        guard menuBarIconHidden else { return nil }
+        return Row(
+            id: "menuBarIcon", name: "Menu bar icon", status: .attention, words: "Hidden",
+            consequence: StatusItemPlacement.hiddenLine,
+            fix: .init(
+                id: DiagnosticsFix.openMenuBar.id, title: StatusItemPlacement.linkTitle,
+                symbol: StatusItemPlacement.linkSymbol))
     }
 
     private var clipboardRow: Row {

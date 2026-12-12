@@ -4,7 +4,7 @@ import CoreGraphics
 import HaloPlatform
 import HaloUI
 
-/// Full-screen read for the hover gate (design.md R10). Runs on `AXReader`'s serial thread.
+/// Full-screen read for hover and notices. Runs on `AXReader`'s serial thread.
 /// Sets a 0.1 s messaging timeout on the application element and on the focused window it returns.
 /// Never calls `AXUIElementSetMessagingTimeout` on the system-wide element.
 enum IslandFullScreenProbe: Sendable {
@@ -14,7 +14,7 @@ enum IslandFullScreenProbe: Sendable {
         AXMessaging.prepare(application)
         var raw: CFTypeRef?
         let copied = AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &raw)
-        guard copied == .success, let raw else { return .timeout }
+        guard copied == .success, let raw else { return windowListFact(pid: pid, screen: screen) }
         let window = raw as! AXUIElement
         AXMessaging.prepare(window)
         var flag: CFTypeRef?
@@ -24,20 +24,22 @@ enum IslandFullScreenProbe: Sendable {
             if let number = flag as? NSNumber { return number.boolValue ? .attributeTrue : .normalWindow }
             return .normalWindow
         }
-        return .attributeMissing(fullWidth: covers(pid: pid, screen: screen))
+        return windowListFact(pid: pid, screen: screen)
     }
 
-    /// Width fallback when the full-screen attribute is missing. Bounds only; window names are not read.
-    nonisolated private static func covers(pid: pid_t, screen: CGRect) -> Bool {
+    /// With no AX answer (including without a typing grant), use only on-screen window bounds.
+    nonisolated private static func windowListFact(pid: pid_t, screen: CGRect) -> IslandFullScreenFact {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
-            return false
+            return .timeout
         }
-        for row in info {
-            guard let owner = row[kCGWindowOwnerPID as String] as? Int, pid_t(owner) == pid else { continue }
-            guard let box = row[kCGWindowBounds as String] as? [String: Any] else { continue }
-            let width = (box["Width"] as? NSNumber)?.doubleValue ?? 0
-            if width >= Double(screen.width) - 2 { return true }
+        let covered = info.contains { row in
+            guard row[kCGWindowOwnerPID as String] as? Int == Int(pid),
+                row[kCGWindowLayer as String] as? Int == 0,
+                let box = row[kCGWindowBounds as String] as? NSDictionary,
+                let bounds = CGRect(dictionaryRepresentation: box as CFDictionary)
+            else { return false }
+            return bounds.contains(screen.insetBy(dx: 2, dy: 2))
         }
-        return false
+        return .attributeMissing(fullWidth: covered)
     }
 }

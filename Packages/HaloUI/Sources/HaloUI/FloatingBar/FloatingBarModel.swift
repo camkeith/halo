@@ -1,4 +1,5 @@
-import CoreGraphics
+import AppKit
+import CoreText
 import Foundation
 
 /// Timings for the floating bar. Listening loudness is already smoothed by capture
@@ -38,134 +39,8 @@ public enum FloatingBarKind: Equatable, Sendable {
     case writing(labeled: Bool)
     case ready(labeled: Bool)
     case paused(labeled: Bool)
-    case notice(FloatingBarNotice)
-}
-
-/// A notice the bar can show: a dictation failure (`nothingHeard` is not a notice), the launch's recovered
-/// dictations (add-dictation-history D4, D13), or what learning and Teach Halo did (add-personalization D17).
-public enum FloatingBarNotice: Equatable, Sendable {
-    case copiedInstead(appName: String?)
-    /// `saved` when the dictation is kept in Dictations (history on and the library open).
-    case noTextField(saved: Bool)
-    /// Launch recovery transcribed `count` dictations.
-    case recovered(count: Int)
-    case focusChanged
-    case pausedTooLong
-    case interrupted
-    case secureField
-    case microphoneUnavailable
-    case noSpeechEngine
-    case transcriptionFailed
-    /// Halo learned a spelling, or Teach Halo added a word, with the miss it will replace when there is one (D12,
-    /// D13). Undo reverses that change.
-    case learned(term: String, alias: String?)
-    /// Clipboard text Teach Halo offers to add; nothing is stored until Add (D13 step 2).
-    case teachHaloConfirm(text: String)
-    case teachHaloNeedsSelection
-    case teachHaloNeedsCopy
-    case teachHaloTooLong
-    /// Teach Halo found the word (and its alias) already in the dictionary: nothing was added.
-    case teachHaloKnown(term: String)
-    /// The library is locked, so Teach Halo stored nothing.
-    case teachHaloLocked
-    /// The store refused the word.
-    case teachHaloFailed
-
-    public var message: String {
-        switch self {
-        case .copiedInstead(let appName):
-            if let appName, !appName.isEmpty {
-                "Couldn't type into \(appName). Copied instead."
-            } else {
-                "Copied. Press \u{2318}V to paste."
-            }
-        case .noTextField(let saved):
-            saved ? "No text field. Saved to Dictations." : "No text field. Copied instead."
-        case .recovered(let count):
-            count == 1 ? "Recovered 1 dictation." : "Recovered \(count) dictations."
-        case .focusChanged:
-            "Not inserted: you switched apps. Use Paste Last Transcript."
-        case .pausedTooLong:
-            "Paused too long, so not inserted. Use Paste Last Transcript."
-        case .interrupted:
-            "Interrupted by sleep. Use Paste Last Transcript."
-        case .secureField:
-            "Not typed into a password field."
-        case .microphoneUnavailable:
-            "Microphone unavailable."
-        case .noSpeechEngine:
-            "The speech model isn't ready yet."
-        case .transcriptionFailed:
-            "Couldn't transcribe that."
-        case .learned(let term, let alias):
-            if let alias {
-                "Halo will write \u{201C}\(term)\u{201D} for \u{201C}\(alias)\u{201D}."
-            } else {
-                "Added \u{201C}\(term)\u{201D} to your dictionary."
-            }
-        case .teachHaloConfirm(let text):
-            "Add \u{201C}\(text)\u{201D} to your dictionary?"
-        case .teachHaloNeedsSelection:
-            "Select a word, then use Teach Halo."
-        case .teachHaloNeedsCopy:
-            "Copy the word, then use Teach Halo."
-        case .teachHaloTooLong:
-            "Teach Halo works on a word or a name, up to three words."
-        case .teachHaloKnown(let term):
-            "\u{201C}\(term)\u{201D} is already in your dictionary."
-        case .teachHaloLocked:
-            "Halo's library is locked, so it can't add words right now."
-        case .teachHaloFailed:
-            "Couldn't add that word to your dictionary."
-        }
-    }
-
-    /// A second line, when the message itself does not already say what to do.
-    public var detail: String? {
-        switch self {
-        case .copiedInstead(let appName):
-            if let appName, !appName.isEmpty { "Press \u{2318}V to paste." } else { nil }
-        default:
-            nil
-        }
-    }
-
-    /// The notice's one action: "Open" when it leads to Dictations, "Undo" for what Halo learned, "Add" for a
-    /// confirmation; nil for the rest.
-    public var actionTitle: String? {
-        switch self {
-        case .noTextField(let saved): saved ? "Open" : nil
-        case .recovered: "Open"
-        case .learned: "Undo"
-        case .teachHaloConfirm: "Add"
-        default: nil
-        }
-    }
-
-    /// What the action does, for VoiceOver.
-    public var actionHint: String? {
-        switch self {
-        case .noTextField(saved: true), .recovered: "Opens Dictations"
-        case .learned: "Undoes this change to your dictionary"
-        case .teachHaloConfirm: "Adds it to your dictionary"
-        default: nil
-        }
-    }
-
-    /// "Cancel" beside a confirmation's action; nil for the rest.
-    public var cancelTitle: String? {
-        if case .teachHaloConfirm = self { "Cancel" } else { nil }
-    }
-
-    public var status: HealthStatus {
-        switch self {
-        case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
-            .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
-            .info
-        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed: .problem
-        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .teachHaloLocked: .attention
-        }
-    }
+    /// One of Halo's notices, the same value the notch draws (improve-notch-island D16).
+    case notice(HaloNotice)
 }
 
 /// One observation of dictation, plus the clock and the Reduce Motion flag.
@@ -176,7 +51,8 @@ public struct FloatingBarInput: Equatable, Sendable {
         case paused
         case finalizing
         case inserted
-        case failed(FloatingBarNotice)
+        /// A notice for the bar's card (improve-notch-island D16).
+        case notice(HaloNotice)
     }
 
     public var kind: Kind
@@ -184,12 +60,15 @@ public struct FloatingBarInput: Equatable, Sendable {
     public var levelDBFS: Double
     public var reduceMotion: Bool
     public var at: Date
+    /// Keep the live mark but omit the reading and controls for the hidden-status-item fallback.
+    public var markOnly: Bool
 
-    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date) {
+    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date, markOnly: Bool = false) {
         self.kind = kind
         self.levelDBFS = levelDBFS
         self.reduceMotion = reduceMotion
         self.at = at
+        self.markOnly = markOnly
     }
 }
 
@@ -203,6 +82,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var startedAt: Date?
     public var frozenElapsed: TimeInterval?
     public var finalizingSince: Date?
+    public fileprivate(set) var markOnly = false
 
     public init(
         kind: FloatingBarKind = .hidden,
@@ -226,6 +106,12 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     public var size: CGSize { FloatingBarFrame.size(for: kind) }
 
+    /// The notice on the card, or nil when the bar shows a dictation.
+    public var notice: HaloNotice? {
+        if case .notice(let notice) = kind { return notice }
+        return nil
+    }
+
     public func elapsed(at date: Date) -> TimeInterval {
         if let frozenElapsed { return max(0, frozenElapsed) }
         guard let startedAt else { return 0 }
@@ -233,6 +119,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     }
 
     public func showsTimer(at date: Date) -> Bool {
+        guard !markOnly else { return false }
         switch kind {
         case .paused:
             return true
@@ -245,7 +132,8 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     /// Visible label. Push-to-talk listening and writing keep it off the bar; VoiceOver still has one.
     public var visibleLabel: String? {
-        switch kind {
+        guard !markOnly else { return nil }
+        return switch kind {
         case .listening(let labeled): labeled ? "Listening" : nil
         case .writing(let labeled): labeled ? "Writing" : nil
         case .paused: "Paused"
@@ -259,7 +147,8 @@ public struct FloatingBarModel: Equatable, Sendable {
         case .writing: "Writing"
         case .paused: "Dictation paused"
         case .ready: "Text inserted"
-        case .notice(let notice): notice.message
+        case .notice(let notice):
+            [notice.accessibilityTitle, notice.accessibilityDetail].compactMap { $0 }.joined(separator: " ")
         case .hidden: ""
         }
     }
@@ -272,7 +161,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     }
 
     public func showsPause(hovering: Bool) -> Bool {
-        switch kind {
+        guard !markOnly else { return false }
+        return switch kind {
         case .listening(let labeled): labeled || hovering
         case .paused: true
         case .writing, .ready, .notice, .hidden: false
@@ -280,7 +170,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     }
 
     public func showsHide(hovering: Bool) -> Bool {
-        switch kind {
+        guard !markOnly else { return false }
+        return switch kind {
         case .listening(let labeled), .writing(let labeled), .ready(let labeled):
             labeled || hovering
         case .paused: true
@@ -340,7 +231,11 @@ public enum FloatingBarFrame {
     public static let barHeight: CGFloat = 36
     public static let narrowWidth: CGFloat = 112
     public static let labeledWidth: CGFloat = 236
+    /// The notice card's width and its smallest height; it grows to `noticeMaxHeight` for two-line text.
     public static let noticeSize = CGSize(width: 320, height: 56)
+    public static let noticeMaxHeight: CGFloat = 96
+    /// 320 − 2 × 12 padding − 28 mark − 8 − 28 action − 8 (improve-notch-island D16).
+    public static let noticeTextColumn: CGFloat = 224
     public static let edgeMargin = HaloTokens.Spacing.md
     /// Room so the bar's shadow is not clipped by the panel.
     public static let shadowMargin: CGFloat = 16
@@ -353,9 +248,34 @@ public enum FloatingBarFrame {
             CGSize(width: labeled ? labeledWidth : narrowWidth, height: barHeight)
         case .paused:
             CGSize(width: labeledWidth, height: barHeight)
-        case .notice:
-            noticeSize
+        case .notice(let notice):
+            CGSize(width: noticeSize.width, height: noticeHeight(for: notice))
         }
+    }
+
+    /// Lines the card gives the title and the detail in its 224 pt column (SF 13 Medium, SF 12).
+    public static func noticeLines(for notice: HaloNotice) -> (title: Int, detail: Int) {
+        let title = lineCount(notice.title, NSFont.systemFont(ofSize: 13, weight: .medium))
+        let detail = notice.detail.map { lineCount($0, NSFont.systemFont(ofSize: 12)) } ?? 0
+        return (title, detail)
+    }
+
+    /// The card grows from 56 to at most 96 pt: 8 pt above and below, the title (16 pt lines), the detail
+    /// (15 pt lines) and the action's verb as a caption line (14 pt), 2 pt apart.
+    public static func noticeHeight(for notice: HaloNotice) -> CGFloat {
+        let lines = noticeLines(for: notice)
+        var text = CGFloat(min(lines.title, 2)) * 16
+        if lines.detail > 0 { text += 2 + CGFloat(min(lines.detail, 2)) * 15 }
+        if notice.action != nil { text += 2 + 14 }
+        return min(max(text + 16, noticeSize.height), noticeMaxHeight)
+    }
+
+    static func lineCount(_ text: String, _ font: NSFont, width: CGFloat = noticeTextColumn) -> Int {
+        let attributed = NSAttributedString(string: text, attributes: [.font: font])
+        let setter = CTFramesetterCreateWithAttributedString(attributed)
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 10_000), transform: nil)
+        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), path, nil)
+        return CFArrayGetCount(CTFrameGetLines(frame))
     }
 
     /// Bottom-center of `usable`, 12 pt up. Moves above `avoiding` when that rect would cover the bar,
@@ -414,6 +334,7 @@ public enum FloatingBarReducer {
     public static func step(_ model: FloatingBarModel, _ input: FloatingBarInput) -> FloatingBarModel {
         var next = model
         next.reduceMotion = input.reduceMotion
+        next.markOnly = input.markOnly
         let fraction = fillFraction(input.levelDBFS)
         switch input.kind {
         case .idle:
@@ -458,7 +379,7 @@ public enum FloatingBarReducer {
             next.showStreak = false
             next.finalizingSince = nil
             next.fill = FloatingBarMotion.lowerLobeFraction
-        case .failed(let notice):
+        case .notice(let notice):
             next.kind = .notice(notice)
             next.showStreak = false
             next.finalizingSince = nil

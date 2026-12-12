@@ -1,11 +1,11 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloModels
 import HaloUI
 import Testing
 
 @testable import Halo
+@testable import HaloData
 
 /// The live main window model (add-library-views D1, D3, D9, D12, D14, D20): search ordering, menu commands and
 /// their validation, Copy, Undo and Redo through the window's undo manager, and the unavailable state. Stores are
@@ -350,6 +350,10 @@ import Testing
         let erased = try await store.store.insertNote(title: "Old", body: "a", createdAt: LibraryFixtures.now)
         let kept = try await store.store.insertNote(title: "Plan", body: "b", createdAt: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
 
         model.makeActions().tagNotes([erased, kept], "review")
         try await waitUntil { undo.canUndo }
@@ -357,10 +361,9 @@ import Testing
         try await store.store.deleteNoteNow(id: erased)
 
         undo.undo()
-        try await waitUntil { model.state.alert != nil }
-        #expect(model.state.alert == .undoUnavailable("This change can't be undone because a note in it was erased."))
-        #expect(model.state.alert?.isNotice == true)
-        #expect(model.state.copy(for: .undoKeptLaterChange).confirm == "OK")
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["Nothing was undone This change can't be undone because a note in it was erased."])
+        #expect(model.state.alert == nil)
         #expect(!undo.canRedo)
         #expect(try await store.store.tags().first?.noteCount == 1)
     }
@@ -373,14 +376,129 @@ import Testing
         let note = try await store.store.insertNote(title: "Plan", body: "a", createdAt: LibraryFixtures.now)
         try await store.store.tagNotes(ids: [note], path: "project/halo", at: LibraryFixtures.now)
         let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
         try await store.store.tagNotes(ids: [note], path: "work/halo", at: LibraryFixtures.now)
+        let tagPathsBefore = try await store.store.tags().map(\.path).sorted()
         let project = try #require(try await store.store.tags().first { $0.path == "project/halo" }).id
 
         model.makeActions().renameTag(project, "work/halo")
-        try await waitUntil { model.state.alert != nil }
-        #expect(model.state.alert == .changeNotMade("Another tag already has one of the new names."))
-        #expect(model.state.alert?.isNotice == true)
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["This change wasn't made Another tag already has one of the new names."])
+        #expect(model.state.alert == nil)
+        #expect(try await store.store.tags().map(\.path).sorted() == tagPathsBefore)
         #expect(!undo.canUndo)
+    }
+
+    @Test func undoOfGroupedTrashRetainsRedoForSurvivingNote() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let purged = try await store.store.insertNote(title: "Private first", body: "", createdAt: LibraryFixtures.now)
+        let surviving = try await store.store.insertNote(
+            title: "Private second", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        model.host.postOutcome = { outcomes.append($0) }
+        model.moveToTrash([purged, surviving])
+        try await waitUntil { undo.canUndo }
+        try await store.store.deleteNoteNow(id: purged)
+        undo.undo()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.revertUnavailable(.undo, .erased, partial: true)])
+        #expect(try await store.store.libraryRows(.note).map(\.id) == [surviving])
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { try await store.store.trashRows().map(\.id) == [surviving] }
+        #expect(outcomes.count == 1)
+    }
+
+    @Test func thrownGroupedUndoPreservesOnlyTheCommittedInverse() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let blocked = try await store.store.insertNote(
+            title: "Blocked fixture", body: "", createdAt: LibraryFixtures.now)
+        let restored = try await store.store.insertNote(
+            title: "Restored fixture", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        model.moveToTrash([blocked, restored])
+        try await waitUntil { undo.canUndo }
+        try await store.store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER refuse_fixture_restore BEFORE UPDATE OF trashed_at ON note
+                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS NULL
+                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                    """)
+        }
+
+        undo.undo()
+        try await waitUntil { !announcements.isEmpty }
+        #expect(announcements == ["Part of this change was undone Halo couldn't undo the rest of the change."])
+        #expect(try await store.store.trashRows().map(\.id) == [blocked])
+        #expect(try await store.store.libraryRows(.note).map(\.id) == [restored])
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { try await Set(store.store.trashRows().map(\.id)) == [blocked, restored] }
+        #expect(announcements.count == 1)
+    }
+
+    @Test func redoOfPurgedNoteReportsRedoAndLeavesNoUndo() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let note = try await store.store.insertNote(title: "Private", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var outcomes: [NoticeCatalog.LibraryOutcome] = []
+        model.host.postOutcome = { outcomes.append($0) }
+        model.moveToTrash([note])
+        try await waitUntil { undo.canUndo }
+        undo.undo()
+        try await waitUntil { try await store.store.trashRows().isEmpty }
+        try await store.store.deleteNoteNow(id: note)
+        undo.redo()
+        try await waitUntil { !outcomes.isEmpty }
+        #expect(outcomes == [.revertUnavailable(.redo, .erased, partial: false)])
+        #expect(outcomes.map(NoticeCatalog.library).first?.title == "Nothing was redone")
+        #expect(!undo.canUndo)
+    }
+
+    @Test func undoKeepsALaterMoveAndRedoesOnlyTheRevertedMove() async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        for name in ["Work", "Archive"] {
+            try await store.store.createFolder(name: name, parentID: nil, at: LibraryFixtures.now)
+        }
+        let folders = try await store.store.folders()
+        let work = try #require(folders.first { $0.name == "Work" }).id
+        let archive = try #require(folders.first { $0.name == "Archive" }).id
+        let first = try await store.store.insertNote(title: "First", body: "", createdAt: LibraryFixtures.now)
+        let second = try await store.store.insertNote(title: "Second", body: "", createdAt: LibraryFixtures.now)
+        let (model, undo) = await notesModel(store)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        model.makeActions().fileNotes([first, second], work)
+        try await waitUntil { undo.canUndo }
+        try await store.store.fileNotes(ids: [first], folderID: archive, at: Date())
+        undo.undo()
+        try await waitUntil { !announcements.isEmpty }
+        #expect(
+            announcements == [
+                "Part of this change was kept It changed again afterward, so Undo left the newer version."
+            ])
+        try await waitUntil { model.state.snapshot.notes.first { $0.id == first }?.folderID == archive }
+        #expect(model.state.snapshot.notes.first { $0.id == second }?.folderID == nil)
+        #expect(undo.canRedo)
+        undo.redo()
+        try await waitUntil { model.state.snapshot.notes.first { $0.id == second }?.folderID == work }
+        #expect(model.state.snapshot.notes.first { $0.id == first }?.folderID == archive)
+        #expect(announcements.count == 1)
     }
 
     // MARK: Load states (D20)
@@ -505,7 +623,7 @@ actor SearchStub {
         self.holdFirst = holdFirst
     }
 
-    nonisolated var search: LibrarySearch {
+    nonisolated var search: Halo.LibrarySearch {
         { [self] query, _, _, _ in await self.answer(query) }
     }
 

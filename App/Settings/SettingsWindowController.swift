@@ -23,6 +23,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var personalization: PersonalizationSettings
         /// The dictionary and snippets once the library is open; nil before, or while it is locked.
         var personalStore: @MainActor () -> PersonalizationStore?
+        var postPaneOutcome: @MainActor (SettingsPaneOutcome) -> Void = { _ in }
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
         var alwaysOn: AlwaysOnSettings
@@ -45,6 +46,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var makeCapture: @MainActor () -> any MicrophoneCapturing
         var loginItem: LoginItem
         var recorder: @MainActor (DictationSettingsViewState.Shortcut) -> AnyView
+        /// The recorded chords, for the Notch footers that name them.
+        var shortcuts: @MainActor () -> ShortcutLookup = { .fixed() }
         var openPane: @MainActor (SystemSettingsPane) -> Void
         var requestMicrophone: @MainActor () async -> Void
         var showDiagnostics: @MainActor () -> Void
@@ -82,18 +85,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     ) -> NSWindow {
         let size = contentSize
         let tabs = SettingsTabViewController()
-        tabs.tabStyle = .toolbar
-        for pane in panes {
-            tabs.symbols[pane.label] = pane.symbol
-            tabs.addTabViewItem(item(pane.view, label: pane.label, symbol: pane.symbol, size: size))
-        }
-        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        tabs.tabStyle = .toolbar
+        let selection = tabs.selection
+        for pane in panes {
+            tabs.symbols[pane.label] = pane.symbol
+            let content = window.contentWithToast(pane.view) { selection.label == pane.label }
+            tabs.addTabViewItem(item(content, label: pane.label, symbol: pane.symbol, size: size))
+        }
+        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
         window.delegate = delegate
         window.toolbarStyle = .preference
         // Without it macOS 26 draws the preference toolbar over an opaque band with a hairline, whatever scrolls
@@ -160,11 +165,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     }
                 },
                 cancelBoosting: { coordinator?.cancel(boosting) },
-                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) }))
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
+                postOutcome: sources.postPaneOutcome))
         snippets = SnippetsPaneModel(
             environment: SnippetsPaneModel.Environment(
                 store: sources.personalStore,
-                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) }))
+                chooseFile: { [weak self] in await self?.chooseImportFile(snippets: true) },
+                postOutcome: sources.postPaneOutcome))
         dictionary.undoManager = undoManager
         snippets.undoManager = undoManager
     }
@@ -191,6 +198,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    /// The window is on screen showing the pane `label` (`NoticeCenter`'s suppression, improve-notch-island D16).
+    func showsTab(_ label: String) -> Bool {
+        guard let window, window.isVisible, let tabs = window.contentViewController as? NSTabViewController,
+            tabs.tabViewItems.indices.contains(tabs.selectedTabViewItemIndex)
+        else { return false }
+        return tabs.tabViewItems[tabs.selectedTabViewItemIndex].label == label
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
@@ -224,6 +239,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        dictionary.cancelImport()
+        snippets.cancelImport()
         isKey = false
         updateMeter()
         speechTask?.cancel()
@@ -234,7 +251,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private func makeLiveWindow() -> NSWindow {
         let panes = [
-            Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
+            Tab(
+                label: "General", symbol: "gearshape",
+                view: AnyView(GeneralHost(live: live, settings: sources.settings, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -266,7 +285,23 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 live.loginItem = sources.loginItem.status()
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
-            rerunSetup: { [weak self] in self?.sources.resetOnboarding() })
+            rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
+            openMenuBarSettings: {
+                if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
+            },
+            setShowAttention: { [settings = sources.settings] in settings.showAttentionNotices = $0 },
+            setShowBackground: { [settings = sources.settings] in settings.showBackgroundNotices = $0 },
+            setKeepNotices: { [settings = sources.settings] keep in
+                settings.keepNoticesOnScreen = KeepNoticesOnScreen(rawValue: keep.rawValue) ?? .standard
+            },
+            setAnnounceListening: { [settings = sources.settings] value in
+                settings.announceListening = AnnounceListening(rawValue: value.rawValue) ?? .headphonesElseTone
+            })
+    }
+
+    /// A recorded chord changed: the footers that name it read it again (chords are not observable).
+    func shortcutsChanged() {
+        live.shortcutsRevision += 1
     }
 
     var dictationActions: DictationSettingsActions {
@@ -289,6 +324,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             setShowHaloIn: { settings.showHaloIn = $0.rawValue },
             setShowLatency: { settings.showLatency = $0 },
             setShowLastDictation: { settings.showLastDictation = $0 },
+            setOpenNotch: { settings.notchOpenOn = NotchOpenOn(rawValue: $0.rawValue) ?? .hover },
+            setTrackpadFeedback: { settings.trackpadFeedback = $0 },
+            setShowRecentDictations: { settings.showRecentDictations = $0 },
             setCleanupEnabled: { cleanup.enabled = $0 },
             setCleanupStyle: { style in cleanup.style = CleanupStyle(rawValue: style.rawValue) ?? .standard },
             setCleanupLists: { cleanup.lists = $0 },
@@ -493,14 +531,30 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    /// Bumped when a recorded chord changes, so the panes that name a chord draw again.
+    var shortcutsRevision = 0
 }
 
 private struct GeneralHost: View {
     let live: SettingsLive
+    let settings: DictationSettings
     let actions: GeneralSettingsActions
 
     var body: some View {
-        GeneralSettingsView(state: GeneralSettingsViewState(loginItem: live.loginItem), actions: actions)
+        GeneralSettingsView(
+            state: GeneralSettingsViewState(
+                loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
+                notices: Self.notices(settings)),
+            actions: actions)
+    }
+
+    /// The Notices rows from the stored settings (improve-notch-island D20).
+    static func notices(_ settings: DictationSettings) -> GeneralSettingsViewState.Notices {
+        GeneralSettingsViewState.Notices(
+            showAttention: settings.showAttentionNotices, showBackground: settings.showBackgroundNotices,
+            keep: GeneralSettingsViewState.KeepNotices(rawValue: settings.keepNoticesOnScreen.rawValue) ?? .standard,
+            announceListening: GeneralSettingsViewState.AnnounceListening(
+                rawValue: settings.announceListening.rawValue) ?? .headphonesElseTone)
     }
 }
 
@@ -518,7 +572,9 @@ private struct DictationHost: View {
             ultraDownloading: sources.ultraDownloading(),
             level: live.level, cleanup: sources.cleanup, apps: sources.apps,
             cleanupModel: sources.coordinator?.readiness[ModelRegistry.s1MiniQ4KM.id],
-            lowPower: sources.lowPower.isOn)
+            lowPower: sources.lowPower.isOn, historyOn: sources.history.state.keep != DictationKeep.off.rawValue,
+            shortcuts: sources.shortcuts())
+        let _ = live.shortcutsRevision
         DictationSettingsView(
             state: SettingsInputs.makeState(inputs), actions: actions, recorder: sources.recorder,
             appIcon: SettingsInputs.appIcon)

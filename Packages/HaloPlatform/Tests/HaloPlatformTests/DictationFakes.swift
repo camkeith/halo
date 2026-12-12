@@ -500,6 +500,10 @@ final class DictationRig {
     /// What the controller reported learning from the same field.
     var learnedPairs: [(id: UUID, pairs: [LearnedPair])] = []
     var announcements: [String] = []
+    /// The announcer's cached output route and VoiceOver flag, and the tones it played.
+    var headphones = true
+    var voiceOver = false
+    private(set) var tones = 0
     var scope = ControlScope.full
     /// Whether the frontmost app is trusted for Halo (the per-target check the context read needs).
     var trusted = true
@@ -512,7 +516,10 @@ final class DictationRig {
     private var tick: UInt64 = 1_000_000
     private(set) var controller: DictationController!
 
-    init(timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none) {
+    init(
+        timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none,
+        pasteboard: (any PasteboardWriting)? = nil
+    ) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
         cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
@@ -522,7 +529,7 @@ final class DictationRig {
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         // Weak captures: a controller task can run after its test returned and freed the rig.
         let inserter = TextInserter(
-            accessibility: ax, pasteboard: FakePasteboard(world: world), snapshotter: snapshotter,
+            accessibility: ax, pasteboard: pasteboard ?? FakePasteboard(world: world), snapshotter: snapshotter,
             poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
@@ -556,7 +563,13 @@ final class DictationRig {
                     return active
                 },
                 voiceOverRunning: { false },
-                announcer: Announcer { [weak self] in self?.announcements.append($0) },
+                announcer: DictationAnnouncer(
+                    post: { [weak self] in self?.announcements.append($0.text) },
+                    playTone: { [weak self] in self?.tones += 1 },
+                    isVoiceOverEnabled: { [weak self] in self?.voiceOver ?? false },
+                    isHeadphones: { [weak self] in MainActor.assumeIsolated { self?.headphones ?? false } },
+                    setting: { [settings] in settings.announceListening },
+                    clock: clock),
                 clock: clock,
                 timebase: timebase,
                 history: history,

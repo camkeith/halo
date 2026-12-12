@@ -15,7 +15,9 @@ public enum InsertionVerification: String, Sendable { case verified, unverified 
 public enum CopyReason: String, Sendable { case typingOff, appNotAllowed, noTextField, couldNotType }
 
 /// Why the words wait for Paste Last only.
-public enum HoldReason: String, Sendable { case focusChanged, pausedTooLong, secureField, interrupted }
+public enum HoldReason: String, Sendable {
+    case focusChanged, pausedTooLong, secureField, interrupted, clipboardUnavailable, pasteboardRejected
+}
 
 /// How a dictation failed to reach the field.
 public enum DictationFailure: Sendable, Equatable {

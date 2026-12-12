@@ -119,7 +119,11 @@ import Testing
         #expect(try await store.dictationCount(createdBefore: Date().addingTimeInterval(60)) == 2)
         #expect(try await store.dictationAudioCount(createdBefore: Date().addingTimeInterval(60)) == 2)
 
-        try await store.deleteAllDictations()
+        let live = UUID()
+        try await beginJournal(store, id: live)
+        let deleted = try await store.deleteAllDictations()
+        #expect(deleted == [first, session.uuidString.lowercased()])
+        #expect(try await store.dictation(id: live.uuidString.lowercased())?.state == .recording)
         #expect(try await store.dictationSummaries(before: nil, limit: 10).isEmpty)
         #expect(try await store.meetingTitle(id: meeting) == "Standup")
         #expect(try await store.noteBody(id: note) == "keep me\n")
@@ -127,7 +131,7 @@ import Testing
         let recordings = try await store.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM recording") ?? -1
         }
-        #expect(recordings == 0)
+        #expect(recordings == 1)
     }
 
     @Test func appendDuringALongReadKeepsFramesIntact() async throws {

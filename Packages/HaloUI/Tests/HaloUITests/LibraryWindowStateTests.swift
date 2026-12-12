@@ -167,10 +167,6 @@ import Testing
                 == "A tag named 'work/halo' already exists.")
         #expect(OrganizationRules.renameTagError("home", tags: nested, except: "p") == nil)
         #expect(OrganizationRules.renameTagError("Project", tags: nested, except: "p") == nil)
-        let notice = LibraryWindowState().copy(for: .changeNotMade("Reason."))
-        #expect(notice.title == "This change wasn't made")
-        #expect(notice.confirm == "OK")
-        #expect(LibraryAlert.changeNotMade("Reason.").isNotice)
     }
 
     @Test func loadingDrawsNothingThenSkeleton() {
