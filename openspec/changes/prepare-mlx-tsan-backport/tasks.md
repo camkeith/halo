@@ -10,6 +10,8 @@ Architecture fixtures verify that contradictory architecture and platform overri
 
 The preparation regressions also exercise all outer checkouts present with an empty MLX gitlink. A pinned local Xcode 26.0.1 probe confirmed that frozen resolution can reuse the wrapper without initializing the gitlink. Recovery restores only the verified, empty gitlink and refuses unrelated contents. Query, dry-run and extra action arguments are refused before changing warm artifacts. Nine build-driver tests passed, including supported build settings, parallelism and test selection.
 
+Release-pipeline composition `f548cfc` passed the actual unsigned Release layout and the network-denied Distribution archive on Xcode 26.0.1. The archive is non-promotable, preserved the pinned input lock, and retained the MLX compiler evidence. The hosted peer and remaining unsigned Debug and Distribution layout lanes are still open for the composed head. Developer ID signing remains under the release pipeline.
+
 ## 2. Qualify the Capture candidate
 
 - [x] 2.1 Independently review the exact applied files and verify compiler dependency paths and sanitizer linkage. Run the original Generator and Loader CPU regressions twice each with zero skips and zero race reports.
