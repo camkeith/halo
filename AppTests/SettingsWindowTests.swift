@@ -224,6 +224,33 @@ import Testing
         sources.downloadChoice = choice
         sources.downloadModels = { requests.append(choice.installOrder) }
 
+        func ownsForeground() -> Bool {
+            NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+        }
+        func foregroundReport() -> String {
+            let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+            return
+                "policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive) pid=\(getpid()) frontPID=\(frontPID)"
+                + " keyWindow=\(NSApp.keyWindow?.windowNumber ?? -1)"
+        }
+        func awaitOwnership(_ ready: () -> Bool, report: () -> String) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !ready() && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            try #require(ready(), "\(report())")
+        }
+
+        let originalPolicy = NSApp.activationPolicy()
+        if originalPolicy != .regular {
+            try #require(NSApp.setActivationPolicy(.regular), "\(foregroundReport())")
+        }
+        defer {
+            if originalPolicy != .regular { #expect(NSApp.setActivationPolicy(originalPolicy)) }
+        }
+        if !ownsForeground() { NSApp.activate() }
+        try await awaitOwnership(ownsForeground, report: foregroundReport)
+
         let controller = SettingsWindowController(sources: sources)
         controller.show(tab: "Models")
         let window = try #require(controller.window)
@@ -233,7 +260,22 @@ import Testing
         let tab = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
         try #require(tab.label == "Models")
         let pane = try #require(tab.viewController?.view)
-        try await waitUntil { window.isKeyWindow && outermostScrollView(in: pane) != nil }
+        func mounted() -> Bool {
+            ownsForeground() && window.isVisible && window.isKeyWindow && NSApp.keyWindow === window
+                && tabs.tabView.selectedTabViewItem === tab && pane.window === window
+        }
+        func mountReport() -> String {
+            let selected = tabs.tabView.selectedTabViewItem
+            return foregroundReport() + " targetWindow=\(window.windowNumber) visible=\(window.isVisible)"
+                + " key=\(window.isKeyWindow) sameKey=\(NSApp.keyWindow === window)"
+                + " tab=\(selected?.label ?? "nil") sameTab=\(selected === tab) paneWindow=\(pane.window?.windowNumber ?? -1)"
+                + " attached=\(pane.window === window) hasScroll=\(outermostScrollView(in: pane) != nil)"
+        }
+        try await awaitOwnership(
+            {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return mounted() && outermostScrollView(in: pane) != nil
+            }, report: mountReport)
         let scroll = try #require(outermostScrollView(in: pane))
         let document = try #require(scroll.documentView)
         let app = AXUIElementCreateApplication(getpid())
@@ -247,9 +289,7 @@ import Testing
 
         // A grouped Form can materialize rows as they enter the viewport.
         func find(_ role: String, _ name: String) async throws -> AXUIElement? {
-            try #require(
-                window.isKeyWindow && pane.window === window && tabs.tabViewItems[tabs.selectedTabViewItemIndex] === tab
-            )
+            try #require(mounted(), "\(mountReport())")
             if let match = namedAXElement(in: windowAX, role: role, name: name) { return match }
             let page = max(scroll.documentVisibleRect.height / 2, 1)
             for y in stride(from: document.bounds.minY, through: document.bounds.maxY, by: page) {
@@ -272,7 +312,7 @@ import Testing
                 matched = element
                 return true
             }
-            try #require(window.isKeyWindow && pane.window === window)
+            try #require(mounted(), "\(mountReport())")
             return try #require(matched, "Unexpected mounted state for \(name)")
         }
 
