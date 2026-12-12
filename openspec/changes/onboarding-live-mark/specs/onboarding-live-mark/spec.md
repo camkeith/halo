@@ -94,6 +94,10 @@ After the Microphone grant, while the step's capture runs on a present device, t
 - **WHEN** the user spoke at -24 dBFS and then is silent for 3 s
 - **THEN** the verdict is still good
 
+#### Scenario: Silence after a loud burst and softer tail
+- **WHEN** the user speaks loudly, gets quieter before the loud samples leave the one-second window, and then goes silent
+- **THEN** the Too loud verdict persists through the silence, and fresh speech after the loud samples expire can change it
+
 #### Scenario: Loud input
 - **WHEN** the highest level above the gate in the last second is -8 dBFS
 - **THEN** the verdict is too loud

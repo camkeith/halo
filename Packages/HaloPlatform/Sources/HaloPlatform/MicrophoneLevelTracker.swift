@@ -31,8 +31,9 @@ public struct MicrophoneLevelTracker: Sendable {
     public mutating func update(level: Double, at now: ContinuousClock.Instant) -> MicrophoneLevelVerdict? {
         let level = level.isFinite ? level : -.infinity
         speech.removeAll { now - $0.at > Self.window }
-        if level > Self.gate { speech.append(Sample(at: now, level: level)) }
-        if let peak = speech.map(\.level).max() {
+        if level > Self.gate {
+            speech.append(Sample(at: now, level: level))
+            let peak = speech.reduce(level) { max($0, $1.level) }
             verdict = Self.band(peak)
         } else if verdict == nil {
             if let lastSound, now - lastSound > Self.window { soundSince = nil }
