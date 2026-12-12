@@ -1,5 +1,6 @@
 import AppKit
 import HaloUI
+import Observation
 import SwiftUI
 
 /// How Go to Date closed (add-date-picker D6's reasons, which the interim keeps so nothing changes at the swap).
@@ -21,8 +22,7 @@ protocol CalendarMiniMonth: AnyObject {
     func show(period: DateInterval)
 }
 
-/// The date entry the Calendar section uses until add-date-picker merges (add-calendar-views D3, D17, D29, review
-/// H2, P13). add-calendar-links deletes it and uses the shared picker; this is never a second implementation of it.
+/// The date entry controlled by the Calendar coordinator (add-calendar-views D3, D17, D29).
 protocol CalendarDatePickerProvider: AnyObject {
     var isGoToDateShown: Bool { get }
     /// Opens Go to Date below `anchor` on `day`; when it is open, closes it as a cancel. A click on the anchor that
@@ -36,6 +36,55 @@ protocol CalendarDatePickerProvider: AnyObject {
 extension CalendarDatePickerProvider {
     /// Closes Go to Date as a cancel when another calendar popover opens (D12's coordinator).
     func closeGoToDate() { closeGoToDate(restoreFocus: true) }
+}
+
+/// State for the shared picker mounted on the Calendar title. Calendar's coordinator still owns handoffs.
+@MainActor @Observable final class SharedCalendarDatePickerProvider: CalendarDatePickerProvider {
+    let control = DatePickerPopoverControl()
+    var isGoToDateShown = false
+    var state: DatePickerState
+    @ObservationIgnored private var calendar: Calendar
+    @ObservationIgnored private var now: Date
+    @ObservationIgnored private var onClose: ((CalendarGoToDateResult) -> Void)?
+
+    init(calendar: Calendar, now: Date) {
+        self.calendar = calendar
+        self.now = now
+        state = DatePickerState(mode: .date, value: nil, now: now, calendar: calendar)
+    }
+
+    func configure(calendar: Calendar, now: Date) {
+        self.calendar = calendar
+        self.now = now
+    }
+
+    func toggleGoToDate(
+        below anchor: NSView, day: Date, trigger: NSEvent?, onClose: @escaping (CalendarGoToDateResult) -> Void
+    ) {
+        if isGoToDateShown {
+            closeGoToDate(restoreFocus: true)
+        } else if !control.consumesAnchorClosingClick() {
+            state = DatePickerState(mode: .date, value: day, now: now, calendar: calendar)
+            self.onClose = onClose
+            isGoToDateShown = true
+        }
+    }
+
+    func apply(_ date: Date?) {
+        let onClose = onClose
+        self.onClose = nil
+        if let date { onClose?(.go(date)) }
+    }
+
+    func closeGoToDate(restoreFocus: Bool) {
+        control.dismiss(restoreFocus: restoreFocus)
+        isGoToDateShown = false
+        onClose = nil
+    }
+
+    func makeMiniMonth(calendar: Calendar, onGoTo: @escaping (Date) -> Void) -> any CalendarMiniMonth {
+        SystemMiniMonth(calendar: calendar, onGoTo: onGoTo)
+    }
 }
 
 /// Shows Go to Date's content; the production presenter is a transient `NSPopover`, tests pass a fake.

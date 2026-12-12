@@ -388,7 +388,7 @@ import SwiftUI
             model.occurrences[event.key] != nil,
             let root = anchor.window?.contentView, !visible.isEmpty
         else { return }
-        datePicker?.closeGoToDate()
+        datePicker?.closeGoToDate(restoreFocus: false)
         presenter.close(immediately: true)
         // The grid drops its block when access is revoked. Keep the popover attached to the window, not that block.
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
@@ -520,7 +520,7 @@ import SwiftUI
         guard !(dismissedHiddenAnchor === anchor && presenter.suppressesAnchorActivation),
             let rows = section.hiddenRowsToShow, anchor.window != nil, !anchor.visibleRect.isEmpty
         else { return }
-        datePicker?.closeGoToDate()
+        datePicker?.closeGoToDate(restoreFocus: false)
         presenter.close(immediately: true)
         section.hiddenListRows = rows
         hiddenListShown = presenter.show(
@@ -571,7 +571,7 @@ import SwiftUI
         }
         let visible = anchor.bounds.intersection(anchor.visibleRect)
         guard let root = anchor.window?.contentView, !visible.isEmpty else { return }
-        datePicker?.closeGoToDate()
+        datePicker?.closeGoToDate(restoreFocus: false)
         presenter.close(immediately: true)
         let period = model.period
         let positioning = PositioningView(frame: anchor.convert(visible, to: root))
@@ -640,7 +640,7 @@ import SwiftUI
     private func openDictationCluster(_ first: String, in model: CalendarModel, calendar: Calendar, at anchor: NSView) {
         guard let router else { return }
         let target = CalendarObjectKey.halo(.dictation, first)
-        datePicker?.closeGoToDate()
+        datePicker?.closeGoToDate(restoreFocus: false)
         presenter.close(immediately: true)
         let period = model.period
         let rows = CalendarDictationCluster(anchorID: first, model: model, calendar: calendar, router: router)
@@ -700,7 +700,7 @@ import SwiftUI
         openDay: (() -> Void)?
     ) {
         guard model.service.access == .fullAccess, anchor.window != nil, !anchor.visibleRect.isEmpty else { return }
-        datePicker?.closeGoToDate()
+        datePicker?.closeGoToDate(restoreFocus: false)
         presenter.close(immediately: true)
         let navigate: (() -> Void)? = openDay.map { go in
             { [weak self] in

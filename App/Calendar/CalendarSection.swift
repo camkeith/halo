@@ -486,6 +486,7 @@ import SwiftUI
     func toggleGoToDate(below anchor: NSView?, restoreTitleFocus: @escaping () -> Void = {}) {
         guard let anchor else { return }
         let day = visibleDays.first ?? yearDateFocus ?? model.period.interval.start
+        (datePicker as? SharedCalendarDatePickerProvider)?.configure(calendar: calendar, now: now)
         popovers.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -496,6 +497,27 @@ import SwiftUI
             case .outside, .surfaceChanged: break
             }
         }
+    }
+
+    var datePickerEvents: [CalendarOccurrence] {
+        let zone = displayZone
+        return model.occurrences.values
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { CalendarWeekGrid.project($0, to: zone) }
+    }
+
+    static func datePickerMarks(
+        in interval: DateInterval, events: [CalendarOccurrence], calendar: Calendar
+    ) -> Set<Date> {
+        let intersecting = events.filter { CalendarOccurrenceCache.overlaps($0, interval) }
+        var day = calendar.startOfDay(for: interval.start)
+        var marks: Set<Date> = []
+        while day < interval.end, let next = calendar.date(byAdding: .day, value: 1, to: day), next > day {
+            let span = DateInterval(start: day, end: next)
+            if intersecting.contains(where: { CalendarOccurrenceCache.overlaps($0, span) }) { marks.insert(day) }
+            day = next
+        }
+        return marks
     }
 
     /// Go to a civil day; Year focuses the day in place.

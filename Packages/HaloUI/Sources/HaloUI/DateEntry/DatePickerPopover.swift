@@ -55,13 +55,14 @@ extension View {
     public func datePickerPopover(
         isPresented: Binding<Bool>, state: Binding<DatePickerState>, context: DatePickerContext = .system,
         marks: @escaping (DateInterval) -> Set<Date> = { _ in [] }, focus: FocusState<Bool>.Binding? = nil,
+        control: DatePickerPopoverControl? = nil, restoreFocusAfterApply: Bool = true,
         onApply: @escaping (Date?) -> Void
     ) -> some View {
         background(
             DatePickerAnchorHost(
                 anchor: DatePickerAnchor(
                     isPresented: isPresented, state: state, snapshot: state.wrappedValue, pickerContext: context,
-                    marks: marks, focus: focus,
+                    marks: marks, focus: focus, control: control, restoreFocusAfterApply: restoreFocusAfterApply,
                     apply: { selection in
                         if case .date(let date) = selection.value { onApply(date) }
                     })))
@@ -98,6 +99,23 @@ extension View {
 
 // MARK: Anchor
 
+/// Lets a window coordinate this picker with another native popover anchored in the same window.
+@MainActor public final class DatePickerPopoverControl {
+    fileprivate weak var presenter: DatePickerPresenter?
+
+    public init() {}
+
+    /// Closes immediately so another surface can open without overlapping this one.
+    public func dismiss(restoreFocus: Bool) {
+        presenter?.dismiss(restoreFocus: restoreFocus)
+    }
+
+    /// The release that already closed the picker should leave it closed.
+    public func consumesAnchorClosingClick() -> Bool {
+        presenter?.consumesAnchorClosingClick() == true
+    }
+}
+
 @MainActor final class DatePickerAnchorPresentation {
     var isOwned = false
 }
@@ -128,6 +146,8 @@ struct DatePickerAnchor: NSViewRepresentable {
     let marks: (DateInterval) -> Set<Date>
     let focus: FocusState<Bool>.Binding?
     var menuIdentifier: String? = nil
+    var control: DatePickerPopoverControl? = nil
+    var restoreFocusAfterApply = true
     let apply: (DatePickerState.ApplySelection) -> Void
     var presentation: DatePickerAnchorPresentation? = nil
 
@@ -239,8 +259,12 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     // MARK: Updates
 
     func update(_ config: DatePickerAnchor, anchor: DatePickerAnchorView) {
+        if self.config?.control !== config.control, self.config?.control?.presenter === self {
+            self.config?.control?.presenter = nil
+        }
         self.config = config
         self.anchor = anchor
+        config.control?.presenter = self
         if !config.isPresented || observedHost !== anchor.window { stopWaitingForKey() }
         // The snapshot triggered this update. The caller may have edited the binding since then.
         let state = config.state
@@ -287,6 +311,7 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         Self.shown[ObjectIdentifier(self)] = nil
         stopObserving()
         stopWaitingForKey()
+        if config?.control?.presenter === self { config?.control?.presenter = nil }
         config = nil
         anchor = nil
         pendingClose = nil
@@ -490,14 +515,16 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     // MARK: Closing (D6)
 
     /// Every close: Apply (only while the state has a value to apply), Cancel, or a click outside.
-    private func close(_ reason: DatePickerClose) {
+    private func close(_ reason: DatePickerClose, immediately: Bool = false) {
         guard pendingClose == nil, let popover, popover.isShown else { return }
         let selection = reason == .apply ? box?.state.applySelection : nil
         guard reason != .apply || selection != nil else { return }
         let apply = config?.apply
+        if reason == .apply, config?.restoreFocusAfterApply == false { restoreFocusOnClose = false }
         pendingClose = reason
         // A new action during the native dismissal must be able to request a new presentation.
         if reason != .outside, config?.isPresented == true { config?.isPresented = false }
+        if immediately { popover.animates = false }
         popover.close()
         if let selection { apply?(selection) }
     }
@@ -506,6 +533,20 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
     /// anchor left its window.
     private func closeSilently() {
         close(.outside)
+    }
+
+    func dismiss(restoreFocus: Bool) {
+        if !restoreFocus { restoreFocusOnClose = false }
+        if pendingClose == nil {
+            close(restoreFocus ? .cancel : .outside, immediately: true)
+        }
+        if config?.isPresented == true { config?.isPresented = false }
+        stopWaitingForKey()
+    }
+
+    func consumesAnchorClosingClick() -> Bool {
+        guard let anchor else { return false }
+        return consumesClosingClick(on: anchor)
     }
 
     func popoverWillClose(_ notification: Notification) {

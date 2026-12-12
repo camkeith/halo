@@ -142,9 +142,8 @@ struct CalendarSectionHeader: View {
     @Bindable var section: CalendarSection
     @State private var titleAnchor = CalendarAnchor()
     @State private var hiddenAnchor = CalendarAnchor()
-    @FocusState private var focused: FocusTarget?
-
-    private enum FocusTarget { case title, hidden }
+    @FocusState private var titleFocused: Bool
+    @FocusState private var hiddenFocused: Bool
 
     var body: some View {
         let items = CalendarHeaderItem.items(
@@ -167,13 +166,18 @@ struct CalendarSectionHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Calendar")
         .onAppear {
-            section.activatePeriodTitle = { [weak section, titleAnchor, focus = $focused] in
-                section?.toggleGoToDate(below: titleAnchor.view) { focus.wrappedValue = .title }
+            section.activatePeriodTitle = { [weak section, titleAnchor, focus = $titleFocused] in
+                section?.toggleGoToDate(below: titleAnchor.view) { focus.wrappedValue = true }
             }
-            section.activateHiddenList = { [weak section, hiddenAnchor, focus = $focused] in
+            section.activateHiddenList = {
+                [weak section, hiddenAnchor, title = $titleFocused, hidden = $hiddenFocused] in
                 guard let section, let anchor = hiddenAnchor.view else { return }
                 section.popovers.toggleHiddenList(below: anchor, in: section) { [weak section, weak anchor] in
-                    focus.wrappedValue = section?.hiddenLabel != nil && anchor?.window != nil ? .hidden : .title
+                    if section?.hiddenLabel != nil && anchor?.window != nil {
+                        hidden.wrappedValue = true
+                    } else {
+                        title.wrappedValue = true
+                    }
                 }
             }
         }
@@ -211,30 +215,15 @@ struct CalendarSectionHeader: View {
             .help("Next \(section.model.period.view.segmentTitle)")
             .accessibilityLabel("Next \(section.model.period.view.segmentTitle)")
         case .title:
-            Button {
-                section.activatePeriodTitle?()
-            } label: {
-                HStack(spacing: HaloTokens.Spacing.xs) {
-                    Text(section.title)
-                        .font(HaloFonts.font(HaloTokens.Typography.titleEmpty).weight(.semibold))
-                        .foregroundStyle(HaloTokens.Color.ink.color)
-                        .fixedSize()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(HaloTokens.Color.ink3.color)
-                }
+            if let provider = section.datePicker as? SharedCalendarDatePickerProvider {
+                sharedPeriodTitle(provider)
+            } else {
+                periodTitle
             }
-            .buttonStyle(.plain)
-            .focusable()
-            .focused($focused, equals: .title)
-            .background(CalendarAnchorView(anchor: titleAnchor))
-            .help("Go to Date")
-            .accessibilityLabel(section.title)
-            .accessibilityHint("Go to Date")
         case .hidden:
             Button(section.hiddenLabel ?? "Nothing hidden") { section.showHiddenList() }
                 .controlSize(.small)
-                .focused($focused, equals: .hidden)
+                .focused($hiddenFocused)
                 .background(CalendarAnchorView(anchor: hiddenAnchor))
                 .help("Choose which calendars show")
         case .timeZone:
@@ -262,6 +251,44 @@ struct CalendarSectionHeader: View {
             .controlSize(.small)
             .fixedSize()
         }
+    }
+
+    private var periodTitle: some View {
+        Button {
+            section.activatePeriodTitle?()
+        } label: {
+            HStack(spacing: HaloTokens.Spacing.xs) {
+                Text(section.title)
+                    .font(HaloFonts.font(HaloTokens.Typography.titleEmpty).weight(.semibold))
+                    .foregroundStyle(HaloTokens.Color.ink.color)
+                    .fixedSize()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(HaloTokens.Color.ink3.color)
+            }
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .focused($titleFocused)
+        .background(CalendarAnchorView(anchor: titleAnchor))
+        .help("Go to Date")
+        .accessibilityLabel(section.title)
+        .accessibilityHint("Go to Date")
+    }
+
+    private func sharedPeriodTitle(_ provider: SharedCalendarDatePickerProvider) -> some View {
+        @Bindable var provider = provider
+        let events = section.datePickerEvents
+        let calendar = section.calendar
+        let now = section.now
+        var context = DatePickerContext.system
+        context.calendar = { calendar }
+        context.now = { now }
+        return periodTitle.datePickerPopover(
+            isPresented: $provider.isGoToDateShown, state: $provider.state, context: context,
+            marks: { CalendarSection.datePickerMarks(in: $0, events: events, calendar: calendar) },
+            focus: $titleFocused, control: provider.control, restoreFocusAfterApply: section.model.period.view != .year,
+            onApply: provider.apply)
     }
 }
 

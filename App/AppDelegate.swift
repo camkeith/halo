@@ -882,7 +882,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let section = CalendarSection(
             model: model, settingsStore: settingsStore, clock: clock,
             router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
-            datePicker: SystemCalendarDatePickerProvider(), calendar: baseCalendar, dictationState: dictationState,
+            datePicker: SharedCalendarDatePickerProvider(calendar: calendar, now: clock.now),
+            calendar: baseCalendar, dictationState: dictationState,
             popover: popover, dictationText: dictationText)
         library.host.calendarCommand = { [weak section] command in section?.perform(command) }
         section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }

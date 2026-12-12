@@ -37,7 +37,7 @@ import Testing
     @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
     func theHomeSectionChordClosesTheNativePicker() async throws {
         let harness = CalendarSectionHarness()
-        let provider = SystemCalendarDatePickerProvider()
+        let provider = SharedCalendarDatePickerProvider(calendar: harness.section.calendar, now: harness.clock.now)
         let section = CalendarSection(
             model: harness.model.model, settingsStore: CalendarSettingsStore(defaults: harness.defaults),
             clock: harness.clock, router: harness.router, datePicker: provider)
@@ -50,15 +50,14 @@ import Testing
             window.close()
         }
         library.state.select(.section(.calendar))
-        window.orderFront(nil)
+        try await PickerRig.activate(window)
         section.setWindowVisible(true)
         try #require(await eventually { section.activatePeriodTitle != nil })
 
         controller.goToDate(nil)
         try #require(
             await eventually { provider.isGoToDateShown && window.childWindows?.contains(where: \.isVisible) == true })
-        let picker = try #require(provider.goToDateContent)
-        let child = try #require(picker.view.window)
+        let child = try #require(window.childWindows?.first(where: PickerRig.isPicker))
         let menu = MainMenu.viewMenu(controller: { controller })
         let home = try #require(menu.item(withTitle: "Home"))
         home.target = controller
@@ -70,6 +69,55 @@ import Testing
         #expect(menu.performKeyEquivalent(with: chord))
         #expect(library.state.destination == .section(.home))
         #expect(await eventually { !provider.isGoToDateShown && !child.isVisible })
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func sharedPickerTypesAndAppliesThroughTheCalendarMenu() async throws {
+        let harness = CalendarSectionHarness()
+        let now = FakeCalendar.date(9, 11)
+        let calendar = harness.section.calendar
+        let provider = SharedCalendarDatePickerProvider(calendar: calendar, now: now)
+        let section = CalendarSection(
+            model: harness.model.model, settingsStore: CalendarSettingsStore(defaults: harness.defaults),
+            clock: harness.clock, router: harness.router, datePicker: provider, calendar: calendar)
+        let library = LibraryWindowModel(store: nil, defaults: harness.defaults)
+        let controller = MainWindowController(model: library, calendar: section)
+        let window = controller.window
+        defer {
+            provider.closeGoToDate(restoreFocus: false)
+            window.close()
+        }
+        section.show(.year, containing: now)
+        library.state.select(.section(.calendar))
+        try await PickerRig.activate(window)
+        try #require(await eventually { section.activatePeriodTitle != nil })
+
+        let view = MainMenu.viewMenu(controller: { controller })
+        let item = try #require(view.item(withTitle: "Go to Date…"))
+        item.target = controller
+        let chord = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.shift, .command], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "T", charactersIgnoringModifiers: "T",
+                isARepeat: false, keyCode: 17))
+        try #require(view.performKeyEquivalent(with: chord))
+        try await requirePickerCondition("a key shared Go to Date picker") {
+            window.childWindows?.contains { $0.isKeyWindow && $0.isVisible && PickerRig.isPicker($0) } == true
+        }
+        let child = try #require(window.childWindows?.first { $0.isKeyWindow && PickerRig.isPicker($0) })
+        let date = try #require(calendar.date(from: DateComponents(year: 2027, month: 3, day: 1)))
+        for character in "next March" {
+            NSApp.sendEvent(Key.character(String(character)).event(in: child))
+        }
+        try await requirePickerCondition("the March parse and Apply preview") {
+            provider.state.value == date
+                && AXItem.picker(in: child).items.contains { $0.id == DatePickerIdentifier.apply }
+        }
+        NSApp.sendEvent(Key.returnKey.event(in: child))
+        try await requirePickerCondition("Go to Date to close while leaving Year focused on March 1") {
+            !provider.isGoToDateShown && !child.isVisible && section.model.period.view == .year
+                && section.yearDateFocus == date
+        }
     }
 
     @Test func viewMenuBindsTheGoToDateShortcut() throws {
