@@ -46,6 +46,11 @@ Halo SHALL present transient outcomes in toasts and remove their duplicate statu
 - **WHEN** the recovery toast closes before the owner opens it
 - **THEN** the menu still offers Recovered Dictations and routes to the correct item.
 
+#### Scenario: Viewing Dictations before recovery finishes
+
+- **WHEN** the owner views Dictations before the launch recovery batch finishes
+- **THEN** the menu keeps Recovered Dictations cleared for that batch, and successful recovery still delivers one toast whose Open action selects the newest successful item.
+
 ### Requirement: Report passive Library and Settings outcomes
 
 Halo SHALL present a dismissible toast for a refused Library write, unavailable or partly applied Undo, and incomplete erasure after a dictation was removed. It SHALL also present a toast for a Dictionary or Snippets import refusal, a zero-addition summary, or a failed save or Undo after its editor has closed. A destructive operation or a retry requiring consent SHALL retain its confirmation.
