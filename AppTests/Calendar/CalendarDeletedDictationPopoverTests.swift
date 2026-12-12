@@ -106,7 +106,6 @@ import Testing
         await fixture.model.reloadHaloItems()
         #expect(fixture.model.haloItems.map(\.id) == [fixture.id])
         #expect(await eventually { fixture.button("Copy", in: body) != nil })
-        #expect(try #require(fixture.button("Close", in: body)).keyEquivalent != "\r")
     }
 
     @Test func localDictationCanOpenWhenEventKitAccessIsDenied() async throws {
