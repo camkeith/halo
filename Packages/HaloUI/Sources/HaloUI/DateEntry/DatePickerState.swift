@@ -429,6 +429,7 @@ public struct DatePickerState: Equatable, Sendable {
             range = interval
             anchor = start ?? day
             awaitingEnd = start == nil
+            show(day)
             return .stay
         }
     }
@@ -468,7 +469,6 @@ public struct DatePickerState: Equatable, Sendable {
     /// T: today, focused and selected.
     @discardableResult
     public mutating func goToToday() -> Outcome {
-        if mode == .range { show(today) }
         awaitingEnd = false
         return select(day: today)
     }
@@ -526,6 +526,8 @@ public struct DatePickerState: Equatable, Sendable {
     }
 
     public mutating func endDrag() {
+        // Keep the grid under the pointer until the range gesture finishes.
+        if dragging { show(focusedDay) }
         dragging = false
         awaitingEnd = false
     }
