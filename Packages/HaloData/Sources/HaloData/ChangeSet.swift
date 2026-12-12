@@ -291,24 +291,26 @@ enum ChangeJournal {
     /// Fields are grouped by object. `title` and `body` merge against the note's versions. Every other field is
     /// reverted only while its current value is the value the change wrote; otherwise it is kept and reported.
     /// The recorded `undone` set covers the same objects, so undoing it is Redo.
-    static func undo(_ db: Database, changeSetID: String, createdAt: String) throws -> UndoResult {
+    static func undo(_ db: Database, changeSetID: String, createdAt: String, includesAsk: Bool = false) throws
+        -> UndoResult
+    {
         guard
             let row = try Row.fetchOne(
                 db, sql: "SELECT undo_state, message_refs FROM change_set WHERE id = ?", arguments: [changeSetID])
         else { throw StoreError.invalidJournal }
         let raw: String = row["undo_state"]
         let refs: String = row["message_refs"]
+        let isChatSet =
+            (try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8)))?.contains {
+                $0.kind == AskJournal.objectKind
+            } == true
+        if isChatSet && !includesAsk { throw StoreError.invalidChat }
         guard let state = UndoState(rawValue: raw) else { throw StoreError.invalidJournal }
         guard state == .available else {
             // Chat sets and their inverse sets retain typed refs after the purge clears their field values.
-            let isChatTombstone =
-                state == .tombstone
-                && (try? JSONDecoder().decode([ObjectRef].self, from: Data(refs.utf8)))?.contains {
-                    $0.kind == AskJournal.objectKind
-                } == true
             return UndoResult(
                 changeSetID: changeSetID, state: state, keptFields: [], recordedChangeSetID: nil,
-                isChatTombstone: isChatTombstone)
+                isChatTombstone: state == .tombstone && isChatSet)
         }
         if try PersonalizationJournal.isPersonalization(db, changeSetID: changeSetID) {
             let kept = try PersonalizationJournal.revert(db, changeSetID: changeSetID)
@@ -340,6 +342,7 @@ enum ChangeJournal {
             try reversal.revertNote(id: group.id, fields: group.fields)
         }
         for group in groups where group.kind == AskJournal.objectKind {
+            guard includesAsk else { throw StoreError.invalidChat }
             try reversal.revertChat(id: group.id, fields: group.fields)
         }
         for group in groups where group.kind == "folder" {
@@ -369,7 +372,9 @@ enum ChangeJournal {
     }
 
     /// Available sets with this exact turn id, newest first. An unknown turn returns an empty list.
-    static func undoTurn(_ db: Database, turnID: String, createdAt: String) throws -> [UndoResult] {
+    static func undoTurn(_ db: Database, turnID: String, createdAt: String, includesAsk: Bool = false) throws
+        -> [UndoResult]
+    {
         let ids = try String.fetchAll(
             db,
             sql: """
@@ -382,7 +387,7 @@ enum ChangeJournal {
         var results: [UndoResult] = []
         results.reserveCapacity(ids.count)
         for id in ids {
-            results.append(try undo(db, changeSetID: id, createdAt: createdAt))
+            results.append(try undo(db, changeSetID: id, createdAt: createdAt, includesAsk: includesAsk))
         }
         return results
     }

@@ -780,15 +780,17 @@ public actor LocalStore {
 
     private func undoChangeSetNow(id: String, at time: Date) async throws -> UndoResult {
         let stamp = StoreTime.string(from: time)
+        let includesAsk = includesAsk
         return try await write { db in
-            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp)
+            try ChangeJournal.undo(db, changeSetID: id, createdAt: stamp, includesAsk: includesAsk)
         }
     }
 
     private func undoTurnNow(id: String, at time: Date) async throws -> [UndoResult] {
         let stamp = StoreTime.string(from: time)
+        let includesAsk = includesAsk
         return try await write { db in
-            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp)
+            try ChangeJournal.undoTurn(db, turnID: id, createdAt: stamp, includesAsk: includesAsk)
         }
     }
 
