@@ -324,6 +324,38 @@ struct DictationHistorySinkTests {
         #expect(recorder.isWellFormed)
     }
 
+    @Test func focusChangeDuringCleanupHandsTheFinalFieldGroupToHistory() async throws {
+        controller.startListening()
+        await dictate()
+        try #require(await waitForTerminals(1))
+        let originalGroup = try #require(recorder.settledGroups.first ?? nil)
+
+        rig.advance(.seconds(1))
+        let previousCalls = rig.cleanup.calls
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        await dictate()
+        try #require(await eventually { rig.cleanup.calls > previousCalls })
+        #expect(recorder.terminals.count == 1)
+
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        rig.cleanup.answer(.text("Hello there."))
+        try #require(
+            await eventually {
+                rig.advance(.milliseconds(50))
+                return recorder.terminals.count == 2
+            })
+        let destinationGroup = try #require(recorder.settledGroups.last ?? nil)
+        #expect(destinationGroup != originalGroup)
+
+        rig.advance(.seconds(1))
+        await dictate()
+        try #require(await waitForTerminals(3))
+        #expect(recorder.terminals.map(\.outcome) == Array(repeating: .inserted(.verified), count: 3))
+        #expect(recorder.settledGroups == [originalGroup, destinationGroup, destinationGroup])
+        #expect(recorder.isWellFormed)
+    }
+
     @Test func cancellationFinishingAheadOfAnOlderWriteBreaksTheRun() async throws {
         controller.startListening()
         rig.world.holdWrites()

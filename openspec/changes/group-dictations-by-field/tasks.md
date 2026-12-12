@@ -2,8 +2,9 @@
 
 ## 1. Capture and persistence
 
-- [ ] 1.1 Add a small grouping decision to the successful insertion path. Verify same-field and different-field inserts, confirmed final focus after cleanup, token eviction, process change, cancellation, secure fields and unverified insertion outcomes.
+- [x] 1.1 Add a small grouping decision to the successful insertion path. Verify same-field and different-field inserts, confirmed final focus after cleanup, token eviction, process change, cancellation, secure fields and unverified insertion outcomes.
   - Signed `3b54fd1a` used the production insertion controller and live accessibility writer with two owned fields in a separate AppKit process. The first two verified insertions shared a group, the second field created its own, and returning to the first field created a new group after the interruption. Each expected transcript and recording survived reopening the encrypted fixture library.
+  - `DictationHistorySinkTests` holds cleanup after reading field A, switches focus to field B in the same window, and records three verified outcomes with groups A, B, B. The test fails when history is given the original field for the middle insertion.
 - [ ] 1.2 Add the nullable group ID in the migration slot assigned by the data integration owner. Verify migration from a populated encrypted library, reopening, individual edit and deletion, and continued search and playback of unchanged rows.
 
 ## 2. History presentation
