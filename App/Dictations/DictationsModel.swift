@@ -507,7 +507,7 @@ extension LocalStore: DictationsStore {}
         guard let store, !isRunning(id) else { return nil }
         let result = await performDeletion { try await store.deleteDictation(id: id, onCommit: $0) }
         switch result {
-        case .failed: environment.postLibraryOutcome(.dictationDeleteRefused)
+        case .failed: environment.postLibraryOutcome(.dictationDeleteRefused(session: UUID(uuidString: id)))
         case .cleanupIncomplete: environment.postLibraryOutcome(.dictationCleanupIncomplete)
         case .finished: break
         }

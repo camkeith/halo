@@ -401,9 +401,13 @@ Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its r
 - **WHEN** the user chooses Delete All Dictations and confirms
 - **THEN** the library holds no dictation and no dictation audio, and meetings and notes are unchanged
 
-#### Scenario: A delete fails
-- **WHEN** a delete of one dictation, or Delete All Dictations, fails in the library
-- **THEN** the detail (or Settings › Privacy under Delete All Dictations) says the dictations are still on this Mac, and VoiceOver hears the same line for a single delete
+#### Scenario: A single delete is refused before commit
+- **WHEN** the library refuses a confirmed deletion of one dictation
+- **THEN** the dictation stays available and one dismissible toast announces that it was kept
+
+#### Scenario: Delete All is refused before commit
+- **WHEN** the library refuses Delete All Dictations
+- **THEN** Settings › Privacy explains under the Delete All Dictations button that the dictations are still on this Mac
 
 ### Requirement: Retention choices
 Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, Forever, Don't keep; default 30 days) and "Keep dictation audio" (Until transcribed, 24 hours, 7 days, 30 days, Same as dictations; default Same as dictations), each ordered shortest to longest, where the audio picker shows only the choices shorter than the dictation window plus Until transcribed and Same as dictations. Audio SHALL never be kept longer than its dictation. Reset Settings SHALL restore the defaults.

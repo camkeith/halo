@@ -318,7 +318,9 @@ public struct NoticeQueue: Sendable {
 
     /// A newer dictation supersedes actions from older sessions, including the status figure and menu line.
     public mutating func retireDictationActions(except session: UUID, at time: TimeInterval) {
-        retireDictationActions(at: time) { notice, source in notice.row != .l1 && source != session }
+        retireDictationActions(at: time) { notice, source in
+            notice.row != .l1 && notice.row != .operationResult && source != session
+        }
     }
 
     /// Retire the exact deleted sources across every notice home, without touching another dictation's notice.

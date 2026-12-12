@@ -65,6 +65,11 @@ Halo SHALL present a dismissible toast for a refused Library write, unavailable 
 - **WHEN** Halo cannot delete the confirmed dictation
 - **THEN** the dictation remains available and one toast explains that it was kept.
 
+#### Scenario: A later deletion succeeds after an earlier refusal
+
+- **WHEN** a later deletion commits for the same dictation
+- **THEN** Halo withdraws its pending or visible refusal. Recording or deleting another dictation leaves the refusal eligible for delivery.
+
 #### Scenario: An import has no entries to write
 
 - **WHEN** a Dictionary or Snippets file is refused for size or format, or it contains no new valid entries
