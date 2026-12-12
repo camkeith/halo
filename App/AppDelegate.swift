@@ -297,11 +297,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             libraryModel.askRunner = runner
             libraryModel.askNotices = notices
             askSession = AskSession(
-                store: store, runner: runner, languageModels: languageModels,
+                store: store, runner: runner, liveWebConfiguration: liveWebConfiguration,
+                languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
                 checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") },
-                liveWebConfiguration: liveWebConfiguration)
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
             askSession?.notices = notices
             if let quickAskRegistration {
                 let state = QuickAskChordState(defaults: defaults)
@@ -359,6 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) {
             guard let configuration = askLiveWebConfiguration, askWebProviderSettings == nil else { return }
             askWebProviderSettings = settings
+            let egress = modelEgressSettings.policy
             settings.onChange = { [weak settings, weak configuration] in
                 guard let settings, let configuration else { return }
                 let permit = settings.configurationPermit()
@@ -370,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let search = provider.flatMap {
                     AskWebSearch(
-                        provider: $0, maximumQueryBytes: 512, egress: configuration.egress, providerPermit: permit,
+                        provider: $0, maximumQueryBytes: 512, egress: egress, providerPermit: permit,
                         transport: transport)
                 }
                 configuration.configureLiveWebSearch(search)
@@ -415,11 +416,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard quickAsk == nil else { return }
             let session = AskSession(
-                store: store, runner: askRunner, languageModels: languageModels,
+                store: store, runner: askRunner, liveWebConfiguration: askLiveWebConfiguration,
+                languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
                 checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud,
-                liveWebConfiguration: askLiveWebConfiguration)
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
             session.dictation = dictation?.controller
             session.notices = askSession?.notices
             quickAsk = QuickAskController(
