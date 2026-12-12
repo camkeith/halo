@@ -25,7 +25,7 @@ Preparation verifies each file's revision, size and SHA-256 against the pins. Pu
 
 ## Run, score and compare
 
-A full run uses the optimized Debug test harness with cleanup enabled. Use the same run name and checkout for all four sets, one invocation at a time. Each invocation scores the available sets. A short trial can use `BENCH_LIMIT=10` with a separate `BENCH_RUN=trial`.
+A full run uses the optimized Debug test harness with cleanup enabled. Use the Xcode and `DERIVED` setting from the preparation build. Use the same run name and checkout for all four sets, one invocation at a time. Each invocation scores the available sets. A short trial can use `BENCH_LIMIT=10` with a separate `BENCH_RUN=trial`.
 
 ```sh
 (

@@ -66,7 +66,8 @@ When it is published, the latency figure is the time from the end of speech to t
 
 On a Mac with the Xcode version the repository names, `uv` installed, and Parakeet Ultra and s1-mini installed by Halo:
 
-- `make bench-data` downloads the four sets from huggingface.co, about 4 GB into the shared Hugging Face cache, checks each file, and prepares about 2 GB of clips under `build/bench/`. It is the only step that uses the network, and it says so before it starts.
+- Run `make build` once to prepare the guarded package cache. Use the same Xcode and `DERIVED` setting for the benchmark.
+- `make bench-data` downloads the four sets from huggingface.co, about 4 GB into the shared Hugging Face cache, checks each file, and prepares about 2 GB of clips under `build/bench/`. It announces the download before starting.
 - `make bench BENCH_SETS=voxpopuli-cleaned BENCH_RUN=base` transcribes and cleans one set and scores the run so far; run it once for each of `ami-cleaned`, `earnings22-chunked`, `monsoon-en-in` and `voxpopuli-cleaned` with the same run name.
 - `make bench-publish RUN=base` writes the results file this page is built from. It refuses a run that is missing a set, was capped, mixes versions, or uses a set whose license does not allow publishing.
 - `make bench-check` runs the scorer's own tests offline.

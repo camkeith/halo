@@ -293,7 +293,7 @@ Release builds, signing, notarization and the DMG are planned (`add-release-pipe
 
 ## Benchmarks
 
-Halo measures speech recognition accuracy before and after cleanup on AMI meetings, Earnings-22 calls, Monsoon Indian-English conversations and VoxPopuli speeches. The published results record the test Mac and date. Idle-Mac throughput and end-of-speech insertion latency are pending. To reproduce the accuracy run, install the models, run `make bench-data`, then run `make bench` once per set as shown in the operator guide. The opt-in download is about 4 GB and the prepared clips need another 2 GB. [Methodology](docs/benchmarks/methodology.md) · [Operator guide](Evals/asr-bench/README.md)
+Halo measures speech recognition accuracy before and after cleanup on AMI meetings, Earnings-22 calls, Monsoon Indian-English conversations and VoxPopuli speeches. The published results record the test Mac and date. Idle-Mac throughput and end-of-speech insertion latency are pending. To reproduce the accuracy run, prepare the package cache with `make build`, install the models, run `make bench-data`, then run `make bench` once per set as shown in the operator guide. The opt-in download is about 4 GB and the prepared clips need another 2 GB. [Methodology](docs/benchmarks/methodology.md) · [Operator guide](Evals/asr-bench/README.md)
 
 ## Website
 
