@@ -97,6 +97,29 @@ import Testing
         #expect(batch.cycles.isEmpty)
     }
 
+    @Test func anAggregatesMicrophoneStreamNeverReachesTheTapsMix() {
+        let ring = StagingRing(sampleRate: 48_000)
+        let mic = [Float](repeating: 0.9, count: 4)
+        let left = [Float](repeating: 0.2, count: 4)
+        let right = [Float](repeating: 0.4, count: 4)
+        let written = withBufferList([mic, left, right]) { list, frames in
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+            let tap = SystemAudioTap.tapBuffers(in: buffers, channels: 2)
+            #expect(tap == 1..<3)
+            return ring.write(channels: list, frameCount: frames, hostTime: 1, buffers: tap)
+        }
+        #expect(written)
+        var batch = StagedBatch()
+        ring.read(into: &batch)
+        #expect(batch.samples.count == 4)
+        #expect(batch.samples.allSatisfy { abs($0 - 0.3) < 1e-6 })
+        // With no microphone stream, the tap is the whole list.
+        withBufferList([left, right]) { list, _ in
+            let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: list))
+            #expect(SystemAudioTap.tapBuffers(in: buffers, channels: 2) == 0..<2)
+        }
+    }
+
     @Test func receiverStagesCyclesInOrderAndSignals() throws {
         var semaphore: semaphore_t = 0
         try #require(semaphore_create(mach_task_self_, &semaphore, SYNC_POLICY_FIFO, 0) == KERN_SUCCESS)

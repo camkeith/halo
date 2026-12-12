@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// Trash (design.md D13): newest trash first, the title over "Trashed <date>" and when Halo erases the note.
+/// Trash (design.md D13): newest trash first, the title over "Trashed <date>" and when Halo erases the note or the
+/// meeting (a meeting keeps its audio in Trash and Restore returns it, add-meeting-capture D6).
 /// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
 /// Now… also on the Delete key. Empty: "Trash is
 /// empty" with no button, because there is nothing to act on.
 struct TrashView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
-    @State private var hoveredNoteID: String?
+    @State private var hoveredRowID: String?
 
     var body: some View {
         let rows = state.trashRows
@@ -17,38 +18,33 @@ struct TrashView: View {
         } else {
             List(selection: $state.selection) {
                 ForEach(rows) { row in
-                    let id = LibraryWindowState.rowID(.note, row.id)
                     TrashRow(row: row)
                         .contentShape(Rectangle())
                         .onHover { inside in
-                            if inside { hoveredNoteID = row.id } else if hoveredNoteID == row.id { hoveredNoteID = nil }
+                            if inside { hoveredRowID = row.id } else if hoveredRowID == row.id { hoveredRowID = nil }
                         }
-                        .ledgerRow(selected: state.selection.contains(id))
-                        .tag(id)
+                        .ledgerRow(selected: state.selection.contains(row.id))
+                        .tag(row.id)
                 }
             }
-            .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredNoteID })
+            .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredRowID })
             .contextMenu(forSelectionType: String.self) { ids in
-                let notes = NoteDrag.noteIDs(Array(ids))
-                Button("Restore") { restore(notes) }
-                if notes.count == 1, let id = notes.first {
-                    Button("Delete Now…") { state.alert = .deleteNow(id: id) }
+                let trashed = rows.filter { ids.contains($0.id) }.map(\.id)
+                Button("Restore") { actions.restore(trashed) }
+                    .disabled(trashed.isEmpty)
+                if trashed.count == 1, let id = trashed.first {
+                    Button("Delete Now…") { state.alert = .deleteNow(rowID: id) }
                 }
                 Divider()
                 Button("Empty Trash…") { state.alert = .emptyTrash }
             }
             .onDeleteCommand {
-                let notes = NoteDrag.noteIDs(Array(state.selection))
-                if notes.count == 1, let id = notes.first { state.alert = .deleteNow(id: id) }
+                let trashed = state.selectedTrashIDs
+                if trashed.count == 1, let id = trashed.first { state.alert = .deleteNow(rowID: id) }
             }
         }
     }
 
-    private func restore(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        for id in ids { state.selection.remove(LibraryWindowState.rowID(.note, id)) }
-        actions.restore(ids)
-    }
 }
 
 /// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
@@ -58,23 +54,22 @@ struct TrashToolbar: ToolbarContent {
     let actions: LibraryActions
 
     var body: some ToolbarContent {
-        let notes = NoteDrag.noteIDs(Array(state.selection))
+        let trashed = state.selectedTrashIDs
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
-                for id in notes { state.selection.remove(LibraryWindowState.rowID(.note, id)) }
-                actions.restore(notes)
+                actions.restore(trashed)
             } label: {
                 Label("Restore", systemImage: "arrow.uturn.backward")
             }
             .help("Restore")
-            .disabled(notes.isEmpty)
+            .disabled(trashed.isEmpty)
             Button {
                 state.alert = .emptyTrash
             } label: {
                 Label("Empty Trash…", systemImage: "trash")
                     .labelStyle(.titleOnly)
             }
-            .help("Erase every note in the Trash")
+            .help("Erase everything in the Trash")
             .disabled(state.trash.isEmpty)
         }
     }
@@ -90,6 +85,7 @@ private struct TrashRow: View {
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
                 .lineLimit(1)
             HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.md) {
+                Text(row.kind.title)
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xs) {
                     Text("Trashed")
                     Text(row.trashedDate)

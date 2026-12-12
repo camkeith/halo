@@ -6,7 +6,8 @@
 
     /// Fixed library states for whole-window snapshots and hosted tests (add-library-views D15): a fixed instant,
     /// time zone and locale, 30 items across three kinds with distinct dictation text, two nested folders, a
-    /// three-level tag tree and four trashed notes. Windows built from it show this data only, never the user's.
+    /// three-level tag tree, four trashed notes and two trashed meetings. Windows built from it show this data only,
+    /// never the user's.
     enum LibraryFixtures {
         /// 2026-12-04T15:00:00Z: Friday 4 December, 7:00 in Los Angeles.
         static let now = Date(timeIntervalSince1970: 1_796_396_400)
@@ -18,10 +19,11 @@
             return calendar
         }()
 
-        /// Every section this change can show: what `add-notes-editor` turns on.
-        static let registry = LibrarySectionRegistry(shipped: [.home, .notes, .dictations, .folders, .tags, .trash])
+        /// Every section this change can show: what `add-notes-editor` turns on, with Meetings.
+        static let registry = LibrarySectionRegistry(
+            shipped: [.home, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
-        /// What users get in this build: Home and Dictations.
+        /// What users get in this build: Home, Meetings, Dictations and Trash.
         static let shipping = LibrarySectionRegistry.shipping
 
         static let folders = [
@@ -41,7 +43,10 @@
 
         static let snapshot = LibrarySnapshot(
             meetings: meetingSeeds.map { seed in
-                LibraryItem(id: seed.id, title: seed.title, createdAt: seed.at, kind: .meeting)
+                let facts = meetingFacts[seed.id]
+                return LibraryItem(
+                    id: seed.id, title: seed.title, createdAt: seed.at, kind: .meeting, appName: facts?.app,
+                    audioMilliseconds: facts?.ms, meetingPhase: facts?.phase, inPerson: facts?.app == nil)
             },
             notes: noteSeeds.map { seed in
                 LibraryItem(
@@ -57,6 +62,14 @@
             },
             folders: folders, tags: tags)
 
+        /// Each sample meeting's call app (nil in person), duration and phase.
+        private static let meetingFacts: [String: (app: String?, ms: Int, phase: MeetingPhase)] = [
+            "meeting-1": ("Zoom", 2_530_000, .done),
+            "meeting-2": ("Microsoft Teams", 3_482_000, .failed(stoppedMilliseconds: 1_122_000)),
+            "meeting-3": (nil, 1_540_000, .done),
+            "meeting-4": ("Zoom", 3_723_000, .done),
+        ]
+
         /// The apps the sample dictations were spoken into.
         private static let fixtureApps = ["Mail", "Notes", "Slack", "Messages", "Safari"]
 
@@ -70,6 +83,8 @@
             trashed("trash-2", "Scratch ideas", day: -1, hour: 9, minute: 5),
             trashed("trash-3", "Draft announcement", day: -10, hour: 11, minute: 40),
             trashed("trash-4", "Untitled", day: -25, hour: 14, minute: 0),
+            trashed("trash-meeting-1", "Vendor call", day: -2, hour: 11, minute: 10, kind: .meeting),
+            trashed("trash-meeting-2", "Meeting", day: -12, hour: 15, minute: 45, kind: .meeting),
         ]
 
         /// A ready window state on `destination` in `mode`, with the fixture library and the footer naming the
@@ -80,7 +95,9 @@
             mode: LibraryViewMode = .timeline, period: CalendarGrid.Period = .month
         ) -> LibraryWindowState {
             var state = LibraryWindowState(
-                registry: registry, snapshot: snapshot, trash: registry.showsNoteActions ? trash : [],
+                registry: registry, snapshot: snapshot,
+                trash: registry.shipped.contains(.trash)
+                    ? trash.filter { registry.visibleKinds.contains($0.kind) } : [],
                 destination: destination, modes: [destination.section: mode], calendarPeriod: period,
                 searchHints: SearchQuery.hints(visibleKinds: LibraryWindowModel.scopes(registry.visibleKinds)),
                 footer: LibraryFooter(modelName: "Parakeet Ultra"), texts: texts, calendar: calendar,
@@ -124,6 +141,24 @@
         @MainActor static func emptyLibrary(_ section: LibrarySection) -> LibraryWindowState {
             var state = shipped(.section(section))
             state.snapshot = .empty
+            state.recordMeetingHint = "⌥⌘R"
+            return state
+        }
+
+        /// Meetings while a call records: the now line and the recording row's gold dot, a meeting writing its final
+        /// transcript, and the earlier meetings with their source, duration and state.
+        @MainActor static var meetingsRecording: LibraryWindowState {
+            var state = shipped(.section(.meetings))
+            state.recordMeetingHint = "⌥⌘R"
+            state.snapshot.meetings.insert(
+                contentsOf: [
+                    LibraryItem(
+                        id: "meeting-live", title: "Weekly sync", createdAt: local(day: 0, hour: 6, minute: 48),
+                        kind: .meeting, appName: "Zoom", meetingPhase: .recording),
+                    LibraryItem(
+                        id: "meeting-writing", title: "Meeting", createdAt: local(day: 0, hour: 6, minute: 2),
+                        kind: .meeting, appName: "Slack", audioMilliseconds: 1_204_000, meetingPhase: .writing),
+                ], at: 0)
             return state
         }
 
@@ -360,12 +395,13 @@
                 folder: folder, tags: tags)
         }
 
-        private static func trashed(_ id: String, _ title: String, day: Int, hour: Int, minute: Int)
-            -> LibraryTrashItem
-        {
+        private static func trashed(
+            _ id: String, _ title: String, day: Int, hour: Int, minute: Int, kind: ItemKind = .note
+        ) -> LibraryTrashItem {
             let trashedAt = local(day: day, hour: hour, minute: minute)
             return LibraryTrashItem(
-                id: id, title: title, trashedAt: trashedAt, eraseAt: trashedAt.addingTimeInterval(30 * 86_400))
+                id: id, title: title, trashedAt: trashedAt, eraseAt: trashedAt.addingTimeInterval(30 * 86_400),
+                kind: kind)
         }
 
         private static let dictationSeeds: [Seed] = [

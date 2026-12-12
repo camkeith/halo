@@ -30,10 +30,11 @@ struct DictationShortcutsTests {
     @Test func defaultsAreTheGlobalChords() {
         let controlShiftSpace = SessionHotkey(
             keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
+        let optionCommandR = SessionHotkey(keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey))
         #expect(
             DictationShortcuts.defaultChords == [
                 .pauseDictation: controlShiftSpace, .pasteLastTranscript: Self.controlCommandV,
-                .copyLastTranscript: Self.controlCommandC,
+                .copyLastTranscript: Self.controlCommandC, .recordMeeting: optionCommandR,
             ])
         #expect(DictationShortcuts.defaultChords[.toggleDictation] == nil)
         #expect(DictationShortcuts.defaultChords[.teachHalo] == nil)
@@ -86,9 +87,26 @@ struct DictationShortcutsTests {
 
     @Test func actionTitles() {
         let titles = [
-            "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript",
+            "Toggle dictation", "Pause or resume", "Paste last transcript", "Copy last transcript", "Record meeting",
             "Teach Halo the selected word",
         ]
         #expect(ShortcutAction.allCases.map(\.title) == titles)
+    }
+
+    private static let optionCommandR = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey))
+
+    @Test func recordMeetingDefaultsToOptionCommandR() {
+        #expect(DictationShortcuts.recordMeetingDefault == Self.optionCommandR)
+    }
+
+    @Test func optionCommandRIsRefusedForAnotherAction() {
+        let others: [ShortcutAction: SessionHotkey] = [.recordMeeting: DictationShortcuts.recordMeetingDefault]
+        #expect(
+            DictationShortcuts.refusal(for: Self.optionCommandR, action: .toggleDictation, others: others)
+                == "Halo already uses this shortcut for Record meeting.")
+        #expect(
+            DictationShortcuts.refusal(
+                for: Self.optionCommandR, action: .recordMeeting, others: [.recordMeeting: Self.optionCommandR]) == nil)
     }
 }

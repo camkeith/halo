@@ -68,7 +68,8 @@ public struct PlateView: View {
 }
 
 /// Fine stone grain: fixed-seed specks in `ink` at 3 percent, identical on every draw (DESIGN.md "Onboarding").
-private struct GrainView: View {
+/// The onboarding plate and the meeting set-up plate share it.
+struct GrainView: View {
     var body: some View {
         Canvas { context, size in
             var generator = SplitMix64(seed: 0x4841_4C4F)
@@ -279,7 +280,7 @@ private struct LedgerRowView: View {
 }
 
 /// The 2 pt download bar: `sunken` track, `graphite` fill (never gold).
-private struct ProgressBar: View {
+struct ProgressBar: View {
     let fraction: Double
 
     var body: some View {

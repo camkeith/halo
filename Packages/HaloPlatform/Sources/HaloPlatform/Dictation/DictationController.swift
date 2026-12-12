@@ -537,10 +537,19 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// A new stream per subscriber: every `keyDown` is followed by exactly one `settled` for the same session id,
     /// delivered in order from the main actor (D10). DictationGuard (synthesis row 13) subscribes here.
-    public func signals() -> AsyncStream<DictationSignal> {
+    /// A late meeting subscriber can replay key-downs for sessions still listening, paused or finalizing.
+    public func signals(replayingUnsettled: Bool = false) -> AsyncStream<DictationSignal> {
         let (stream, continuation) = AsyncStream.makeStream(of: DictationSignal.self)
         let key = UUID()
         subscribers[key] = continuation
+        if replayingUnsettled {
+            let snapshot = machine.snapshot
+            var unsettled = snapshot.finalizing
+            if let active = snapshot.active { unsettled.append(active.id) }
+            for number in unsettled {
+                if let session = sessions[number] { continuation.yield(keyDownSignal(for: session)) }
+            }
+        }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor in self?.subscribers[key] = nil }
         }
@@ -574,14 +583,23 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.pause)
     }
 
+    /// Record Meeting's shortcut (Option-Cmd-R by default): the app's meeting coordinator starts or stops a meeting
+    /// (add-meeting-capture D18). It fires even while dictation is suspended, because meetings are not dictation.
+    @ObservationIgnored public var onRecordMeeting: (@MainActor () -> Void)?
+
     /// A recorded shortcut fired (KeyboardShortcuts' always-on handlers, `DictationShortcuts.live.install`).
     public func shortcutPressed(_ action: ShortcutAction) {
+        if action == .recordMeeting {
+            onRecordMeeting?()
+            return
+        }
         guard !suspended else { return }
         switch action {
         case .toggleDictation: feed(.toggle)
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        case .recordMeeting: break  // handled above
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         }
     }
@@ -1458,7 +1476,11 @@ public struct InputEnvironment: Sendable, Equatable {
         outcomeTimer?.cancel()
         outcomeTimer = nil
         shownOutcome = nil
-        publish(.keyDown(sessionID: session.id, uptimeNanoseconds: timebase.nanoseconds(session.keyMachTime)))
+        publish(keyDownSignal(for: session))
+    }
+
+    private func keyDownSignal(for session: Session) -> DictationSignal {
+        .keyDown(sessionID: session.id, uptimeNanoseconds: timebase.nanoseconds(session.keyMachTime))
     }
 
     private func settledSignal(_ number: SessionNumber, outcome: DictationOutcome) {

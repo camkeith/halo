@@ -4,6 +4,9 @@ import HaloModels
 
 /// Composes the model download entry points before launch can resume a saved checklist or queue.
 @MainActor struct ModelDownloadProducers {
+    // Meeting models use the same coordinator and stay out of the onboarding and Models checklists.
+    private static let managedModels = ModelRegistry.all + ModelRegistry.meetings
+
     let settings: ModelEgressSettings
     let resources: ResourceCoordinator
     let installs: OnboardingInstalls
@@ -22,7 +25,7 @@ import HaloModels
         #if DEBUG
             debugInstallPermit = policy.permit()
         #endif
-        let resources = ResourceCoordinator(store: makeStore(policy), defaults: defaults)
+        let resources = ResourceCoordinator(store: makeStore(policy), models: Self.managedModels, defaults: defaults)
         self.resources = resources
         installs = OnboardingInstalls(installer: resources, egress: policy, progress: progress)
         launch = LaunchRoute.decide(progress: progress)
@@ -42,7 +45,7 @@ import HaloModels
             }
             if let index = arguments.firstIndex(of: "-HaloInstallModel"), arguments.indices.contains(index + 1) {
                 let id = arguments[index + 1]
-                if (ModelRegistry.all + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
+                if (Self.managedModels + ModelRegistry.languageModels).contains(where: { $0.id == id }) {
                     requested.append(id)
                 } else {
                     HaloLog.models.notice("install failed: unknown model id \(id, privacy: .public)")

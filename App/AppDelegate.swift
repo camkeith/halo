@@ -53,6 +53,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    /// Meetings (add-meeting-capture D19): created once the library opens, so a test host and a snapshot run have
+    /// none, and nothing records before the store can journal it.
+    private var meetings: MeetingCoordinator?
+    private lazy var meetingSettings = MeetingSettings(defaults: .standard)
+    private var meetingRecovery: MeetingRecovery?
+    private var callDetector: CallDetector?
+    private var outputRoute: OutputRouteObserver?
+    private var meetingTasks: [Task<Void, Never>] = []
+    /// The first-use window, or Set Up Meetings… from Settings (D14).
+    private var meetingSetup: MeetingAudioStepWindowController?
+    private lazy var meetingCalendar = CalendarLink()
+    /// Keep my meeting audio, Keep call audio and Delete All Meeting Audio (D17); its store is set when the library
+    /// opens.
+    private lazy var meetingRetention = MeetingRetentionModel(settings: meetingSettings)
     /// The dictionary and snippets over the open library (add-personalization D3); nil until it opens.
     private var personalizationStore: PersonalizationStore?
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
@@ -76,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if PermissionProbe.runIfRequested() { return }
             // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
             if G0Runner.runIfRequested() { return }
+            // Debug Meeting audio probe: runs the tap self-probe, writes its verdict to JSON and exits (add-meeting-capture D3).
+            if TapProbeLaunch.runIfRequested() { return }
         #endif
         statusItemController = StatusItemController(
             openWindow: { [weak self] in self?.showMainWindow() },
@@ -218,7 +234,173 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startHistory(store)
         startPersonalization(store)
         historySettingsModel.store = store
+        startMeetings(store, root: StoreLocation.defaultRoot())
         await dictations?.attach(store)
+    }
+
+    /// The one meeting coordinator over the live seams (add-meeting-capture D2, D3, D5, D12, D13): the Me track is a
+    /// `.standard` client of the dictation hub, the Others track a process tap, and the call detector, the output
+    /// route and the dictation signals feed it. Launch recovery then runs the waiting final passes. Runs once: a
+    /// second open report (Try Again racing the launch open) starts nothing again.
+    private func startMeetings(_ store: LocalStore, root: URL) {
+        guard meetings == nil, let dictation, let speechClient else { return }
+        let hub = dictation.hub
+        let controller = dictation.controller
+        let dictationSignals = controller.signals(replayingUnsettled: true)
+        let dictationSettings = dictation.settings
+        let calendar = meetingCalendar
+        let route = OutputRouteObserver { [weak self] route in
+            Task { @MainActor in self?.meetings?.routeChanged(route) }
+        }
+        outputRoute = route
+        let coordinator = MeetingCoordinator(
+            MeetingCoordinator.Dependencies(
+                store: store, speech: speechClient, makeMic: { hub.client(role: .standard) },
+                makeSystemAudio: { SystemAudioTap() }, probe: SystemAudioTap.Probe(), calendar: calendar,
+                settings: meetingSettings, language: { dictationSettings.language }, power: SystemPowerAssertion(),
+                sleep: SystemSleepNotifier(), freeBytes: { freeSpace(at: root) }, route: { route.route },
+                hideState: { controller.hideState }, presentingChord: { nil },
+                pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""), announcer: .live,
+                clock: ContinuousClock(), now: Date.init, hostNow: { mach_absolute_time() }, timebase: .live))
+        meetings = coordinator
+        // The palette's Record Meeting shows the recorded chord once meetings exist.
+        applyLibraryInputs()
+        coordinator.activate()
+        floatingBar?.attach(meetings: coordinator)
+        libraryModel.host.recordMeeting = { [weak coordinator] in
+            guard let coordinator else { return }
+            Task { await coordinator.toggle() }
+        }
+        libraryModel.meetingPages = MeetingPageContext(
+            store: store, coordinator: coordinator,
+            languageSupport: { [weak self] language in
+                MeetingPageModel.languageSupport(language, status: self?.speechStatus)
+            },
+            echoModel: { [weak self] in MeetingModelRows.echo(coordinator: self?.resourceCoordinator) },
+            downloadEchoModel: { [weak self] in _ = self?.resourceCoordinator?.install(ModelRegistry.localVqe.id) },
+            openMeetingAudio: { [weak self] in self?.showMeetingSetup(.setUp) },
+            onChanged: { [weak self] in Task { await self?.libraryModel.reload() } })
+        coordinator.onOpenMeeting = { [weak self] id in self?.openMeeting(id) }
+        coordinator.onFirstUse = { [weak self] in self?.showMeetingSetup(.firstUse) }
+        coordinator.onOpenSettings = { [weak self] in self?.showSettings(tab: "Meetings") }
+        meetingRetention.store = store
+        let retention = meetingRetention
+        Task { await retention.apply() }
+        let detector = CallDetector(linkedEventInProgress: { await calendar.linkedEventInProgress() })
+        callDetector = detector
+        let recovery = MeetingRecovery(store: store, postPass: coordinator.postPass) { [weak coordinator] count, id in
+            coordinator?.showRecovered(count: count, newestID: id)
+        }
+        meetingRecovery = recovery
+        meetingTasks = [
+            Task {
+                await detector.start()
+                for await activity in detector.activities { coordinator.callActivityChanged(activity) }
+            },
+            Task {
+                for await signal in dictationSignals { coordinator.dictationSignal(signal) }
+            },
+            Task { [weak self] in
+                await recovery.run()
+                await self?.libraryModel.reload()
+            },
+        ]
+        observeMeetingActivity()
+        observeMeetingStatus()
+        updateDictationStatus()
+    }
+
+    /// The status item's meeting header and items follow the meeting's state, timer and offer (D18).
+    private func observeMeetingStatus() {
+        guard let meetings else { return }
+        withObservationTracking {
+            _ = meetings.activity
+            _ = meetings.elapsedMilliseconds
+            _ = meetings.offer
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.updateDictationStatus()
+                self?.observeMeetingStatus()
+            }
+        }
+    }
+
+    // MARK: Meeting commands (add-meeting-capture D18)
+
+    /// Option-Cmd-R, Record Meeting or Stop Recording Meeting in the status menu, and the island dial.
+    private func toggleMeeting() {
+        guard let meetings else { return }
+        Task { await meetings.toggle() }
+    }
+
+    private func toggleMeetingPause() {
+        guard let meetings else { return }
+        Task {
+            if case .paused = meetings.activity {
+                await meetings.resume()
+            } else {
+                await meetings.pause()
+            }
+        }
+    }
+
+    /// The first-use window (a meeting waits for its Continue) or Set Up Meetings… (D14). A first use replaces an
+    /// open Set Up window, so the waiting meeting gets its Continue.
+    private func showMeetingSetup(_ mode: MeetingAudioStepState.Mode) {
+        if let meetingSetup {
+            guard mode == .firstUse, meetingSetup.model.mode != .firstUse else { return meetingSetup.show() }
+            meetingSetup.window.close()
+        }
+        let model = MeetingAudioStepModel(
+            mode: mode,
+            dependencies: MeetingAudioStepModel.Dependencies(
+                settings: meetingSettings, probe: SystemAudioTap.Probe(), calendar: meetingCalendar,
+                openPane: { $0.open() },
+                models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
+                download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) }, clock: ContinuousClock(),
+                coordinator: meetings))
+        let controller = MeetingAudioStepWindowController(model: model)
+        controller.onClose = { [weak self, weak controller] in
+            if let controller, self?.meetingSetup === controller { self?.meetingSetup = nil }
+        }
+        meetingSetup = controller
+        controller.show()
+    }
+
+    /// Open Meeting, Open note and the notices' Open: the main window on that meeting (D16).
+    private func openMeeting(_ id: String) {
+        showMainWindow()
+        libraryModel.showMeeting(id)
+    }
+
+    private func openCurrentMeeting() {
+        guard let meetings, let id = meetings.currentMeetingID else { return }
+        openMeeting(id)
+    }
+
+    /// "Record Zoom call": Record on the offer, as the bar's Record does.
+    private func recordOfferedCall() {
+        guard let meetings else { return }
+        Task { await meetings.perform(.record) }
+    }
+
+    /// The library lists follow a meeting's start, stop and final pass (D16).
+    private func observeMeetingActivity() {
+        guard let meetings else { return }
+        withObservationTracking {
+            _ = meetings.activity
+            // A Retry or Redo while another meeting records leaves the activity alone; its pass still shows.
+            _ = meetings.postPass.running
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                await self?.libraryModel.reload()
+                self?.observeMeetingActivity()
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        meetings?.applicationWillTerminate()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -408,7 +590,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let inputs = libraryInputs()
         libraryModel.setInputs(
             modelName: inputs.modelName, dictationKeyName: inputs.keyName, hasLastTranscript: inputs.hasLast,
-            copyLastTranscriptHint: inputs.copyHint)
+            copyLastTranscriptHint: inputs.copyHint,
+            recordMeetingHint: meetings == nil
+                ? nil : DictationShortcuts.live.lookup.menuKey(.recordMeeting).map(Self.chordDisplay))
         if let rows = dictations?.libraryInputs {
             libraryModel.setDictationRows(
                 fineness: rows.fineness, showFineness: rows.showFineness, rowDates: rows.rowDates)
@@ -613,7 +797,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
-                lowPower: LowPowerState()))
+                lowPower: LowPowerState(),
+                meetings: SettingsWindowController.MeetingsSources(
+                    settings: meetingSettings, retention: meetingRetention,
+                    calendarAccess: { CalendarAccess.current() },
+                    requestCalendar: { [weak self] in _ = await self?.meetingCalendar.requestAccess() },
+                    setUp: { [weak self] in self?.showMeetingSetup(.setUp) },
+                    recorder: {
+                        AnyView(
+                            InAppShortcuts.recorder(.recordMeeting) { [weak self] in
+                                self?.updateDictationStatus()
+                                self?.applyLibraryInputs()
+                            })
+                    },
+                    models: { [weak self] in MeetingModelRows.make(coordinator: self?.resourceCoordinator) },
+                    download: { [weak self] id in _ = self?.resourceCoordinator?.install(id) })))
     }
 
     /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
@@ -711,7 +909,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 copyLast: { controller.copyLast() },
                 pasteLastAsSpoken: { controller.pasteLast(asSpoken: true) },
                 copyLastAsSpoken: { controller.copyLast(asSpoken: true) },
-                recordMeeting: {},
+                recordMeeting: { [weak self] in self?.toggleMeeting() },
+                toggleMeetingPause: { [weak self] in self?.toggleMeetingPause() },
+                openMeeting: { [weak self] in self?.openCurrentMeeting() },
+                recordOffer: { [weak self] in self?.recordOfferedCall() },
                 chooseListening: { settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold },
                 hideHalo: { controller.setHideState(.hiddenUntilNextLaunch) },
                 insertNow: { controller.stop() },
@@ -725,6 +926,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         floatingBar = bar
         let island = IslandHost(
             dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
+        island.recordMeeting = { [weak self] in self?.toggleMeeting() }
+        controller.onRecordMeeting = { [weak self] in self?.toggleMeeting() }
         self.island = island
         bar.start()
         island.start()
@@ -775,7 +978,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastOutcomeDate: controller.lastOutcomeDate, transcript: controller.lastTranscript,
                 speech: speechStatus, language: dictation.settings.language,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil,
-                keepsDictations: history?.isKeeping ?? false))
+                keepsDictations: history?.isKeeping ?? false),
+            meeting: meetings.map {
+                StatusItemController.Meeting(
+                    activity: $0.activity, elapsedMilliseconds: $0.elapsedMilliseconds, offerAppName: $0.offer?.name)
+            })
     }
 
     /// Asks the speech service to load S1-mini once the store reports it ready after a download or a repair, so
@@ -878,6 +1085,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         performLibrary(.moveToTrash)
     }
 
+    /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18).
+    @objc func toggleMeetingRecording(_ sender: Any?) {
+        toggleMeeting()
+    }
+
     /// Edit › Correct Dictation… while the main window is not in the responder chain: the dictation it last showed.
     @objc func correctDictation(_ sender: Any?) {
         guard mainWindowController?.correctableDictation != nil else { return }
@@ -889,6 +1101,10 @@ extension AppDelegate: NSMenuItemValidation {
     /// The library's items while the main window is not in the responder chain (it is closed, or another app window
     /// is key and main); otherwise `MainWindowController` answers them first (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleMeetingRecording(_:)) {
+            menuItem.title = meetings?.currentMeetingID == nil ? "Record Meeting" : "Stop Recording Meeting"
+            return meetings != nil
+        }
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
         }

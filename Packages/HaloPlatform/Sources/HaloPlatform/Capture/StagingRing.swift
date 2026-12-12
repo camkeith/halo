@@ -75,17 +75,21 @@ final class StagingRing: Sendable {
     /// Whole cycles dropped because the drain was more than the ring's length behind.
     var overruns: Int { overrunCount.load(ordering: .relaxed) }
 
-    /// Realtime side: mixes the cycle's channels to mono into the ring and publishes it.
+    /// Realtime side: mixes the cycle's channels to mono into the ring and publishes it. `buffers` limits the mix
+    /// to those buffers of the list (a process tap's stream in an aggregate device); nil mixes every buffer.
     ///
     /// Takes no lock and allocates nothing. Returns false and counts an overrun when the whole
     /// cycle does not fit; nothing of it is written then.
     @discardableResult
-    func write(channels: UnsafePointer<AudioBufferList>, frameCount: Int, hostTime: UInt64) -> Bool {
+    func write(
+        channels: UnsafePointer<AudioBufferList>, frameCount: Int, hostTime: UInt64, buffers: Range<Int>? = nil
+    ) -> Bool {
         guard frameCount > 0 else { return true }
         let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: channels))
+        let range = (buffers ?? 0..<list.count).clamped(to: 0..<list.count)
         var channelCount = 0
-        for buffer in list where Self.holds(buffer, frameCount: frameCount) {
-            channelCount += Int(buffer.mNumberChannels)
+        for index in range where Self.holds(list[index], frameCount: frameCount) {
+            channelCount += Int(list[index].mNumberChannels)
         }
         guard channelCount > 0 else { return true }
 
@@ -106,11 +110,12 @@ final class StagingRing: Sendable {
         let position = start % capacity
         let head = min(frameCount, capacity - position)
         Self.mix(
-            list, frameCount: frameCount, channelCount: channelCount, from: 0, count: head, into: samples + position)
+            list, range, frameCount: frameCount, channelCount: channelCount, from: 0, count: head,
+            into: samples + position)
         if head < frameCount {
             Self.mix(
-                list, frameCount: frameCount, channelCount: channelCount, from: head, count: frameCount - head,
-                into: samples)
+                list, range, frameCount: frameCount, channelCount: channelCount, from: head,
+                count: frameCount - head, into: samples)
         }
         records[write % Self.cycleCapacity] = Record(hostTime: hostTime, frameCount: frameCount, start: start)
         writeIndex.store(write + 1, ordering: .releasing)
@@ -164,12 +169,13 @@ final class StagingRing: Sendable {
 
     /// Writes the mean of every channel (deinterleaved buffers, or interleaved ones by stride).
     private static func mix(
-        _ list: UnsafeMutableAudioBufferListPointer, frameCount: Int, channelCount: Int, from offset: Int,
-        count: Int, into destination: UnsafeMutablePointer<Float>
+        _ list: UnsafeMutableAudioBufferListPointer, _ range: Range<Int>, frameCount: Int, channelCount: Int,
+        from offset: Int, count: Int, into destination: UnsafeMutablePointer<Float>
     ) {
         let scale = 1 / Float(channelCount)
         var first = true
-        for buffer in list {
+        for index in range {
+            let buffer = list[index]
             guard holds(buffer, frameCount: frameCount), let data = buffer.mData else { continue }
             let stride = Int(buffer.mNumberChannels)
             let base = data.assumingMemoryBound(to: Float.self) + offset * stride

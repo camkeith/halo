@@ -1,0 +1,507 @@
+import Darwin
+import Foundation
+import HaloCore
+import Synchronization
+import Testing
+
+@testable import HaloPlatform
+
+/// Collects each track's journal calls.
+final class CollectingSink: MeetingTrackSink {
+    struct State {
+        var begins: [MeetingTrack: Int] = [:]
+        var samples: [MeetingTrack: [Float]] = [:]
+        var finished: Set<MeetingTrack> = []
+    }
+
+    private let state = Mutex(State())
+
+    func begin(_ track: MeetingTrack, at index: Int) async throws {
+        state.withLock { $0.begins[track] = index }
+    }
+
+    func append(_ samples: [Float], to track: MeetingTrack) async throws {
+        state.withLock { $0.samples[track, default: []] += samples }
+    }
+
+    func finish(_ track: MeetingTrack) async throws {
+        state.withLock { _ = $0.finished.insert(track) }
+    }
+
+    var snapshot: State { state.withLock { $0 } }
+}
+
+/// A journal that opens but never takes a second, as a full or failing store would.
+final class FailingSink: MeetingTrackSink {
+    func begin(_ track: MeetingTrack, at index: Int) async throws {}
+    func append(_ samples: [Float], to track: MeetingTrack) async throws { throw CocoaError(.fileWriteOutOfSpace) }
+    func finish(_ track: MeetingTrack) async throws {}
+}
+
+/// Answers every Me second with one speech flag; counts the updates per track.
+final class FlagCaptioner: MeetingCaptioner {
+    private let counts = Mutex<[MeetingTrack: Int]>([:])
+    let meSpeech: Bool
+
+    init(meSpeech: Bool = false) {
+        self.meSpeech = meSpeech
+    }
+
+    func update(_ track: MeetingTrack, samples: [Float], at index: Int) async -> LiveTranscriptUpdate? {
+        counts.withLock { $0[track, default: 0] += 1 }
+        return LiveTranscriptUpdate(confirmed: [], volatile: "", speech: track == .me ? [meSpeech] : [false])
+    }
+
+    func count(_ track: MeetingTrack) -> Int { counts.withLock { $0[track] ?? 0 } }
+}
+
+/// A captioner that does not answer until `release()`, as a hung speech service would.
+final class HungCaptioner: MeetingCaptioner {
+    private let state = Mutex((calls: 0, waiting: [CheckedContinuation<Void, Never>]()))
+
+    func update(_ track: MeetingTrack, samples: [Float], at index: Int) async -> LiveTranscriptUpdate? {
+        await withCheckedContinuation { continuation in
+            state.withLock { state in
+                state.calls += 1
+                state.waiting.append(continuation)
+            }
+        }
+        return nil
+    }
+
+    func release() {
+        let waiting = state.withLock { state in
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for waiter in waiting { waiter.resume() }
+    }
+
+    var count: Int { state.withLock { $0.calls } }
+}
+
+/// A Me source that yields chunks a test hands it; each `timedChunks()` is a new recording.
+final class FixtureMic: MeetingMicSource {
+    private struct State {
+        var continuation: AsyncStream<TimedChunk>.Continuation?
+        var starts = 0
+        var stops = 0
+    }
+
+    private let state = Mutex(State())
+
+    func startInput() throws {
+        state.withLock { $0.starts += 1 }
+    }
+
+    func stopInput() {
+        state.withLock { state in
+            state.stops += 1
+            state.continuation?.finish()
+            state.continuation = nil
+        }
+    }
+
+    func timedChunks() -> AsyncStream<TimedChunk> {
+        let (stream, continuation) = AsyncStream.makeStream(of: TimedChunk.self)
+        state.withLock { $0.continuation = continuation }
+        return stream
+    }
+
+    /// Yields `value` in 100 ms chunks from `from` to `to` seconds after `base`.
+    func deliver(_ value: Float, from: Double, to: Double, base: UInt64) {
+        let continuation = state.withLock { $0.continuation }
+        var second = from
+        while second < to - 1e-9 {
+            continuation?.yield(
+                TimedChunk(
+                    samples: [Float](repeating: value, count: 1_600),
+                    hostTime: base + SyntheticInput.ticks(seconds: second)))
+            second += 0.1
+        }
+    }
+
+    var starts: Int { state.withLock { $0.starts } }
+}
+
+@MainActor @Suite struct MeetingRecorderTests {
+    static let appleSilicon = MachTimebase(numer: 125, denom: 3)
+
+    private struct Rig {
+        let base: UInt64
+        let clock: Locked<UInt64>
+        let sink = CollectingSink()
+        let captioner: FlagCaptioner
+        let probe: FakeProbe
+        let recorder: MeetingRecorder
+        let events = Locked<[MeetingRecorderEvent]>([])
+
+        @MainActor init(
+            mic: any MeetingMicSource, system: (any SystemAudioSource)?, base: UInt64, meSpeech: Bool = false,
+            probeNonZero: Bool = false, candidate: Bool = true
+        ) {
+            self.base = base
+            let clock = Locked(base)
+            self.clock = clock
+            captioner = FlagCaptioner(meSpeech: meSpeech)
+            probe = FakeProbe(samples: probeNonZero ? [0, 0.2] : [0, 0])
+            recorder = MeetingRecorder(
+                MeetingRecorder.Dependencies(
+                    mic: mic, sink: sink, captioner: captioner, probe: probe,
+                    timebase: MeetingRecorderTests.appleSilicon,
+                    now: { clock.value }, candidateRunsOutput: { candidate }),
+                system: system)
+            let events = events
+            recorder.onEvent = { events.append($0) }
+        }
+
+        func at(_ seconds: Double) -> UInt64 { base + SyntheticInput.ticks(seconds: seconds) }
+
+        func setNow(_ seconds: Double) { clock.set(at(seconds)) }
+
+        /// Waits until the recorder placed `samples` on each listed track.
+        @MainActor func placed(_ samples: Int, on tracks: [MeetingTrack] = [.me, .others]) async -> Bool {
+            await eventually { tracks.allSatisfy { recorder.timeline.position(of: $0) >= samples } }
+        }
+
+        var gaps: [MeetingGap] {
+            events.value.compactMap { event in
+                if case .gap(let gap) = event { return gap }
+                return nil
+            }
+        }
+    }
+
+    private static func base() -> UInt64 { mach_absolute_time() + SyntheticInput.ticks(seconds: 1) }
+
+    @Test func tracksStayEqualInLengthAndAreNeverMixed() async throws {
+        #expect(MachTimebase.live == Self.appleSilicon)
+        let hub = HubRig(signal: { _ in 0.25 })
+        let client = hub.hub.client()
+        let base = Self.base()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: client, system: system, base: base)
+        try rig.recorder.start()
+        await hub.step(282, hostTimes: HubRig.times(from: base))
+        system.step(30)
+        #expect(await rig.placed(48_000))
+        rig.setNow(3)
+        rig.recorder.process(through: rig.at(3))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        let me = try #require(state.samples[.me])
+        let others = try #require(state.samples[.others])
+        #expect(me.count == 48_000)
+        #expect(others.count == me.count)
+        #expect(state.begins == [.me: 0, .others: 0])
+        #expect(state.finished == [.me, .others])
+        // Others is the tap's fixture exactly; Me is the microphone's level, never the tone.
+        #expect(others == SyntheticSystemAudio.tone + SyntheticSystemAudio.tone + SyntheticSystemAudio.tone)
+        #expect(me[1_000...].allSatisfy { abs($0 - 0.25) < 0.01 })
+        #expect(rig.recorder.level > MicrophoneCapture.floor)
+    }
+
+    @Test func aDictationMutesOnlyTheMeTrack() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 20, base: base)
+        system.step(200)
+        #expect(await rig.placed(320_000))
+        // keyDown arrives in uptime nanoseconds; settle is when the signal arrives.
+        let keyDown = Self.appleSilicon.nanoseconds(rig.at(10))
+        let id = UUID()
+        rig.recorder.dictation(.keyDown(sessionID: id, uptimeNanoseconds: keyDown))
+        rig.setNow(14)
+        rig.recorder.dictation(
+            .settled(sessionID: id, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil, cleanupModel: nil))
+        rig.setNow(20)
+        rig.recorder.process(through: rig.at(20))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        let me = try #require(state.samples[.me])
+        let others = try #require(state.samples[.others])
+        #expect(me.count == 320_000)
+        let firstZero = try #require(me.firstIndex(of: 0))
+        #expect(abs(firstZero - 160_000) <= 1)
+        let lastZero = try #require(me.lastIndex(of: 0))
+        #expect(abs(lastZero + 1 - 224_000) <= 1)
+        #expect(me[firstZero...lastZero].allSatisfy { $0 == 0 })
+        #expect(me[..<firstZero].allSatisfy { $0 == 0.5 })
+        #expect(me[(lastZero + 1)...].allSatisfy { $0 == 0.5 })
+        #expect(others == Array(repeating: SyntheticSystemAudio.tone, count: 20).flatMap { $0 })
+        let gap = try #require(rig.gaps.first { $0.reason == .dictation })
+        #expect(gap.track == .me)
+        #expect(abs(gap.start - 160_000) <= 1)
+        #expect(abs(gap.end - 224_000) <= 1)
+    }
+
+    @Test func pauseAndResumeAddPausedSpans() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 5, base: base)
+        system.step(50)
+        #expect(await rig.placed(80_000))
+        rig.setNow(5)
+        rig.recorder.process(through: rig.at(5))
+        rig.recorder.pause()
+        #expect(!system.isRunning)
+        system.step(30)
+        rig.setNow(8)
+        try rig.recorder.resume()
+        #expect(system.isRunning)
+        #expect(mic.starts == 2)
+        mic.deliver(0.5, from: 8, to: 10, base: base)
+        system.step(20)
+        #expect(await rig.placed(160_000))
+        rig.setNow(10)
+        rig.recorder.process(through: rig.at(10))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        let me = try #require(state.samples[.me])
+        #expect(me.count == 160_000)
+        #expect(state.samples[.others]?.count == 160_000)
+        #expect(me[80_000..<128_000].allSatisfy { $0 == 0 })
+        #expect(me[128_000...].allSatisfy { $0 == 0.5 })
+        let paused = rig.gaps.filter { $0.reason == .paused }
+        #expect(Set(paused.map(\.track)) == [.me, .others])
+        #expect(paused.allSatisfy { $0.start == 80_000 && $0.end == 128_000 })
+    }
+
+    @Test func losingTheOthersTrackKeepsMeRecording() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 5, base: base)
+        system.step(50)
+        #expect(await rig.placed(80_000))
+        rig.setNow(5)
+        system.post(.unavailable)
+        #expect(await eventually { rig.events.value.contains(.othersUnavailable) })
+        #expect(!rig.recorder.othersRecording)
+        mic.deliver(0.5, from: 5, to: 8, base: base)
+        #expect(await rig.placed(128_000, on: [.me]))
+        rig.setNow(8)
+        rig.recorder.process(through: rig.at(8))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        let me = try #require(state.samples[.me])
+        #expect(me.count == 128_000)
+        #expect(me.allSatisfy { $0 == 0.5 })
+        #expect(state.samples[.others]?.count == 128_000)
+        #expect(rig.gaps.contains(MeetingGap(track: .others, start: 80_000, end: 128_000, reason: .othersUnavailable)))
+    }
+
+    @Test func othersStartedLateHaveAnUnavailableSpanBeforeThem() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 40, base: base)
+        #expect(await rig.placed(640_000, on: [.me]))
+        rig.setNow(40)
+        rig.recorder.process(through: rig.at(40))
+        let system = SyntheticSystemAudio(startHostTime: base)
+        system.step(400)
+        rig.recorder.startOthers(system)
+        mic.deliver(0.5, from: 40, to: 42, base: base)
+        system.step(20)
+        #expect(await rig.placed(672_000))
+        rig.setNow(42)
+        rig.recorder.process(through: rig.at(42))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        #expect(state.begins == [.me: 0, .others: 640_000])
+        #expect(state.samples[.me]?.count == 672_000)
+        #expect(state.samples[.others] == SyntheticSystemAudio.tone + SyntheticSystemAudio.tone)
+        #expect(rig.gaps == [MeetingGap(track: .others, start: 0, end: 640_000, reason: .othersUnavailable)])
+    }
+
+    @Test func othersAllowedWhilePausedStartAtResume() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 5, base: base)
+        #expect(await rig.placed(80_000, on: [.me]))
+        rig.setNow(5)
+        rig.recorder.process(through: rig.at(5))
+        rig.recorder.pause()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        system.step(80)
+        rig.recorder.startOthers(system)
+        #expect(!system.isRunning)
+        #expect(system.starts == 0)
+        #expect(!rig.recorder.othersRecording)
+        rig.setNow(8)
+        try rig.recorder.resume()
+        #expect(system.isRunning)
+        #expect(rig.recorder.othersRecording)
+        #expect(system.starts == 1)
+        mic.deliver(0.5, from: 8, to: 10, base: base)
+        system.step(20)
+        #expect(await rig.placed(160_000))
+        rig.setNow(10)
+        rig.recorder.process(through: rig.at(10))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        let begin = try #require(state.begins[.others])
+        #expect(begin >= 80_000)
+        #expect(state.finished.contains(.others))
+        #expect(state.samples[.others]?.contains { $0 != 0 } == true)
+        #expect(rig.gaps.allSatisfy { !($0.track == .others && $0.reason == .paused) })
+    }
+
+    @Test func returningToInPersonWhilePausedCancelsThePendingTap() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        let system = SyntheticSystemAudio(startHostTime: base)
+
+        try rig.recorder.start()
+        rig.recorder.pause()
+        rig.recorder.startOthers(system)
+        rig.recorder.stopOthers()
+        try rig.recorder.resume()
+        #expect(system.starts == 0)
+        #expect(!rig.recorder.othersRecording)
+
+        mic.deliver(0.5, from: 0, to: 1, base: base)
+        #expect(await rig.placed(16_000, on: [.me]))
+        rig.setNow(1)
+        await rig.recorder.stop()
+        #expect(rig.sink.snapshot.begins == [.me: 0])
+        #expect(rig.captioner.count(.others) == 0)
+    }
+
+    @Test func aJournalThatStopsTakingSecondsIsReportedOnce() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let clock = Locked(base)
+        let events = Locked<[MeetingRecorderEvent]>([])
+        let recorder = MeetingRecorder(
+            MeetingRecorder.Dependencies(
+                mic: mic, sink: FailingSink(), captioner: FlagCaptioner(), probe: FakeProbe(samples: [0, 0]),
+                timebase: Self.appleSilicon, now: { clock.value }, candidateRunsOutput: { false }),
+            system: nil)
+        recorder.onEvent = { events.append($0) }
+        try recorder.start()
+        mic.deliver(0.5, from: 0, to: 3, base: base)
+        #expect(await eventually { recorder.timeline.position(of: .me) >= 48_000 })
+        for second in 1...3 {
+            clock.set(base + SyntheticInput.ticks(seconds: Double(second)))
+            recorder.process(through: clock.value)
+        }
+        #expect(await eventually { events.value.contains(.journalFailed(.me)) })
+        await recorder.stop()
+        #expect(events.value.filter { $0 == .journalFailed(.me) }.count == 1)
+    }
+
+    /// D6: the journal never waits for live captions. With a captioner that never answers, every second still
+    /// reaches the sink, and the stop finishes the journal and returns after the bounded caption wait.
+    @Test func aHungCaptionerNeverHoldsTheJournalOrTheStop() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let clock = Locked(base)
+        let sink = CollectingSink()
+        let captioner = HungCaptioner()
+        let recorder = MeetingRecorder(
+            MeetingRecorder.Dependencies(
+                mic: mic, sink: sink, captioner: captioner, probe: FakeProbe(samples: [0, 0]),
+                timebase: Self.appleSilicon, now: { clock.value }, candidateRunsOutput: { false }),
+            system: nil)
+        try recorder.start()
+        mic.deliver(0.5, from: 0, to: 3, base: base)
+        #expect(await eventually { recorder.timeline.position(of: .me) >= 48_000 })
+        for second in 1...3 {
+            clock.set(base + SyntheticInput.ticks(seconds: Double(second)))
+            recorder.process(through: clock.value)
+        }
+        #expect(await eventually { sink.snapshot.samples[.me]?.count == 48_000 })
+        #expect(await eventually { captioner.count == 1 })
+        let started = ContinuousClock.now
+        await recorder.stop()
+        #expect(sink.snapshot.finished == [.me])
+        #expect(started.duration(to: .now) < MeetingRecorder.captionDrainLimit + .seconds(2))
+        captioner.release()
+    }
+
+    @Test func inPersonCreatesNoSystemSource() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 2, base: base)
+        #expect(await rig.placed(32_000, on: [.me]))
+        rig.setNow(2)
+        rig.recorder.process(through: rig.at(2))
+        await rig.recorder.stop()
+
+        let state = rig.sink.snapshot
+        #expect(state.begins == [.me: 0])
+        #expect(state.samples[.others] == nil)
+        #expect(rig.events.value.allSatisfy { if case .captions(.me, _) = $0 { true } else { false } })
+    }
+
+    /// Feeds one second at a time and waits for its caption, so the Me speech flags reach the zeros rule.
+    private func zeros(_ rig: Rig, mic: FixtureMic, system: SyntheticSystemAudio, seconds: Int) async {
+        for second in 1...seconds {
+            mic.deliver(0.5, from: Double(second - 1), to: Double(second), base: rig.base)
+            system.deliverZeros(seconds: 1)
+            _ = await rig.placed(second * 16_000)
+            rig.setNow(Double(second))
+            rig.recorder.process(through: rig.at(Double(second)))
+            _ = await eventually { rig.captioner.count(.me) >= second && rig.captioner.count(.others) >= second }
+        }
+    }
+
+    @Test func sixtySecondsOfZerosRunTheProbeOnceAndReportNotGranted() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base, meSpeech: true)
+        try rig.recorder.start()
+        await zeros(rig, mic: mic, system: system, seconds: 70)
+        #expect(await eventually { rig.events.value.contains(.othersSilent) })
+        await rig.recorder.stop()
+        #expect(rig.probe.runCount == 1)
+        #expect(rig.events.value.filter { $0 == .othersSilent }.count == 1)
+    }
+
+    @Test func aGrantedProbeReportsNothing() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base, meSpeech: true, probeNonZero: true)
+        try rig.recorder.start()
+        await zeros(rig, mic: mic, system: system, seconds: 62)
+        #expect(await eventually { rig.probe.runCount == 1 })
+        await rig.recorder.stop()
+        #expect(!rig.events.value.contains(.othersSilent))
+    }
+
+    @Test func thirtySecondsOfZerosRunNoProbe() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base, meSpeech: true)
+        try rig.recorder.start()
+        await zeros(rig, mic: mic, system: system, seconds: 30)
+        await rig.recorder.stop()
+        #expect(rig.probe.runCount == 0)
+        #expect(!rig.events.value.contains(.othersSilent))
+    }
+}

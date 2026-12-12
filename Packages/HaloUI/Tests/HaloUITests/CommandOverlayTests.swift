@@ -52,7 +52,8 @@ import Testing
 
     /// The prompt promises titles only when a titled kind is visible.
     @Test func promptNamesTitlesOnlyWhenTitledKindsShip() {
-        #expect(palette(.shipping).prompt == "Type a command or search")
+        #expect(palette(LibrarySectionRegistry(shipped: [.home, .dictations])).prompt == "Type a command or search")
+        #expect(palette(.shipping).prompt == "Type a command or a title")
         #expect(palette(LibraryTestSupport.fixtureRegistry).prompt == "Type a command or a title")
     }
 
@@ -60,7 +61,7 @@ import Testing
         var state = palette(.shipping)
         state.setText("dict")
         #expect(state.rows.first?.target == .command(.goTo(.dictations)))
-        #expect(state.rows.first?.hint == "⌘2")
+        #expect(state.rows.first?.hint == "⌘3")
         #expect(state.handle(.returnKey) == .run(.command(.goTo(.dictations))))
         #expect(!state.isOpen)
     }
@@ -70,16 +71,29 @@ import Testing
         let titles = state.rows.map(\.title)
         #expect(
             titles == [
-                "Go to Home", "Go to Dictations", "View as Timeline", "View as List", "View as Calendar",
-                "Search Library", "Open Settings", "Halo Diagnostics",
+                "Go to Home", "Go to Meetings", "Go to Dictations", "View as Timeline", "View as List",
+                "View as Calendar", "Search Library", "Record Meeting", "Show Trash", "Open Settings",
+                "Halo Diagnostics",
             ])
         for forbidden in [
-            "Go to Ask", "Go to Notes", "Go to Meetings", "View as Board", "View as Graph", "Show Trash",
-            "New Folder…", "Paste Last Transcript", "Copy Last Transcript",
+            "Go to Ask", "Go to Notes", "View as Board", "View as Graph", "New Folder…", "Paste Last Transcript",
+            "Copy Last Transcript",
         ] {
             #expect(!titles.contains(forbidden))
         }
-        #expect(state.rows.map(\.hint) == ["⌘1", "⌘2", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", "⌘,", nil])
+        #expect(state.rows.map(\.hint) == ["⌘1", "⌘2", "⌘3", "⌥⌘1", "⌥⌘2", "⌥⌘3", "⇧⌘F", nil, nil, "⌘,", nil])
+    }
+
+    /// Record Meeting shows the recorded chord, and turns into Stop Recording Meeting while one records (D18).
+    @Test func recordMeetingFollowsTheRecording() {
+        var context = PaletteContext(registry: .shipping, section: .meetings, mode: .timeline, recordMeetingHint: "⌥⌘R")
+        let catalog = OverlayCatalog(snapshot: .empty, registry: .shipping)
+        let record = CommandOverlayState(mode: .palette, context: context, catalog: catalog)
+        #expect(record.rows.first { $0.target == .command(.recordMeeting) }?.hint == "⌥⌘R")
+        context.meetingOpen = true
+        let stop = CommandOverlayState(mode: .palette, context: context, catalog: catalog)
+        #expect(stop.rows.map(\.title).contains("Stop Recording Meeting"))
+        #expect(!stop.rows.map(\.title).contains("Record Meeting"))
     }
 
     @Test func copyLastTranscriptFollowsTheLastTranscript() {

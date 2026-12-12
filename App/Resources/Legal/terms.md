@@ -1,7 +1,7 @@
 # Terms of Service
 Effective date: 2026-12-07
 
-These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen.
+These terms cover this build of Halo and this website. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it. It keeps the meetings you record there too: your side's audio for 30 days and the call's audio for 7 days unless you change them, and their transcripts until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript in memory until you quit Halo. There is no recovery-key screen.
 
 ## Agreement and scope
 
@@ -11,7 +11,7 @@ How Halo handles your data is described in the [Privacy Policy](privacy.md), whi
 
 ## What Halo is
 
-This build of Halo is a Mac app for system-wide dictation. It runs on your Mac. It keeps your dictation history, your dictations and their audio, in an encrypted library on your Mac for as long as you choose, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory. There is no recovery-key screen. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
+This build of Halo is a Mac app for system-wide dictation and for recording meetings. It runs on your Mac. It keeps your dictation history, your dictations and their audio, and the meetings you record, in an encrypted library on your Mac for as long as you choose, 30 days unless you change it. It stores dictation settings in UserDefaults and keeps the last transcript in memory. There is no recovery-key screen. Meeting notes, Markdown notes, a knowledge graph and Ask are not in this build.
 
 ## Eligibility
 
@@ -25,13 +25,16 @@ Halo's source code is published in the [Halo repository](https://github.com/camk
 
 ## Third-party models and components
 
-Halo runs machine learning models made by others, each under its own license, and shows their attribution in the app. The models Halo installs for speech recognition and dictation cleanup include:
+Halo runs machine learning models made by others, each under its own license, and shows their attribution in the app. The models Halo installs for speech recognition, dictation cleanup and meetings include:
 
 - **Parakeet Ultra** by Moondream, a post-training of NVIDIA parakeet-tdt-0.6b-v3, with the Core ML conversion by FluidInference, under the Creative Commons Attribution 4.0 license (CC BY 4.0).
 - **Parakeet TDT 0.6B v2** by NVIDIA, with the Core ML conversion by FluidInference, under the Creative Commons Attribution 4.0 license (CC BY 4.0).
 - **"S1-mini" by "Superwhisper"**, a derivative of Qwen3-0.6B by Alibaba Cloud, under the Apache License 2.0 with an additional term that "S1-mini" by "Superwhisper" is always identified by that name.
 
-A model browser is not in this build. Models for custom vocabulary, voice detection, meeting speakers, notes, Ask and search are not in this build.
+- **Silero VAD** by Silero Team, with the Core ML conversion by FluidInference, under the MIT license.
+- **LocalVQE** by LocalAI, with the Core ML conversion by FluidInference, under the Apache License 2.0.
+
+A model browser is not in this build. Models for custom vocabulary, telling meeting speakers apart, notes, Ask and search are not in this build.
 
 Halo also includes software components from other projects, each under its own license. [Licensing](https://github.com/camkeith/halo/blob/develop/LICENSING.md) lists them and their licenses, and Settings › About names those included in the app. When Halo uses Apple's on-device speech recognizer, that recognizer is part of macOS and is covered by Apple's terms for macOS.
 
@@ -41,7 +44,7 @@ A transcript can be wrong or incomplete, and cleanup can remove or change words 
 
 ## Recording and consent
 
-This build uses the microphone for dictation and does not record the audio of a call. It keeps the audio of your dictations in the encrypted library for as long as your audio setting allows, so that you can replay or retry them. Before you record a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded.
+This build uses the microphone for dictation and for the meetings you record, and, when you allow Meeting audio, records the sound other apps play during a meeting, such as the other side of a call. Halo never starts recording a meeting on its own. It keeps the audio of your dictations and meetings in the encrypted library for as long as your audio settings allow, so that you can replay or transcribe them again. Before you record a conversation, you are responsible for telling the people in it and getting their consent, and for following the recording and privacy laws that apply where you and they are. Some places require everyone's consent before a conversation is recorded.
 
 ## Agent actions
 

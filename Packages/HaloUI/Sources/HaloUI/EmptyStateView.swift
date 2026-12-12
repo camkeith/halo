@@ -9,17 +9,21 @@ public struct EmptyStateView: View {
     private let title: String
     private let sentence: String
     private let actionTitle: String?
+    /// The action's shortcut beside its button, in Martian Mono ("⌥⌘R"); nil draws none.
+    private let actionHint: String?
     private let action: (@MainActor () -> Void)?
 
     public init(
         title: String = "Nothing here yet",
         sentence: String = "Dictations and meetings you record on this Mac appear here.",
         actionTitle: String? = nil,
+        actionHint: String? = nil,
         action: (@MainActor () -> Void)? = nil
     ) {
         self.title = title
         self.sentence = sentence
         self.actionTitle = actionTitle
+        self.actionHint = actionHint
         self.action = action
     }
 
@@ -35,9 +39,17 @@ public struct EmptyStateView: View {
                         .foregroundStyle(HaloTokens.Color.ink2.color)
                 }
                 if let actionTitle, let action {
-                    Button(actionTitle) { action() }
-                        .buttonStyle(HaloButtonStyle(.secondary))
-                        .padding(.top, HaloTokens.Spacing.sm)
+                    HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
+                        Button(actionTitle) { action() }
+                            .buttonStyle(HaloButtonStyle(.secondary))
+                        if let actionHint {
+                            Text(actionHint)
+                                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                                .foregroundStyle(HaloTokens.Color.ink3.color)
+                                .accessibilityLabel("Shortcut \(actionHint)")
+                        }
+                    }
+                    .padding(.top, HaloTokens.Spacing.sm)
                 }
             }
             .padding(HaloTokens.Layout.contentInset)

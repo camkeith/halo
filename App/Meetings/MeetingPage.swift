@@ -1,0 +1,312 @@
+import AppKit
+import Foundation
+import HaloCore
+import HaloData
+import HaloUI
+import Observation
+
+/// The store calls the meeting page makes (add-meeting-capture D6, D16). `LocalStore` conforms; tests open a
+/// temporary one.
+protocol MeetingPageStore: Sendable {
+    func meeting(id: String) async throws -> MeetingRecord?
+    func meetingSegments(id: String) async throws -> [MeetingSegment]
+    func renameMeeting(id: String, title: String?, at time: Date) async throws -> String?
+    func renameOthersSpeaker(id: String, label: String?, at time: Date) async throws -> String?
+    func undoChangeSet(id: String, at time: Date) async throws -> UndoResult
+    func trashMeeting(id: String, at time: Date) async throws -> String
+}
+
+extension LocalStore: MeetingPageStore {}
+
+/// What every meeting page shares: the store, the coordinator and the app's routes.
+@MainActor struct MeetingPageContext {
+    var store: any MeetingPageStore
+    /// The app's one coordinator; nil in a build without meetings (snapshots).
+    var coordinator: MeetingCoordinator?
+    /// What a language gets on this Mac now (D9).
+    var languageSupport: @MainActor (DictationLanguage) -> MeetingLanguageSupport
+    /// The echo remover's state (D10).
+    var echoModel: @MainActor () -> MeetingEchoState
+    var downloadEchoModel: @MainActor () -> Void
+    /// Turn On on the my-side-only note: the Meeting audio row (D14).
+    var openMeetingAudio: @MainActor () -> Void
+    /// A title, a label or the Trash changed: the library lists refresh (D16).
+    var onChanged: @MainActor () -> Void
+    var now: @MainActor () -> Date = { Date() }
+    var locale = Locale.current
+    var timeZone = TimeZone.current
+}
+
+/// One meeting's page (D16): reads the meeting and its segments, refreshes once a second while it records or its
+/// final pass runs, and routes the page's actions to the coordinator and the store. Renames and the In person switch
+/// are journaled and go on the window's undo stack.
+@MainActor @Observable final class MeetingPageModel {
+    let id: String
+    private(set) var input: MeetingViewInput?
+    /// The meeting moved to Trash from this page; its host closes.
+    private(set) var deleted = false
+
+    @ObservationIgnored weak var undoManager: UndoManager?
+    @ObservationIgnored var onDeleted: (@MainActor (String) -> Void)?
+    /// Called as the page builds a transcript row (the long-meeting test counts them).
+    @ObservationIgnored var rowAppeared: (@MainActor @Sendable (String) -> Void)?
+    @ObservationIgnored private let context: MeetingPageContext
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    /// The language picked after the transcript was written, until Redo Final Transcript runs.
+    @ObservationIgnored private var redoLanguage: DictationLanguage?
+
+    init(id: String, context: MeetingPageContext) {
+        self.id = id
+        self.context = context
+    }
+
+    var state: MeetingViewState? { input.map(MeetingViewState.make) }
+
+    /// Reads the page now and then once a second while the meeting records, waits for its final pass or can resume.
+    func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refresh()
+                guard self.needsTicks else {
+                    self.loop = nil
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+    }
+
+    private var needsTicks: Bool {
+        guard let input, !deleted else { return false }
+        switch input.phase {
+        case .recording, .paused, .writing: return true
+        case .done, .failed: return input.canResume
+        }
+    }
+
+    func refresh() async {
+        let store = context.store
+        guard let record = try? await store.meeting(id: id), let segments = try? await store.meetingSegments(id: id)
+        else { return }
+        input = makeInput(record, segments: segments)
+        if loop == nil, needsTicks { start() }
+    }
+
+    var actions: MeetingViewActions {
+        MeetingViewActions(
+            rename: { [weak self] title in self?.run { await $0.rename(title) } },
+            setLanguage: { [weak self] raw in self?.run { await $0.setLanguage(raw) } },
+            setInPerson: { [weak self] on in self?.run { await $0.setInPerson(on) } },
+            pause: { [weak self] in self?.run { await $0.context.coordinator?.pause() } },
+            resume: { [weak self] in self?.run { await $0.context.coordinator?.resume() } },
+            stop: { [weak self] in self?.run { await $0.stopRecording() } },
+            perform: { [weak self] action in self?.run { await $0.perform(action) } },
+            renameCallAudio: { [weak self] label in self?.run { await $0.renameCallAudio(label) } },
+            delete: { [weak self] in self?.run { await $0.delete() } },
+            rowAppeared: rowAppeared)
+    }
+
+    /// Runs an action and reads the page again after it.
+    private func run(_ action: @escaping @MainActor (MeetingPageModel) async -> Void) {
+        Task {
+            await action(self)
+            await self.refresh()
+        }
+    }
+
+    // MARK: Actions
+
+    func rename(_ title: String) async {
+        await journal(actionName: "Rename Meeting") { store, now in
+            try await store.renameMeeting(id: self.id, title: title, at: now)
+        }
+    }
+
+    func renameCallAudio(_ label: String) async {
+        let value = label.isEmpty ? nil : label
+        await journal(actionName: "Rename Call Audio") { store, now in
+            try await store.renameOthersSpeaker(id: self.id, label: value, at: now)
+        }
+    }
+
+    func setInPerson(_ on: Bool) async {
+        guard let coordinator = context.coordinator else { return }
+        guard await coordinator.setInPerson(on, meetingID: id) != nil else { return }
+        registerInPerson(previous: !on)
+        context.onChanged()
+    }
+
+    func setLanguage(_ raw: String) async {
+        guard let language = DictationLanguage(rawValue: raw), let coordinator = context.coordinator else { return }
+        await coordinator.setLanguage(language, meetingID: id)
+        switch input?.phase {
+        case .done, .failed: redoLanguage = language
+        default: redoLanguage = nil
+        }
+    }
+
+    func stopRecording() async {
+        guard let coordinator = context.coordinator, coordinator.currentMeetingID == id else { return }
+        await coordinator.stop(reason: .owner)
+    }
+
+    func perform(_ action: MeetingNoteAction) async {
+        switch action {
+        case .turnOnMeetingAudio:
+            context.openMeetingAudio()
+        case .downloadEchoRemover:
+            context.downloadEchoModel()
+        case .redoFinalTranscript, .retry:
+            redoLanguage = nil
+            await context.coordinator?.redoFinalTranscript(meetingID: id)
+        }
+    }
+
+    /// Delete Meeting…: Trash with its audio kept for Restore (D6); the page's host closes.
+    func delete() async {
+        context.coordinator?.postPass.cancel(id)
+        let changeSet: String
+        do {
+            changeSet = try await context.store.trashMeeting(id: id, at: context.now())
+        } catch {
+            HaloLog.app.notice("meeting journal failed reason=trash")
+            return
+        }
+        deleted = true
+        stop()
+        context.onChanged()
+        onDeleted?(changeSet)
+    }
+
+    func connectDeletion(to library: LibraryWindowModel) {
+        let id = self.id
+        onDeleted = { [weak library] changeSet in library?.meetingDeleted(id: id, changeSet: changeSet) }
+    }
+
+    // MARK: Undo
+
+    /// Writes one journaled change and puts its undo on the window's stack: Undo reverts the change set, Redo writes
+    /// the value again.
+    private func journal(
+        actionName: String, _ write: @escaping @MainActor (any MeetingPageStore, Date) async throws -> String?
+    ) async {
+        let store = context.store
+        let change: String?
+        do {
+            change = try await write(store, context.now())
+        } catch {
+            HaloLog.app.notice("meeting journal failed reason=rename")
+            return
+        }
+        guard let change else { return }
+        context.onChanged()
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.registerRedo(actionName: actionName, write)
+                model.run { model in
+                    _ = try? await store.undoChangeSet(id: change, at: model.context.now())
+                    model.context.onChanged()
+                }
+            }
+        }
+        undoManager.setActionName(actionName)
+    }
+
+    private func registerRedo(
+        actionName: String, _ write: @escaping @MainActor (any MeetingPageStore, Date) async throws -> String?
+    ) {
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.run { await $0.journal(actionName: actionName, write) }
+            }
+        }
+        undoManager?.setActionName(actionName)
+    }
+
+    /// The In person switch goes back through the coordinator, so the call audio track follows it.
+    private func registerInPerson(previous: Bool) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.run { await $0.setInPerson(previous) }
+            }
+        }
+        undoManager.setActionName("Change In Person")
+    }
+
+    // MARK: Mapping
+
+    private func makeInput(_ record: MeetingRecord, segments: [MeetingSegment]) -> MeetingViewInput {
+        let coordinator = context.coordinator
+        let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? .en
+        let phase: MeetingPhase =
+            switch record.state {
+            case .recording: .recording
+            case .paused: .paused
+            case .processing, .interrupted: .writing
+            case .done: .done
+            case .failed: .failed(stoppedMilliseconds: record.finalStoppedMs ?? 0)
+            }
+        let live = coordinator?.currentMeetingID == id
+        let duration = live ? coordinator?.elapsedMilliseconds ?? 0 : record.durationMs ?? 0
+        let canResume = coordinator?.resumeDeadline(for: id).map { $0 > context.now() } ?? false
+        let echo = coordinator?.postPass.echoNotRemoved.contains(id) == true ? context.echoModel() : nil
+        return MeetingViewInput(
+            id: id, title: record.title, startedAt: record.startedAt ?? record.createdAt, endedAt: record.endedAt,
+            durationMilliseconds: duration, sourceApp: record.sourceApp, language: option(language),
+            languages: DictationLanguage.allCases.map(option).sorted { $0.name < $1.name },
+            languageSupport: context.languageSupport(language), redoLanguage: redoLanguage.map { option($0).name },
+            phase: phase, inPerson: record.inPerson, othersCaptured: record.othersCaptured != .no,
+            othersLabel: record.speakerOthers,
+            segments: segments.map { segment in
+                MeetingSegmentInput(
+                    id: segment.id, speaker: segment.track == .me ? .me : .others,
+                    startMilliseconds: segment.startMs, text: segment.text, isFinal: segment.pass == .final)
+            },
+            gaps: record.spans.compactMap(Self.gap),
+            finalEngine: record.finalEngine.flatMap(SpeechEngineID.init(rawValue:))?.displayName,
+            finalMilliseconds: record.finalMs, echo: echo, audioKept: record.hasAudio, canResume: canResume,
+            timeZone: context.timeZone)
+    }
+
+    private func option(_ language: DictationLanguage) -> MeetingLanguageOption {
+        let name = context.locale.localizedString(forLanguageCode: language.rawValue)?.capitalized ?? language.rawValue
+        return MeetingLanguageOption(id: language.rawValue, name: name)
+    }
+
+    /// The spans the transcript draws: pauses, dictations and lost call audio. Route and gate spans are not gaps, and
+    /// a microphone rebuild is too short to read.
+    static func gap(_ span: MeetingSpan) -> MeetingGapInput? {
+        let reason: MeetingGapReason
+        switch span.reason {
+        case .paused: reason = .paused
+        case .dictation: reason = .dictation
+        case .rebuild, .stall, .othersUnavailable:
+            guard span.track == .others else { return nil }
+            reason = .callAudioLost
+        case .speakers, .bleedGate: return nil
+        }
+        let speaker: MeetingSpeaker? = span.track.map { $0 == .me ? .me : .others }
+        return MeetingGapInput(
+            speaker: speaker, startMilliseconds: span.startMs, endMilliseconds: span.endMs, reason: reason)
+    }
+
+    /// What a language gets on this Mac from the speech service's status (D9); before the service answers, Ultra
+    /// languages are taken as live and the rest as after the meeting.
+    static func languageSupport(_ language: DictationLanguage, status: SpeechServiceStatus?) -> MeetingLanguageSupport {
+        guard let status else { return language.isUltraLanguage ? .live : .afterMeeting }
+        switch status.engine(for: language) {
+        case .ultra?, .parakeetV2?: return .live
+        case .appleSpeech?: return .afterMeeting
+        case nil: return language.isUltraLanguage && status.engines[.ultra] == .loading ? .live : .none
+        }
+    }
+}

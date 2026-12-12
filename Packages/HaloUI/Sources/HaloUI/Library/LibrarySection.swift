@@ -68,7 +68,8 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     }
 
     /// The one item kind a section lists, or nil for Home (every visible kind) and sections without items here.
-    /// Folders, tags and Trash hold notes only in this change (D11).
+    /// Folders and tags hold notes only. Trash maps to notes here; the Trash view lists its rows from
+    /// `LibraryWindowState.trash`, trashed meetings included (add-meeting-capture D16).
     public var itemKind: ItemKind? {
         switch self {
         case .notes, .folders, .tags, .trash: .note
@@ -122,8 +123,9 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         self.shipped = shipped
     }
 
-    /// This build: Home and Dictations. `add-notes-editor` adds Notes, Folders, Tags and Trash.
-    public static let shipping = LibrarySectionRegistry(shipped: [.home, .dictations])
+    /// This build: Home, Meetings, Dictations and Trash (add-meeting-capture puts deleted meetings there for 30 days).
+    /// `add-notes-editor` adds Notes, Folders and Tags.
+    public static let shipping = LibrarySectionRegistry(shipped: [.home, .meetings, .dictations, .trash])
 
     /// Item kinds whose section is shipped. Home, search, the palette and the switcher show only these.
     public var visibleKinds: Set<ItemKind> {

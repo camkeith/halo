@@ -13,8 +13,9 @@ import Testing
 /// fills scroll view contents only for a connected assistive client. That needs the Accessibility grant the
 /// development host already holds for dictation; without it (a CI runner) the suite is skipped, never requested.
 @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct LibraryAccessibilityTests {
-    /// "03:42 PM, Send the pricing deck to Ana, dictation".
-    private static let rowLabel = /^\d{1,2}:\d{2}\s?[AP]M, .+, (dictation|note|meeting)$/
+    /// "03:42 PM, Send the pricing deck to Ana, dictation"; a meeting adds its source, length and state ("01:00 PM,
+    /// Design review, meeting, Zoom, 42:10").
+    private static let rowLabel = /^\d{1,2}:\d{2}\s?[AP]M, .+, (dictation|note|meeting(, .+)?)$/
     /// "Friday, December 4, 3 dictations" or "Sunday, December 6, nothing".
     private static let dayLabel =
         /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \d{1,2}, (nothing|\d+ (dictation|note|meeting)s?(, \d+ (dictation|note|meeting)s?)*)$/
