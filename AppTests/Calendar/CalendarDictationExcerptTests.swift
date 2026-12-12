@@ -180,6 +180,7 @@ import Vision
         try await store.store.setCorrectedText(id: id, text: full)
         let harness = CalendarModelHarness()
         let popover = OffscreenPopover()
+        popover.child.appearance = NSAppearance(named: .aqua)
         let library = LibraryWindowModel(store: store.store, defaults: LibraryTestStore.defaults())
         let section = AppDelegate.makeCalendarSection(
             library: library, service: harness.service,
