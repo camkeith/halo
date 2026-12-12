@@ -108,4 +108,48 @@ import Testing
         #expect(previewUndo.state == .undone && previewUndo.recordedChangeSetID != nil && chatTrashed == redo)
         #expect(finalAttachment == original.attachment)
     }
+
+    @Test func ordinaryOwnerCannotPermanentlyDeleteLivePreviewChat() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let preview = LocalStore.askPreview(root: fixture.root, keys: fixture.keys)
+        try await preview.open()
+        let now = Date()
+        let contents = "Recover this attachment"
+        let draft = askDraft(contents)
+        let chat = try await askChat(preview, text: "Preview chat", drafts: [(draft, "keep.txt")], at: now)
+        let rename = try #require(try await preview.renameConversation(id: chat.id, title: "Keep this chat", at: now))
+        let file = fixture.root.appending(path: "Attachments").appending(
+            path: try #require(attachmentFiles(fixture).first))
+        let sealed = try Data(contentsOf: file)
+        try #require(try await preview.migrationIdentifiers().last == "v6-ask")
+        try #require(try Data(contentsOf: fixture.databaseURL).prefix(16) != Data("SQLite format 3\u{0}".utf8))
+        await preview.close()
+
+        let owner = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await owner.open()
+        #expect(try await owner.blobData(hash: draft.hash) == Data(contents.utf8))
+        // Compare all logical pages, including the schema, migration receipts, journal, chat and wrapped file key.
+        let before = try await decryptedPages(owner)
+        await #expect(throws: StoreError.invalidChat) { try await owner.deleteConversationNow(id: chat.id) }
+        let pagesPreserved = try await decryptedPages(owner) == before
+        await owner.close()
+        #expect(pagesPreserved)
+
+        try await preview.open()
+        #expect(try await preview.conversation(id: chat.id) != nil)
+        #expect(try await preview.blob(hash: draft.hash) != nil)
+        try #require(FileManager.default.fileExists(atPath: file.path))
+        #expect(try Data(contentsOf: file) == sealed)
+        let undo = try await preview.undoChangeSet(id: rename, at: now)
+        #expect(undo.state == .undone)
+        #expect(try await preview.conversation(id: chat.id) == chat)
+
+        try await preview.deleteConversationNow(id: chat.id)
+        #expect(try await preview.conversation(id: chat.id) == nil)
+        #expect(try await preview.blob(hash: draft.hash) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        await #expect(throws: StoreError.invalidChat) { try await preview.deleteConversationNow(id: chat.id) }
+        await preview.close()
+    }
 }
