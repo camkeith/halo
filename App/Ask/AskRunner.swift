@@ -40,6 +40,28 @@ actor AskRunner: AskQuitWork {
         }
     }
 
+    struct LiveWebSource: Sendable {
+        let citation: AskWebSearch.Citation
+        let excerpt: String?
+    }
+
+    /// The host binds all three operations to one explicitly approved provider request.
+    struct LiveWeb: Sendable {
+        let fetch: @Sendable () async throws -> [LiveWebSource]
+        let commit: @Sendable (_ publish: () throws -> Void) throws -> Bool
+        let cancel: @Sendable () -> Void
+
+        var isCurrent: Bool { (try? commit({})) == true }
+    }
+
+    struct SessionWebReply: Sendable {
+        let replyID: String
+        let answer: String?
+        let modelID: String?
+        let localSourceNumbers: Set<Int>
+        let citations: [AskWebSearch.Citation]
+    }
+
     struct Preview: Sendable {
         let versionID: String
         var text = ""
@@ -83,16 +105,17 @@ actor AskRunner: AskQuitWork {
 
     struct Update: Sendable {
         let preview: Preview?
+        let sessionWebReplies: [String: SessionWebReply]
         let queued: QueuedMessage?
         let refused: RefusedFollowUp?
     }
 
     private struct WebWork {
         let producer: Task<Void, Never>
-        let sink: AsyncStream<[AskWebSearch.Citation]>.Continuation
+        let finish: @Sendable () -> Void
 
         func cancel() {
-            sink.finish()
+            finish()
             producer.cancel()
         }
     }
@@ -104,10 +127,14 @@ actor AskRunner: AskQuitWork {
         var preview: Preview
         var webApproval: AskWebSearch.Approval?
         var webWork: WebWork?
+        var liveWeb: LiveWeb?
+        var cancelGroundedStream: (@Sendable () -> Void)?
+        var guardedWebFinish = false
         var title: String?
         var admittedAt: Date?
         var task: Task<Void, Never>?
         var producer: Task<Void, Never>?
+        var producerRequestID: UUID?
         var followUpSave: Task<Void, Error>?
         var stopping = false
         var finalizing = false
@@ -135,6 +162,7 @@ actor AskRunner: AskQuitWork {
     private var modelWaiters: [UUID: CheckedContinuation<Bool, Error>] = [:]
     private var runs: [String: Run] = [:]
     private var unwrittenReplies: [String: UnwrittenReply] = [:]
+    private var sessionWebReplies: [String: [String: SessionWebReply]] = [:]
     private var observers: [String: [UUID: AsyncStream<Update>.Continuation]] = [:]
     private var activityObservers: [UUID: AsyncStream<[String: Activity]>.Continuation] = [:]
     private var queuedMessages: [String: QueuedMessage] = [:]
@@ -193,7 +221,7 @@ actor AskRunner: AskQuitWork {
     /// Starts work for a saved version unless Stop All crossed its save. One run per chat.
     func enqueue(
         chatID: String, versionID: String, model: Model?, epoch: UUID? = nil,
-        webApproval: AskWebSearch.Approval? = nil
+        webApproval: AskWebSearch.Approval? = nil, liveWeb: LiveWeb? = nil
     ) async throws {
         let ticket: UUID
         if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
@@ -202,23 +230,38 @@ actor AskRunner: AskQuitWork {
             removals[chatID] != .stoppingWork
         else {
             webApproval?.cancel()
+            liveWeb?.cancel()
             try await store.stopUnadmittedReply(versionID: versionID, at: .now)
             return
         }
-        startRun(chatID: chatID, versionID: versionID, model: model, webApproval: webApproval)
+        startRun(
+            chatID: chatID, versionID: versionID, model: model, webApproval: liveWeb == nil ? webApproval : nil,
+            liveWeb: liveWeb)
     }
 
     /// Turning Web off releases a pending search without stopping the local reply.
     func cancelWebSearch(in chatID: String, versionID: String) {
         guard let run = runs[chatID], run.versionID == versionID else { return }
         run.webApproval?.cancel()
+        run.liveWeb?.cancel()
         run.webWork?.cancel()
+        run.cancelGroundedStream?()
         runs[chatID]?.webApproval = nil
         runs[chatID]?.webWork = nil
+        runs[chatID]?.liveWeb = nil
+        runs[chatID]?.cancelGroundedStream = nil
         if !run.preview.webSources.isEmpty {
             runs[chatID]?.preview.webSources = []
             publishPreview(in: chatID)
         }
+    }
+
+    func retireLiveWebResults() {
+        let visibleChats = Array(sessionWebReplies.keys)
+        sessionWebReplies.removeAll()
+        let liveRuns = runs.compactMap { id, run in run.liveWeb == nil ? nil : (id, run.versionID) }
+        for (id, versionID) in liveRuns { cancelWebSearch(in: id, versionID: versionID) }
+        for id in visibleChats { publishPreview(in: id) }
     }
 
     func preview(in chatID: String) -> Preview? { unwrittenReplies[chatID]?.preview ?? runs[chatID]?.preview }
@@ -227,7 +270,7 @@ actor AskRunner: AskQuitWork {
     func hasPendingReply(in chatID: String) -> Bool { runs[chatID] != nil || unwrittenReplies[chatID] != nil }
 
     func isWriting() -> Bool {
-        runs.values.contains { $0.producer != nil && !$0.stopping }
+        runs.values.contains { ($0.producer != nil || $0.cancelGroundedStream != nil) && !$0.stopping }
     }
 
     /// The queue and preview reflect the same actor turn. Neither owns a run.
@@ -255,7 +298,8 @@ actor AskRunner: AskQuitWork {
         let run = runs[chatID]
         let queued = queuedMessages[chatID]
         return Update(
-            preview: preview(in: chatID), queued: queued?.parentRequestID == run?.requestID ? queued : nil,
+            preview: preview(in: chatID), sessionWebReplies: sessionWebReplies[chatID] ?? [:],
+            queued: queued?.parentRequestID == run?.requestID ? queued : nil,
             refused: refusedFollowUps[chatID])
     }
 
@@ -438,7 +482,10 @@ actor AskRunner: AskQuitWork {
         defer { removals[id] = nil }
         await stopWorkForRemoval(in: id)
         guard await saveUnwrittenReply(in: id) else { throw StoreError.fileSystem }
-        return try await store.trashConversation(id: id, at: time)
+        let undo = try await store.trashConversation(id: id, at: time)
+        sessionWebReplies[id] = nil
+        publishPreview(in: id)
+        return undo
     }
 
     func deleteConversationNow(id: String, requiringTrash: Bool = false) async throws {
@@ -455,6 +502,7 @@ actor AskRunner: AskQuitWork {
             try await store.deleteConversationNow(id: id)
         }
         unwrittenReplies[id] = nil
+        sessionWebReplies[id] = nil
         queuedMessages[id] = nil
         refusedFollowUps[id] = nil
         publishPreview(in: id)
@@ -543,7 +591,11 @@ actor AskRunner: AskQuitWork {
 
     private func requestStop(chatID: String) -> Task<Void, Never>? {
         guard let run = runs[chatID] else { return nil }
-        guard !run.stopping, !run.finalizing else { return run.task }
+        guard !run.stopping else { return run.task }
+        if run.finalizing && !run.guardedWebFinish {
+            if run.liveWeb != nil { cancelWebSearch(in: chatID, versionID: run.versionID) }
+            return run.task
+        }
         runs[chatID]?.stopping = true
         run.task?.cancel()
         cancelWebSearch(in: chatID, versionID: run.versionID)
@@ -553,10 +605,10 @@ actor AskRunner: AskQuitWork {
             waiter.resume()
         }
         publishActivity()
-        if let producer = run.producer {
+        if let producer = run.producer, let requestID = run.producerRequestID {
             producer.cancel()
             // Cancellation is one-way on XPC. Never let service liveness gate a local terminal write.
-            Task { [service, requestID = run.requestID] in await service.cancel(requestID: requestID) }
+            Task { [service] in await service.cancel(requestID: requestID) }
         }
         return run.task
     }
@@ -572,10 +624,12 @@ actor AskRunner: AskQuitWork {
     }
 
     private func startRun(
-        chatID: String, versionID: String, model: Model?, webApproval: AskWebSearch.Approval? = nil
+        chatID: String, versionID: String, model: Model?, webApproval: AskWebSearch.Approval? = nil,
+        liveWeb: LiveWeb? = nil
     ) {
         let run = Run(
-            versionID: versionID, model: model, preview: Preview(versionID: versionID), webApproval: webApproval)
+            versionID: versionID, model: model, preview: Preview(versionID: versionID), webApproval: webApproval,
+            liveWeb: liveWeb)
         runs[chatID] = run
         runs[chatID]?.task = Task { await execute(chatID: chatID, run: run) }
     }
@@ -583,6 +637,7 @@ actor AskRunner: AskQuitWork {
     /// Search and model readiness run before joining the FIFO for streams.
     private func awaitStreamSlot(in chatID: String) async throws {
         try Task.checkCancellation()
+        guard !admission.running.contains(chatID) else { return }
         await withCheckedContinuation { waiter in
             streamWaiters[chatID] = waiter
             admission.enqueue(chatID)
@@ -644,6 +699,7 @@ actor AskRunner: AskQuitWork {
                     reason: stoppedAll ? .stoppedAll : .libraryUnavailable)
             }
             runs[chatID]?.webApproval?.cancel()
+            runs[chatID]?.liveWeb?.cancel()
             runs[chatID] = nil
             admission.finish(chatID)
             publishPreview(in: chatID)
@@ -711,7 +767,7 @@ actor AskRunner: AskQuitWork {
     }
 
     private func answer(
-        chatID: String, run: Run, thread: AskThread, version: AskVersion, replyID: String
+        chatID: String, run: Run, thread: AskThread, version: AskVersion, replyID: String, requestID: UUID? = nil
     ) async -> Bool {
         let clock = ContinuousClock()
         let started = clock.now
@@ -724,9 +780,23 @@ actor AskRunner: AskQuitWork {
         var modelID: String?
         var firstToken: Int?
         var finalText: String?
+        var groundedReply: SessionWebReply?
+        let liveWeb = runs[chatID]?.liveWeb
+        var liveSources: [LiveWebSource] = []
         var sourceWatch: Task<Void, Never>?
         defer { sourceWatch?.cancel() }
+
+        func finishLocallyAfterRevocation() async -> Bool {
+            sourceWatch?.cancel()
+            cancelWebSearch(in: chatID, versionID: version.id)
+            runs[chatID]?.finalizing = false
+            runs[chatID]?.guardedWebFinish = false
+            return await answer(
+                chatID: chatID, run: run, thread: thread, version: version, replyID: replyID, requestID: UUID())
+        }
+
         do {
+            try Task.checkCancellation()
             let attachments = try await chunks(for: version)
             let budget = max(0, (run.model?.contextTokens ?? 0) - AskPrompt.replyTokens)
             let calendar = Calendar.current
@@ -739,6 +809,7 @@ actor AskRunner: AskQuitWork {
             try await store.setReplyEvidence(id: replyID, evidence: evidence)
             publishPreview(in: chatID)
             await collectWebSources(in: chatID)
+            if let liveWeb { liveSources = await collectLiveWebSources(liveWeb, in: chatID) }
             try Task.checkCancellation()
             if let model = run.model {
                 let system = AskPrompt.systemText(
@@ -801,17 +872,34 @@ actor AskRunner: AskQuitWork {
                             runs[chatID]?.preview.sources = allowedSources
                             publishPreview(in: chatID)
                             sourceWatch = watchSources(updates, in: chatID, numbers: numbers)
+                            let webEvidence = AskPrompt.addingWebEvidence(
+                                liveSources.map { .init(title: $0.citation.title, text: $0.excerpt ?? "") },
+                                to: messages, contextTokens: model.contextTokens)
                             var request = LLMRequest(
-                                id: run.requestID, role: .agent, messages: messages, maxTokens: AskPrompt.replyTokens)
+                                id: requestID ?? run.requestID, role: .agent, messages: webEvidence.messages,
+                                maxTokens: AskPrompt.replyTokens)
                             request.expectedModelID = model.id
-                            let output = try await stream(request, chatID: chatID, replyID: replyID)
-                            if output.finish == .cancelled {
-                                failure = .serviceQuit
+                            if let liveWeb, !webEvidence.admittedIndices.isEmpty {
+                                let output = try await groundedResult(request, liveWeb: liveWeb, in: chatID)
+                                guard output.finish != .cancelled, output.stats.modelID == model.id else {
+                                    throw LLMServiceError.cancelled
+                                }
+                                let cited = Self.citedSources(in: output.text, from: allowedSources)
+                                groundedReply = SessionWebReply(
+                                    replyID: replyID, answer: output.text, modelID: output.stats.modelID,
+                                    localSourceNumbers: Set(cited.map(\.number)),
+                                    citations: webEvidence.admittedIndices.map { liveSources[$0].citation })
+                                state = .searchOnly
                             } else {
-                                state = .done
-                                finalText = output.text
-                                modelID = output.stats.modelID
-                                firstToken = output.stats.timeToFirstTokenMilliseconds
+                                let output = try await stream(request, chatID: chatID, replyID: replyID)
+                                if output.finish == .cancelled {
+                                    failure = .serviceQuit
+                                } else {
+                                    state = .done
+                                    finalText = output.text
+                                    modelID = output.stats.modelID
+                                    firstToken = output.stats.timeToFirstTokenMilliseconds
+                                }
                             }
                         } else {
                             failure = .tooLong
@@ -825,6 +913,8 @@ actor AskRunner: AskQuitWork {
                 state = .searchOnly
                 allowedSources = result.sources
             }
+        } catch AskSearchOnlyCommitError.approvalRevoked {
+            return await finishLocallyAfterRevocation()
         } catch let error as LLMServiceError {
             switch error {
             case .integrity, .quickCheckFailed:
@@ -848,24 +938,50 @@ actor AskRunner: AskQuitWork {
             finalText = nil
             modelID = nil
             firstToken = nil
+            groundedReply = nil
         }
+        let guardedWebFinish = state == .searchOnly && !liveSources.isEmpty && liveWeb != nil
         runs[chatID]?.finalizing = true
-        let text = finalText ?? preview
+        runs[chatID]?.guardedWebFinish = guardedWebFinish
+        let text = groundedReply == nil ? (finalText ?? preview) : ""
         let sources = state == .searchOnly ? allowedSources : Self.citedSources(in: text, from: allowedSources)
         let elapsed = Int(started.duration(to: clock.now) / .milliseconds(1))
+        let savedDuration = guardedWebFinish ? nil : elapsed
         // Stop cancels the producer task; persist the terminal state in a fresh task that is not cancelled.
         let store = self.store
-        let save: @Sendable () async throws -> Void = {
-            [state, modelID, failure, memoryRefusal, refreshedEvidence, beforeSavingReply] in
+        let save: @Sendable (AskSearchOnlyCommit?) async throws -> Void = {
+            [state, modelID, failure, memoryRefusal, refreshedEvidence, beforeSavingReply] approvingCommit in
             try await beforeSavingReply(.finish)
             try await store.finishReply(
-                id: replyID, state: state, text: text, modelID: modelID, durationMs: elapsed,
+                id: replyID, state: state, text: text, modelID: modelID,
+                durationMs: savedDuration,
                 sources: sources, failure: failure?.rawValue, memoryRefusal: memoryRefusal,
-                evidence: refreshedEvidence, at: .now)
+                evidence: refreshedEvidence, approvingSearchOnlyCommit: approvingCommit, at: .now)
         }
         do {
-            try await Task(operation: save).value
-            if state == .done { await notifyReplyCompleted(chatID: chatID, title: thread.title) }
+            let approvingCommit: AskSearchOnlyCommit?
+            if guardedWebFinish, let liveWeb {
+                approvingCommit = { commit in _ = try liveWeb.commit(commit) }
+            } else {
+                approvingCommit = nil
+            }
+            try await Task { try await save(approvingCommit) }.value
+            let publishedWebAnswer =
+                if state == .done || state == .searchOnly, let liveWeb, !liveSources.isEmpty,
+                    runs[chatID]?.stopping != true
+                {
+                    publishSessionWebReply(
+                        groundedReply
+                            ?? SessionWebReply(
+                                replyID: replyID, answer: nil, modelID: nil, localSourceNumbers: [],
+                                citations: liveSources.map(\.citation)),
+                        liveWeb: liveWeb, chatID: chatID, versionID: version.id)
+                } else {
+                    false
+                }
+            if state == .done || (groundedReply != nil && publishedWebAnswer) {
+                await notifyReplyCompleted(chatID: chatID, title: thread.title)
+            }
             if let failure { log(AskLogLine.failed(failure)) }
             log(
                 AskLogLine.run(
@@ -873,6 +989,8 @@ actor AskRunner: AskQuitWork {
                     firstTokenMilliseconds: firstToken, milliseconds: elapsed,
                     model: ModelRegistry.languageModels.first { $0.id == modelID }?.id))
             return true
+        } catch AskSearchOnlyCommitError.approvalRevoked {
+            return await finishLocallyAfterRevocation()
         } catch {
             var preview = runs[chatID]?.preview ?? Preview(versionID: version.id)
             preview.text = text
@@ -883,7 +1001,7 @@ actor AskRunner: AskQuitWork {
             preview.webSources = []
             preview.saveFailed = true
             unwrittenReplies[chatID] = UnwrittenReply(
-                preview: preview, save: save, completedTitle: state == .done ? thread.title : nil)
+                preview: preview, save: { try await save(nil) }, completedTitle: state == .done ? thread.title : nil)
             log(AskLogLine.failed(.libraryUnavailable))
             return false
         }
@@ -899,7 +1017,7 @@ actor AskRunner: AskQuitWork {
                 if let citations = try? await webSearch.search(approval) { sink.yield(citations) }
                 sink.finish()
             },
-            sink: sink)
+            finish: { sink.finish() })
         runs[chatID]?.webWork = work
         defer {
             work.cancel()
@@ -916,6 +1034,67 @@ actor AskRunner: AskQuitWork {
                     })
             else { return }
         }
+    }
+
+    private func collectLiveWebSources(_ liveWeb: LiveWeb, in chatID: String) async -> [LiveWebSource] {
+        guard runs[chatID]?.liveWeb != nil, !Task.isCancelled else { return [] }
+        let (responses, sink) = AsyncStream<[LiveWebSource]>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let work = WebWork(
+            producer: Task {
+                defer { sink.finish() }
+                if let sources = try? await liveWeb.fetch() { sink.yield(sources) }
+            },
+            finish: { sink.finish() })
+        runs[chatID]?.webWork = work
+        defer {
+            work.cancel()
+            runs[chatID]?.webWork = nil
+        }
+        for await sources in responses where liveWeb.isCurrent { return sources }
+        return []
+    }
+
+    /// Web-informed text is held outside the ordinary preview and its SQLite flush.
+    private func groundedResult(_ request: LLMRequest, liveWeb: LiveWeb, in chatID: String) async throws -> LLMResult {
+        guard liveWeb.isCurrent else { throw AskSearchOnlyCommitError.approvalRevoked }
+        let (results, sink) = AsyncThrowingStream<LLMResult, Error>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let producer = Task { [service] in
+            do {
+                try Task.checkCancellation()
+                let output = try await service.streamAsk(request) { _ in }
+                sink.yield(output)
+                sink.finish()
+            } catch {
+                sink.finish(throwing: error)
+            }
+        }
+        runs[chatID]?.cancelGroundedStream = { [service] in
+            sink.finish(throwing: AskSearchOnlyCommitError.approvalRevoked)
+            producer.cancel()
+            Task { await service.cancel(requestID: request.id) }
+        }
+        defer {
+            sink.finish()
+            producer.cancel()
+            runs[chatID]?.cancelGroundedStream = nil
+        }
+        do {
+            for try await output in results where liveWeb.isCurrent { return output }
+        } catch {
+            if liveWeb.isCurrent { throw error }
+        }
+        try Task.checkCancellation()
+        throw AskSearchOnlyCommitError.approvalRevoked
+    }
+
+    private func publishSessionWebReply(
+        _ reply: SessionWebReply, liveWeb: LiveWeb, chatID: String, versionID: String
+    ) -> Bool {
+        guard (try? liveWeb.commit({ sessionWebReplies[chatID, default: [:]][versionID] = reply })) == true else {
+            return false
+        }
+        publishPreview(in: chatID)
+        return true
     }
 
     private func watchSources(
@@ -968,6 +1147,7 @@ actor AskRunner: AskQuitWork {
             }
         }
         runs[chatID]?.producer = producer
+        runs[chatID]?.producerRequestID = request.id
         let flush = Task {
             var persisted = ""
             while !Task.isCancelled {
@@ -989,6 +1169,7 @@ actor AskRunner: AskQuitWork {
             producer.cancel()
             flush.cancel()
             runs[chatID]?.producer = nil
+            runs[chatID]?.producerRequestID = nil
         }
         for try await message in events {
             try Task.checkCancellation()
