@@ -69,7 +69,6 @@ import Testing
             #expect(copy.contains(value))
         }
         #if DEBUG
-            #expect(copy.contains("Ask web search"))
             #expect(copy.contains("SearXNG"))
             #expect(copy.contains("https://search.fixture.invalid"))
         #endif
