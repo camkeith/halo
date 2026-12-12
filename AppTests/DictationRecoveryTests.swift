@@ -110,22 +110,25 @@ import Testing
     }
 
     @Test(arguments: [false, true])
-    func showingDictationsKeepsRecoverySeenAfterTranscription(beforeRun: Bool) async throws {
+    func showingDictationsKeepsRecoverySeenAfterTranscription(beforeAttachment: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let (store, ids) = try await interrupted(fixture, count: 1)
         let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
         let changes = await history.changes()
         let recovery = makeRecovery(store, speech: ScriptedSpeech([.success("words")]), history: history)
-        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
-        library.host.dictationsShown = { recovery.markSeen() }
-        if beforeRun { library.showDictations(selecting: nil) }
+        let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        if beforeAttachment {
+            delegate.libraryModel.state.select(.section(.dictations))
+            delegate.libraryModel.state.select(.section(.home))
+        }
+        delegate.attachDictationRecovery(recovery)
 
         let run = Task { await recovery.run() }
         defer { run.cancel() }
         try #require(await eventually { clock.sleepers == 1 })
-        #expect(recovery.hasUnseenRecovered == !beforeRun)
-        if !beforeRun { library.showDictations(selecting: nil) }
+        #expect(recovery.hasUnseenRecovered == !beforeAttachment)
+        if !beforeAttachment { delegate.libraryModel.showDictations(selecting: nil) }
         #expect(!recovery.hasUnseenRecovered)
 
         readiness.ready.withLock { $0 = true }

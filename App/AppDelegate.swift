@@ -284,8 +284,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
-        // Showing Dictations by any path clears the recovered flag (D4).
-        libraryModel.host.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
         statusItemController?.menu.openRecovered = { [weak self] id in
             guard self?.recovery?.newestRecoveredID == id else { return }
             self?.openDictations(selecting: id)
@@ -394,8 +392,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     glossary: vocabulary?.glossary ?? .empty, snippets: vocabulary?.snippets ?? .empty,
                     commonWords: { commonWords?.answers(for: $0, language: $1) ?? CommonWords() })
             })
-        self.recovery = recovery
+        attachDictationRecovery(recovery)
         Task { await recovery.run() }
+    }
+
+    func attachDictationRecovery(_ recovery: DictationRecovery) {
+        self.recovery = recovery
     }
 
     static func consumeHistoryChanges(
@@ -455,6 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
             copyLastTranscript: { [weak self] in _ = self?.dictation?.controller.copyLast() },
+            dictationsShown: { [weak self] in self?.recovery?.markSeen() },
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 Task { await self.storeDidOpen(store) }
