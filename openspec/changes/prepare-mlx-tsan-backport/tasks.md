@@ -8,6 +8,8 @@ Local fixtures verified fresh, warm, interrupted, partial and modified source, t
 
 Architecture fixtures verify that contradictory architecture and platform overrides, including extra destinations, cannot reuse stale arm64 compiler records or mutate prepared outputs. Supported optimization, test selection, signing, parallelism, arm64 settings and absolute MacOSX SDK paths remain accepted. These are local fixture checks, not hosted build qualification.
 
+The preparation regressions also exercise all outer checkouts present with an empty MLX gitlink. A pinned local Xcode 26.0.1 probe confirmed that frozen resolution can reuse the wrapper without initializing the gitlink. Recovery restores only the verified, empty gitlink and refuses unrelated contents. Query, dry-run and extra action arguments are refused before changing warm artifacts. Nine build-driver tests passed, including supported build settings, parallelism and test selection.
+
 ## 2. Qualify the Capture candidate
 
 - [x] 2.1 Independently review the exact applied files and verify compiler dependency paths and sanitizer linkage. Run the original Generator and Loader CPU regressions twice each with zero skips and zero race reports.
