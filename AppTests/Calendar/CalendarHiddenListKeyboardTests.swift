@@ -16,7 +16,8 @@ import Testing
         try #require(await harness.model.drawn(["work-event"]))
         let calendar = try #require(section.model.service.calendars.first)
         CalendarVisibility.click(calendar, .plain, in: section)
-        section.hiddenListRows = try #require(section.hiddenRowsToShow)
+        let hiddenRows: CalendarSection.HiddenListRows = try #require(section.hiddenRowsToShow)
+        section.hiddenListRows = hiddenRows
         let selection = section.model.selection
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered,
