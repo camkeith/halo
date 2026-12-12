@@ -62,10 +62,10 @@ struct CalendarListView: View {
     @State private var flashingHeader = false
 
     var body: some View {
-        let groups = showsCalendars ? accounts : []
+        let groups: [Account] = showsCalendars ? accounts : []
         let kinds = (inSidebar ? section.sourcedKinds : section.hiddenListRows?.kinds ?? [])
             .sorted { $0.rawValue < $1.rawValue }
-        let rowPositions =
+        let rowPositions: [CalendarListKeyboardNavigation.RowID: Int] =
             keyboardNavigation.map { _ in
                 let rowIDs =
                     groups.flatMap { $0.calendars.map { CalendarListKeyboardNavigation.RowID.calendar($0.id) } }
