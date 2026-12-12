@@ -153,7 +153,8 @@ import Testing
         let library = LibraryWindowModel(
             store: fixture.store, defaults: LibraryTestStore.defaults(), pasteboard: board)
         library.announce = { _ in Issue.record("Empty shown text must not announce a copy") }
-        #expect(await !library.copyDictations([id]))
+        let router = CalendarDefaultRouter(workspace: FakeCalendarWorkspace(), pasteboard: board, library: library)
+        #expect(await !router.perform(.copyDictation(id)))
         #expect(board.string(forType: .string) == "Private sentinel" && library.state.copied.isEmpty)
         await fixture.store.close()
     }
