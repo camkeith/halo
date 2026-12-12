@@ -321,7 +321,7 @@ import Testing
             download: {
                 reads += 1
                 return NotchDownload(figure: .download(modelName: "Parakeet Ultra", percent: 40 + reads))
-            }, clock: { Double(clock.now.offset.milliseconds) / 1000 }, dialWakeClock: clock)
+            }, clock: { clock.now.offset / .seconds(1) }, dialWakeClock: clock)
         let tools = NotchToolsRig(rig: mounted)
         defer { mounted.host.setScreenSuppressed(true) }
         try #require(tools.openDial()?.statusFigure == .download(modelName: "Parakeet Ultra", percent: 41))
@@ -682,7 +682,7 @@ import Testing
     @Test(arguments: HoverWakeTiming.allCases)
     func hoverWakeClosesAtTheOriginalPointerExitDeadline(timing: HoverWakeTiming) async throws {
         let clock = TestClock()
-        let mounted = NotchRig(clock: { Double(clock.now.offset.milliseconds) / 1000 }, dialWakeClock: clock)
+        let mounted = NotchRig(clock: { clock.now.offset / .seconds(1) }, dialWakeClock: clock)
         let tools = NotchToolsRig(rig: mounted)
         defer {
             mounted.canvas.afterCommit = nil
