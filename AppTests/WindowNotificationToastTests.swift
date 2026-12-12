@@ -56,6 +56,8 @@ import Testing
         content.addSubview(editor)
         try #require(window.makeFirstResponder(editor))
         let responder = window.firstResponder
+        let pointOutsideCard = content.convert(NSPoint(x: editor.frame.midX, y: editor.frame.midY), to: container)
+        let hitBeforeToast = try #require(content.hitTest(pointOutsideCard))
         let host = WindowNotificationToast()
         defer { host.dismiss() }
         let originalViews = container.subviews.map(ObjectIdentifier.init)
@@ -84,8 +86,7 @@ import Testing
         let shortHeight = try await positionedHeight()
         let firstMarker = try #require(marker(in: content))
         #expect(window.firstResponder === responder)
-        let pointOutsideCard = content.convert(NSPoint(x: editor.frame.midX, y: editor.frame.midY), to: container)
-        #expect(content.hitTest(pointOutsideCard) === editor)
+        #expect(content.hitTest(pointOutsideCard) === hitBeforeToast)
 
         let detail = Array(
             repeating: "The draft and original audio are available in your Dictations library.", count: 4
@@ -153,6 +154,43 @@ import Testing
             content.layoutSubtreeIfNeeded()
             return marker(in: content) == nil
         }
+    }
+
+    @Test func switchingSettingsTabsReleasesInteractionWithoutConsumingTheAction() async throws {
+        let window = SettingsWindowController.makeWindow(
+            tabs: [
+                .init(label: "One", symbol: "1.circle", view: AnyView(Color.clear)),
+                .init(label: "Two", symbol: "2.circle", view: AnyView(Color.clear)),
+            ], selectedIndex: 0)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? SettingsTabViewController)
+        let owner = try #require(window as? ToastContentWindow)
+        let router = AppNotificationToasts(keyWindow: { window })
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        center.toast = router
+        var committed: [String] = []
+        center.postPersonal(.init(.teachHaloConfirm(text: "Fixture")) { committed.append("Fixture") })
+        let shown = try #require(center.queue.visible)
+        let oldView = try #require(owner.toastPresentation.item?.id)
+        let obsoleteAction = try #require(router.renderedAction()).perform
+        center.setToastInteraction(true, presentationID: shown.presentationID)
+        try #require(center.queue.visible?.pausedRemaining != nil)
+
+        tabs.selectedTabViewItemIndex = 1
+        try await waitUntil {
+            owner.toastPresentation.item?.id != oldView && center.queue.visible?.deadline != nil
+        }
+        #expect(center.queue.visible?.presentationID == shown.presentationID)
+        #expect(announcements == [shown.notice.announce.text])
+        obsoleteAction()
+        #expect(committed.isEmpty)
+        let currentAction = try #require(router.renderedAction()).perform
+        currentAction()
+        currentAction()
+        #expect(committed == ["Fixture"])
+        #expect(owner.toastPresentation.item == nil)
     }
 
     private func marked(_ toast: NotificationToast) -> some View {

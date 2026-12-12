@@ -18,6 +18,7 @@ import HaloUI
         let notice: HaloNotice
         let pasteTarget: pid_t?
         let inWindow: Bool
+        let settingsPane: String?
         let surface: NoticeQueue.Surface
     }
 
@@ -34,6 +35,7 @@ import HaloUI
         let events = [
             NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
             NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+            SettingsTabViewController.selectionDidChange,
         ]
         observers = events.map { event in
             NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
@@ -79,8 +81,10 @@ import HaloUI
         let notice = shown.notice
         let pasteTarget = notice.action?.effect == .pasteLast ? currentPasteTarget() : nil
         let inWindow = window != nil
+        let settingsPane = (window?.contentViewController as? SettingsTabViewController)?.selection.label
         if rendered?.id == id && rendered?.notice == notice && rendered?.pasteTarget == pasteTarget
-            && rendered?.inWindow == inWindow && rendered?.surface == shown.surface && renderedWindow === window
+            && rendered?.inWindow == inWindow && rendered?.settingsPane == settingsPane
+            && rendered?.surface == shown.surface && renderedWindow === window
         {
             return
         }
@@ -89,7 +93,8 @@ import HaloUI
         hovering = false
         focused = false
         let next = Rendered(
-            id: id, notice: notice, pasteTarget: pasteTarget, inWindow: inWindow, surface: shown.surface)
+            id: id, notice: notice, pasteTarget: pasteTarget, inWindow: inWindow, settingsPane: settingsPane,
+            surface: shown.surface)
         rendered = next
         renderedWindow = window
         let viewID = next.viewID
