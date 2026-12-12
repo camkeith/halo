@@ -1,6 +1,8 @@
 import AppKit
+import ApplicationServices
 import Foundation
 import HaloCore
+import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
@@ -205,6 +207,103 @@ import Testing
         #expect(tabs.selection.label == "Models")
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "0"))
+    func mountedModelsChecklistTracksOffline() async throws {
+        let suite = "halo.settings.offline.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let speech = ModelRegistry.parakeetUltra
+        let cleanup = ModelRegistry.s1MiniQ4KM
+        let progress = OnboardingProgress(defaults: defaults)
+        progress.downloadSelection = [speech.id]
+        let choice = DownloadChoice(progress: progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        let network = ModelEgressSettings(defaults: defaults)
+        var requests: [[String]] = []
+        var sources = Self.sources(FakeWorld())
+        sources.network = network
+        sources.downloadChoice = choice
+        sources.downloadModels = { requests.append(choice.installOrder) }
+
+        let controller = SettingsWindowController(sources: sources)
+        controller.show(tab: "Models")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        window.setAccessibilityIdentifier(suite)
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let tab = tabs.tabViewItems[tabs.selectedTabViewItemIndex]
+        try #require(tab.label == "Models")
+        let pane = try #require(tab.viewController?.view)
+        try await waitUntil { window.isKeyWindow && outermostScrollView(in: pane) != nil }
+        let scroll = try #require(outermostScrollView(in: pane))
+        let document = try #require(scroll.documentView)
+        let app = AXUIElementCreateApplication(getpid())
+        var root: AXUIElement?
+        try await waitUntil {
+            let windows = axAttribute(app, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            root = windows.first { axAttribute($0, kAXIdentifierAttribute) as? String == suite }
+            return root != nil
+        }
+        let windowAX = try #require(root)
+
+        // A grouped Form can materialize rows as they enter the viewport.
+        func find(_ role: String, _ name: String) async throws -> AXUIElement? {
+            try #require(
+                window.isKeyWindow && pane.window === window && tabs.tabViewItems[tabs.selectedTabViewItemIndex] === tab
+            )
+            if let match = namedAXElement(in: windowAX, role: role, name: name) { return match }
+            let page = max(scroll.documentVisibleRect.height / 2, 1)
+            for y in stride(from: document.bounds.minY, through: document.bounds.maxY, by: page) {
+                document.scrollToVisible(NSRect(x: document.bounds.midX, y: y, width: 1, height: page))
+                try await Task.sleep(for: .milliseconds(50))
+                if let match = namedAXElement(in: windowAX, role: role, name: name) { return match }
+            }
+            return nil
+        }
+
+        func button(_ name: String, enabled: Bool, value: String? = nil) async throws -> AXUIElement {
+            let found = try await find(kAXButtonRole, name)
+            try #require(found != nil, "Missing mounted button: \(name)")
+            var matched: AXUIElement?
+            try await waitUntil {
+                guard let element = namedAXElement(in: windowAX, role: kAXButtonRole, name: name),
+                    axAttribute(element, kAXEnabledAttribute) as? Bool == enabled,
+                    value == nil || axAttribute(element, kAXValueAttribute) as? String == value
+                else { return false }
+                matched = element
+                return true
+            }
+            try #require(window.isKeyWindow && pane.window === window)
+            return try #require(matched, "Unexpected mounted state for \(name)")
+        }
+
+        let initial = ModelDownloadCopy.title(count: 1, bytes: speech.totalBytes)
+        let edited = ModelDownloadCopy.title(count: 1, bytes: cleanup.totalBytes)
+        _ = try await button(initial, enabled: true)
+        let initialNotice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
+        #expect(initialNotice == nil)
+        network.setOffline(true)
+        _ = try await button(initial, enabled: false)
+        let notice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
+        try #require(notice != nil)
+        let uncheck = try await button(speech.displayName, enabled: true, value: "Checked")
+        try #require(AXUIElementPerformAction(uncheck, kAXPressAction as CFString) == .success)
+        _ = try await button(speech.displayName, enabled: true, value: "Not checked")
+        let check = try await button(cleanup.displayName, enabled: true, value: "Not checked")
+        try #require(AXUIElementPerformAction(check, kAXPressAction as CFString) == .success)
+        _ = try await button(cleanup.displayName, enabled: true, value: "Checked")
+        _ = try await button(edited, enabled: false)
+
+        network.setOffline(false)
+        _ = try await button(edited, enabled: true)
+        let cleared = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
+        #expect(cleared == nil)
+        try #require(requests.isEmpty && choice.installOrder == [cleanup.id])
+        let download = try await button(edited, enabled: true)
+        try #require(AXUIElementPerformAction(download, kAXPressAction as CFString) == .success)
+        try await waitUntil { !requests.isEmpty }
+        #expect(requests == [[cleanup.id]])
+    }
+
     @Test func oneWindowAfterTwoOpens() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))
         controller.show()
@@ -346,4 +445,26 @@ import Testing
     }
     let outermost = ([view] + descendants(view)).compactMap { $0 as? NSScrollView }.filter { !nested($0) }
     return outermost.count == 1 ? outermost[0] : nil
+}
+
+@MainActor private func axAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
+}
+
+@MainActor private func namedAXElement(in root: AXUIElement, role: String, name: String) -> AXUIElement? {
+    var pending = [root]
+    var seen = Set<AXUIElement>()
+    while let element = pending.popLast() {
+        guard seen.insert(element).inserted else { continue }
+        if axAttribute(element, kAXRoleAttribute) as? String == role {
+            let attributes =
+                role == kAXStaticTextRole
+                ? [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute]
+                : [kAXDescriptionAttribute, kAXTitleAttribute]
+            if attributes.contains(where: { axAttribute(element, $0) as? String == name }) { return element }
+        }
+        pending.append(contentsOf: axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [])
+    }
+    return nil
 }
