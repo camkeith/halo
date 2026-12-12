@@ -177,11 +177,9 @@ import Testing
         try #require(
             await eventually {
                 pane.layoutSubtreeIfNeeded()
-                return CalendarSettingsTimeInput.field("Day starts at", in: pane) != nil
-                    && CalendarSettingsTimeInput.field("Day ends at", in: pane) != nil
+                return CalendarSettingsTimeInput.fields(in: pane) != nil
             })
-        let start = try #require(CalendarSettingsTimeInput.field("Day starts at", in: pane))
-        let end = try #require(CalendarSettingsTimeInput.field("Day ends at", in: pane))
+        let (start, end) = try #require(CalendarSettingsTimeInput.fields(in: pane))
         #expect(start.stringValue == CalendarSettingsTimeInput.formatted(8 * 60))
         #expect(end.stringValue == CalendarSettingsTimeInput.formatted(18 * 60))
         try #require(

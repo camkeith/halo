@@ -337,8 +337,7 @@ import Testing
         try #require(await eventually { hasStrip(columns: 7, snap: 1) })
 
         fixture.pane.layoutSubtreeIfNeeded()
-        let start = try #require(CalendarSettingsTimeInput.field("Day starts at", in: fixture.pane))
-        let end = try #require(CalendarSettingsTimeInput.field("Day ends at", in: fixture.pane))
+        let (start, end) = try #require(CalendarSettingsTimeInput.fields(in: fixture.pane))
         let days = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "Days per week"))
         let swipe = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "Swipe moves by"))
         let weekday = try #require(descendant(NSPopUpButton.self, in: fixture.pane, label: "First day of week"))
@@ -434,13 +433,21 @@ import Testing
 }
 
 @MainActor enum CalendarSettingsTimeInput {
-    static func field(_ label: String, in view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.isEditable, !field.isHiddenOrHasHiddenAncestor,
-            field.accessibilityLabel() == label || field.placeholderString == label
-        {
-            return field
+    static func fields(in pane: NSView) -> (NSTextField, NSTextField)? {
+        func editableFields(in view: NSView) -> [NSTextField] {
+            guard !view.isHidden else { return [] }
+            if let text = view as? NSTextField, text.isEditable, !text.bounds.isEmpty {
+                return [text]
+            }
+            return view.subviews.flatMap { editableFields(in: $0) }
         }
-        return view.subviews.lazy.compactMap { field(label, in: $0) }.first
+        let fields = editableFields(in: pane)
+        // SwiftUI's grouped form exposes the row labels separately from the two native editors.
+        guard fields.count == 2 else { return nil }
+        let top = fields[0].convert(fields[0].bounds, to: nil).midY
+        let bottom = fields[1].convert(fields[1].bounds, to: nil).midY
+        guard top != bottom else { return nil }
+        return top > bottom ? (fields[0], fields[1]) : (fields[1], fields[0])
     }
 
     static func formatted(_ minute: Int) -> String {
