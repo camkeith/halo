@@ -178,7 +178,7 @@ public struct DictionarySettingsView: View {
             .width(24)
             TableColumn(S.wordTitle, value: \.word) { item in
                 wordCell(item)
-                    .settingsRowAction(editAction(for: item))
+                    .nativeTableRowAction(editAction(for: item))
             }
             .width(min: 120, ideal: 170)
             TableColumn(S.soundsLikeTitle, value: \.soundsLike) { item in

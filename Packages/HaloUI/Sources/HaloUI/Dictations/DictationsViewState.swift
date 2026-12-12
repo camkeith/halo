@@ -982,7 +982,7 @@ public struct DictationsViewState: Equatable, Sendable {
     }
 
     /// "0:12", "12:04".
-    static func duration(_ milliseconds: Int) -> String {
+    public static func duration(_ milliseconds: Int) -> String {
         clockText(Double(milliseconds) / 1000)
     }
 
@@ -992,7 +992,7 @@ public struct DictationsViewState: Equatable, Sendable {
     }
 
     /// "12 seconds", "1 minute 5 seconds".
-    static func spokenDuration(_ milliseconds: Int) -> String {
+    public static func spokenDuration(_ milliseconds: Int) -> String {
         let whole = max(0, Int((Double(milliseconds) / 1000).rounded()))
         let minutes = whole / 60
         let seconds = whole % 60

@@ -24,8 +24,8 @@ extension View {
         modifier(LedgerSelectionScope(hoveredRow: hoveredRow, openRow: openRow))
     }
 
-    /// A Settings entry keeps the table's native selection and adds an action for its mounted row.
-    func settingsRowAction(_ open: (@MainActor () -> Void)?) -> some View {
+    /// Adds a full-width click and hover for a mounted row while keeping native table selection.
+    public func nativeTableRowAction(_ open: (@MainActor () -> Void)?) -> some View {
         background(
             LedgerSelectionAnchor(
                 focus: nil, selected: false, hoveredRow: nil, openRow: nil, open: open, nativeSelection: true))

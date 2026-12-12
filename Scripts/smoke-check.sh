@@ -291,4 +291,12 @@ if [ "$CONFIG" = Debug ]; then
 fi
 report 17 llama-confinement "$p"
 
+# 18. Calendars access works under the Hardened Runtime (add-calendar-views D30): the signed entitlements hold the
+#     calendars entitlement and Info.plist explains the full-access request.
+p=""
+grep -qF 'com.apple.security.personal-information.calendars' <<< "$ents" \
+    || p+="entitlement com.apple.security.personal-information.calendars missing; "
+[ -n "$(plist "$APP" NSCalendarsFullAccessUsageDescription)" ] || p+="NSCalendarsFullAccessUsageDescription empty; "
+report 18 calendars "$p"
+
 exit "$failed"

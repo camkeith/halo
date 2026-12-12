@@ -1,5 +1,5 @@
 # Privacy Policy
-Effective date: 2026-12-07
+Effective date: 2026-12-10
 
 This policy covers this build of Halo, and this website as it works today. This build keeps your dictations and their audio in an encrypted library on your Mac for as long as you choose in Settings, 30 days unless you change it, and keeps your dictionary and snippets there until you delete them. It stores dictation settings in UserDefaults and keeps the last transcript, with the words as you spoke them, in memory until you quit Halo. There is no recovery-key screen. Halo and this website are published by CSK Venture Holdings, Inc. ("we", "us").
 
@@ -24,7 +24,7 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 - your notes and their version history;
 - the knowledge graph Halo builds from them: the people, projects, decisions and dates it finds, and the links between them;
 - your conversations with Ask, Halo's agent, and the record of the changes it made for you, so that they can be undone;
-- if you connect them, events from your calendars (including the past 12 months) and names, organizations, job titles and email addresses from your contacts.
+- if you connect them, calendar records and names, organizations, job titles and email addresses from your contacts. The Calendar view in this build displays events without adding them to the library.
 
 **Dictations.** Halo writes each dictation into the encrypted library while you speak. Its audio is sealed in encrypted pieces of about one second as it arrives, so if Halo quits unexpectedly during a dictation, about the last second of audio is lost, and if your Mac loses power, about the last ten seconds. The next time Halo opens, it transcribes a dictation that was cut off, on your Mac, tells you once that it recovered it, and keeps it in Dictations. Halo never types recovered words into an app. In Dictations you can search your dictations, play their audio, and transcribe one again with another speech model on your Mac; Halo keeps the earlier text, so a retry does not lose words. The last transcript is also kept in memory until you quit Halo, for Paste Last Transcript, and it is not written into a note.
 
@@ -82,7 +82,10 @@ macOS asks for your permission before Halo can use these. Every permission can b
 - **Microphone:** to hear you while you dictate.
 - **Accessibility** (called Device Control and Data Access, or System & App Protection Override, in some versions of macOS): to type text into other apps, and for the context read described below. Without it, Halo puts your text on the clipboard so you can paste it.
 - **Input Monitoring:** to notice the Fn key and your shortcuts. Halo only listens for them; it does not record your typing.
-- **Meeting audio**, **Calendar**, **Contacts** and **Notifications** are not in this build. Halo does not ask for them.
+- **Calendar:** to display your events when you choose Show My Calendar.
+- **Meeting audio**, **Contacts** and **Notifications** are not in this build. Halo does not ask for them.
+
+**Calendar.** Halo reads your calendar while its Calendar is open and notices changes made elsewhere only while it is open. Halo keeps event details in memory on your Mac and never saves them to the library. It reads your own reply status and reads invitee names only while you are looking at that event's details. Halo drops those names when you close the details. The calendar cache is cleared within five minutes of closing Calendar, or as soon as Halo detects that calendar access was removed. Halo never stores or logs the names, and nothing from your calendar leaves your Mac through Halo.
 
 Halo never asks for Screen Recording or Full Disk Access, and never takes screenshots.
 

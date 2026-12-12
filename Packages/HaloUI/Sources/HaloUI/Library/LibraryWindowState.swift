@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// A route pushed onto the detail column's navigation stack (design.md D3).
 public enum LibraryRoute: Hashable, Sendable {
@@ -140,6 +141,43 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// A palette command the Calendar section carries out (add-calendar-views D20).
+    case calendar(PaletteCommand)
+}
+
+/// A one-time notice at the bottom of the main window (add-calendar-views D2, D36): a sentence and at most one
+/// action. It replaces any notice already showing.
+public struct LibraryNotice: Equatable, Sendable, Identifiable {
+    public enum Action: Equatable, Sendable {
+        /// "Show Calendar": selects the Calendar section.
+        case showCalendar
+        /// "Back to Calendar": selects the Calendar section again after a chord left it.
+        case backToCalendar
+
+        public var title: String {
+            switch self {
+            case .showCalendar: "Show Calendar"
+            case .backToCalendar: "Back to Calendar"
+            }
+        }
+    }
+
+    public static let calendarMoved = LibraryNotice(
+        text: "Calendar has its own place in the sidebar.", action: .showCalendar)
+
+    public let id: UUID
+    public let text: String
+    public let action: Action?
+
+    public init(text: String, action: Action? = nil, id: UUID = UUID()) {
+        self.id = id
+        self.text = text
+        self.action = action
+    }
+
+    public static func == (lhs: LibraryNotice, rhs: LibraryNotice) -> Bool {
+        lhs.text == rhs.text && lhs.action == rhs.action
+    }
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -154,12 +192,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
     public var lens: Lens
+    public var isRangePickerOpen = false
     public var kinds: KindSelection
     public var path: [LibraryRoute]
     /// Selected row ids (`<kind>:<id>`), shared by Timeline, List and the results.
     public var selection: Set<String>
     public var listSort: ListSort
-    public var calendarPeriod: CalendarGrid.Period
     /// Results for `lens.query`, or nil before the first answer for the current query.
     public var search: SearchResultsState?
     /// The operators the empty, focused search field lists (from `SearchQuery`, per visible kinds).
@@ -180,8 +218,12 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
-    /// A fixed instant for fixtures and tests; nil is the clock.
+    /// A fixed instant for fixtures and tests; nil uses the live clock.
     public var fixedNow: Date?
+    /// Invalidates the window when the observed civil day changes. Reads do not use this as a clock.
+    public var observedDay: Date?
+    private var liveClock: LiveClock?
+
     /// How long a load draws nothing before skeleton rows (DESIGN.md: 300 ms).
     public var skeletonDelay: TimeInterval
     /// Sections whose root another change supplies through the window's `ownerView` (D3, D18): their items open in
@@ -191,15 +233,20 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// is the count of rows shown (an owner can list fewer items than the library, for example while history is
     /// off).
     public var ownerRowDates: [LibrarySection: [Date]]
+    /// The toolbar subtitle an owned section writes itself, such as Calendar's count for its period
+    /// (add-calendar-views D3).
+    public var ownerSubtitles: [LibrarySection: String] = [:]
     /// Settings › Advanced "Show how much Halo changed": a dictation row's fineness, as in the Dictations list.
     public var showFineness: Bool
+    /// The one-time notice at the window's bottom edge, or nil.
+    public var notice: LibraryNotice?
 
     public init(
         registry: LibrarySectionRegistry = .shipping, snapshot: LibrarySnapshot = .empty,
         trash: [LibraryTrashItem] = [], load: LibraryLoadState = .ready,
         destination: LibraryDestination = .section(.home), modes: [LibrarySection: LibraryViewMode] = [:],
         lens: Lens = .allTime, kinds: KindSelection = KindSelection(), path: [LibraryRoute] = [],
-        selection: Set<String> = [], listSort: ListSort = ListSort(), calendarPeriod: CalendarGrid.Period = .month,
+        selection: Set<String> = [], listSort: ListSort = ListSort(),
         search: SearchResultsState? = nil, searchHints: [String] = [], focusSearchRequest: Int = 0,
         overlay: CommandOverlayState.Mode? = nil, footer: LibraryFooter = LibraryFooter(),
         dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
@@ -219,7 +266,6 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.path = path
         self.selection = selection
         self.listSort = listSort
-        self.calendarPeriod = calendarPeriod
         self.search = search
         self.searchHints = searchHints
         self.focusSearchRequest = focusSearchRequest
@@ -240,7 +286,26 @@ public struct LibraryWindowState: Equatable, Sendable {
         self.showFineness = showFineness
     }
 
-    public var now: Date { fixedNow ?? Date() }
+    private final class LiveClock: Equatable, Sendable {
+        let now: @Sendable () -> Date
+
+        init(_ now: @escaping @Sendable () -> Date) { self.now = now }
+
+        static func == (lhs: LiveClock, rhs: LiveClock) -> Bool { lhs === rhs }
+    }
+
+    /// Installs the live time source. `fixedNow` still overrides it for fixtures.
+    public mutating func useLiveClock(_ now: @escaping @Sendable () -> Date) {
+        liveClock = LiveClock(now)
+    }
+
+    var clockNow: @Sendable () -> Date {
+        if let fixedNow { return { fixedNow } }
+        if let liveClock { return liveClock.now }
+        return { Date() }
+    }
+
+    public var now: Date { clockNow() }
 
     public var section: LibrarySection { destination.section }
 
@@ -326,9 +391,65 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// The window's Lens plus the destination's own tag.
     public var effectiveLens: Lens {
+        effectiveLens(at: now)
+    }
+
+    private func effectiveLens(at now: Date) -> Lens {
         var lens = lens
+        if let preset = lens.rangePreset { lens.range = preset.interval(now: now, calendar: calendar) }
         if case .tag(let path) = destination { lens.tagPaths.insert(path) }
         return lens
+    }
+
+    /// Dots use the current section, kinds and tags but are not restricted to the old Lens range.
+    public func daysWithItems(in interval: DateInterval) -> Set<Date> {
+        var filter = effectiveLens
+        filter.range = interval
+        let calendar = Calendar.gregorian(matching: calendar)
+        return Set(viewState.filtered(lens: filter, kinds: currentKinds).map { calendar.startOfDay(for: $0.createdAt) })
+    }
+
+    var rangeOption: LensRangeOption { LensRangeOption.option(for: lens, now: now, calendar: calendar) }
+
+    func rangeTitle(for option: LensRangeOption) -> String {
+        guard option == .custom, let range = lens.range else { return option.title }
+        return DateEntryFormat.rangeWords(range, calendar: calendar, now: now)
+    }
+
+    var rangePickerState: DatePickerState {
+        // The range initializer supplies DateDefaults.rangeOpening and uses the recent preference.
+        let now = fixedNow ?? calendar.startOfDay(for: now)
+        return DatePickerState(range: effectiveLens(at: now).range, now: now, calendar: calendar)
+    }
+
+    mutating func applyPickerRange(_ range: DateInterval, preset: DateRangePreset?) {
+        let now = now
+        if let preset {
+            // A chip can close just as the day changes. Keep the days it selected rather than moving
+            // them at commit, and do not substitute a different preset for the one the user chose.
+            if preset.interval(now: now, calendar: calendar) == range {
+                chooseLensRangePreset(preset)
+            } else {
+                lens.range = range
+            }
+            return
+        }
+        let existing = lens.rangePreset
+        // An unchanged range can match two presets today that will mean different days tomorrow.
+        let matching =
+            existing?.interval(now: now, calendar: calendar) == range
+            ? existing
+            : LensRangeOption.option(for: range, now: now, calendar: calendar).preset
+        if let preset = matching {
+            chooseLensRangePreset(preset)
+        } else {
+            lens.range = range
+        }
+    }
+
+    mutating func chooseLensRangePreset(_ preset: DateRangePreset?) {
+        lens.range = nil
+        lens.rangePreset = preset
     }
 
     public var currentKinds: Set<ItemKind> { kinds.kinds(in: section, registry: registry) }
@@ -370,16 +491,6 @@ public struct LibraryWindowState: Equatable, Sendable {
         viewState.list(lens: effectiveLens, kinds: currentKinds, sort: listSort, calendar: calendar)
     }
 
-    /// The visible period: the one that holds the Lens range start, or today for All time (D7).
-    public var calendarGrid: CalendarGrid {
-        let anchor = lens.range?.start ?? now
-        let items = viewState.filtered(lens: effectiveLens, kinds: currentKinds)
-        switch calendarPeriod {
-        case .week: return .week(containing: anchor, calendar: calendar, items: items)
-        case .month: return .month(containing: anchor, calendar: calendar, items: items)
-        }
-    }
-
     public var trashRows: [TrashRowState] {
         trash.sorted { $0.trashedAt > $1.trashedAt }
             .map {
@@ -404,6 +515,10 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// waits for its first answer, when there is no count to give, and nothing over an empty collection, whose
     /// heading already says so. An owner's root counts the rows the owner reports, inside the Lens range.
     public var subtitle: String {
+        // An owner that counts its own period (Calendar: "14 events this week") reports the whole line.
+        if path.isEmpty, !isSearching, ownedSections.contains(section), let text = ownerSubtitles[section] {
+            return text
+        }
         guard load == .ready else { return "" }
         if isSearching {
             guard let search else { return "" }
@@ -416,7 +531,8 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = trash.count
         } else if ownedSections.contains(section), mode == .timeline, let dates = ownerRowDates[section] {
             count =
-                lens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count } ?? dates.count
+                effectiveLens.range.map { range in dates.filter { range.start <= $0 && $0 < range.end }.count }
+                ?? dates.count
         } else {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
@@ -472,7 +588,8 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// Row ids in drawing order for the current mode, or for the results while searching.
     public var visibleRowIDs: [String] {
-        if isSearching, let search {
+        if isSearching {
+            guard let search else { return [] }
             return mode == .timeline
                 ? search.days(calendar: calendar, now: now).flatMap { $0.rows.map(\.id) }
                 : search.groups.flatMap { $0.rows.map(\.id) }
@@ -492,33 +609,6 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     public static func rowID(_ kind: ItemKind, _ id: String) -> String { "\(kind.rawValue):\(id)" }
-
-    // MARK: Calendar
-
-    /// A day number or "+N more": Timeline with the Lens range set to that day (D7).
-    public mutating func openDay(_ day: Date) {
-        guard let range = calendar.dateInterval(of: .day, for: day) else { return }
-        lens.range = range
-        setMode(.timeline)
-    }
-
-    /// Previous Period and Next Period: the Lens range follows the visible period.
-    public mutating func stepCalendar(by periods: Int) {
-        lens.range = calendarGrid.shifted(by: periods).interval
-    }
-
-    /// Today: the period that holds today.
-    public mutating func calendarToday() {
-        lens.range = calendarGrid.grid(containing: now).interval
-    }
-
-    /// Week or Month: keeps the period that holds the current anchor.
-    public mutating func setCalendarPeriod(_ period: CalendarGrid.Period) {
-        guard period != calendarPeriod else { return }
-        let anchor = lens.range?.start ?? now
-        calendarPeriod = period
-        if lens.range != nil { lens.range = calendarGrid.grid(containing: anchor).interval }
-    }
 
     // MARK: Palette
 
@@ -541,9 +631,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .searchLibrary: focusSearchRequest += 1
             case .showTrash: select(.section(.trash))
             case .newFolder: sheet = .newFolder(parentID: nil)
-            case .previousPeriod: stepCalendar(by: -1)
-            case .nextPeriod: stepCalendar(by: 1)
-            case .today: calendarToday()
+            case .previousPeriod, .nextPeriod, .today: return .calendar(command)
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript

@@ -1,4 +1,5 @@
 import Foundation
+import HaloCore
 
 /// The library's date and time text (design.md D5). Times and numeric dates follow the calendar's locale and hour
 /// cycle; words (weekdays, months in sentences) are English like the rest of Halo's copy, in the order the locale
@@ -50,7 +51,7 @@ public enum LibraryFormat {
     }
 
     /// True when the locale writes the month before the day ("December 4").
-    private static func monthFirst(_ calendar: Calendar) -> Bool {
+    static func monthFirst(_ calendar: Calendar) -> Bool {
         let format = pattern("dMMMM", calendar: calendar)
         guard let month = format.firstIndex(of: "M"), let day = format.firstIndex(of: "d") else { return false }
         return month < day
@@ -71,7 +72,7 @@ public enum LibraryFormat {
         let today = calendar.startOfDay(for: now)
         let start = calendar.startOfDay(for: day)
         if start == today { return "Today" }
-        if start == calendar.date(byAdding: .day, value: -1, to: today) { return "Yesterday" }
+        if calendar.dateInterval(of: .day, for: start)?.end == today { return "Yesterday" }
         return english(start, "EEEE", calendar: calendar)
     }
 
@@ -92,7 +93,7 @@ public enum LibraryFormat {
     /// January 2, 2027" in en_US; "from 1 to 7 December" and "from 30 November to 6 December" in en_GB.
     public static func rangePhrase(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
         let first = calendar.startOfDay(for: range.start)
-        let last = calendar.startOfDay(for: max(range.start, range.end.addingTimeInterval(-1)))
+        let last = calendar.lastCivilDay(of: range)
         if first == last { return "on " + dayPhrase(first, calendar: calendar, now: now) }
         let firstYear = calendar.component(.year, from: first)
         let lastYear = calendar.component(.year, from: last)
@@ -115,12 +116,14 @@ public enum LibraryFormat {
             + words(last, "dMMMM" + year, calendar: calendar)
     }
 
-    /// A range relative to now when it is one of the range menu's presets ("today", "this week", "this month"),
-    /// otherwise `rangePhrase`.
-    public static func relativeRangePhrase(_ range: DateInterval, calendar: Calendar, now: Date) -> String {
-        for option in [LensRangeOption.today, .thisWeek, .thisMonth] {
-            if option.interval(now: now, calendar: calendar) == range { return option.title.lowercased() }
+    /// A range in running text, preferring the chosen Lens preset when several describe the same days.
+    public static func relativeRangePhrase(
+        _ range: DateInterval, calendar: Calendar, now: Date, preset: DateRangePreset? = nil
+    ) -> String {
+        guard let named = preset ?? LensRangeOption.option(for: range, now: now, calendar: calendar).preset else {
+            return rangePhrase(range, calendar: calendar, now: now)
         }
-        return rangePhrase(range, calendar: calendar, now: now)
+        let title = named.title.lowercased()
+        return named == .last7Days || named == .last30Days ? "in the " + title : title
     }
 }

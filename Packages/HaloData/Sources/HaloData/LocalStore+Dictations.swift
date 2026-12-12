@@ -110,6 +110,17 @@ extension LocalStore {
         }
     }
 
+    /// Dictations that began inside `interval` (its end excluded), oldest first, for the calendar's dictation lane
+    /// (add-calendar-views D7, D29). A live `recording` row is not listed.
+    public func dictationSummaries(in interval: DateInterval) async throws -> [DictationSummary] {
+        let range = (StoreTime.string(from: interval.start), StoreTime.string(from: interval.end))
+        return try await exclusive {
+            try await self.read { db in
+                Array(try Self.summaries(db, cursor: nil, id: nil, range: range, limit: -1).reversed())
+            }
+        }
+    }
+
     /// One dictation's list row, or nil when it does not exist or is still recording.
     public func dictationSummary(id: String) async throws -> DictationSummary? {
         try await exclusive {
@@ -119,8 +130,9 @@ extension LocalStore {
         }
     }
 
+    /// `limit` -1 lists every row.
     private static func summaries(
-        _ db: Database, cursor: (String, String)?, id: String?, limit: Int
+        _ db: Database, cursor: (String, String)?, id: String?, range: (String, String)? = nil, limit: Int
     ) throws -> [DictationSummary] {
         var sql = """
             SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
@@ -151,6 +163,10 @@ extension LocalStore {
         if let id {
             sql += " AND id = ?"
             arguments += [id]
+        }
+        if let range {
+            sql += " AND created_at >= ? AND created_at < ?"
+            arguments += [range.0, range.1]
         }
         sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
         arguments += [limit]

@@ -1,0 +1,1065 @@
+import AppKit
+import HaloCore
+import HaloPlatform
+import HaloUI
+import Observation
+import SwiftUI
+
+/// The Calendar section's controller (add-calendar-views D2, D10): the model, Halo's calendar settings, the one clock
+/// and its `now`, the router and the date picker provider. The main window's owner seam draws `CalendarSectionView`
+/// over it; the palette's period commands and the menus act through it.
+@MainActor @Observable final class CalendarSection {
+    let model: CalendarModel
+    private(set) var settings: CalendarSettings
+    private(set) var now: Date
+    /// The grid has keyboard focus (selection outlines draw graphite only then, D5).
+    var isGridFocused = true
+    /// A request to scroll the hours to a minute; the strip applies each id once.
+    private(set) var scrollRequest = CalendarScrollRequest(minute: 0, id: 0)
+    /// The civil day to focus after applying Go to Date in Year.
+    private(set) var yearDateFocus: Date?
+    /// The Halo kinds that have a source in this build (D29): only these are listed, drawn or named as hidden.
+    var sourcedKinds: Set<CalendarHaloKind> { model.sourcedKinds }
+    /// The toolbar subtitle changed; the main window shows it.
+    @ObservationIgnored var onSubtitle: (@MainActor (String) -> Void)?
+    /// The mounted title's action, also invoked by the View menu.
+    @ObservationIgnored var activatePeriodTitle: (() -> Void)?
+    @ObservationIgnored var activateHiddenList: (() -> Void)?
+    @ObservationIgnored var revealCalendarSidebar: (() -> Void)?
+    private(set) var calendarListRevealID = 0
+    private(set) var calendarListFlashID = 0
+
+    @ObservationIgnored let router: any CalendarLinkRouter
+    @ObservationIgnored let datePicker: any CalendarDatePickerProvider
+    @ObservationIgnored let popovers: CalendarPopoverCoordinator
+    @ObservationIgnored private let clock: any CalendarClock
+    @ObservationIgnored private let dictationState: @MainActor () -> DictationState
+    @ObservationIgnored private let settingsStore: CalendarSettingsStore
+    @ObservationIgnored private let baseCalendar: Calendar
+    @ObservationIgnored private var tickTask: Task<Void, Never>?
+    @ObservationIgnored private var hasAppeared = false
+    @ObservationIgnored private var sectionShown = false
+    @ObservationIgnored private var windowVisible = false
+    private var dismissedAccessPrompt = false
+    private(set) var requestingCalendarAccess = false
+    private(set) var searchSnapshot: CalendarSearchSnapshot?
+    var selectedSearchResult: CalendarObjectKey?
+    private var searchEpoch = 0
+    private var searching = false
+
+    init(
+        model: CalendarModel, settingsStore: CalendarSettingsStore, clock: any CalendarClock,
+        router: any CalendarLinkRouter, datePicker: any CalendarDatePickerProvider, calendar: Calendar = .current,
+        dictationState: @escaping @MainActor () -> DictationState = { .idle }, popover: NSPopover = NSPopover(),
+        dictationText: CalendarDictationTextReader? = nil
+    ) {
+        self.model = model
+        self.settingsStore = settingsStore
+        self.clock = clock
+        self.dictationState = dictationState
+        self.router = router
+        self.datePicker = datePicker
+        popovers = CalendarPopoverCoordinator(
+            datePicker: datePicker, router: router, popover: popover, dictationText: dictationText)
+        baseCalendar = calendar
+        settings = settingsStore.load()
+        now = clock.now
+        model.setHiddenCalendars(settingsStore.loadHiddenCalendars())
+        model.service.onEventDataInvalidated = { [weak self] in self?.invalidateSearch() }
+        popovers.goToWeekEvent = { [weak self] event in self?.goToMovedWeekEvent(event) }
+        popovers.currentTime = { [weak self] in self?.now ?? .now }
+        updateTodayInterval()
+        let ticks = clock.ticks()
+        tickTask = Task { [weak self] in
+            for await date in ticks {
+                guard let self else { return }
+                now = date
+                updateTodayInterval()
+            }
+        }
+    }
+
+    isolated deinit {
+        tickTask?.cancel()
+    }
+
+    /// The display calendar: the Mac's, with Settings › Calendar's first weekday.
+    var calendar: Calendar { settings.calendar(base: baseCalendar) }
+
+    /// Read the live controller state in the view's observation scope; no second timer or state feed.
+    var isLive: Bool { CalendarLive.isLive(dictationState()) }
+
+    /// The section root appeared or disappeared, independently of the window's occlusion (review E11).
+    func setVisible(_ shown: Bool) {
+        guard shown != sectionShown else { return }
+        sectionShown = shown
+        if !shown { dismissGridPopovers() }
+        if shown && !hasAppeared {
+            hasAppeared = true
+            now = clock.now
+            updateTodayInterval()
+            if model.period.interval.contains(now) { scrollNearNow() }
+        }
+        updateSurfaceVisibility()
+    }
+
+    func setWindowVisible(_ visible: Bool) {
+        guard visible != windowVisible else { return }
+        windowVisible = visible
+        if !visible { dismissGridPopovers() }
+        updateSurfaceVisibility()
+    }
+
+    func dismissGridPopovers() {
+        popovers.dismissGridPopovers()
+        model.openPopover = nil
+    }
+
+    private func updateSurfaceVisibility() {
+        let visible = sectionShown && windowVisible
+        if !visible {
+            // Occlusion does not unmount search. Its results live outside the service's expiring grid caches.
+            invalidateSearch()
+        }
+        model.service.updateVisibility(sectionShown: sectionShown, windowVisible: windowVisible)
+        (clock as? LocalMinuteClock)?.setSurfaceVisible(visible)
+        updateDayLedgerDisplay()
+    }
+
+    private func updateDayLedgerDisplay() {
+        model.setDayLedgerDisplay(
+            calendar: sectionShown && windowVisible && !searching ? calendar : nil,
+            showDeclined: settings.showDeclined)
+    }
+
+    func update(_ change: (inout CalendarSettings) -> Void) {
+        var next = settings
+        change(&next)
+        guard next != settings else { return }
+        let previousCalendar = calendar
+        let nextCalendar = next.calendar(base: baseCalendar)
+        let weekdayChanged = previousCalendar.firstWeekday != nextCalendar.firstWeekday
+        let zoneChanged = previousCalendar.timeZone != nextCalendar.timeZone
+        let view = model.period.view
+        let days = weekdayChanged || zoneChanged ? visibleDays : []
+        // Keep the middle of the visible week in view when its boundaries change.
+        let anchor = days.isEmpty ? yearDateFocus ?? model.period.interval.start : days[days.count / 2]
+        let changesDictationGrid =
+            settings.haloKinds.contains(.dictation) && !next.haloKinds.contains(.dictation)
+            || settings.daysPerWeek != next.daysPerWeek || settings.timeZoneSupport != next.timeZoneSupport
+        settings = next
+        settingsStore.save(next)
+        if changesDictationGrid, case .halo(.dictation, _)? = model.openPopover {
+            dismissGridPopovers()
+        }
+        if weekdayChanged || zoneChanged {
+            dismissGridPopovers()
+            if zoneChanged {
+                let day =
+                    CalendarTimeRules.wallClockDate(anchor, from: previousCalendar.timeZone, to: nextCalendar.timeZone)
+                    ?? anchor
+                let restoreYearFocus = yearDateFocus != nil
+                show(view, containing: day)
+                if restoreYearFocus { yearDateFocus = nextCalendar.startOfDay(for: day) }
+            } else if view == .week {
+                show(.week, containing: anchor)
+            }
+        }
+        updateTodayInterval()
+        updateDayLedgerDisplay()
+    }
+
+    func setHiddenCalendars(_ hidden: Set<HiddenCalendar>) {
+        model.setHiddenCalendars(hidden)
+        settingsStore.saveHiddenCalendars(hidden)
+    }
+
+    private func updateTodayInterval() {
+        let displayCalendar = calendar
+        model.service.showToday(displayCalendar.dateInterval(of: .day, for: now), in: displayCalendar.timeZone)
+    }
+
+    // MARK: Access
+
+    var showsCalendarAccessPrompt: Bool {
+        model.service.access == .notDetermined && !dismissedAccessPrompt
+    }
+
+    var offersCalendarAccessRecovery: Bool {
+        model.service.access == .denied || model.service.access == .writeOnly
+    }
+
+    func dismissCalendarAccessPrompt() {
+        dismissedAccessPrompt = true
+    }
+
+    func requestCalendarAccess() async {
+        guard model.service.access == .notDetermined, !requestingCalendarAccess else { return }
+        requestingCalendarAccess = true
+        defer { requestingCalendarAccess = false }
+        await model.service.requestFullAccess()
+    }
+
+    func openCalendarAccessSettings() async {
+        guard offersCalendarAccessRecovery else { return }
+        await router.perform(.openCalendarAccessSettings)
+    }
+
+    // MARK: Header
+
+    /// The days Day and Week name: from the strip's leading day (at least half visible), as many as the view shows.
+    var visibleDays: [Date] {
+        let view = model.period.view
+        guard view == .day || view == .week else { return [] }
+        let count = view == .day ? 1 : (settings.weekdaysOnly ? 5 : 7)
+        var days: [Date] = []
+        var day = calendar.startOfDay(for: model.stripPosition.leadingDay)
+        while days.count < count {
+            if !(settings.weekdaysOnly && view == .week && calendar.isDateInWeekend(day)) { days.append(day) }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return days
+    }
+
+    /// The period title; in Day and Week it follows the strip live (D27).
+    var title: String {
+        CalendarHeaderText.title(
+            view: model.period.view, days: visibleDays, period: model.period.interval, calendar: calendar)
+    }
+
+    /// The events the period shows, for the toolbar subtitle (D3).
+    var periodEventCount: Int {
+        let days = visibleDays
+        let displayCalendar = calendar
+        // Month and Year use a single interval. The five-day Week strip can skip a weekend within its span.
+        let intervals =
+            days.isEmpty
+            ? [model.period.interval]
+            : days.compactMap { displayCalendar.dateInterval(of: .day, for: $0) }
+        return model.occurrences.values.count { event in
+            guard settings.showDeclined || event.ownStatus != .declined else { return false }
+            let projected = CalendarWeekGrid.project(event, to: displayCalendar.timeZone)
+            return intervals.contains { CalendarOccurrenceCache.overlaps(projected, $0) }
+        }
+    }
+
+    var subtitle: String { CalendarHeaderText.subtitle(count: periodEventCount, view: model.period.view) }
+
+    /// The hidden calendars that still exist, by identifier or by source and title (review E12).
+    var hiddenCalendarCount: Int { model.service.hiddenCalendarIDs.count }
+
+    var hiddenKinds: [CalendarHaloKind] {
+        sourcedKinds.subtracting(settings.haloKinds).sorted { $0.rawValue < $1.rawValue }
+    }
+
+    var hiddenLabel: String? { CalendarHeaderText.hidden(calendars: hiddenCalendarCount, kinds: hiddenKinds) }
+
+    /// Keep the opening set of rows while the popover is up. Their check states and the count remain live.
+    var hiddenListRows: HiddenListRows?
+
+    struct HiddenListRows {
+        let calendarIDs: Set<String>
+        let kinds: Set<CalendarHaloKind>
+    }
+
+    var hiddenRowsToShow: HiddenListRows? {
+        let ids = model.service.hiddenCalendarIDs
+        let kinds = Set(hiddenKinds)
+        guard !ids.isEmpty || !kinds.isEmpty else { return nil }
+        return HiddenListRows(calendarIDs: ids, kinds: kinds)
+    }
+
+    func showHiddenList() { activateHiddenList?() }
+
+    func showCalendarList() {
+        guard let revealCalendarSidebar else { return }
+        dismissHiddenList()
+        revealCalendarSidebar()
+        if !model.service.calendars.isEmpty { calendarListRevealID += 1 }
+    }
+
+    /// Consume the request only when the sidebar header has mounted, and only once across remounts.
+    func beginCalendarListFlash(for id: Int) -> Bool {
+        guard id == calendarListRevealID, id > calendarListFlashID else { return false }
+        calendarListFlashID = id
+        return true
+    }
+
+    func showAllCalendars() {
+        setHiddenCalendars([])
+        update { $0.haloKinds.formUnion(sourcedKinds) }
+        popovers.dismissHiddenList(restoreFocus: true)
+    }
+
+    func dismissHiddenList() { popovers.dismissHiddenList() }
+
+    var eventMenuActions: [CalendarEventActions.Item] {
+        guard !searching else { return [] }
+        switch model.openPopover ?? model.selection {
+        case .event(let key) where model.service.access == .fullAccess:
+            return CalendarEventActions.items(for: model.occurrences[key], now: now, router: router)
+        case .halo(.dictation, let id) where settings.haloKinds.contains(.dictation):
+            return popovers.dictationActions(for: id, in: model)
+        default:
+            return []
+        }
+    }
+
+    func performEventMenuAction(_ command: CalendarEventActions.Command) {
+        guard let item = eventMenuActions.first(where: { $0.command == command }) else { return }
+        Task { await router.perform(item.action) }
+    }
+
+    typealias MonthPillAction = (anchor: CalendarAnchor, open: () -> Void)
+    var monthPills: [OccurrenceKey: [Date: MonthPillAction]] = [:]
+    weak var lastMonthPill: CalendarAnchor?
+
+    private var selectedMonthPill: MonthPillAction? {
+        guard model.period.view == .month, model.service.access == .fullAccess,
+            case .event(let key) = model.selection, model.occurrences[key] != nil,
+            let pills = monthPills[key]
+        else { return nil }
+        let visible = pills.sorted { $0.key < $1.key }.map(\.value).filter {
+            guard let view = $0.anchor.view else { return false }
+            return view.window != nil && !view.visibleRect.isEmpty
+        }
+        return visible.first { $0.anchor === lastMonthPill } ?? visible.first
+    }
+
+    var canGetEventInfo: Bool {
+        guard !searching else { return false }
+        if case .halo(.dictation, let id) = model.openPopover ?? model.selection {
+            return settings.haloKinds.contains(.dictation) && popovers.canShowDictation(id, in: model)
+        }
+        if model.period.view == .month { return selectedMonthPill != nil }
+        return model.period.view == .day ? popovers.canFocusDayLedger(in: model) : canGetWeekEventInfo
+    }
+
+    func getEventInfo() {
+        guard canGetEventInfo else { return }
+        if case .halo(.dictation, let id) = model.openPopover ?? model.selection {
+            popovers.toggleDictation(id, in: model, calendar: calendar)
+        } else if model.period.view == .day {
+            popovers.focusDayLedger(in: model)
+        } else if let pill = selectedMonthPill {
+            if model.openPopover != nil { popovers.dismissEventImmediately() } else { pill.open() }
+        } else {
+            getWeekEventInfo()
+        }
+    }
+
+    var canGetWeekEventInfo: Bool {
+        guard !searching, model.period.view == .week else { return false }
+        if case .event = model.openPopover { return true }
+        return popovers.canOpenSelectedWeekEvent(in: model)
+    }
+
+    func getWeekEventInfo() {
+        guard canGetWeekEventInfo else { return }
+        if case .event = model.openPopover {
+            popovers.dismissEventImmediately()
+        } else {
+            popovers.openSelectedWeekEvent(in: model, calendar: calendar)
+        }
+    }
+
+    // MARK: Search
+
+    var searchScope: CalendarSearchScope? {
+        let day = calendar.startOfDay(for: now)
+        guard let start = calendar.date(byAdding: .year, value: -1, to: day),
+            let end = calendar.date(byAdding: .year, value: 1, to: day)
+        else { return nil }
+        let service = model.service
+        return CalendarSearchScope(
+            interval: DateInterval(start: start, end: end), calendar: calendar, access: service.access,
+            visible: service.isVisible, hidden: model.hiddenCalendars, kinds: settings.haloKinds,
+            generation: max(service.cache.latestGeneration ?? 0, service.yearCache.latestGeneration ?? 0),
+            epoch: searchEpoch)
+    }
+
+    func loadSearch(_ scope: CalendarSearchScope) async {
+        guard scope.visible, !Task.isCancelled, searchScope == scope else { return }
+        let halo = await model.searchHaloItems(in: scope.interval, kinds: scope.kinds)
+        guard !Task.isCancelled, searchScope == scope else { return }
+        let interval = CalendarTimeRules.fetchInterval(for: scope.interval, in: scope.calendar)
+        let fetch = await model.service.searchEvents(in: interval)
+        guard !Task.isCancelled, searchScope == scope else { return }
+        searchSnapshot = CalendarSearchSnapshot(scope: scope, fetch: fetch, halo: halo)
+    }
+
+    func beginSearch() {
+        searching = true
+        updateDayLedgerDisplay()
+        dismissGridPopovers()
+    }
+
+    func closeSearch() {
+        invalidateSearch()
+        searching = false
+        updateDayLedgerDisplay()
+    }
+
+    private func invalidateSearch() {
+        searchSnapshot = nil
+        selectedSearchResult = nil
+        searchEpoch += 1
+    }
+
+    func searchRows(query: String) -> [CalendarSearchRow]? {
+        guard let searchSnapshot, searchSnapshot.scope == searchScope else { return nil }
+        return searchSnapshot.rows(matching: query)
+    }
+
+    func searchGroups(query: String) -> [CalendarSearchGroup]? {
+        guard let rows = searchRows(query: query) else { return nil }
+        let calendar = self.calendar
+        let groups = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.start) }
+        return groups.keys.sorted().map { CalendarSearchGroup(day: $0, rows: groups[$0] ?? []) }
+    }
+
+    func openSearchResult(query: String, id: CalendarObjectKey? = nil) -> Bool {
+        guard let rows = searchRows(query: query) else { return false }
+        let row =
+            if let id {
+                rows.first { $0.id == id }
+            } else {
+                rows.first { $0.id == selectedSearchResult } ?? rows.first
+            }
+        guard let row else { return false }
+        openDay(row.start)
+        model.selection = row.id
+        let parts = calendar.dateComponents([.hour, .minute], from: row.start)
+        requestScroll(to: max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 30))
+        return true
+    }
+
+    /// The zone the grid shows.
+    var displayZone: TimeZone { calendar.timeZone }
+
+    /// The time zone menu: the Mac's zone, the zone shown, and the zones of the period's events.
+    var timeZoneChoices: [TimeZone] {
+        var zones = [baseCalendar.timeZone, displayZone]
+        zones += model.occurrences.values.compactMap(\.timeZone)
+        var seen = Set<String>()
+        return zones.filter { seen.insert($0.identifier).inserted }
+    }
+
+    func setDisplayZone(_ zone: TimeZone) {
+        update { $0.displayZoneID = zone.identifier == baseCalendar.timeZone.identifier ? nil : zone.identifier }
+    }
+
+    func showView(_ view: CalendarViewKind) {
+        guard view != model.period.view else { return }
+        let anchor =
+            model.period.interval.contains(now) ? now : (visibleDays.first ?? model.period.interval.start)
+        show(view, containing: anchor)
+    }
+
+    /// Today (review M11): always enabled. Return to today's period, then bring the current hours into view
+    /// in Day and Week without selecting an event.
+    func today() {
+        let view = model.period.view
+        if view == .day || view == .week {
+            let todayIsVisible = visibleDays.contains { calendar.isDate($0, inSameDayAs: now) }
+            if !todayIsVisible || !model.period.interval.contains(now) { goToToday() }
+            model.openPopover = nil
+            model.selection = nil
+            scrollNearNow(stripPeriod: model.period)
+        } else if !model.period.interval.contains(now) {
+            goToToday()
+        }
+    }
+
+    private func scrollNearNow(stripPeriod: CalendarPeriod? = nil) {
+        let parts = calendar.dateComponents([.hour, .minute], from: now)
+        requestScroll(to: max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 60), stripPeriod: stripPeriod)
+    }
+
+    private func requestScroll(to minute: Int, stripPeriod: CalendarPeriod? = nil) {
+        model.scrollAnchor.minute = minute
+        scrollRequest = CalendarScrollRequest(minute: minute, id: scrollRequest.id + 1, stripPeriod: stripPeriod)
+    }
+
+    /// The title button: Go to Date below it (D17).
+    func toggleGoToDate(below anchor: NSView?, restoreTitleFocus: @escaping () -> Void = {}) {
+        guard let anchor else { return }
+        let day = visibleDays.first ?? yearDateFocus ?? model.period.interval.start
+        (datePicker as? SharedCalendarDatePickerProvider)?.configure(calendar: calendar, now: now)
+        popovers.toggleGoToDate(below: anchor, day: day, trigger: NSApp.currentEvent) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .go(let date):
+                goToDate(date)
+                if model.period.view != .year { restoreTitleFocus() }
+            case .cancel: restoreTitleFocus()
+            case .outside, .surfaceChanged: break
+            }
+        }
+    }
+
+    var datePickerEvents: [CalendarOccurrence] {
+        let zone = displayZone
+        return model.occurrences.values
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { CalendarWeekGrid.project($0, to: zone) }
+    }
+
+    static func datePickerMarks(
+        in interval: DateInterval, events: [CalendarOccurrence], calendar: Calendar
+    ) -> Set<Date> {
+        let intersecting = events.filter { CalendarOccurrenceCache.overlaps($0, interval) }
+        var day = calendar.startOfDay(for: interval.start)
+        var marks: Set<Date> = []
+        while day < interval.end, let next = calendar.date(byAdding: .day, value: 1, to: day), next > day {
+            let span = DateInterval(start: day, end: next)
+            if intersecting.contains(where: { CalendarOccurrenceCache.overlaps($0, span) }) { marks.insert(day) }
+            day = next
+        }
+        return marks
+    }
+
+    /// Go to a civil day; Year focuses the day in place.
+    func goToDate(_ date: Date) {
+        let view = viewForDateDestination(date)
+        show(view, containing: date)
+        if view == .year { yearDateFocus = calendar.startOfDay(for: date) }
+    }
+
+    /// A five-day Week has no weekend columns. Use Day for that destination without changing the setting.
+    private func viewForDateDestination(_ date: Date) -> CalendarViewKind {
+        let view = model.period.view
+        if view == .week && settings.weekdaysOnly && calendar.isDateInWeekend(date) { return .day }
+        return view
+    }
+
+    /// The now and next line (U5) is independent of the period. Wait for a successful read of today.
+    var nowNext: NowNext<OccurrenceKey>? {
+        guard let today = model.service.todayOccurrences else { return nil }
+        let events =
+            today
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { occurrence in
+                NowNextEvent(
+                    key: occurrence.key, title: occurrence.title.isEmpty ? "New Event" : occurrence.title,
+                    start: occurrence.start, end: occurrence.end, isAllDay: occurrence.isAllDay,
+                    isArmed: router.availability(.recordIntent(occurrence.key)) != .hidden
+                        && router.isRecordIntentOn(occurrence.key))
+            }
+        return NowNext(events: events, now: now, calendar: calendar, recordServed: events.contains { $0.isArmed })
+    }
+
+    /// An event name in the now and next line: today's period, the event selected and its hour in view.
+    func jump(to key: OccurrenceKey) {
+        guard let occurrence = model.service.todayOccurrences?.first(where: { $0.key == key }) else { return }
+        let view = model.period.view
+        if settings.weekdaysOnly && calendar.isDateInWeekend(now) && view != .day {
+            show(.day, containing: now)
+        } else if view == .month || view == .year {
+            show(.week, containing: now)
+        } else if !visibleDays.contains(where: { calendar.isDate($0, inSameDayAs: now) }) {
+            show(view, containing: now)
+        }
+        model.selection = .event(key)
+        let parts = calendar.dateComponents([.hour, .minute], from: occurrence.start)
+        let minute = max(0, (parts.hour ?? 0) * 60 + (parts.minute ?? 0) - 30)
+        requestScroll(to: minute)
+    }
+
+    // MARK: Periods
+
+    /// The period of `view` that contains `date`: the day, the week from the first weekday (weekdays only with a
+    /// 5-day week), the month or the year.
+    static func period(
+        _ view: CalendarViewKind, containing date: Date, settings: CalendarSettings, calendar: Calendar
+    ) -> CalendarPeriod {
+        let day = calendar.startOfDay(for: date)
+        switch view {
+        case .day, .week:
+            let probe = CalendarPeriod(view: view, interval: DateInterval(start: day, duration: 0))
+            let days = CalendarWeekGrid.days(for: probe, settings: settings, calendar: calendar)
+            return CalendarPeriod(view: view, interval: CalendarWeekGrid.interval(of: days, calendar: calendar))
+        case .month:
+            let interval = calendar.dateInterval(of: .month, for: day) ?? DateInterval(start: day, duration: 0)
+            return CalendarPeriod(view: .month, interval: interval)
+        case .year:
+            let interval = calendar.dateInterval(of: .year, for: day) ?? DateInterval(start: day, duration: 0)
+            return CalendarPeriod(view: .year, interval: interval)
+        }
+    }
+
+    /// The period after (`steps` > 0) or before the shown one, by its own unit.
+    func stepped(_ steps: Int) -> CalendarPeriod {
+        let period = model.period
+        let component: Calendar.Component =
+            switch period.view {
+            case .day: .day
+            case .week: .weekOfYear
+            case .month: .month
+            case .year: .year
+            }
+        let date = calendar.date(byAdding: component, value: steps, to: period.interval.start) ?? period.interval.start
+        return Self.period(period.view, containing: date, settings: settings, calendar: calendar)
+    }
+
+    func show(_ view: CalendarViewKind, containing date: Date) {
+        let period = Self.period(view, containing: date, settings: settings, calendar: calendar)
+        yearDateFocus = nil
+        model.show(period)
+        model.stripPosition = CalendarStripPosition(leadingDay: period.interval.start)
+    }
+
+    /// A Month day number, the overflow header or a Year day: Day on that date.
+    func openDay(_ date: Date) {
+        show(.day, containing: date)
+    }
+
+    /// A Year month title's double-click: Month on that month.
+    func openMonth(_ date: Date) {
+        show(.month, containing: date)
+    }
+
+    func goToToday() {
+        show(viewForDateDestination(now), containing: now)
+    }
+
+    private func goToMovedWeekEvent(_ event: CalendarOccurrence) {
+        let period = Self.period(.week, containing: event.start, settings: settings, calendar: calendar)
+        model.show(period, keepingWeekEvent: event.key)
+        let time = calendar.dateComponents([.hour, .minute], from: event.start)
+        requestScroll(to: max(0, (time.hour ?? 0) * 60 + (time.minute ?? 0) - 60))
+    }
+
+    /// The palette's and the menus' period commands (D20).
+    func perform(_ command: PaletteCommand) {
+        switch command {
+        case .previousPeriod:
+            yearDateFocus = nil
+            model.show(stepped(-1))
+        case .nextPeriod:
+            yearDateFocus = nil
+            model.show(stepped(1))
+        case .today: today()
+        default: break
+        }
+    }
+}
+
+/// A scroll of the hours to `minute`, applied once per `id`.
+nonisolated struct CalendarScrollRequest: Equatable, Sendable {
+    var minute: Int
+    var id: Int
+    /// Today owns the horizontal destination as well, even if a swipe settles before the next view update.
+    var stripPeriod: CalendarPeriod? = nil
+}
+
+/// The Calendar section root (D2): Day and Week on the day strip, Month and Year.
+struct CalendarSectionView: View {
+    @Bindable var section: CalendarSection
+    @Binding var query: String
+
+    init(section: CalendarSection, query: Binding<String> = .constant("")) {
+        self.section = section
+        _query = query
+    }
+
+    var body: some View {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(spacing: 0) {
+            CalendarSectionHeader(section: section)
+            accessBanner
+            if search.isEmpty {
+                content
+            } else {
+                let scope = section.searchScope
+                CalendarSearchResultsView(section: section, query: search, open: activateSearchResult) { query = "" }
+                    .task(id: scope) {
+                        if let scope { await section.loadSearch(scope) }
+                    }
+                    .onAppear { section.beginSearch() }
+                    .onDisappear { section.closeSearch() }
+            }
+        }
+        .onAppear { section.setVisible(true) }
+        .onDisappear { section.setVisible(false) }
+        .onChange(of: section.subtitle, initial: true) { _, subtitle in section.onSubtitle?(subtitle) }
+    }
+
+    func activateSearchResult(_ id: CalendarObjectKey?) -> Bool {
+        // Read the live query binding in case the action came from an older render.
+        guard section.openSearchResult(query: query, id: id) else { return false }
+        query = ""
+        return true
+    }
+
+    @ViewBuilder private var accessBanner: some View {
+        switch section.model.service.access {
+        case .notDetermined where section.showsCalendarAccessPrompt:
+            banner("See your calendar here. Halo shows your events next to your dictations.") {
+                CalendarBannerButton(title: "Show My Calendar", enabled: !section.requestingCalendarAccess) {
+                    Task { await section.requestCalendarAccess() }
+                }
+                .fixedSize()
+                Button("Not Now") { section.dismissCalendarAccessPrompt() }
+                    .buttonStyle(HaloButtonStyle(.plain, size: .small))
+                    .disabled(section.requestingCalendarAccess)
+            }
+        case .denied:
+            banner("Halo can't see your calendar.", warning: true) { recoveryButton }
+        case .writeOnly:
+            banner("Halo needs Full Access to show your events.") { recoveryButton }
+        case .restricted:
+            banner("Calendar access is turned off on this Mac by its administrator.") {}
+        case .fullAccess where section.model.service.fetchFailed:
+            banner("Couldn't read your calendar.", warning: true) {
+                CalendarBannerButton(title: "Try Again") { section.model.service.retry() }
+                    .fixedSize()
+            }
+        case .notDetermined, .fullAccess:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var recoveryButton: some View {
+        if case .shown(let help) = section.router.availability(.openCalendarAccessSettings) {
+            CalendarBannerButton(title: "Open System Settings", help: help) {
+                Task { await section.openCalendarAccessSettings() }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func banner<Actions: View>(
+        _ message: String, warning: Bool = false, @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            if warning { StatusGlyph(.attention) }
+            Text(message)
+                .haloTextStyle(HaloTokens.Typography.callout)
+                .foregroundStyle(HaloTokens.Color.ink.color)
+            Spacer(minLength: HaloTokens.Spacing.sm)
+            actions()
+        }
+        .padding(.horizontal, HaloTokens.Spacing.lg)
+        .padding(.vertical, HaloTokens.Spacing.sm)
+        .background(HaloTokens.Color.surface.color)
+    }
+
+    @ViewBuilder private var content: some View {
+        let model = section.model
+        switch model.period.view {
+        case .day, .week:
+            HStack(spacing: 0) {
+                CalendarDayWeekView(
+                    model: model, settings: section.settings, calendar: section.calendar, now: section.now,
+                    isFocused: section.isGridFocused, isLive: section.isLive,
+                    scrollRequest: section.scrollRequest, popovers: section.popovers,
+                    openDay: { [weak section] in section?.openDay($0) },
+                    goToToday: { [weak section] in section?.today() },
+                    openPeriodPicker: { [weak section] in section?.activatePeriodTitle?() }
+                )
+                // Rebuild the strip's mapping when its display calendar or number of weekdays changes.
+                .id(model.period.view == .week && section.settings.weekdaysOnly)
+                .id(section.calendar)
+                if model.period.view == .day {
+                    Rectangle().fill(HaloTokens.Color.rule.color).frame(width: 1)
+                    CalendarDayLedgerView(
+                        model: model, settings: section.settings, calendar: section.calendar, router: section.router,
+                        currentTime: { section.now }, popovers: section.popovers
+                    )
+                    .frame(width: 280)
+                }
+            }
+        case .month:
+            CalendarMonthView(section: section)
+        case .year:
+            CalendarYearView(section: section)
+        }
+    }
+}
+
+struct CalendarSearchScope: Equatable {
+    let interval: DateInterval
+    let calendar: Calendar
+    let access: CalendarAccessState
+    let visible: Bool
+    let hidden: Set<HiddenCalendar>
+    let kinds: Set<CalendarHaloKind>
+    let generation: Int
+    let epoch: Int
+}
+
+struct CalendarSearchRow: Identifiable {
+    let id: CalendarObjectKey
+    let start: Date
+    let title: String
+    var isAllDay = false
+    var calendarName: String?
+    var color: CalendarColor?
+}
+
+struct CalendarSearchGroup: Identifiable {
+    let day: Date
+    let rows: [CalendarSearchRow]
+    var id: Date { day }
+}
+
+struct CalendarSearchSnapshot {
+    let scope: CalendarSearchScope
+    private let rows: [CalendarSearchRow]
+
+    init(scope: CalendarSearchScope, fetch: CalendarFetch?, halo: [CalendarHaloItem]) {
+        self.scope = scope
+        let names = Dictionary(uniqueKeysWithValues: (fetch?.calendars ?? []).map { ($0.id, $0.title) })
+        let events = (fetch?.occurrences ?? [])
+            .map { CalendarWeekGrid.project($0, to: scope.calendar.timeZone) }
+            .filter { scope.interval.start <= $0.start && $0.start < scope.interval.end }
+            .map {
+                CalendarSearchRow(
+                    id: .event($0.key), start: $0.start, title: $0.title.isEmpty ? "New Event" : $0.title,
+                    isAllDay: $0.isAllDay, calendarName: names[$0.calendarID], color: $0.color)
+            }
+        let items = halo.filter { scope.interval.start <= $0.start && $0.start < scope.interval.end }.map {
+            CalendarSearchRow(id: .halo($0.kind, $0.id), start: $0.start, title: $0.title)
+        }
+        var seen = Set<CalendarObjectKey>()
+        rows = (events + items).sorted { ($0.start, $0.title) < ($1.start, $1.title) }
+            .filter { seen.insert($0.id).inserted }
+    }
+
+    func rows(matching query: String) -> [CalendarSearchRow] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        return rows.filter {
+            $0.title.localizedStandardContains(text) || $0.calendarName?.localizedStandardContains(text) == true
+        }
+    }
+}
+
+private struct CalendarSearchResultsView: View {
+    @Bindable var section: CalendarSection
+    let query: String
+    let open: (CalendarObjectKey?) -> Bool
+    let clear: () -> Void
+
+    var body: some View {
+        let groups = section.searchGroups(query: query)
+        List(selection: $section.selectedSearchResult) {
+            if let groups, groups.isEmpty { Text("No matching calendar items.") }
+            ForEach(groups ?? []) { group in
+                dayGroup(group, calendar: section.calendar)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(HaloTokens.Color.ground.color)
+        .onKeyPress(.return) { open(nil) ? .handled : .ignored }
+        .onExitCommand(perform: clear)
+        .onChange(of: query) { section.selectedSearchResult = nil }
+    }
+
+    private func dayGroup(_ group: CalendarSearchGroup, calendar: Calendar) -> some View {
+        var style = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day().year()
+        style.timeZone = calendar.timeZone
+        return Section {
+            ForEach(group.rows) { row in result(row, calendar: calendar).tag(row.id) }
+        } header: {
+            Text(group.day.formatted(style))
+        }
+    }
+
+    private func result(_ row: CalendarSearchRow, calendar: Calendar) -> some View {
+        let activate: @MainActor () -> Void = { _ = open(row.id) }
+        return HStack(spacing: HaloTokens.Spacing.sm) {
+            if let color = row.color {
+                CalendarSwatchDot(swatch: CalendarBlockContent.swatch(color))
+            } else if case .halo(let kind, _) = row.id {
+                Image(systemName: kind == .dictation ? "waveform" : "mic")
+                    .accessibilityHidden(true)
+            }
+            Text(row.isAllDay ? "All day" : CalendarTimeText.time(row.start, calendar: calendar))
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
+            Text(row.title)
+                .haloTextStyle(HaloTokens.Typography.callout)
+            Spacer()
+            if let name = row.calendarName {
+                Text(name).foregroundStyle(HaloTokens.Color.ink2.color)
+            }
+        }
+        .nativeTableRowAction(activate)
+        .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            Button("Open", action: activate)
+        }
+    }
+}
+
+struct CalendarBannerButton: NSViewRepresentable {
+    let title: String
+    var enabled = true
+    var help: String? = nil
+    var keyEquivalent = ""
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        button.controlSize = .small
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.action = action
+        button.title = title
+        button.isEnabled = enabled
+        button.toolTip = help
+        button.keyEquivalent = keyEquivalent
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+        init(action: @escaping () -> Void) { self.action = action }
+
+        @objc func press() { action() }
+    }
+}
+
+struct CalendarDayLedgerView: View {
+    let model: CalendarModel
+    let settings: CalendarSettings
+    let calendar: Calendar
+    var router: (any CalendarLinkRouter)? = nil
+    var currentTime: () -> Date = { .now }
+    var popovers: CalendarPopoverCoordinator? = nil
+
+    private var returnToGrid: (() -> Void)? { popovers.map { $0.returnFocusToDayGrid } }
+
+    var body: some View {
+        Group {
+            if model.dayLedgerLostAccess {
+                CalendarEventPopoverView(
+                    model: model, source: .ledgerAccessLost, calendar: calendar, router: router, onEscape: returnToGrid
+                ) {
+                    model.selection = nil
+                }
+            } else if let event = model.dayLedgerEvent ?? model.deletedDayLedgerEvent {
+                CalendarEventPopoverView(
+                    model: model, source: .ledger(event), calendar: calendar, router: router,
+                    currentTime: currentTime, onEscape: returnToGrid
+                ) {
+                    model.selection = nil
+                }
+            } else {
+                agenda
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            if let popovers { CalendarDayLedgerFocusView(popovers: popovers) }
+        }
+        .background(HaloTokens.Color.ground.color)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Day ledger")
+    }
+
+    private var agenda: some View {
+        let interval = model.period.interval
+        let events = model.occurrences.values
+            .filter { settings.showDeclined || $0.ownStatus != .declined }
+            .map { CalendarWeekGrid.project($0, to: calendar.timeZone) }
+            .filter { CalendarOccurrenceCache.overlaps($0, interval) }
+            .sorted { ($0.start, $0.end, $0.title) < ($1.start, $1.end, $1.title) }
+        let items = haloItems
+        return ScrollView {
+            VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
+                Text("Agenda").accessibilityAddTraits(.isHeader)
+                if events.isEmpty && items.isEmpty { Text("Nothing on the agenda.") }
+                ForEach(events, id: \.key) { event in
+                    Button {
+                        model.selection = .event(event.key)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(event.title.isEmpty ? "New Event" : event.title)
+                            Text(event.isAllDay ? "All day" : CalendarTimeText.time(event.start, calendar: calendar))
+                                .foregroundStyle(HaloTokens.Color.ink2.color)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(CalendarRowHover(reduceMotion: model.reduceMotion))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                ForEach(items) { item in
+                    Label(item.title, systemImage: symbol(for: item.kind))
+                }
+            }
+            .haloTextStyle(HaloTokens.Typography.callout)
+            .foregroundStyle(HaloTokens.Color.ink.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(HaloTokens.Spacing.lg)
+        }
+    }
+
+    var haloItems: [CalendarHaloItem] {
+        let interval = model.period.interval
+        return model.haloItems.filter {
+            settings.haloKinds.contains($0.kind) && $0.start < interval.end
+                && ($0.start >= interval.start || $0.end > interval.start)
+        }.sorted { $0.start < $1.start }
+    }
+
+    private func symbol(for kind: CalendarHaloKind) -> String {
+        switch kind {
+        case .meeting: "person.2"
+        case .recording: "record.circle"
+        case .dictation: "waveform"
+        }
+    }
+}
+
+struct CalendarRowHover: ViewModifier {
+    let reduceMotion: Bool
+    var isSelected = false
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.sm)
+                    .fill(HaloTokens.Color.sunken.color)
+                    .opacity(hovered && !isSelected ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .onHover { inside in
+                let duration = inside ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.detent
+                withAnimation(reduceMotion ? nil : .easeOut(duration: duration)) { hovered = inside }
+            }
+    }
+}
+
+private struct CalendarDayLedgerFocusView: NSViewRepresentable {
+    let popovers: CalendarPopoverCoordinator
+
+    func makeNSView(context: Context) -> FocusView {
+        let view = FocusView()
+        view.popovers = popovers
+        popovers.dayLedgerRoot = view
+        return view
+    }
+
+    func updateNSView(_ view: FocusView, context: Context) {}
+
+    final class FocusView: NSView {
+        weak var popovers: CalendarPopoverCoordinator?
+
+        override var acceptsFirstResponder: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func keyDown(with event: NSEvent) {
+            if event.keyCode == 53 { popovers?.returnFocusToDayGrid() } else { super.keyDown(with: event) }
+        }
+    }
+}

@@ -3,14 +3,18 @@ import SwiftUI
 /// The chrome every Settings pane shares (add-dictation design.md D11): one grouped `Form` that owns its scroll view
 /// and fills the window, its content background hidden so `ground` runs under the toolbar, and 24 pt between its
 /// content and the window's sides.
-struct SettingsPane<Content: View>: View {
+public struct SettingsPane<Content: View>: View {
     static var sideInset: CGFloat { HaloTokens.Spacing.xl2 }
     /// The grouped form's own section inset on macOS 26 (measured in the Settings snapshots).
     static var groupedFormInset: CGFloat { HaloTokens.Spacing.xl }
 
-    @ViewBuilder let content: Content
+    private let content: Content
 
-    var body: some View {
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
         Form {
             content
         }

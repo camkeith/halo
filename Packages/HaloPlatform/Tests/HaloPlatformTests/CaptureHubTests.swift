@@ -574,7 +574,8 @@ import Testing
         try meter.start()
         try dictation.start()
         let recording = Recording(dictation.beginRecording())
-        await rig.step(6)
+        let base = mach_absolute_time()
+        await rig.step(6, hostTimes: HubRig.times(from: base))
         let ring = try #require(rig.hub.stagingRing)
         rig.input.changeFormat(sampleRate: 24_000)
         await rig.hub.settle()
@@ -584,7 +585,7 @@ import Testing
         #expect(rig.hub.diagnostics.rebuilds == [.formatChanged])
         #expect(rig.input.isRunning)
         #expect(!recording.ended)
-        await rig.step(12, samples: 256)
+        await rig.step(12, samples: 256, hostTimes: HubRig.times(from: base + 6 * Self.period))
         dictation.stop()
         let samples = await recording.all()
         // 6 cycles of 512 at 48 kHz and 12 of 256 at 24 kHz, both as 16 kHz.

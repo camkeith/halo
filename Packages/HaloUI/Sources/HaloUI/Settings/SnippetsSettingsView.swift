@@ -131,7 +131,7 @@ public struct SnippetsSettingsView: View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn(S.triggerTitle, value: \.trigger) { row in
                 Text(row.trigger)
-                    .settingsRowAction { open(row.id) }
+                    .nativeTableRowAction { open(row.id) }
                     .haloTextStyle(HaloTokens.Typography.body)
                     .foregroundStyle(HaloTokens.Color.ink.color)
             }

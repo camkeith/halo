@@ -8,9 +8,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Always-on, Models, Privacy, Advanced, About), opening on
-/// Dictation. Titled, closable, not resizable, full-size content, at the token size (wide enough for nine tabs,
-/// add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
+/// data today, opening on Dictation. Titled, closable, not resizable, full-size content, at the token size.
+/// Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
 /// and paints `ground` under the toolbar. Changes write settings at once; dictionary and snippet edits are journaled
 /// and undone through the window's undo manager. The Microphone meter runs its own capture only while the window is
 /// key, Microphone is allowed and no dictation runs.
@@ -63,6 +62,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Finds the "Keep my wording in" apps.
         var apps: AppLookup
         var lowPower: LowPowerState
+        var calendar: CalendarSection? = nil
     }
 
     struct Tab {
@@ -233,7 +233,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let panes = [
+        var panes = [
             Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
@@ -248,6 +248,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
         ]
+        if let calendar = sources.calendar {
+            panes.insert(
+                Tab(label: "Calendar", symbol: "calendar", view: AnyView(CalendarSettingsPane(section: calendar))),
+                at: 2)
+        }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
         self.window = window

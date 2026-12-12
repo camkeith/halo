@@ -88,6 +88,18 @@ import Testing
         #expect(days[0].rows.map(\.title) == ["Late", "Early"])
     }
 
+    @Test func timelineCallsTheDayBeforeASkippedMidnightYesterday() {
+        let calendar = LibraryTestSupport.calendar("America/Sao_Paulo")
+        let sunday = LibraryTestSupport.local(calendar, 2018, 11, 4, 12)
+        let snapshot = LibrarySnapshot(dictations: [
+            dictation("sunday", sunday, "Sunday item"),
+            dictation("saturday", LibraryTestSupport.local(calendar, 2018, 11, 3, 12), "Saturday item"),
+            dictation("friday", LibraryTestSupport.local(calendar, 2018, 11, 2, 12), "Friday item"),
+        ])
+        let days = state(.home, snapshot).timeline(lens: .allTime, kinds: [.dictation], calendar: calendar, now: sunday)
+        #expect(days.map(\.header) == ["Today", "Yesterday", "Friday"])
+    }
+
     @Test func tagInTheLensMatchesDescendants() {
         let tags = [
             LibraryTag(id: "t1", path: "project"), LibraryTag(id: "t2", path: "project/halo"),
@@ -112,8 +124,8 @@ import Testing
         let memory = ViewModeMemory(defaults: LibraryTestSupport.defaults())
         let week = LensRangeOption.thisWeek.interval(now: now, calendar: losAngeles)
         let lens = Lens(range: week)
-        memory.set(.calendar, for: .home)
-        #expect(memory.mode(for: .home) == .calendar)
+        memory.set(.list, for: .home)
+        #expect(memory.mode(for: .home) == .list)
         #expect(lens.range == week)
         #expect(LensRangeOption.option(for: lens.range, now: now, calendar: losAngeles) == .thisWeek)
         #expect(LibraryFormat.relativeRangePhrase(week!, calendar: losAngeles, now: now) == "this week")
@@ -183,20 +195,27 @@ import Testing
                 == .libraryEmpty)
     }
 
-    @Test func customRangeError() {
-        let later = local(2026, 12, 5)
-        let earlier = local(2026, 12, 3)
-        let wrong = CustomRange(from: later, to: earlier)
-        #expect(wrong.error(calendar: losAngeles) == "The end date is before the start date.")
-        #expect(!wrong.canApply(calendar: losAngeles))
-        #expect(wrong.interval(calendar: losAngeles) == nil)
-        let right = CustomRange(from: earlier, to: later)
-        #expect(right.error(calendar: losAngeles) == nil)
-        #expect(
-            right.interval(calendar: losAngeles)
-                == DateInterval(start: local(2026, 12, 3, 0), end: local(2026, 12, 6, 0)))
-        // One day is allowed.
-        #expect(CustomRange(from: later, to: later).canApply(calendar: losAngeles))
+    @Test func filteredEmptyNamesADayTouchedForLessThanASecond() throws {
+        let calendar = LibraryTestSupport.calendar("America/Sao_Paulo")
+        let start = try #require(calendar.date(from: DateComponents(year: 2018, month: 11, day: 4)))
+        let midnight = try #require(calendar.date(from: DateComponents(year: 2018, month: 11, day: 5)))
+        #expect(calendar.component(.hour, from: start) == 1)
+        let snapshot = LibrarySnapshot(dictations: [dictation("older", start.addingTimeInterval(-1), "Older")])
+        let home = state(.home, snapshot)
+        let exact = DateInterval(start: start, end: midnight)
+        let overrun = DateInterval(start: start, end: midnight.addingTimeInterval(0.25))
+
+        guard
+            case .filteredEmpty(let exactEmpty) = home.content(
+                lens: Lens(range: exact), kinds: [.dictation], calendar: calendar, now: midnight),
+            case .filteredEmpty(let overrunEmpty) = home.content(
+                lens: Lens(range: overrun), kinds: [.dictation], calendar: calendar, now: midnight)
+        else {
+            Issue.record("expected both ranges to exclude the older dictation")
+            return
+        }
+        #expect(exactEmpty.sentence == "Nothing on Sunday, November 4.")
+        #expect(overrunEmpty.sentence == "Nothing from November 4 to 5.")
     }
 
     @Test func sortByCreatedAscendingPutsTheOldestFirst() {

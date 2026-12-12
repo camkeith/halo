@@ -151,6 +151,134 @@ import Testing
         }
     }
 
+    @Test func calendarSettingsApplyWorkingHoursAndWeekChoicesToTheGrid() async throws {
+        let harness = CalendarSectionHarness {
+            $0.firstWeekday = 2
+            $0.hourHeight = 96
+        }
+        let section = harness.section
+        let grid = NSHostingView(rootView: CalendarSectionView(section: section))
+        let gridWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 896, height: 500), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        gridWindow.isReleasedWhenClosed = false
+        gridWindow.contentView = grid
+        gridWindow.orderFront(nil)
+        defer { gridWindow.close() }
+        var sources = Self.sources(FakeWorld())
+        sources.calendar = section
+        let controller = SettingsWindowController(sources: sources)
+        controller.show(tab: "Calendar")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(Array(tabs.tabViewItems.map(\.label).prefix(3)) == ["General", "Dictation", "Calendar"])
+        let pane = try #require(tabs.tabView.selectedTabViewItem?.viewController?.view)
+        try #require(
+            await eventually {
+                pane.layoutSubtreeIfNeeded()
+                return CalendarSettingsTimeInput.fields(in: pane) != nil
+            })
+        let (start, end) = try #require(CalendarSettingsTimeInput.fields(in: pane))
+        #expect(start.stringValue == CalendarSettingsTimeInput.formatted(8 * 60))
+        #expect(end.stringValue == CalendarSettingsTimeInput.formatted(18 * 60))
+        try #require(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                guard let strip = self.descendants(DayStripScrollView.self, in: grid).first else { return false }
+                return strip.contentSize.width > TimeGutterView.width
+                    && strip.documentView?.bounds.width == strip.contentSize.width
+                    && strip.documentView?.bounds.height == 24 * harness.section.settings.hourHeight
+            })
+        let strip = try #require(descendants(DayStripScrollView.self, in: grid).first)
+        let document = try #require(strip.documentView)
+        let off = try renderedColor(HaloTokens.Color.sunken)
+        let work = try renderedColor(HaloTokens.Color.surface)
+        try #require(off != work)
+        let before = try workingHoursSamples(grid.rootView.section.settings)
+        #expect(before == [off, off, work, off, off])
+
+        try await CalendarSettingsTimeInput.enter("6:00am", in: start)
+        try #require(await eventually { section.settings.dayStart == 6 * 60 })
+        try await CalendarSettingsTimeInput.enter("20:00", in: end)
+        try #require(await eventually { section.settings.dayEnd == 20 * 60 })
+        let saved = CalendarSettingsStore(defaults: harness.defaults).load()
+        #expect(saved.dayStart == 6 * 60)
+        #expect(saved.dayEnd == 20 * 60)
+        let mountedSettings = grid.rootView.section.settings
+        #expect(mountedSettings.dayStart == 6 * 60)
+        #expect(mountedSettings.dayEnd == 20 * 60)
+        let after = try workingHoursSamples(mountedSettings)
+        #expect(after == [off, work, work, work, off])
+        #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
+        #expect(strip.documentView === document)
+        try await checkCalendarWeekSettings(in: pane, grid: grid, strip: strip, harness: harness)
+    }
+
+    private func checkCalendarWeekSettings(
+        in pane: NSView, grid: NSView, strip: DayStripScrollView, harness: CalendarSectionHarness
+    ) async throws {
+        let choices = descendants(NSPopUpButton.self, in: pane)
+        let days = try #require(choices.first { $0.accessibilityLabel() == "Days per week" })
+        let swipe = try #require(choices.first { $0.accessibilityLabel() == "Swipe moves by" })
+        #expect(days.itemTitles == ["7", "5"])
+        #expect(swipe.itemTitles == ["Day", "Week"])
+        #expect(days.titleOfSelectedItem == "7")
+        #expect(swipe.titleOfSelectedItem == "Day")
+        #expect(strip.configuration.periodColumns == 7)
+        #expect(strip.configuration.unit.columns == 1)
+
+        swipe.selectItem(withTitle: "Week")
+        #expect(swipe.sendAction(swipe.action, to: swipe.target))
+        #expect(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                return strip.configuration.unit.columns == 7
+            })
+        #expect(descendants(DayStripScrollView.self, in: grid).first === strip)
+
+        days.selectItem(withTitle: "5")
+        #expect(days.sendAction(days.action, to: days.target))
+        #expect(
+            await eventually {
+                grid.layoutSubtreeIfNeeded()
+                guard let current = self.descendants(DayStripScrollView.self, in: grid).first else { return false }
+                return current.configuration.periodColumns == 5 && current.configuration.unit.columns == 5
+            })
+        #expect(harness.section.visibleDays.count == 5)
+        let saved = CalendarSettingsStore(defaults: harness.defaults).load()
+        #expect(saved.daysPerWeek == 5)
+        #expect(saved.swipeByWeek)
+    }
+
+    private func descendants<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        (view as? T).map { [$0] } ?? view.subviews.flatMap { descendants(type, in: $0) }
+    }
+
+    /// Sample the actual Wednesday ground without the document's AppKit slot target overlay.
+    private func workingHoursSamples(_ settings: CalendarSettings) throws -> [NSColor] {
+        let renderer = ImageRenderer(
+            content: DayColumnGroundView(
+                isToday: true, dayStart: settings.dayStart, dayEnd: settings.dayEnd, hourHeight: settings.hourHeight
+            )
+            .frame(width: 32, height: 24 * settings.hourHeight)
+            .environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        // A quarter hour avoids the hour and half-hour rules. 05:15 and 21:15 stay outside both ranges.
+        return try [5, 7, 10, 19, 21].map { hour in
+            let y = Int((CGFloat(hour) + 0.25) * settings.hourHeight)
+            return try #require(bitmap.colorAt(x: 16, y: y)?.usingColorSpace(.sRGB))
+        }
+    }
+
+    private func renderedColor(_ token: ColorToken) throws -> NSColor {
+        let renderer = ImageRenderer(content: token.color.frame(width: 8, height: 8).environment(\.colorScheme, .light))
+        renderer.scale = 1
+        let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        return try #require(bitmap.colorAt(x: 4, y: 4)?.usingColorSpace(.sRGB))
+    }
+
     /// The live window lists the same nine tabs in the same order as the fixtures.
     @Test func theLiveWindowHasTheNineTabs() throws {
         let controller = SettingsWindowController(sources: Self.sources(FakeWorld()))

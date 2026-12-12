@@ -56,7 +56,8 @@ public struct CalendarGrid: Equatable, Sendable {
             case .up: -7
             case .down: 7
             }
-        let focus = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: day))!
+        let shifted = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: day))!
+        let focus = calendar.startOfDay(for: shifted)
         if interval.start <= focus && focus < interval.end { return (focus, interval) }
         return (focus, grid(containing: focus).interval)
     }
@@ -70,7 +71,7 @@ public struct CalendarGrid: Equatable, Sendable {
         var byDay: [Date: [LibraryItem]] = [:]
         for item in items { byDay[calendar.startOfDay(for: item.createdAt), default: []].append(item) }
         days = (0..<count).map { offset in
-            let day = calendar.date(byAdding: .day, value: offset, to: start)!
+            let day = calendar.startOfDay(for: calendar.date(byAdding: .day, value: offset, to: start)!)
             let all = (byDay[day] ?? []).sorted { lhs, rhs in
                 lhs.createdAt != rhs.createdAt ? lhs.createdAt < rhs.createdAt : lhs.id < rhs.id
             }

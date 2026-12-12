@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func shippingSidebarIsHomeAndDictations() {
-        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Dictations"])
+        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Calendar", "Dictations"])
         let copies: [(LibrarySection, String, String)] = [
             (.home, "No dictations yet", "Hold Fn in any app and speak."),
             (.meetings, "No meetings yet", "Meetings you record on this Mac appear here."),
@@ -115,7 +115,8 @@ import Testing
     }
 
     @Test func shippingCopyNamesNoHiddenKind() {
-        var copies = LibrarySectionRegistry.shipping.visibleSections.map {
+        // Calendar draws its own permission and empty states (add-calendar-views D11), never the library's.
+        var copies = LibrarySectionRegistry.shipping.visibleSections.filter { $0 != .calendar }.map {
             EmptyStateCopy.section($0, registry: .shipping, keyName: "Fn")
         }
         copies.append(.unavailable(registry: .shipping))
@@ -173,6 +174,32 @@ import Testing
         #expect(results.noResult?.sentence == "No matches for 'pricing' in dictations this week.")
         #expect(results.noResult?.action == .searchAllTime)
         #expect(results.noResult?.action?.title == "Search All Time")
+    }
+
+    @Test(arguments: [LensRangeOption.last7Days, .last30Days])
+    func noResultNamesTheRollingLensRange(_ option: LensRangeOption) throws {
+        let now = LibraryTestSupport.now
+        let range = try #require(option.interval(now: now, calendar: enUS))
+        let results = SearchResultsState(
+            query: "pricing", groups: [], problems: [], section: .dictations,
+            registry: .shipping, kinds: [.dictation], range: range, calendar: enUS, now: now)
+        #expect(
+            results.noResult
+                == SearchNoResult(
+                    sentence: "No matches for 'pricing' in dictations in the \(option.title.lowercased()).",
+                    action: .searchAllTime))
+    }
+
+    @Test func noResultUsesTheChosenPresetWhenIntervalsMatch() throws {
+        // December 5 is a Saturday in this Sunday-first calendar.
+        let now = LibraryTestSupport.local(enUS, 2026, 12, 5)
+        let week = try #require(LensRangeOption.thisWeek.interval(now: now, calendar: enUS))
+        try #require(week == LensRangeOption.last7Days.interval(now: now, calendar: enUS))
+        let results = SearchResultsState(
+            query: "pricing", groups: [], problems: [], section: .dictations,
+            registry: .shipping, kinds: [.dictation], range: week, calendar: enUS, now: now,
+            rangePreset: .last7Days)
+        #expect(results.noResult?.sentence == "No matches for 'pricing' in dictations in the last 7 days.")
     }
 
     @Test func noResultActionsFollowTheScope() {
@@ -262,14 +289,14 @@ import Testing
             strings += [unavailable.title, unavailable.sentence, unavailable.action?.title ?? ""]
             let palette = CommandOverlayState(
                 mode: .palette,
-                context: PaletteContext(registry: registry, section: .home, mode: .calendar, hasLastTranscript: true),
+                context: PaletteContext(registry: registry, section: .calendar, mode: .list, hasLastTranscript: true),
                 catalog: OverlayCatalog(snapshot: .empty, registry: registry))
             strings += palette.rows.map(\.title)
             strings += LibraryShortcuts.table(registry: registry).map(\.meaning)
             strings += LibrarySection.allCases.map(\.title)
         }
         strings += [EmptyStateCopy.folder(named: "Clients").sentence, EmptyStateCopy.tag("review").title]
-        strings += LensRangeOption.allCases.map(\.title) + [CustomRange.endBeforeStart]
+        strings += LensRangeOption.allCases.map(\.title)
         strings += KindSelection.options(registry: LibraryTestSupport.fixtureRegistry).map(\.title)
         strings += [SearchNoResult.Action.searchAllTime.title, SearchNoResult.Action.searchEverything.title]
         for action in [FilteredEmpty.Action.showAllTime, .clearTags, .showAllKinds] {

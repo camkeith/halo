@@ -63,16 +63,21 @@ import Testing
     @Test func boundSetUnderShipping() {
         let bound = Set(shipping.filter { $0.status == .bound && $0.scope == .menu }.map(\.chord))
         let expected: [KeyChord] = [
-            KeyChord("1", .command), KeyChord("2", .command), KeyChord("1", [.option, .command]),
-            KeyChord("2", [.option, .command]), KeyChord("3", [.option, .command]), KeyChord("[", .command),
+            KeyChord("1", .command), KeyChord("2", .command), KeyChord("3", .command),
+            KeyChord("1", [.option, .command]), KeyChord("2", [.option, .command]), KeyChord("[", .command),
             KeyChord("f", [.shift, .command]), KeyChord("k", .command),
         ]
         for chord in expected { #expect(bound.contains(chord), "\(chord)") }
         #expect(!bound.contains(KeyChord("o", .command)))
         #expect(!bound.contains(KeyChord(KeyChord.deleteKey, .command)))
-        #expect(!bound.contains(KeyChord("3", .command)))
-        #expect(shipping.first { $0.chord == KeyChord("3", .command) }?.status == .reserved)
+        #expect(!bound.contains(KeyChord("4", .command)))
+        #expect(shipping.first { $0.chord == KeyChord("4", .command) }?.status == .reserved)
         #expect(shipping.first { $0.chord == KeyChord("1", .command) }?.meaning == "Home")
+        #expect(shipping.first { $0.chord == KeyChord("2", .command) }?.meaning == "Calendar")
+        // Home's Calendar mode retired; its digit stays reserved so it is not reused (add-calendar-views D2).
+        let retired = shipping.first { $0.chord == KeyChord("3", [.option, .command]) }
+        #expect(retired?.status == .reserved)
+        #expect(retired?.owner == "add-calendar-views")
     }
 
     @Test func noteChordsBindWithNotes() {
@@ -100,6 +105,7 @@ import Testing
 
     @Test func viewRowsAreNotMenuRows() {
         let view = shipping.filter { $0.scope == .view }.map(\.chord.display)
-        #expect(view == ["↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(view == ["T", "↑", "↓", "←", "→", "↩", "⎋", "Space"])
+        #expect(LibraryShortcuts.inAppChords(registry: .shipping)[KeyChord("t", [])] == nil)
     }
 }

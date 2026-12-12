@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recoveredNotice = OnceGate()
     /// The Dictations section's model; nil for a test host and a snapshot run.
     private var dictations: DictationsModel?
+    private var calendarSection: CalendarSection?
     /// The dictionary and snippets over the open library (add-personalization D3); nil until it opens.
     private var personalizationStore: PersonalizationStore?
     /// Teach Halo's shortcut, menu item and Service (add-personalization D13); created with dictation.
@@ -219,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startPersonalization(store)
         historySettingsModel.store = store
         await dictations?.attach(store)
+        await calendarSection?.model.reloadHaloItems()
     }
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
@@ -377,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func makeLibraryModel() -> LibraryWindowModel {
         let model = LibraryWindowModel(store: localStore)
+        model.observeCalendar()
         model.host = LibraryWindowModel.Host(
             openSettings: { [weak self] tab in
                 if let tab { self?.showSettings(tab: tab) } else { self?.showSettings(nil) }
@@ -613,7 +616,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
-                lowPower: LowPowerState()))
+                lowPower: LowPowerState(),
+                calendar: makeCalendarSection()))
     }
 
     /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
@@ -829,11 +833,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).
     private func showMainWindow() {
         let controller =
-            mainWindowController ?? MainWindowController(model: libraryModel, dictations: dictations)
+            mainWindowController
+            ?? MainWindowController(
+                model: libraryModel, dictations: dictations, calendar: makeCalendarSection(),
+                savesWindowFrame: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
         mainWindowController = controller
         controller.show()
         NSApp.activate()
         Task { await libraryModel.reload() }
+    }
+
+    /// The Calendar section (add-calendar-views D2): EventKit behind the store, Halo's calendar settings, the
+    /// interim minute clock, the default router (unrouted actions hidden) and the system date picker. Made with the
+    /// main window or Settings, so a launch into onboarding never touches EventKit.
+    private func makeCalendarSection() -> CalendarSection {
+        if let calendarSection { return calendarSection }
+        let section = Self.makeCalendarSection(
+            library: libraryModel, service: CalendarService(store: CalendarStore(backend: EventKitBackend())),
+            settingsStore: CalendarSettingsStore(defaults: .standard), clock: LocalMinuteClock(),
+            baseCalendar: .autoupdatingCurrent, localStore: localStore, history: history,
+            dictationState: { [weak self] in self?.dictation?.controller.state ?? .idle })
+        calendarSection = section
+        return section
+    }
+
+    static func makeCalendarSection(
+        library: LibraryWindowModel, service: CalendarService, settingsStore: CalendarSettingsStore,
+        clock: any CalendarClock, baseCalendar: Calendar, localStore: LocalStore?, history: DictationHistory?,
+        dictationState: @escaping @MainActor () -> HaloPlatform.DictationState = { .idle },
+        popover: NSPopover = NSPopover()
+    ) -> CalendarSection {
+        let settings = settingsStore.load()
+        let calendar = settings.calendar(base: baseCalendar)
+        let dictationSource = localStore.map { DictationCalendarSource(store: $0, history: history) }
+        let dictationText: CalendarDictationTextReader?
+        if let localStore {
+            dictationText = { id in
+                let texts = try await localStore.dictationTexts(ids: [id])
+                return texts[id]
+            }
+        } else {
+            dictationText = nil
+        }
+        let model = CalendarModel(
+            service: service,
+            period: CalendarSection.period(.week, containing: clock.now, settings: settings, calendar: calendar),
+            haloSources: dictationSource.map { [$0] } ?? [])
+        let section = CalendarSection(
+            model: model, settingsStore: settingsStore, clock: clock,
+            router: CalendarDefaultRouter(workspace: SystemCalendarWorkspace(), library: library),
+            datePicker: SharedCalendarDatePickerProvider(calendar: calendar, now: clock.now),
+            calendar: baseCalendar, dictationState: dictationState,
+            popover: popover, dictationText: dictationText)
+        library.host.calendarCommand = { [weak section] command in section?.perform(command) }
+        section.onSubtitle = { [weak library] subtitle in library?.state.ownerSubtitles[.calendar] = subtitle }
+        return section
     }
 
     // MARK: Library menu commands (add-library-views D14)
@@ -855,6 +909,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func libraryBack(_ sender: Any?) {
+        guard mainWindowController?.hasKeyCalendarPopover != true else { return }
         performLibrary(.back)
     }
 
@@ -891,6 +946,9 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
+        }
+        if menuItem.action == #selector(libraryBack(_:)), mainWindowController?.hasKeyCalendarPopover == true {
+            return false
         }
         return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }

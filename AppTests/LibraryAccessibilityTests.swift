@@ -15,9 +15,6 @@ import Testing
 @Suite(.enabled(if: AXIsProcessTrusted()), .serialized) @MainActor struct LibraryAccessibilityTests {
     /// "03:42 PM, Send the pricing deck to Ana, dictation".
     private static let rowLabel = /^\d{1,2}:\d{2}\s?[AP]M, .+, (dictation|note|meeting)$/
-    /// "Friday, December 4, 3 dictations" or "Sunday, December 6, nothing".
-    private static let dayLabel =
-        /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \d{1,2}, (nothing|\d+ (dictation|note|meeting)s?(, \d+ (dictation|note|meeting)s?)*)$/
 
     @Test(arguments: [LibraryViewMode.timeline, .list])
     func rowsAreOneLabeledElement(_ mode: LibraryViewMode) async throws {
@@ -44,22 +41,6 @@ import Testing
                 : state.timelineDays.flatMap { $0.rows.map(\.accessibilityLabel) })
         let spoken = Set(itemRows.flatMap(\.inner).filter { $0.wholeMatch(of: Self.rowLabel) != nil })
         #expect(spoken.isSubset(of: expected), "labels the state does not draw: \(spoken.subtracting(expected))")
-        assertButtonsHaveTitles(elements)
-    }
-
-    @Test func dayCellsAreOneLabeledElement() async throws {
-        let state = LibraryFixtures.state(mode: .calendar, period: .month)
-        let (window, elements) = try await shownTree(state, name: "calendar-month")
-        defer { window.close() }
-
-        let days = elements.filter { $0.label.wholeMatch(of: Self.dayLabel) != nil }
-        #expect(days.count == 42, "\(days.count) day cells; \(summary(elements))")
-        for day in days {
-            #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
-            #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
-        }
-        let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
-        #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
         assertButtonsHaveTitles(elements)
     }
 

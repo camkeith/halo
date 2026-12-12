@@ -6,6 +6,8 @@ import SwiftUI
 struct LibrarySidebar: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    let accessory: AnyView?
+    let footerAccessory: AnyView?
 
     @State private var foldersExpanded = true
     @State private var tagsExpanded = true
@@ -31,10 +33,14 @@ struct LibrarySidebar: View {
                     }
                 }
             }
+            if let accessory { accessory }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SidebarFooter(footer: state.footer, open: actions.openModelSettings)
+            VStack(spacing: 0) {
+                if let footerAccessory { footerAccessory }
+                SidebarFooter(footer: state.footer, open: actions.openModelSettings)
+            }
         }
     }
 

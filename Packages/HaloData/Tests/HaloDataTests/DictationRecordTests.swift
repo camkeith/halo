@@ -35,6 +35,30 @@ import Testing
         #expect(ids == (0..<450).reversed().map { String(format: "d%04d", $0) })
     }
 
+    @Test func summariesInAnIntervalOldestFirst() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let base = Date(timeIntervalSince1970: 1_800_000_000)
+        try await store.withWrite { db in
+            for (index, offset) in [-1.0, 0, 30, 3_599.5, 3_600].enumerated() {
+                try db.execute(
+                    sql: """
+                        INSERT INTO dictation (id, created_at, expires_at, raw_text, cleaned_text, state)
+                        VALUES (?, ?, ?, ?, NULL, ?)
+                        """,
+                    arguments: [
+                        "d\(index)", StoreTime.string(from: base.addingTimeInterval(offset)), StoreTime.forever,
+                        "row \(index)", index == 2 ? "recording" : "done",
+                    ])
+            }
+        }
+        let rows = try await store.dictationSummaries(in: DateInterval(start: base, duration: 3_600))
+        // The start is included, the end excluded, and a live recording is not listed.
+        #expect(rows.map(\.id) == ["d1", "d3"])
+    }
+
     @Test func previewFollowsTheShownText() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

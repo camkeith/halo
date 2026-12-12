@@ -5,25 +5,40 @@ import SwiftUI
 /// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
 /// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
 enum LibraryOwnerViews {
-    /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
-    static let sections: Set<LibrarySection> = [.dictations]
+    /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`: Dictations
+    /// (add-dictation-history) and Calendar (add-calendar-views D2).
+    static let sections: Set<LibrarySection> = [.dictations, .calendar]
 
-    /// The live owners. Without a Dictations model (a test host, a snapshot run) every reference keeps the built-in
-    /// view.
-    static func make(library: LibraryWindowModel, dictations: DictationsModel?)
+    /// The live owners. Without a Dictations model or a Calendar section (a test host, a snapshot run) their
+    /// references keep the built-in view.
+    static func make(library: LibraryWindowModel, dictations: DictationsModel?, calendar: CalendarSection? = nil)
         -> @MainActor (LibraryItemRef) -> AnyView?
     {
-        guard let dictations else { return { _ in nil } }
-        let actions = actions(library: library, dictations: dictations)
-        let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
+        let actions = dictations.map { Self.actions(library: library, dictations: $0) }
+        let focusSearch: @MainActor () -> Void = { [weak library] in
+            guard let library, library.state.destination == .section(.dictations), library.state.path.isEmpty else {
+                return
+            }
+            library.perform(.search)
+        }
         return { ref in
             switch ref {
             case .section(.dictations):
-                AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
+                guard let dictations, let actions else { return nil }
+                return AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
             case .item(.dictation, let id):
-                AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+                guard let dictations, let actions else { return nil }
+                return AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+            case .section(.calendar):
+                return calendar.map {
+                    AnyView(
+                        CalendarSectionView(
+                            section: $0,
+                            query: Binding(
+                                get: { library.state.lens.query }, set: { library.state.lens.query = $0 })))
+                }
             default:
-                nil
+                return nil
             }
         }
     }

@@ -149,4 +149,19 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
+# 14. Only the calendar backend imports EventKit (add-calendar-views D9, lint guard eventKitConfinement): one
+#     CalendarStore owns the EKEventStore and every EventKit object, so no other file (HaloCore and HaloUI included)
+#     may import EventKit. App/Meetings/CalendarLink.swift is allowed while it exists, because add-meeting-capture's
+#     EventKitCalendar keeps its own store until add-calendar-links makes it a CalendarService client and removes
+#     this exception.
+report eventKitConfinement "$(
+    find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
+        -o -name '*.swift' -type f ! -path ./App/Calendar/EventKitBackend.swift ! -path ./App/Meetings/CalendarLink.swift -print0 \
+        | xargs -0 grep -HnE '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*((public|package|internal|fileprivate|private)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?EventKit([.[:space:]]|$)' \
+        | sed 's|^\./||'
+)"
+
+# 15. Clock times follow the Mac's hour cycle (add-date-picker D15).
+report clockTimes "$(grep -rnE --include='*.swift' '"[^"]*\bH{1,2}:mm(:ss)?[^"]*"' App Packages/HaloUI/Sources)"
+
 exit $failed

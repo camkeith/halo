@@ -4,6 +4,7 @@ import HaloData
 import HaloModels
 import HaloUI
 import Observation
+import SwiftUI
 
 /// The search the model runs (design.md D1): the store's `searchLibrary` by default. Hosted tests inject one to
 /// drive out-of-order completions.
@@ -38,6 +39,8 @@ final class LibraryWindowModel {
         var dictationsShown: @MainActor () -> Void = {}
         /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
         var storeReopened: @MainActor () -> Void = {}
+        /// A palette command the Calendar section carries out (add-calendar-views D20).
+        var calendarCommand: @MainActor (PaletteCommand) -> Void = { _ in }
     }
 
     /// How long a copied row's time shows the checkmark before it fades back (each fade takes `quick`, D3).
@@ -47,6 +50,7 @@ final class LibraryWindowModel {
         didSet { stateChanged(from: oldValue) }
     }
 
+    var columnVisibility: NavigationSplitViewVisibility = .automatic
     @ObservationIgnored var host = Host()
     /// The window's undo manager; the controller points it at its window, tests at their own.
     @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }
@@ -57,11 +61,14 @@ final class LibraryWindowModel {
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
     @ObservationIgnored private let pasteboard: NSPasteboard
+    @ObservationIgnored private let writeCopy: @MainActor (NSPasteboard, String) -> Bool
     @ObservationIgnored private var storeIsOpen = false
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var requestedSearchRange: DateInterval?
     @ObservationIgnored private var copiedTask: Task<Void, Never>?
+    @ObservationIgnored private var calendarObservers: [(NotificationCenter, any NSObjectProtocol)] = []
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
     @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
 
@@ -69,7 +76,8 @@ final class LibraryWindowModel {
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
-        defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current
+        defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current,
+        writeCopy: @escaping @MainActor (NSPasteboard, String) -> Bool = { $0.setString($1, forType: .string) }
     ) {
         self.store = store
         self.search =
@@ -77,13 +85,51 @@ final class LibraryWindowModel {
                 guard let store else { return SearchResults(groups: [], problems: query.problems) }
                 return try await store.searchLibrary(query, kinds: kinds, range: range, calendar: calendar)
             }
+        let calendarMoved = HomeCalendarModeMigration.run(defaults: defaults)
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
         self.pasteboard = pasteboard
+        self.writeCopy = writeCopy
         let modes = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, memory.mode(for: $0)) })
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar)
+        if calendarMoved && registry.shipped.contains(.calendar) { state.notice = .calendarMoved }
+    }
+
+    isolated deinit {
+        for (center, observer) in calendarObservers { center.removeObserver(observer) }
+    }
+
+    /// Keep Lens bounds and their calendar observable even when the user leaves the library idle.
+    func observeCalendar(
+        in center: NotificationCenter = .default, now: @escaping @Sendable () -> Date = { Date() },
+        calendar: @escaping @MainActor () -> Calendar = { .current }
+    ) {
+        guard calendarObservers.isEmpty else { return }
+        state.useLiveClock(now)
+        let refresh = { @MainActor [weak self] in
+            guard let self else { return }
+            let civilCalendar = calendar()
+            let day = civilCalendar.startOfDay(for: now())
+            guard state.observedDay != day || state.calendar != civilCalendar else { return }
+            var next = state
+            next.observedDay = day
+            next.calendar = civilCalendar
+            state = next
+        }
+        let notifications: [(NotificationCenter, Notification.Name)] = [
+            (center, .NSCalendarDayChanged), (center, .NSSystemTimeZoneDidChange),
+            (center, .NSSystemClockDidChange), (center, NSLocale.currentLocaleDidChangeNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+        ]
+        for (center, name) in notifications {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { refresh() }
+            }
+            calendarObservers.append((center, observer))
+        }
+        refresh()
     }
 
     // MARK: Loading (D20)
@@ -181,7 +227,13 @@ final class LibraryWindowModel {
                 memory.set(mode, for: section)
             }
         }
-        if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds {
+        let clockChanged = old.observedDay != state.observedDay || old.fixedNow != state.fixedNow
+        let boundsChanged = clockChanged && requestedSearchRange != state.effectiveLens.range
+        let searchContextChanged = state.isSearching && (old.calendar != state.calendar || boundsChanged)
+        if old.lens != state.lens || old.destination != state.destination || old.kinds != state.kinds
+            || searchContextChanged
+        {
+            if searchContextChanged, state.search != nil { state.search = nil }
             runSearch()
         }
         if old.path != state.path { loadTexts() }
@@ -242,7 +294,10 @@ final class LibraryWindowModel {
         searchTask?.cancel()
         searchGeneration += 1
         let generation = searchGeneration
-        guard state.isSearching else {
+        guard state.isSearching,
+            !(state.destination == .section(.calendar) && state.ownedSections.contains(.calendar))
+        else {
+            requestedSearchRange = nil
             if state.search != nil { state.search = nil }
             return
         }
@@ -251,7 +306,9 @@ final class LibraryWindowModel {
         for path in state.effectiveLens.tagPaths.sorted() { query = query.scoped(tag: path) }
         if case .folder(let id) = state.destination, let path = folderPath(id) { query = query.scoped(path: path) }
         let kinds = state.currentKinds
-        let range = state.lens.range
+        let range = state.effectiveLens.range
+        let rangePreset = state.lens.rangePreset
+        requestedSearchRange = range
         let calendar = state.calendar
         let search = self.search
         searchTask = Task { [weak self] in
@@ -261,7 +318,7 @@ final class LibraryWindowModel {
                 self.state.search = SearchResultsState(
                     query: text, groups: results.groups.map(Self.group), problems: results.problems,
                     section: self.state.section, registry: self.state.registry, kinds: kinds, range: range,
-                    calendar: calendar, now: self.state.now)
+                    calendar: calendar, now: self.state.now, rangePreset: rangePreset)
             } catch is CancellationError {
                 return
             } catch StoreError.notOpen {
@@ -309,24 +366,26 @@ final class LibraryWindowModel {
         }
     }
 
-    /// Copies the dictations' text (cleaned, else raw) in the given row order, joined by one blank line, as a normal
+    /// Copies the dictations' shown text in the given row order, joined by one blank line, as a normal
     /// pasteboard string: the user asked for this copy (D3). The rows confirm by motion, with no toast, and
     /// VoiceOver hears "Copied".
-    func copyDictations(_ ids: [String]) async {
-        guard let store, !ids.isEmpty else { return }
+    @discardableResult func copyDictations(_ ids: [String]) async -> Bool {
+        guard let store, !ids.isEmpty else { return false }
         let texts: [String: String]
         do {
             texts = try await store.dictationTexts(ids: ids)
         } catch {
             HaloLog.store.notice("dictation copy failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return
+            return false
         }
-        let joined = ids.compactMap { texts[$0] }.joined(separator: "\n\n")
-        guard !joined.isEmpty else { return }
+        let copiedIDs = ids.filter { !(texts[$0] ?? "").isEmpty }
+        let joined = copiedIDs.compactMap { texts[$0] }.joined(separator: "\n\n")
+        guard !joined.isEmpty else { return false }
         pasteboard.clearContents()
-        pasteboard.setString(joined, forType: .string)
-        showCopied(ids.map { LibraryWindowState.rowID(.dictation, $0) })
-        announce(ids.count == 1 ? "Copied" : "Copied \(ids.count) dictations")
+        guard writeCopy(pasteboard, joined) else { return false }
+        showCopied(copiedIDs.map { LibraryWindowState.rowID(.dictation, $0) })
+        announce(copiedIDs.count == 1 ? "Copied" : "Copied \(copiedIDs.count) dictations")
+        return true
     }
 
     private func showCopied(_ rowIDs: [String]) {
@@ -424,6 +483,7 @@ final class LibraryWindowModel {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .calendar(let command): host.calendarCommand(command)
                 }
             },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },

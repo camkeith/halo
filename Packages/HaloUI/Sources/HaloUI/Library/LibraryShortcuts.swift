@@ -78,9 +78,12 @@ public struct ShortcutEntry: Equatable, Sendable {
 /// menus, the palette hints, the collision test and the dictation recorder's refusal.
 public enum LibraryShortcuts {
     static let owner = "add-library-views"
+    static let calendarOwner = "add-calendar-views"
 
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
+    public static let goToDate = KeyChord("t", [.shift, .command])
+    public static let refreshCalendars = KeyChord("r", .command)
     public static let back = KeyChord("[", .command)
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
@@ -89,6 +92,7 @@ public enum LibraryShortcuts {
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
     /// Selection for Find does not hold the chord here.
     public static let correctDictation = KeyChord("e", .command)
+    public static let calendarGetInfo = KeyChord("i", .command)
 
     /// Command-1 to Command-9.
     public static func section(digit: Int) -> KeyChord { KeyChord(String(digit), .command) }
@@ -117,12 +121,21 @@ public enum LibraryShortcuts {
         }
         for mode in LibraryViewMode.allCases {
             switch mode {
-            case .timeline, .list, .calendar: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .timeline, .list: add(Self.viewMode(mode), "View as \(mode.title)", owner, .bound)
+            case .calendar:
+                // Home's Calendar mode retired; the digit stays taken so it is not reused by accident.
+                add(Self.viewMode(mode), "View as Calendar, retired by add-calendar-views", calendarOwner, .reserved)
             case .board: add(Self.viewMode(mode), "View as Board", "add-meeting-notes", .reserved)
             case .graph: add(Self.viewMode(mode), "View as Graph", "add-graph-view", .reserved)
             }
         }
         add(searchLibrary, "Search Library", owner, .bound)
+        if registry.visibleSections.contains(.calendar) {
+            add(goToDate, "Go to Date", calendarOwner, .bound)
+            add(refreshCalendars, "Refresh Calendars", calendarOwner, .bound)
+            add(calendarGetInfo, "Get Info", calendarOwner, .bound)
+            add(KeyChord("t", []), "Go to Today", calendarOwner, .bound, .view)
+        }
         add(commandPalette, "Command Palette", owner, .bound)
         add(back, "Back", owner, .bound)
         add(copy, "Copy", owner, .bound)
@@ -162,8 +175,8 @@ public enum LibraryShortcuts {
         add(KeyChord("i", [.option, .command]), "Show Inspector", "add-notes-editor", .reserved)
         add(KeyChord("n", .command), "New Note", "add-notes-editor", .reserved)
         add(KeyChord("t", .command), "Today Note", "add-notes-editor", .reserved)
-        // The menu item is add-notes-editor's. Until then a list handles ⌘F itself and focuses the toolbar search
-        // (D14); an item view never does, so Find in Note can take the chord there.
+        // The menu item is add-notes-editor's. Calendar and list roots handle ⌘F to focus toolbar search;
+        // an item view never does, so Find in Note can take the chord there.
         add(KeyChord("f", .command), "Find in Note", "add-notes-editor", .reserved)
         add(KeyChord("s", [.option, .command]), "Save Version", "add-notes-editor", .reserved)
         add(KeyChord("n", [.shift, .command]), "New Meeting Note", "add-meeting-capture", .reserved)

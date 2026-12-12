@@ -1,22 +1,53 @@
 #if DEBUG
     import AppKit
+    import Darwin
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
+
+    @MainActor
+    protocol SnapshotPlacement {
+        func place(on screen: NSScreen)
+    }
+
+    extension SnapshotGeometry {
+        static func place(_ window: NSWindow, on screen: NSScreen?) {
+            if let fixture = window as? SnapshotPlacement, let screen {
+                fixture.place(on: screen)
+            } else {
+                window.center()
+            }
+        }
+    }
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
     /// (fix-main-window-chrome D5, D6).
     @MainActor
     enum WindowSnapshot {
+        struct Entry {
+            let name: String
+            let make: @MainActor () -> NSWindow
+            var afterShow: (@MainActor (NSWindow) throws -> (@MainActor () -> Void))?
+        }
+
+        static let windows =
+            standaloneWindows.map { Entry(name: $0.name, make: $0.make) } + [
+                Entry(
+                    name: "calendar-popover-go-to-date-empty", make: { CalendarSnapshotFixture.makeWindow() },
+                    afterShow: CalendarSnapshotFixture.openGoToDate),
+                Entry(
+                    name: "calendar-popover-go-to-date-typed",
+                    make: { CalendarSnapshotFixture.makeWindow(typed: true) },
+                    afterShow: CalendarSnapshotFixture.openGoToDate),
+            ]
+
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
+        private static let standaloneWindows: [(name: String, make: @MainActor () -> NSWindow)] = [
             ("main-window", { MainWindowController.makeWindow() }),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
-            ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
-            ("library-shipping-home-calendar-week", { L.window(L.shipped(mode: .calendar, period: .week)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
             ("library-shipping-search-results", { L.window(L.searching("call")) }),
             ("library-shipping-search-none", { L.window(L.searching("passport")) }),
@@ -34,7 +65,6 @@
             ("library-home-timeline-lens", { L.window(L.lensed) }),
             ("library-home-list", { L.window(L.state(mode: .list)) }),
             ("library-home-list-multiselect", { L.window(L.multiselect) }),
-            ("library-home-calendar-month", { L.window(L.state(mode: .calendar)) }),
             ("library-notes-timeline", { L.window(L.state(destination: .section(.notes))) }),
             ("library-folder", { L.window(L.state(destination: .folder("folder-work"))) }),
             ("library-tag", { L.window(L.state(destination: .tag("project/halo"))) }),
@@ -48,6 +78,34 @@
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
             ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
+            // add-date-picker D16
+            ("date-picker-fields", { DatePickerFixtures.fields() }),
+            ("date-picker-date", { DatePickerFixtures.single(mode: .date) }),
+            ("date-picker-date-time", { DatePickerFixtures.single() }),
+            ("date-picker-date-time-24h", { DatePickerFixtures.single(twentyFourHour: true) }),
+            ("date-picker-date-time-remove", { DatePickerFixtures.single(optional: true) }),
+            ("date-picker-empty-optional", { DatePickerFixtures.single(optional: true, empty: true) }),
+            ("date-picker-typed", { DatePickerFixtures.single(sample: .typed) }),
+            ("date-picker-typed-pending", { DatePickerFixtures.single(mode: .date, sample: .pending) }),
+            ("date-picker-typed-unreadable", { DatePickerFixtures.single(sample: .unreadable) }),
+            ("date-picker-typed-rolled", { DatePickerFixtures.single(optional: true, empty: true, sample: .rolled) }),
+            ("date-picker-typed-time-only", { DatePickerFixtures.single(sample: .timeOnly) }),
+            ("date-picker-time-zone", { DatePickerFixtures.single(sample: .timeZone) }),
+            ("date-picker-time-error", { DatePickerFixtures.single(sample: .timeError) }),
+            ("date-picker-month-four-rows", { DatePickerFixtures.grid(.fourRows) }),
+            ("date-picker-month-six-rows", { DatePickerFixtures.grid(.sixRows) }),
+            ("date-picker-hover", { DatePickerFixtures.grid(.hover) }),
+            ("date-picker-focused-day", { DatePickerFixtures.grid(.focus) }),
+            ("date-picker-flipped", { DatePickerFixtures.edge(.bottom) }),
+            ("date-picker-edge-shifted", { DatePickerFixtures.edge(.right) }),
+            ("date-picker-edge-left", { DatePickerFixtures.edge(.left) }),
+            ("date-picker-nested", { DatePickerFixtures.nested() }),
+            ("date-picker-contrast", { DatePickerFixtures.contrast() }),
+            ("date-picker-range-contrast", { DatePickerFixtures.rangeContrast() }),
+            ("date-picker-range-dragging", { DatePickerFixtures.range(.dragging) }),
+            ("date-picker-range-across-months", { DatePickerFixtures.range(.acrossMonths) }),
+            ("date-picker-range-typed", { DatePickerFixtures.range(.typed) }),
+            ("date-picker-range-unreadable", { DatePickerFixtures.range(.unreadable) }),
             ("onboarding-welcome", { F.window(F.welcome) }),
             ("onboarding-microphone", { F.window(F.microphone) }),
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
@@ -274,6 +332,7 @@
             case missingScreen
             case missingWindow
             case missingDisplay
+            case emptyCapture
             case missingPNG
         }
 
@@ -302,26 +361,20 @@
             return true
         }
 
-        /// The window as composited on screen, at backing scale, in sRGB, without its shadow, with its attached sheet
-        /// and child windows (a popover) where they lie over it (add-personalization D19).
-        static func capture(_ window: NSWindow) async throws -> CGImage {
+        /// The window and its visible attachments as composited on its display, at backing scale in sRGB,
+        /// clipped to the display and without shadows.
+        static func capture(_ window: NSWindow, requiredChildCount: Int = 0) async throws -> CGImage {
             guard let screen = window.screen,
                 let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
                     as? CGDirectDisplayID
             else { throw SnapshotError.missingScreen }
-            let frame = window.frame
-            // ScreenCaptureKit measures from the display's top-left corner.
-            let sourceRect = CGRect(
-                x: frame.minX - screen.frame.minX,
-                y: screen.frame.maxY - frame.maxY,
-                width: frame.width,
-                height: frame.height
-            )
-            let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
+            let capture = SnapshotGeometry.capture(window, on: screen.frame)
+            guard !capture.sourceRect.isEmpty else { throw SnapshotError.emptyCapture }
             return try await grab(
-                windowIDs: ([window] + attached).map { CGWindowID($0.windowNumber) },
+                windowIDs: capture.windows.map { CGWindowID($0.windowNumber) },
+                requiredChildCount: requiredChildCount,
                 displayID: displayID,
-                sourceRect: sourceRect,
+                sourceRect: capture.sourceRect,
                 scale: window.backingScaleFactor
             )
         }
@@ -329,15 +382,17 @@
         // Nonisolated, so no ScreenCaptureKit object crosses into the main actor (D5 "Concurrency structure", R7).
         nonisolated private static func grab(
             windowIDs: [CGWindowID],
+            requiredChildCount: Int,
             displayID: CGDirectDisplayID,
             sourceRect: CGRect,
             scale: CGFloat
         ) async throws -> CGImage {
             let content = try await SCShareableContent.currentProcess
             let scWindows = content.windows.filter { windowIDs.contains($0.windowID) }
-            guard scWindows.contains(where: { $0.windowID == windowIDs.first }) else {
-                throw SnapshotError.missingWindow
-            }
+            let hasRequiredWindows = SnapshotGeometry.hasRequiredWindows(
+                windowIDs, available: Set(scWindows.map(\.windowID)), requiredChildCount: requiredChildCount
+            )
+            guard hasRequiredWindows else { throw SnapshotError.missingWindow }
             guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
                 throw SnapshotError.missingDisplay
             }
@@ -355,48 +410,84 @@
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
 
-        private static func run(folder: String) async throws {
+        /// Show the parent first, then let the entry attach its native popover. The hook returns its cleanup.
+        static func show(
+            _ window: NSWindow, entry: Entry, appearance: NSAppearance.Name
+        ) async throws -> (@MainActor () -> Void)? {
+            // Closing a window with a transform animation still in flight can crash.
+            window.animationBehavior = .none
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearance)
+            // Join the active Space even if another app is full-screen.
+            window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+            SnapshotGeometry.place(window, on: NSScreen.main)
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            // Lets the glass and the toolbar settle (D6, K2).
+            try await Task.sleep(for: .seconds(1.5))
+            guard let cleanup = try entry.afterShow?(window) else { return nil }
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                return cleanup
+            } catch {
+                cleanup()
+                throw error
+            }
+        }
+
+        static func keyStatus(_ window: NSWindow) -> String {
+            if (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true { return "panel" }
+            let isKey = SnapshotGeometry.visibleTree(rootedAt: window).contains(where: \.isKeyWindow)
+            return "\(isKey)"
+        }
+
+        static func prepareOutputDirectory(_ folder: String) throws -> URL {
             // `open` launches with `/` as the working directory, so a relative folder is refused.
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
-            let directory = URL(filePath: folder, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // A trailing slash can make mkdir follow a dangling final symlink on macOS.
+            let path = folder.lastIndex(where: { $0 != "/" }).map { String(folder[...$0]) } ?? "/"
+            // Claim the leaf in one operation. Foundation's intermediate-directory creation accepts an existing leaf.
+            guard mkdir(path, 0o700) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+
+        private static func run(folder: String) async throws {
+            let directory = try prepareOutputDirectory(folder)
             for entry in windows {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
-                    // No open or close animation. AppKit's window transform animation crashes
-                    // (SIGSEGV) if it is still deallocating when the window is closed, which
-                    // ended the snapshot run on Privacy Policy and skipped Terms.
-                    window.animationBehavior = .none
-                    window.isReleasedWhenClosed = false
-                    // The window's own appearance; the system appearance is never touched.
-                    window.appearance = NSAppearance(named: appearance)
-                    // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
-                    // places the window on a Space that is not showing and the capture fails.
-                    window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
-                    window.center()
-                    window.makeKeyAndOrderFront(nil)
-                    NSApp.activate()
-                    window.contentView?.layoutSubtreeIfNeeded()
-                    window.displayIfNeeded()
-                    // Lets the glass and the toolbar settle (D6, K2).
-                    try await Task.sleep(for: .seconds(1.5))
-                    // The Settings guide never becomes key by design (D15), so its line says so instead.
-                    let isGuide = (window as? NSPanel)?.styleMask.contains(.nonactivatingPanel) == true
-                    // With a sheet or a popover open, that window is key in place of its parent.
-                    let attached = [window.attachedSheet].compactMap { $0 } + (window.childWindows ?? [])
-                    let isKey = window.isKeyWindow || attached.contains(where: \.isKeyWindow)
-                    let key = isGuide ? "panel" : "\(isKey)"
-                    let image = try await capture(window)
+                    defer { dismiss(window) }
+                    let closePopover = try await show(window, entry: entry, appearance: appearance)
+                    defer { closePopover?() }
+                    let key = keyStatus(window)
+                    let childCount = entry.afterShow == nil ? requiredChildCount(for: entry.name) : 1
+                    let image = try await capture(window, requiredChildCount: childCount)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     let file = "\(entry.name)-\(label).png"
-                    try png.write(to: directory.appending(path: file))
+                    try png.write(to: directory.appending(path: file), options: .withoutOverwriting)
                     // The file name only, never the folder.
-                    let line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    var line = "snapshot wrote \(file) key=\(key) size=\(image.width)x\(image.height)"
+                    if let child = window.childWindows?.first(where: \.isVisible) {
+                        let size = child.frame.size
+                        line += " popover=\(Int(size.width))x\(Int(size.height))"
+                    }
                     HaloLog.ui.notice("\(line, privacy: .public)")
                     print(line)
-                    dismiss(window)
                 }
+            }
+        }
+
+        private static func requiredChildCount(for name: String) -> Int {
+            switch name {
+            case "date-picker-fields": 0
+            case "date-picker-nested": 2
+            case "library-shipping-lens-custom": 1
+            default: name.hasPrefix("date-picker-") ? 1 : 0
             }
         }
 

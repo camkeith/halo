@@ -79,7 +79,7 @@ public enum PaletteCommand: Hashable, Sendable {
         commands.append(.searchLibrary)
         if registry.shipped.contains(.trash) { commands.append(.showTrash) }
         if registry.shipped.contains(.folders) { commands.append(.newFolder) }
-        if context.mode == .calendar && modes.contains(.calendar) {
+        if context.section == .calendar {
             commands += [.previousPeriod, .nextPeriod, .today]
         }
         commands += [.openSettings, .diagnostics]
