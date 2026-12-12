@@ -129,6 +129,156 @@ import Testing
                 #expect(webReplies?.isEmpty == true)
             }
         }
+
+        @Test(.timeLimit(.minutes(1)), arguments: [false, true], [AskWebProviderSettings.Provider.searxng, .exa])
+        func approvedSavedProvidersUseHTTPInBothHosts(
+            quick: Bool, provider: AskWebProviderSettings.Provider
+        ) async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            let suite = "halo-ask-mounted-http-" + UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = AskWebProviderSettings(
+                defaults: defaults, credentials: AskWebProviderSettingsTests.MemoryCredentials())
+            let instance = "https://search.fixture.invalid:8443/instance/"
+            let endpoint = try #require(
+                URL(string: provider == .exa ? "https://api.exa.ai/search" : instance + "search"))
+            let fixtureKey = "synthetic-exa-key"
+            let probe = ProviderHTTPProbe(endpoint: endpoint)
+            ProviderHTTPFixture.probe.withLock { $0 = probe }
+            defer { ProviderHTTPFixture.probe.withLock { $0 = nil } }
+            let prepared = Mutex<[URLRequest]>([])
+            let egress = ModelEgressSettings(defaults: defaults).policy
+            let runner = AskRunner(store: fixture.store, service: WebAnswerService(), tier: .essentials)
+            let configuration = AskLiveWebConfiguration(
+                runner: runner, egress: egress, openSettings: {}, openCitation: { _ in })
+            configuration.bindProviderSettings(settings) { request in
+                prepared.withLock { $0.append(request.http) }
+                let configuration = AskWebHTTPTransport.configuration()
+                configuration.protocolClasses = [ProviderHTTPFixture.self]
+                let body = try await AskWebHTTPTransport.body(
+                    for: request.http, configuration: configuration, start: request.start)
+                return .body(body)
+            }
+            let session = AskSession(
+                store: fixture.store, runner: runner, liveWebConfiguration: configuration,
+                resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192) })
+            let host = try await mount(session, store: fixture.store, chatID: nil, quick: quick)
+            defer { host.close() }
+            let content = try #require(host.window.contentView)
+            try await waitUntil {
+                content.layoutSubtreeIfNeeded()
+                return allViews(in: content).contains { $0 is AskComposerTextView }
+            }
+            #expect(session.needsWebSetup && !host.window.isVisible)
+            settings.select(provider)
+            if provider == .exa {
+                try settings.saveExaKey(fixtureKey)
+            } else {
+                try settings.saveInstance(instance)
+            }
+            try await waitUntil { configuration.canReview }
+            let privateQuestion = "privatequestioncanary"
+            let privateAttachment = "privateattachmentcanary"
+            session.draft = privateQuestion
+            let attachment = try #require(session.attachPastedText(privateAttachment))
+            let prefix = "rain café & "
+            let suffix = String(repeating: "x", count: 512 - prefix.utf8.count)
+            let publicQuery = prefix + suffix
+            #expect(session.reviewWeb(publicQuery + "x", in: nil) == nil)
+            let cancelled = try #require(session.reviewWeb(publicQuery, in: nil))
+            session.discardWebReview()
+            var openedChat: String?
+            await session.sendFirst(webReview: cancelled) { openedChat = $0 }
+            #expect(openedChat == nil && session.draft == privateQuestion)
+            let review = try #require(session.reviewWeb(publicQuery, in: nil))
+            #expect(review.query.query == publicQuery)
+            #expect(review.query.destination.provider == provider.title)
+            #expect(review.query.destination.endpoint == endpoint)
+            #expect(prepared.withLock { $0.isEmpty } && probe.requests.withLock { $0.isEmpty })
+
+            await session.sendFirst(webReview: review) { openedChat = $0 }
+            let id = try #require(openedChat)
+            await runner.waitForReply(in: id)
+            let sent = prepared.withLock { $0 }
+            let received = probe.requests.withLock { $0 }
+            try #require(sent.count == 1 && received.count == 1)
+            let sentRequest = try #require(sent.first)
+            let bodyData = try #require(sentRequest.httpBody)
+            for request in sent + received {
+                #expect(request.url == endpoint && request.httpMethod == "POST")
+                #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                #expect(request.value(forHTTPHeaderField: "Proxy-Authorization") == nil)
+                #expect(request.value(forHTTPHeaderField: "x-api-key") == (provider == .exa ? fixtureKey : nil))
+                let headers = request.allHTTPHeaderFields?.values.joined(separator: "\n") ?? ""
+                #expect(!headers.contains(privateQuestion) && !headers.contains(privateAttachment))
+                #expect(!headers.contains(id))
+            }
+            #expect(!sentRequest.httpShouldHandleCookies)
+            let contentType = provider == .exa ? "application/json" : "application/x-www-form-urlencoded"
+            #expect(sentRequest.value(forHTTPHeaderField: "Content-Type") == contentType)
+            let headerNames = Set(sentRequest.allHTTPHeaderFields?.keys.map { $0.lowercased() } ?? [])
+            #expect(headerNames == (provider == .exa ? ["content-type", "x-api-key"] : ["content-type"]))
+            if let receivedBody = received.first?.httpBody { #expect(receivedBody == bodyData) }
+            if provider == .exa {
+                let actual = try #require(try JSONSerialization.jsonObject(with: bodyData) as? NSDictionary)
+                let expected: NSDictionary = [
+                    "query": publicQuery, "numResults": 5, "contents": ["highlights": ["maxCharacters": 2_048]],
+                ]
+                #expect(actual == expected)
+            } else {
+                #expect(bodyData == Data("q=rain+caf%C3%A9+%26+\(suffix)&format=json".utf8))
+            }
+
+            let stream = await runner.updates(in: id)
+            var updates = stream.makeAsyncIterator()
+            let reopened = try await fixture.reopened()
+            let stored = try #require(try await reopened.conversation(id: id)?.selectedPath().first)
+            let overlay = try #require(await updates.next()?.sessionWebReplies[stored.id])
+            #expect(overlay.answer == WebAnswerService.answer)
+            #expect(overlay.citations.map(\.provider) == [provider.title])
+            #expect(overlay.citations.first?.url?.absoluteString == "https://public.fixture.invalid/read")
+            #expect(stored.text == privateQuestion)
+            #expect(stored.attachments.map(\.blobHash) == [attachment.file.draft.hash])
+            #expect(stored.reply?.state == .searchOnly && stored.reply?.text == "")
+            #expect(try await reopened.replyDetails(conversationID: id)[stored.id]?.sources.isEmpty == true)
+            #expect(try await reopened.search(.chat, query: "publicanswercanary").isEmpty)
+            await reopened.close()
+        }
+
+        private final class ProviderHTTPProbe: Sendable {
+            let endpoint: URL
+            let requests = Mutex<[URLRequest]>([])
+            init(endpoint: URL) { self.endpoint = endpoint }
+        }
+
+        private final class ProviderHTTPFixture: URLProtocol, @unchecked Sendable {
+            static let probe = Mutex<ProviderHTTPProbe?>(nil)
+
+            nonisolated override class func canInit(with request: URLRequest) -> Bool { true }
+            nonisolated override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            nonisolated override func startLoading() {
+                let probe = Self.probe.withLock { $0 }
+                probe?.requests.withLock { $0.append(request) }
+                guard let url = request.url, url == probe?.endpoint,
+                    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+                    return
+                }
+                let body = Data(
+                    #"{"results":[{"title":"Public source","url":"https://public.fixture.invalid/read","content":"Public excerpt","highlights":["Public excerpt"]}]}"#
+                        .utf8)
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: body)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            nonisolated override func stopLoading() {}
+        }
     #endif
 
     @Test(arguments: [false, true])
