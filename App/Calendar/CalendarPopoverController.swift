@@ -771,7 +771,9 @@ struct CalendarDictationDetails: View {
             case .shown = router.availability(.copyDictation(id))
         else { return }
         Task { @MainActor in
-            guard self.lifetime == lifetime, canCopy else { return }
+            guard self.lifetime == lifetime, canCopy,
+                case .shown = router.availability(.copyDictation(id))
+            else { return }
             guard await router.perform(.copyDictation(id)), self.lifetime == lifetime, canCopy else { return }
             copiedTask?.cancel()
             copied = true

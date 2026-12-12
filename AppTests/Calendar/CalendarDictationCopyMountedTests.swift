@@ -80,6 +80,16 @@ import Testing
 
     enum CompletionChange: CaseIterable { case deleted, replacement, disappear }
 
+    @Test func availabilityIsCheckedWhenTheAsyncActionDispatches() async throws {
+        let mounted = Mounted()
+        defer { mounted.close() }
+        let copy = try await mounted.copyButton()
+        copy.performClick(nil)
+        mounted.router.available = false
+        for _ in 0..<20 { await Task.yield() }
+        #expect(mounted.router.performed.isEmpty && mounted.button("Copied") == nil)
+    }
+
     @Test(arguments: CompletionChange.allCases)
     func lateCopyCompletionCannotConfirmAnotherOpening(change: CompletionChange) async throws {
         let mounted = Mounted(held: true)
