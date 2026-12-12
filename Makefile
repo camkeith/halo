@@ -192,7 +192,8 @@ bench-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench-latency is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@if pgrep -f "$(LATENCY_EXE)" >/dev/null; then echo "error: Halo from this build is running; quit it" >&2; exit 1; fi
 	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
-	mkdir -p $(LATENCY_DIR) "$$(dirname "$(LATENCY_OUT)")" && rm -f $(LATENCY_DIR)/*.txt
+	mkdir -p "$(LATENCY_DIR)" "$$(dirname "$(LATENCY_OUT)")"
+	rm -f "$(LATENCY_DIR)/latency-3s.wav.txt" "$(LATENCY_DIR)/latency-6s.wav.txt" "$(LATENCY_DIR)/latency-10s.wav.txt"
 	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-3s.aiff "Um, please send the final draft to Maya before lunch today."
 	/usr/bin/say -r 180 -o $(LATENCY_DIR)/latency-6s.aiff \
 		"So I think we should, uh, move the design review to Thursday morning and keep the budget notes for the next team call."
