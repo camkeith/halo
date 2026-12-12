@@ -172,10 +172,17 @@ def selftest_checks(check) -> None:
             ("p95", [first, done_line("inserted", "axWrite", "501")], strict, "p95=501"),
             ("target bundle", [first, last], strict + ["--target", "other.bundle"], "other.bundle"),
             ("zero trials", [], ["--expect-trials", "0"], "count=0"),
+            ("nonfinite maximum", [first] * 30 + [done_line("inserted", "axWrite", "9" * 400)],
+             ["--expect-trials", "31"], "max=inf"),
         ]:
             rejected = collect(trials, *options)
             check(f"latency refuses {name} and preserves receipt", rejected.returncode != 0
                   and diagnostic in rejected.stderr and path.read_bytes() == saved, rejected.stderr)
+
+        passed = collect([first] * 30 + [done_line("inserted", "axWrite", "10000")], "--expect-trials", "31")
+        measured = json.loads(path.read_bytes())["fixtures"][-1]
+        check("latency keeps finite slowest trial", passed.returncode == 0 and measured["max"] == 10000
+              and measured["p50"] == measured["p95"] == 300, passed.stderr)
 
         diagnostic = collect([wrong])
         entry = json.loads(path.read_bytes())["fixtures"][-1]
