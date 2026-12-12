@@ -57,13 +57,23 @@ struct CalendarListView: View {
     @Bindable var section: CalendarSection
     var showsCalendars = true
     var inSidebar = false
+    var keyboardNavigation: CalendarListKeyboardNavigation?
     @FocusState private var headerFocused: Bool
     @State private var flashingHeader = false
 
     var body: some View {
+        let groups = showsCalendars ? accounts : []
+        let kinds = (inSidebar ? section.sourcedKinds : section.hiddenListRows?.kinds ?? [])
+            .sorted { $0.rawValue < $1.rawValue }
+        let rowPositions =
+            keyboardNavigation.map { _ in
+                let rowIDs =
+                    groups.flatMap { $0.calendars.map { CalendarListKeyboardNavigation.RowID.calendar($0.id) } }
+                    + kinds.map { CalendarListKeyboardNavigation.RowID.kind($0) }
+                return Dictionary(uniqueKeysWithValues: rowIDs.enumerated().map { ($0.element, $0.offset) })
+            } ?? [:]
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xs) {
             if showsCalendars {
-                let groups = accounts
                 let hiddenIDs = section.model.service.hiddenCalendarIDs
                 if inSidebar, !groups.isEmpty {
                     sidebarHeader
@@ -74,19 +84,19 @@ struct CalendarListView: View {
                         .foregroundStyle(HaloTokens.Color.ink3.color)
                         .padding(.top, HaloTokens.Spacing.xs)
                     ForEach(account.calendars) { calendar in
-                        calendarRow(calendar, shown: !hiddenIDs.contains(calendar.id))
+                        calendarRow(
+                            calendar, shown: !hiddenIDs.contains(calendar.id),
+                            position: rowPositions[.calendar(calendar.id)])
                     }
                 }
             }
-            let kinds = (inSidebar ? section.sourcedKinds : section.hiddenListRows?.kinds ?? [])
-                .sorted { $0.rawValue < $1.rawValue }
             if !kinds.isEmpty {
                 Text("Halo")
                     .haloTextStyle(HaloTokens.Typography.caption)
                     .foregroundStyle(HaloTokens.Color.ink3.color)
                     .padding(.top, HaloTokens.Spacing.xs)
                 ForEach(kinds, id: \.self) { kind in
-                    kindRow(kind)
+                    kindRow(kind, position: rowPositions[.kind(kind)])
                 }
             }
         }
@@ -137,9 +147,9 @@ struct CalendarListView: View {
         return order.compactMap { groups[$0] }
     }
 
-    private func calendarRow(_ calendar: CalendarInfo, shown: Bool) -> some View {
+    private func calendarRow(_ calendar: CalendarInfo, shown: Bool, position: Int?) -> some View {
         let swatch = CalendarBlockContent.swatch(calendar.color)
-        return nativeRow(title: calendar.title, isOn: shown) {
+        return nativeRow(title: calendar.title, isOn: shown, rowID: .calendar(calendar.id), position: position) {
             let click = inSidebar ? CalendarVisibility.click(for: NSApp.currentEvent) : .plain
             CalendarVisibility.click(calendar, click, in: section)
         } mark: {
@@ -147,9 +157,12 @@ struct CalendarListView: View {
         }
     }
 
-    @ViewBuilder private func kindRow(_ kind: CalendarHaloKind) -> some View {
+    @ViewBuilder private func kindRow(_ kind: CalendarHaloKind, position: Int?) -> some View {
         if !inSidebar {
-            nativeRow(title: kind.pluralTitle, isOn: section.settings.haloKinds.contains(kind)) {
+            nativeRow(
+                title: kind.pluralTitle, isOn: section.settings.haloKinds.contains(kind), rowID: .kind(kind),
+                position: position
+            ) {
                 CalendarVisibility.toggle(kind, in: section)
             } mark: {
                 Image(systemName: kind.symbol)
@@ -162,11 +175,15 @@ struct CalendarListView: View {
     }
 
     @ViewBuilder private func nativeRow(
-        title: String, isOn: Bool, toggle: @escaping () -> Void, @ViewBuilder mark: () -> some View
+        title: String, isOn: Bool, rowID: CalendarListKeyboardNavigation.RowID, position: Int?,
+        toggle: @escaping () -> Void, @ViewBuilder mark: () -> some View
     ) -> some View {
         let row = HStack(spacing: HaloTokens.Spacing.sm) {
-            CalendarVisibilityCheckbox(title: title, isOn: isOn, toggle: toggle)
-                .fixedSize()
+            CalendarVisibilityCheckbox(
+                title: title, isOn: isOn, toggle: toggle, keyboardNavigation: keyboardNavigation,
+                rowID: rowID, position: position
+            )
+            .fixedSize()
             mark()
                 .allowsHitTesting(inSidebar)
         }
@@ -208,16 +225,110 @@ struct CalendarListView: View {
     }
 }
 
+/// Moves focus between the hidden list's native controls in their rendered order, once per opening.
+@MainActor final class CalendarListKeyboardNavigation {
+    enum RowID: Hashable {
+        case calendar(String)
+        case kind(CalendarHaloKind)
+    }
+
+    private struct Row {
+        weak var button: NSButton?
+        var position: Int
+    }
+
+    private var rows: [RowID: Row] = [:]
+    private var assignedInitialFocus = false
+    private var active = true
+
+    fileprivate func register(_ button: CalendarHiddenListCheckbox) {
+        guard active, let window = button.window, let rowID = button.rowID, let position = button.position else {
+            return
+        }
+        rows[rowID] = Row(button: button, position: position)
+        if window.firstResponder === button { assignedInitialFocus = true }
+        if !assignedInitialFocus, position == 0, window.makeFirstResponder(button) {
+            assignedInitialFocus = true
+        }
+    }
+
+    fileprivate func unregister(_ button: CalendarHiddenListCheckbox) {
+        guard let rowID = button.rowID, rows[rowID]?.button === button else { return }
+        rows.removeValue(forKey: rowID)
+    }
+
+    fileprivate func didFocus() { assignedInitialFocus = true }
+
+    fileprivate func move(from button: NSButton, by offset: Int) {
+        guard active, let window = button.window else { return }
+        let controls = rows.values.filter { $0.button?.window === window }
+            .sorted { $0.position < $1.position }.compactMap(\.button)
+        guard let current = controls.firstIndex(where: { $0 === window.firstResponder }),
+            controls[current] === button
+        else { return }
+        let next = max(0, min(controls.count - 1, current + offset))
+        window.makeFirstResponder(controls[next])
+    }
+
+    func invalidate() {
+        active = false
+        rows.removeAll()
+    }
+}
+
+private final class CalendarHiddenListCheckbox: NSButton {
+    weak var keyboardNavigation: CalendarListKeyboardNavigation?
+    var rowID: CalendarListKeyboardNavigation.RowID?
+    var position: Int?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { keyboardNavigation?.didFocus() }
+        return accepted
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            keyboardNavigation?.unregister(self)
+        } else {
+            keyboardNavigation?.register(self)
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        if flags.isEmpty, event.keyCode == 125 || event.keyCode == 126 {
+            keyboardNavigation?.move(from: self, by: event.keyCode == 125 ? 1 : -1)
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
 /// A native checkbox keeps its own focus and Space action in a calendar list.
 private struct CalendarVisibilityCheckbox: NSViewRepresentable {
     let title: String
     let isOn: Bool
     let toggle: () -> Void
+    let keyboardNavigation: CalendarListKeyboardNavigation?
+    let rowID: CalendarListKeyboardNavigation.RowID
+    let position: Int?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSButton {
-        NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.press))
+        guard let keyboardNavigation else {
+            return NSButton(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.press))
+        }
+        let button = CalendarHiddenListCheckbox(
+            checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.press))
+        button.keyboardNavigation = keyboardNavigation
+        button.rowID = rowID
+        button.position = position
+        return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
@@ -225,6 +336,10 @@ private struct CalendarVisibilityCheckbox: NSViewRepresentable {
         button.state = isOn ? .on : .off
         button.toolTip = isOn ? "Hide \(title)" : "Show \(title)"
         context.coordinator.toggle = toggle
+        if let button = button as? CalendarHiddenListCheckbox {
+            button.position = position
+            keyboardNavigation?.register(button)
+        }
     }
 
     final class Coordinator: NSObject {

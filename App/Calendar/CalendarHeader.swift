@@ -264,13 +264,14 @@ struct CalendarSectionHeader: View {
 
 struct CalendarHiddenList: View {
     let section: CalendarSection
+    @State private var keyboardNavigation = CalendarListKeyboardNavigation()
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             Text(section.hiddenLabel ?? "Nothing hidden")
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .accessibilityAddTraits(.isHeader)
-            ScrollView { CalendarListView(section: section) }
+            ScrollView { CalendarListView(section: section, keyboardNavigation: keyboardNavigation) }
             HStack(spacing: HaloTokens.Spacing.sm) {
                 CalendarBannerButton(title: "Show All", enabled: section.hiddenLabel != nil) {
                     section.showAllCalendars()
@@ -282,6 +283,7 @@ struct CalendarHiddenList: View {
         }
         .padding(HaloTokens.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onDisappear { keyboardNavigation.invalidate() }
     }
 }
 
