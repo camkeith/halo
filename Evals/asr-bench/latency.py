@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -59,16 +60,17 @@ def summarize(lines: Iterable[str], fixture: str, target: str, load_start: Optio
             if route == "axWrite" and fields.get("verify") == "verified":
                 verified_ax += 1
     p50, p95 = percentile(inserted, 50), percentile(inserted, 95)
+    maximum = max(inserted, default=None)
     if expect_trials is not None and not (
         target == TARGET and expect_trials > 0 and count == verified_ax == expect_trials
-        and p50 is not None and p50 <= 300 and p95 is not None and p95 <= 500
+        and maximum is not None and math.isfinite(maximum) and p50 <= 300 and p95 <= 500
     ):
         raise ValueError(f"{fixture}: expected {expect_trials} timed, verified axWrite trials into {TARGET}, "
-                         f"p50 <= 300 ms and p95 <= 500 ms. Got target={target} count={count} "
-                         f"inserted={len(inserted)} verifiedAxWrite={verified_ax} p50={p50} p95={p95} "
+                         f"p50 <= 300 ms, p95 <= 500 ms and a finite maximum. Got target={target} count={count} "
+                         f"inserted={len(inserted)} verifiedAxWrite={verified_ax} p50={p50} p95={p95} max={maximum} "
                          f"outcomes={outcomes} routes={routes}")
     return {"fixture": fixture, "count": count, "inserted": len(inserted), "p50": p50,
-            "p95": p95, "max": max(inserted) if inserted else None, "outcomes": outcomes,
+            "p95": p95, "max": maximum, "outcomes": outcomes,
             "routes": routes, "target": target, "loadAverage": {"start": load_start, "end": load_end},
             "power": power, "note": LATENCY_NOTE}
 
