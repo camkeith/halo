@@ -204,8 +204,9 @@ struct NotchEnvironment: Equatable {
     private var elapsedBeforeSegment: TimeInterval = 0
     private var focusTask: Task<Void, Never>?
 
-    /// The accepted write's session, while its checkmark is active.
-    private var copiedSession: UUID?
+    /// Both closures use the same monotonic deadline, including while the dial is closed.
+    private var copyConfirmation:
+        (session: UUID, isUnexpired: () -> Bool, waitForExpiry: @MainActor () async throws -> Void)?
     private var copyTask: Task<Void, Never>?
     /// Undo or Redo AI Edit ran: the meta row confirms it until `until` (date clock, D13).
     private var aiEditConfirmation: (session: UUID, undone: Bool, until: TimeInterval)?
@@ -985,9 +986,8 @@ struct NotchEnvironment: Equatable {
                 if accepted {
                     confirmCopy(session: session, clock: deps.copyClock)
                 } else {
-                    copyTask?.cancel()
-                    copyTask = nil
-                    copiedSession = nil
+                    stopCopyExpiry()
+                    copyConfirmation = nil
                 }
             }
         case .showMore, .chooseMicrophone:
@@ -1005,15 +1005,36 @@ struct NotchEnvironment: Equatable {
     /// Copy confirms the accepted session for the shared interval (D12).
     private func confirmCopy(session: UUID, clock: some Clock<Duration>) {
         let deadline = clock.now.advanced(by: DictationsCopy.confirmationDuration)
-        copiedSession = session
-        copyTask?.cancel()
+        stopCopyExpiry()
+        copyConfirmation = (
+            session, { clock.now < deadline }, { try await clock.sleep(until: deadline, tolerance: nil) }
+        )
+    }
+
+    private func syncCopyExpiry() {
+        guard let copyConfirmation, committedContent?.contentShown == true,
+            case .dial(let dial)? = committedContent?.body,
+            dial.transcriptSession == copyConfirmation.session,
+            dial.slots.contains(where: { $0?.id == .copy && $0?.symbol == "checkmark" })
+        else {
+            stopCopyExpiry()
+            if let copyConfirmation, !copyConfirmation.isUnexpired() { self.copyConfirmation = nil }
+            return
+        }
+        // A deadline that passed during commit still needs to repaint the displayed checkmark.
+        guard copyTask == nil else { return }
         copyTask = Task { @MainActor [weak self] in
-            try? await clock.sleep(until: deadline, tolerance: nil)
+            try? await copyConfirmation.waitForExpiry()
             guard let self, !Task.isCancelled else { return }
             self.copyTask = nil
-            self.copiedSession = nil
+            self.copyConfirmation = nil
             self.render()
         }
+    }
+
+    private func stopCopyExpiry() {
+        copyTask?.cancel()
+        copyTask = nil
     }
 
     /// Undo or Redo AI Edit ran (D13): the dial's meta row says what Paste and Copy now use, for 4 s.
@@ -1056,10 +1077,9 @@ struct NotchEnvironment: Equatable {
         if snapshot.lastTranscript?.sessionID == session {
             snapshot.lastTranscript = nil
             snapshot.hallmark = nil
-            if copiedSession == session {
-                copyTask?.cancel()
-                copyTask = nil
-                copiedSession = nil
+            if copyConfirmation?.session == session {
+                stopCopyExpiry()
+                copyConfirmation = nil
             }
             aiEditConfirmation = nil
         }
@@ -1084,7 +1104,10 @@ struct NotchEnvironment: Equatable {
 
     private func render(cause: Cause = .state, openingRecent: Bool = false) {
         let now = deps.clock()
-        defer { scheduleHover(at: now) }
+        defer {
+            syncCopyExpiry()
+            scheduleHover(at: now)
+        }
         if hover.phase == .hub {
             let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
             if !inputs.recentAvailable {
@@ -1370,6 +1393,7 @@ struct NotchEnvironment: Equatable {
 
     private func hideAll() {
         stopDownloadSampling()
+        stopCopyExpiry()
         schedulePreviewExpiry(at: nil)
         captureHovered = false
         bodyFade = nil
@@ -1769,7 +1793,8 @@ struct NotchEnvironment: Equatable {
             speech: snapshot.speech == .notReady && download.speechIsDownloading ? .downloading : snapshot.speech,
             holdToTalk: snapshot.holdToTalk, frontmostApp: snapshot.frontmostApp,
             microphone: snapshot.microphone,
-            copyConfirmed: copiedSession.map { $0 == snapshot.lastTranscript?.sessionID } ?? false,
+            copyConfirmed: copyConfirmation.map { $0.session == snapshot.lastTranscript?.sessionID && $0.isUnexpired() }
+                ?? false,
             chords: snapshot.chords, now: now)
     }
 

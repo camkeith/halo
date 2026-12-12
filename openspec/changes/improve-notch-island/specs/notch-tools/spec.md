@@ -46,6 +46,11 @@ After an accepted Copy Last write, slot 3 SHALL show a checkmark and the label "
 - **WHEN** a new dictation replaces the copied dictation before the checkmark expires
 - **THEN** the new dictation's Copy control shows its normal copy icon
 
+#### Scenario: Reopen after closing during Copy confirmation
+- **WHEN** the dial closes before the Copy Last checkmark expires
+- **THEN** the dial leaves no Copy expiry timer scheduled while closed
+- **AND** reopening shows the checkmark only for the remaining time from the original write
+
 ### Requirement: No dead controls
 A control that would do nothing SHALL be absent, a control that is temporarily blocked SHALL be disabled with its reason, and the dial, the More menu, the status menu and Settings › Dictation › Shortcuts SHALL contain no control or shortcut row without a working action.
 

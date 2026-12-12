@@ -73,6 +73,60 @@ import Testing
         #expect(rig.dial?.slots[2]?.symbol == "doc.on.doc")
     }
 
+    @Test(arguments: [false, true])
+    func closingTheCopyConfirmationReturnsToSensorOnlyRest(expired: Bool) async throws {
+        let clock = TestClock()
+        let mounted = NotchRig(copyClock: clock, perform: { $0 == .copyLast })
+        let rig = NotchToolsRig(rig: mounted)
+        rig.last = Self.transcript()
+        rig.sync()
+        mounted.host.showControls()
+        let copy = try #require(rig.dial?.slots[2])
+        mounted.host.perform(copy.action)
+        try #require(await eventually { clock.sleepers == 1 })
+
+        mounted.host.dialKey(.close)
+        #if DEBUG
+            #expect(mounted.host.restCost.scheduledTimers == 1)
+        #endif
+        try #require(await eventually { mounted.canvas.sensorActive && !mounted.canvas.isShown })
+        #expect(clock.sleepers == 0)
+        #if DEBUG
+            #expect(mounted.host.restCost.scheduledTimers == 0)
+        #endif
+
+        clock.advance(by: expired ? .seconds(2) : .seconds(1))
+        mounted.host.showControls()
+        #expect(rig.dial?.slots[2]?.symbol == (expired ? "doc.on.doc" : "checkmark"))
+        if !expired {
+            try #require(await eventually { clock.sleepers == 1 })
+            clock.advance(by: .seconds(1))
+            #expect(await eventually { rig.dial?.slots[2]?.symbol == "doc.on.doc" })
+        }
+    }
+
+    @Test func copyCheckmarkRedrawsWhenItsDeadlinePassesDuringCommit() async throws {
+        let clock = TestClock()
+        let canvasRig = NotchRig(copyClock: clock, perform: { $0 == .copyLast })
+        let rig = NotchToolsRig(rig: canvasRig)
+        rig.last = Self.transcript()
+        rig.sync()
+        canvasRig.host.showControls()
+        let copy = try #require(rig.dial?.slots[2])
+        var paintedCheckmark = false
+        canvasRig.canvas.afterCommit = {
+            guard rig.dial?.slots[2]?.symbol == "checkmark" else { return }
+            canvasRig.canvas.afterCommit = nil
+            paintedCheckmark = true
+            clock.advance(by: .seconds(2))
+        }
+        defer { canvasRig.canvas.afterCommit = nil }
+
+        canvasRig.host.perform(copy.action)
+        try #require(paintedCheckmark)
+        #expect(await eventually { rig.dial?.slots[2]?.symbol == "doc.on.doc" })
+    }
+
     // MARK: The status figure (task 10.6)
 
     @Test func theRenderedFigurePrefersAttentionThenUnseenDictationOverDownload() async throws {
