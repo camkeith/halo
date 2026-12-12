@@ -90,7 +90,11 @@ import Testing
     @Test func recoveryToastAndMenuOpenTheSameSuccessfullyRecoveredItem() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let (store, ids) = try await interrupted(fixture, count: 2)
+        let (firstLaunch, ids) = try await interrupted(fixture, count: 2)
+        // The journals were recovered on the previous launch and still await transcription.
+        await firstLaunch.close()
+        let store = try await fixture.reopened()
+        #expect(await store.lastRecoveryCounts.recovered == 0)
         readiness.ready.withLock { $0 = true }
         let speech = ScriptedSpeech([.success("first words"), .failure(.engineFailed(description: ""))])
         let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
@@ -103,6 +107,37 @@ import Testing
         #expect(recovery.newestRecoveredID == ids[0])
         #expect(try await store.dictation(id: ids[1])?.state == .untranscribed)
         #expect(await drained(changes, history).contains(.recoveredNotice(count: 1, newestID: ids[0])))
+    }
+
+    @Test(arguments: [false, true])
+    func showingDictationsKeepsRecoverySeenAfterTranscription(beforeRun: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let changes = await history.changes()
+        let recovery = makeRecovery(store, speech: ScriptedSpeech([.success("words")]), history: history)
+        let library = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
+        library.host.dictationsShown = { recovery.markSeen() }
+        if beforeRun { library.showDictations(selecting: nil) }
+
+        let run = Task { await recovery.run() }
+        defer { run.cancel() }
+        try #require(await eventually { clock.sleepers == 1 })
+        #expect(recovery.hasUnseenRecovered == !beforeRun)
+        if !beforeRun { library.showDictations(selecting: nil) }
+        #expect(!recovery.hasUnseenRecovered)
+
+        readiness.ready.withLock { $0 = true }
+        clock.advance(by: DictationRecovery.firstWait)
+        await run.value
+
+        #expect(!recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == ids[0])
+        #expect(
+            await drained(changes, history) == [
+                .transcribing(id: ids[0]), .changed(id: ids[0]), .recoveredNotice(count: 1, newestID: ids[0]),
+            ])
     }
 
     @Test func recoveredItemsAreTranscribedInOrderOnceTheEngineIsReady() async throws {
