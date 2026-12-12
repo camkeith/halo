@@ -25,6 +25,7 @@ import Observation
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeToPasteboard: (String) -> Bool
     @ObservationIgnored private let announceCopy: (String) -> Void
+    let readAloud: ReadAloud
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
     private var history = AskHistory(chatID: nil)
@@ -88,6 +89,7 @@ import Observation
                 element: NSApplication.shared, notification: .announcementRequested,
                 userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         },
+        readAloud: ReadAloud = ReadAloud(),
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
         resolveModel: @escaping () -> AskRunner.Model? = { nil }
     ) {
@@ -102,6 +104,7 @@ import Observation
         self.openSpeechModels = openSpeechModels
         self.writeToPasteboard = writeToPasteboard ?? Self.writeToGeneralPasteboard
         self.announceCopy = announceCopy
+        self.readAloud = readAloud
         self.presentReplyMenu = presentReplyMenu
     }
 

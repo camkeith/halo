@@ -358,7 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         /// Explicit preview only. Restore an acknowledged shortcut once the panel can receive it.
         private func installQuickAskPreview(_ store: LocalStore) async {
-            guard previewsAsk, quickAsk == nil, let askRunner else { return }
+            guard previewsAsk, quickAsk == nil, let askRunner, let readAloud = askSession?.readAloud else { return }
             do {
                 try await askRunner.start()
             } catch {
@@ -370,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, runner: askRunner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
                 checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
             session.dictation = dictation?.controller
             session.notices = askSession?.notices
             quickAsk = QuickAskController(

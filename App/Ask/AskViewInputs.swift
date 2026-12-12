@@ -243,15 +243,20 @@ enum AskViewInputs {
             }
             let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.name) is ready" }
             let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
+            let completed = blocks.completed.map { block($0, citations: citations) }
+            let readable =
+                reply?.state.isFinal == true ? session.readAloud.reply(versionID: version.id, blocks: completed) : nil
+            let reading = session.readAloud.readingVersionID == version.id
             let input = AskReplyInput(
                 versionID: version.id,
-                completed: blocks.completed.map { block($0, citations: citations) },
+                completed: completed,
                 open: blocks.open.map { block($0, citations: citations) }, sources: sources, result: result,
                 workLine: line, evidence: status == nil ? [] : evidence.map { [$0] } ?? [],
                 time: format.time(date, now: now),
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
                 spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
-                readAloudAvailable: false, ordinal: version.ordinal, count: count,
+                readAloudAvailable: readable != nil || reading, reading: reading,
+                ordinal: version.ordinal, count: count,
                 retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
                     && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
                 copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil,
@@ -279,6 +284,8 @@ enum AskViewInputs {
                     perform: { action in
                         switch action {
                         case .retry: Task { await session.retry(version.id) }
+                        case .readAloud: if let readable { session.readAloud.read(readable) }
+                        case .stopReading: session.readAloud.stop(versionID: version.id)
                         case .branch: if input.branchAvailable { branch?(version.id) }
                         case .trash: moveToTrash?()
                         default: break
