@@ -242,10 +242,12 @@ final class DatePickerHostingController: NSHostingController<DatePickerPopoverRo
         self.config = config
         self.anchor = anchor
         if !config.isPresented || observedHost !== anchor.window { stopWaitingForKey() }
+        // The snapshot triggered this update. The caller may have edited the binding since then.
+        let state = config.state
         if let box {
-            if box.state != config.snapshot { box.state = config.snapshot }
+            if box.state != state { box.state = state }
         } else {
-            let box = DatePickerBox(state: config.snapshot)
+            let box = DatePickerBox(state: state)
             box.changed = { [weak self] state in self?.push(state) }
             self.box = box
         }
