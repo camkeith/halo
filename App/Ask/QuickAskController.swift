@@ -1,0 +1,415 @@
+import AppKit
+import HaloUI
+import Observation
+import SwiftUI
+
+@Observable final class QuickAskController {
+    struct Display {
+        let id: CGDirectDisplayID?
+        let visibleFrame: CGRect
+
+        init(id: CGDirectDisplayID?, visibleFrame: CGRect) {
+            self.id = id
+            self.visibleFrame = visibleFrame
+        }
+
+        init(screen: NSScreen) {
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            self.init(id: number?.uint32Value, visibleFrame: screen.visibleFrame)
+        }
+    }
+
+    private static let idleTimeout: Duration = .seconds(15 * 60)
+    private(set) var chatID: String?
+    private(set) var isPresented = false
+    private(set) var summons = 0
+    private var display: Display?
+    private(set) var composerHeight: CGFloat = 0
+    let panel = QuickAskPanel()
+    let field = AskComposerFieldHandle()
+    let session: AskSession
+    let dictationKey: () -> String
+    private let currentDisplay: () -> Display?
+    private let present: (QuickAskPanel) -> Void
+    private let now: () -> ContinuousClock.Instant
+    private let handoff: (String?, AskSession.Draft) -> Bool
+    @ObservationIgnored private var hiddenAt: ContinuousClock.Instant?
+    @ObservationIgnored private var idleSummon: Task<Void, Never>?
+    @ObservationIgnored private var localMouseMonitor: Any?
+    @ObservationIgnored private var globalMouseMonitor: Any?
+    @ObservationIgnored private var outsideRelease: NSEvent.EventType?
+    @ObservationIgnored private var offsets: [CGDirectDisplayID: CGPoint] = [:]
+    @ObservationIgnored private var appliedOrigin: CGPoint?
+
+    convenience init(
+        session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
+        present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
+        now: @escaping () -> ContinuousClock.Instant = { .now },
+        openInHalo: @escaping (String?, AskSession.Draft) -> Bool
+    ) {
+        self.init(
+            session: session, display: { visibleFrame().map { Display(id: nil, visibleFrame: $0) } },
+            dictationKey: dictationKey, present: present, now: now, openInHalo: openInHalo)
+    }
+
+    init(
+        session: AskSession, display: @escaping () -> Display?, dictationKey: @escaping () -> String,
+        present: @escaping (QuickAskPanel) -> Void = { $0.makeKeyAndOrderFront(nil) },
+        now: @escaping () -> ContinuousClock.Instant = { .now },
+        openInHalo: @escaping (String?, AskSession.Draft) -> Bool
+    ) {
+        self.session = session
+        currentDisplay = display
+        self.dictationKey = dictationKey
+        self.present = present
+        self.now = now
+        handoff = openInHalo
+        panel.onOpenInHalo = { [weak self] in self?.openInHalo() }
+        panel.onHide = { [weak self] in self?.hide() }
+        panel.onNewChat = { [weak self] in self?.newChat() }
+        let hosting = NSHostingView(rootView: QuickAskContent(controller: self, session: session))
+        hosting.sizingOptions = []
+        panel.contentView = hosting
+    }
+
+    isolated deinit { removeMouseMonitors() }
+
+    func summon() {
+        if isPresented, panel.isKeyWindow {
+            hide()
+            return
+        }
+        guard let display = currentDisplay(), !display.visibleFrame.isEmpty else { return }
+        guard !isPresented, let chatID, let hiddenAt, now() - hiddenAt >= Self.idleTimeout else {
+            show(on: display)
+            return
+        }
+        idleSummon?.cancel()
+        let session = self.session
+        idleSummon = Task { [weak self] in
+            let pending = await session.hasPendingReply(in: chatID)
+            guard let self, !Task.isCancelled else { return }
+            if !pending, session.canMoveDraft, panel.attachedSheet == nil {
+                // Keep the composer intact and detach only from the old conversation.
+                self.chatID = nil
+            }
+            show(on: display)
+        }
+    }
+
+    /// Notice Open always presents the requested chat; it never toggles the panel out of sight.
+    func openChat(_ id: String) -> Bool {
+        guard chatID == id || (panel.attachedSheet == nil && session.canMoveDraft),
+            let display = currentDisplay(), !display.visibleFrame.isEmpty
+        else { return false }
+        if chatID != id {
+            session.attachmentPreview.close()
+            chatID = id
+        }
+        show(on: display)
+        return true
+    }
+
+    private func show(on display: Display) {
+        idleSummon?.cancel()
+        idleSummon = nil
+        hiddenAt = nil
+        rememberMovedOrigin()
+        self.display = display
+        appliedOrigin = nil
+        summons += 1
+        isPresented = true
+        applyFrame()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        present(panel)
+        field.focus()
+        installMouseMonitors()
+        session.notices?.refreshVisibility()
+    }
+
+    func hide() {
+        guard isPresented else { return }
+        rememberMovedOrigin()
+        removeMouseMonitors()
+        session.attachmentPreview.close()
+        isPresented = false
+        hiddenAt = now()
+        panel.orderOut(nil)
+    }
+
+    private func installMouseMonitors() {
+        guard localMouseMonitor == nil, globalMouseMonitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.observeMouse(event, global: true) }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.observeMouse(event, global: false) }
+            return event
+        }
+    }
+
+    private func removeMouseMonitors() {
+        if let localMouseMonitor { NSEvent.removeMonitor(localMouseMonitor) }
+        if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
+        localMouseMonitor = nil
+        globalMouseMonitor = nil
+        outsideRelease = nil
+    }
+
+    private func observeMouse(_ event: NSEvent, global: Bool) {
+        guard isPresented, panel.isVisible else { return }
+        let target = global ? nil : event.window
+        let point = global ? event.cgEvent?.unflippedLocation ?? NSEvent.mouseLocation : event.locationInWindow
+        let windows = [panel as NSWindow] + (panel.childWindows ?? [])
+        let inside = windows.contains { window in
+            window === target || (target == nil && window.isVisible && window.frame.contains(point))
+        }
+        let dictating = field.mountedFieldID.map { session.dictation?.composerFieldID == $0 } ?? false
+        let canDismiss = !inside && !dictating && panel.attachedSheet == nil
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown:
+            // Wait for release so a Finder press can become a drag into the panel.
+            outsideRelease = canDismiss ? (event.type == .leftMouseDown ? .leftMouseUp : .rightMouseUp) : nil
+        case .leftMouseUp, .rightMouseUp:
+            guard outsideRelease == event.type else { return }
+            outsideRelease = nil
+            if canDismiss { hide() }
+        default: break
+        }
+    }
+
+    func openInHalo() {
+        guard isPresented, panel.attachedSheet == nil, session.canMoveDraft else { return }
+        // Order out before activating the other host. Restore this panel if that host cannot accept the draft.
+        hide()
+        guard handoff(chatID, session.draftForHandoff) else {
+            session.reportHandoffUnavailable()
+            isPresented = true
+            present(panel)
+            field.focus()
+            installMouseMonitors()
+            return
+        }
+        if let chatID { session.notices?.movedToMain(chatID) }
+        chatID = nil
+        session.clearAfterHandoff()
+    }
+
+    func send() {
+        let id = chatID
+        Task {
+            guard isPresented, chatID == id else { return }
+            if let id {
+                guard session.canSendFollowUp(in: id) else { return }
+                await session.sendFollowUp(in: id)
+            } else {
+                await session.sendFirst { id in
+                    chatID = id
+                    session.notices?.quickOpened(id)
+                    applyFrame()
+                }
+            }
+        }
+    }
+
+    var canNewChat: Bool { isPresented && panel.attachedSheet == nil && session.canMoveDraft }
+
+    func newChat() {
+        guard canNewChat else { return }
+        session.attachmentPreview.close()
+        chatID = nil
+        applyFrame()
+        field.focus()
+    }
+
+    func sendQueuedMessageNow(in id: String?, versionID: String? = nil) {
+        guard let id else { return }
+        Task {
+            guard isPresented, chatID == id else { return }
+            await session.sendQueuedMessageNow(in: id, versionID: versionID)
+        }
+    }
+
+    func handleQueueRecovery(_ action: AskMessageAction, in id: String, versionID: String) {
+        Task {
+            guard isPresented, chatID == id else { return }
+            await session.handleQueueRecovery(action, in: id, versionID: versionID)
+        }
+    }
+
+    func undoQueuedRemoval(in id: String) {
+        Task {
+            guard isPresented, chatID == id else { return }
+            await session.undoQueuedRemoval(in: id)
+        }
+    }
+
+    func measureComposer(_ height: CGFloat) {
+        guard height > 0, height != composerHeight else { return }
+        composerHeight = height
+        applyFrame()
+    }
+
+    private func applyFrame() {
+        rememberMovedOrigin()
+        guard let display else { return }
+        let placement = QuickAskPlacement(visibleFrame: display.visibleFrame)
+        let height = max(1, composerHeight) + (chatID == nil ? 0 : 340)
+        let frame = placement.frame(
+            height: height.rounded(.up), offset: display.id.flatMap { offsets[$0] },
+            composerHeight: composerHeight.rounded(.up))
+        appliedOrigin = frame.origin
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        appliedOrigin = panel.frame.origin
+    }
+
+    private func rememberMovedOrigin() {
+        guard isPresented, let display, display.id != nil, let appliedOrigin, panel.frame.origin != appliedOrigin
+        else { return }
+        let destination = (panel.isVisible ? panel.screen.map { Display(screen: $0) } : nil) ?? display
+        guard let id = destination.id else { return }
+        let origin = panel.frame.origin
+        offsets[id] = CGPoint(x: origin.x - destination.visibleFrame.minX, y: origin.y - destination.visibleFrame.minY)
+        self.display = destination
+    }
+}
+
+private struct QuickAskContent: View {
+    /// One popover radius. The chat box is inset, so it does not share this curve.
+    static let popoverRadius: CGFloat = 16
+
+    // The controller owns the panel, which owns this view. Keep the reference weak.
+    weak var controller: QuickAskController?
+    let session: AskSession
+
+    var body: some View {
+        if let controller {
+            let id = controller.chatID
+            let appearance = AskAppearance.system
+            VStack(spacing: 0) {
+                if let id {
+                    VStack(spacing: 0) {
+                        header(
+                            controller,
+                            title: session.transcript.flatMap { $0.thread.id == id ? $0.thread.title : nil }
+                                ?? "Quick Ask")
+                        AskThreadSurface(
+                            rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }.map {
+                                AskViewInputs.rows(
+                                    $0, session: session, appearance: appearance, canChangeVersion: false,
+                                    moveToTrash: nil, allowsFailedReplyRetry: true)
+                                    + queuedRows(in: id, transcript: $0, appearance: appearance)
+                            } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+                AskSessionComposer(
+                    session: session, field: controller.field, chatID: id, appearance: appearance,
+                    dictationKey: controller.dictationKey(), host: .quickAsk, showsThreadDraft: true,
+                    canSendInThread: id.map { session.canSendFollowUp(in: $0) } ?? false,
+                    placeholder: "Ask Halo",
+                    escape: { [weak controller] in controller?.hide() },
+                    openInHalo: { [weak controller] in controller?.openInHalo() },
+                    undoQueuedRemoval: undoAction(in: id),
+                    sendNow: { [weak controller] in controller?.sendQueuedMessageNow(in: id) },
+                    send: { [weak controller] in controller?.send() }
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(HaloTokens.Spacing.lg)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { [weak controller] height in
+                    controller?.measureComposer(height)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .background(HaloTokens.Color.surface.color)
+            .clipShape(RoundedRectangle(cornerRadius: Self.popoverRadius, style: .continuous))
+            .animation(nil, value: id)
+            .transaction { $0.animation = nil }
+            .task { await session.watchActivity() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) {
+                event in
+                if event.object as? NSWindow === controller.panel { session.notices?.refreshVisibility() }
+            }
+            .task(id: id) {
+                if let id { await session.watchChat(id) }
+            }
+        }
+    }
+
+    private func queuedRows(in id: String, transcript: AskSession.Transcript, appearance: AskAppearance)
+        -> [AskThreadRow]
+    {
+        let refused = session.refusedFollowUp
+        guard let queued = refused?.message ?? session.queuedMessage,
+            transcript.thread.version(id: queued.version.id) == nil
+        else {
+            return []
+        }
+        let versionID = queued.version.id
+        return [
+            AskViewInputs.queuedRow(
+                queued, appearance: appearance, refused: refused,
+                canRetry: session.preview?.saveFailed != true
+                    && refused?.canRetry(after: transcript.thread.selectedPath().last?.id) == true,
+                canRestore: session.canRestoreRefusedFollowUp
+            ) { [weak controller] action in
+                switch action {
+                case .sendNow: controller?.sendQueuedMessageNow(in: id, versionID: versionID)
+                case .retrySend, .restoreDraft, .remove:
+                    controller?.handleQueueRecovery(action, in: id, versionID: versionID)
+                default: break
+                }
+            }
+        ]
+    }
+
+    private func undoAction(in id: String?) -> (@MainActor () -> Void)? {
+        guard let id, session.canUndoQueuedRemoval(in: id) else { return nil }
+        return { [weak controller] in controller?.undoQueuedRemoval(in: id) }
+    }
+
+    private func header(_ controller: QuickAskController, title: String) -> some View {
+        HStack {
+            Button("Close", systemImage: "xmark") { [weak controller] in controller?.hide() }
+                .labelStyle(.iconOnly)
+                .help("Close (⌘W)")
+            Text(title)
+                .haloTextStyle(HaloTokens.Typography.body)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Open in Halo", systemImage: "arrow.up.right") { [weak controller] in controller?.openInHalo() }
+                .labelStyle(.iconOnly)
+                .help("Open in Halo (⌘J)")
+            QuickAskNewChatButton { [weak controller] in controller?.newChat() }
+                .disabled(!controller.canNewChat)
+        }
+        .padding(HaloTokens.Spacing.md)
+    }
+}
+
+private struct QuickAskNewChatButton: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "New Chat", target: context.coordinator, action: #selector(Coordinator.press))
+        button.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
+        button.imagePosition = .imageOnly
+        button.toolTip = "New Chat (⌥⌘N)"
+        button.setAccessibilityLabel("New Chat")
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.isEnabled = isEnabled
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: (() -> Void)?
+        @objc func press() { action?() }
+    }
+}

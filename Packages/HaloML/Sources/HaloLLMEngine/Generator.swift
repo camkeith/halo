@@ -45,6 +45,7 @@ public struct GenerationOutput: Sendable {
     public var timeToFirstTokenMilliseconds = 0
     public var preemptions = 0
     public var guardWaits = 0
+    public var progress = GenerationProgress()
 
     public var prefillTokensPerSecond: Double {
         prefillSeconds > 0 ? Double(promptTokens) / prefillSeconds : 0
@@ -52,6 +53,30 @@ public struct GenerationOutput: Sendable {
 
     public var decodeTokensPerSecond: Double {
         decodeSeconds > 0 ? Double(tokens.count) / decodeSeconds : 0
+    }
+}
+
+/// How far a generation has run, passed at each step boundary. The scheduler measures an interactive job's quantum
+/// and its reservation's allocated KV from it (add-ask D5).
+public struct GenerationProgress: Sendable, Equatable {
+    public var prefillSteps = 0
+    public var prefilledTokens = 0
+    public var decodeSteps = 0
+
+    public var steps: Int { prefillSteps + decodeSteps }
+    /// Tokens in the KV cache so far.
+    public var tokens: Int { prefilledTokens + decodeSteps }
+}
+
+/// Where a streaming generation sends its events (add-ask D4): `decode` is the model's tokenizer, `send` forwards
+/// one event to the client. Phases go out when they change; text in coalesced stable suffixes (`StreamingText`).
+public struct GenerationStream {
+    public var decode: ([Int]) -> String
+    public var send: @Sendable (LLMStreamEvent.Kind) -> Void
+
+    public init(decode: @escaping ([Int]) -> String, send: @escaping @Sendable (LLMStreamEvent.Kind) -> Void) {
+        self.decode = decode
+        self.send = send
     }
 }
 
@@ -67,14 +92,15 @@ public struct Generator: Sendable {
     public static let defaultSeedMsPerToken = 1.0
 
     public var gate: GPUGate
-    /// Called at each boundary once the gate is open, with the number of steps already run; yields the scheduler
-    /// while preempted and returns true when it did. Throws to cancel.
-    public var yieldIfPreempted: @Sendable (Int) async throws -> Bool
+    /// Called at each boundary once the gate is open, with the progress so far; yields the scheduler while
+    /// preempted and returns true when it did. Throws to cancel.
+    public var yieldIfPreempted: @Sendable (GenerationProgress) async throws -> Bool
     public var now: @Sendable () -> ContinuousClock.Instant
     public var thermalState: @Sendable () -> ProcessInfo.ThermalState
+    var generationDiagnostic: (@Sendable (String) -> Void)? = nil
 
     public init(
-        gate: GPUGate, yieldIfPreempted: @escaping @Sendable (Int) async throws -> Bool = { _ in false },
+        gate: GPUGate, yieldIfPreempted: @escaping @Sendable (GenerationProgress) async throws -> Bool = { _ in false },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
     ) {
@@ -85,34 +111,48 @@ public struct Generator: Sendable {
     }
 
     /// Runs the prompt and decodes. Cancellation ends with finish `.cancelled` and the tokens so far; runner
-    /// errors are thrown.
+    /// errors are thrown. With a `stream`, phase changes and text go out as events, and the last text is flushed
+    /// before this returns, cancelled or not.
     public func run(
-        runner: any StepRunner, prompt: [Int], parameters: GenerationParameters,
-        isolation: isolated (any Actor)? = #isolation
+        runner: any StepRunner, prompt: [Int], parameters: GenerationParameters, stream: GenerationStream? = nil,
+        privateDiagnostics: Bool = false, isolation: isolated (any Actor)? = #isolation
     ) async throws -> GenerationOutput {
         var output = GenerationOutput()
         output.promptTokens = prompt.count
         guard let last = prompt.last, parameters.maxTokens > 0 else { return output }
+        let send = stream?.send
+        var text = stream.map { StreamingText(decode: $0.decode, now: now) }
+        defer {
+            if let rest = text?.flush() { send?(.text(rest)) }
+        }
         let start = now()
         let signposter = HaloLog.signposter
         let role = parameters.role.rawValue
+        func step<T>(tokens: Int, _ run: () throws -> T) rethrows -> T {
+            guard !privateDiagnostics else { return try run() }
+            let interval = signposter.beginInterval(
+                "llmStep", id: signposter.makeSignpostID(), "role=\(role, privacy: .public) tokens=\(tokens)")
+            generationDiagnostic?("llmStep role=\(role) tokens=\(tokens)")
+            defer { signposter.endInterval("llmStep", interval) }
+            return try run()
+        }
         var sizer = StepSizer(seedMsPerToken: parameters.seedMsPerToken)
         var thermal = thermalState()
 
         // Prefill every token but the last; the first decode step feeds the last and yields the first new token.
         var position = 0
         let body = prompt.dropLast()
+        if !body.isEmpty { send?(.phase(.prefill)) }
         while position < body.count {
-            guard await boundary(&output) else { return output }
+            guard await boundary(&output, phase: .prefill, send: send) else { return output }
             let count = min(parameters.stepTokens ?? sizer.nextTokens(), body.count - position)
             let stepStart = now()
-            let interval = signposter.beginInterval(
-                "llmStep", id: signposter.makeSignpostID(), "role=\(role, privacy: .public) tokens=\(count)")
-            try runner.prefill(body[position..<(position + count)])
-            signposter.endInterval("llmStep", interval)
+            try step(tokens: count) { try runner.prefill(body[position..<(position + count)]) }
             let seconds = (now() - stepStart).seconds
             output.prefillSeconds += seconds
             output.prefillSteps.append(count)
+            output.progress.prefillSteps += 1
+            output.progress.prefilledTokens += count
             position += count
             let current = thermalState()
             sizer.record(tokens: count, milliseconds: seconds * 1_000, thermalRose: current.rawValue > thermal.rawValue)
@@ -120,42 +160,50 @@ public struct Generator: Sendable {
         }
 
         var token = last
+        send?(.phase(.writing))
         while output.tokens.count < parameters.maxTokens {
-            guard await boundary(&output) else { return output }
+            guard await boundary(&output, phase: .writing, send: send) else { return output }
             let stepStart = now()
-            let interval = signposter.beginInterval(
-                "llmStep", id: signposter.makeSignpostID(), "role=\(role, privacy: .public) tokens=1")
-            let next = try runner.decode(after: token)
-            signposter.endInterval("llmStep", interval)
+            let next = try step(tokens: 1) { try runner.decode(after: token) }
             output.decodeSeconds += (now() - stepStart).seconds
+            output.progress.decodeSteps += 1
             if output.tokens.isEmpty && !parameters.stopTokens.contains(next) {
                 output.timeToFirstTokenMilliseconds = (now() - start).milliseconds
-                signposter.emitEvent("llmFirstToken", "role=\(role, privacy: .public)")
+                if !privateDiagnostics {
+                    generationDiagnostic?("llmFirstToken role=\(role)")
+                    signposter.emitEvent("llmFirstToken", "role=\(role, privacy: .public)")
+                }
             }
             if parameters.stopTokens.contains(next) {
                 output.finish = .stop
                 return output
             }
             output.tokens.append(next)
+            if let piece = text?.append(next) { send?(.text(piece)) }
             token = next
         }
         output.finish = .length
         return output
     }
 
-    /// Waits until the step may run: not cancelled, guard open, not preempted. False means cancelled.
+    /// Waits until the step may run: not cancelled, guard open, not preempted. False means cancelled. A held guard
+    /// sends `pausedForDictation` before the wait; after any wait `phase` goes out again.
     private func boundary(
-        _ output: inout GenerationOutput, isolation: isolated (any Actor)? = #isolation
+        _ output: inout GenerationOutput, phase: LLMPhase, send: (@Sendable (LLMStreamEvent.Kind) -> Void)?,
+        isolation: isolated (any Actor)? = #isolation
     ) async -> Bool {
         while true {
             if Task.isCancelled { break }
+            if let send, gate.flag.isHeld { send(.phase(.pausedForDictation)) }
             if await gate.waitUntilOpen() {
                 output.guardWaits += 1
+                send?(.phase(phase))
                 continue
             }
             do {
-                if try await yieldIfPreempted(output.prefillSteps.count + output.tokens.count) {
+                if try await yieldIfPreempted(output.progress) {
                     output.preemptions += 1
+                    send?(.phase(phase))
                     continue
                 }
             } catch { break }

@@ -49,6 +49,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
     case noTextField(saved: Bool)
     /// Launch recovery transcribed `count` dictations.
     case recovered(count: Int)
+    case answerReady(title: String)
     case focusChanged
     case pausedTooLong
     case interrupted
@@ -83,6 +84,8 @@ public enum FloatingBarNotice: Equatable, Sendable {
             saved ? "No text field. Saved to Dictations." : "No text field. Copied instead."
         case .recovered(let count):
             count == 1 ? "Recovered 1 dictation." : "Recovered \(count) dictations."
+        case .answerReady(let title):
+            "Answer ready in \(title)"
         case .focusChanged:
             "Not inserted: you switched apps. Use Paste Last Transcript."
         case .pausedTooLong:
@@ -130,12 +133,12 @@ public enum FloatingBarNotice: Equatable, Sendable {
         }
     }
 
-    /// The notice's one action: "Open" when it leads to Dictations, "Undo" for what Halo learned, "Add" for a
+    /// The notice's one action: "Open" for Dictations or Ask, "Undo" for what Halo learned, "Add" for a
     /// confirmation; nil for the rest.
     public var actionTitle: String? {
         switch self {
         case .noTextField(let saved): saved ? "Open" : nil
-        case .recovered: "Open"
+        case .recovered, .answerReady: "Open"
         case .learned: "Undo"
         case .teachHaloConfirm: "Add"
         default: nil
@@ -146,6 +149,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
     public var actionHint: String? {
         switch self {
         case .noTextField(saved: true), .recovered: "Opens Dictations"
+        case .answerReady: "Opens the Ask chat"
         case .learned: "Undoes this change to your dictionary"
         case .teachHaloConfirm: "Adds it to your dictionary"
         default: nil
@@ -159,8 +163,8 @@ public enum FloatingBarNotice: Equatable, Sendable {
 
     public var status: HealthStatus {
         switch self {
-        case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
-            .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
+        case .noTextField, .interrupted, .recovered, .answerReady, .learned, .teachHaloConfirm,
+            .teachHaloNeedsSelection, .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
             .info
         case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed: .problem
         case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .teachHaloLocked: .attention

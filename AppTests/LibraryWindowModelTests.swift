@@ -62,6 +62,27 @@ import Testing
         #expect(delegate.libraryModel.state.destination == .section(.home))
     }
 
+    @Test func moveToTrashActsOnTheOpenChat() async throws {
+        let fixture = try await LibraryTestStore(previewAsk: true)
+        defer { fixture.remove() }
+        let now = Date()
+        let draft = AskThread.start(text: "A fixture question", lookIn: AskScope(shipped: [.chats]), at: now)
+        let version = try #require(draft.selectedPath().first)
+        let chat = try await fixture.store.createConversation(firstVersion: version, attachments: [], at: now)
+        let model = LibraryWindowModel(store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        model.state.select(.section(.ask))
+        model.state.open(.item(.chat, chat))
+        let item = NSMenuItem(
+            title: "Move to Trash", action: #selector(AppDelegate.moveLibraryItemsToTrash(_:)), keyEquivalent: "")
+        #expect(model.validate(item, editingText: false))
+        #expect(!model.validate(item, editingText: true))
+        model.perform(.moveToTrash)
+        try await waitUntil { model.state.trash.map(\.id) == [chat] }
+        #expect(model.state.path.isEmpty)
+        #expect(!model.validate(item, editingText: false))
+    }
+
     @Test func modeNotInSectionIsDisabled() {
         let model = LibraryWindowModel(store: nil, defaults: LibraryTestStore.defaults())
         let controller = MainWindowController(model: model)
@@ -449,11 +470,11 @@ struct LibraryTestStore {
     let support: URL
     let store: LocalStore
 
-    init(keys: any KeyStore = MemoryKeyStore(), open: Bool = true) async throws {
+    init(keys: any KeyStore = MemoryKeyStore(), open: Bool = true, previewAsk: Bool = false) async throws {
         support = FileManager.default.temporaryDirectory.appending(
             path: "halo-library-\(UUID().uuidString)", directoryHint: .isDirectory)
         let root = StoreLocation.root(applicationSupport: support, bundleIdentifier: "io.github.camkeith.halo.dev")
-        store = LocalStore(root: root, keys: keys)
+        store = previewAsk ? LocalStore.askPreview(root: root, keys: keys) : LocalStore(root: root, keys: keys)
         if open { try await store.open() }
     }
 

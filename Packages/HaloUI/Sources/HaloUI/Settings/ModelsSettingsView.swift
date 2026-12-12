@@ -10,21 +10,36 @@ public struct ModelsSettingsView: View {
     private let actions: ModelsSettingsActions
     private let languageInput: LanguageModelsInput?
     private let languageActions: LanguageModelsActions
+    private let selectedLanguageModel: String?
     @State private var pending: Pending?
     @State private var removingLanguageModel: LanguageModelsViewState.Row?
     @State private var showsCatalog = false
 
     public init(
         state: ModelsSettingsViewState, actions: ModelsSettingsActions, languageModels: LanguageModelsInput? = nil,
-        languageActions: LanguageModelsActions = LanguageModelsActions()
+        languageActions: LanguageModelsActions = LanguageModelsActions(), selectedLanguageModel: String? = nil
     ) {
         self.state = state
         self.actions = actions
         self.languageInput = languageModels
         self.languageActions = languageActions
+        self.selectedLanguageModel = selectedLanguageModel
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            pane.task(id: selectedLanguageModel) {
+                guard let selectedLanguageModel else { return }
+                // The grouped form estimates heights on the first scroll, before its rows have been drawn.
+                for _ in 0..<2 {
+                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    proxy.scrollTo(selectedLanguageModel, anchor: .top)
+                }
+            }
+        }
+    }
+
+    private var pane: some View {
         SettingsPane {
             if let line = state.recommendationLine {
                 Section {
@@ -41,7 +56,8 @@ public struct ModelsSettingsView: View {
             }
             if let language {
                 LanguageModelsSection(
-                    state: language, actions: languageActions, removing: $removingLanguageModel,
+                    state: language, actions: languageActions, selectedID: selectedLanguageModel,
+                    removing: $removingLanguageModel,
                     showsCatalog: $showsCatalog)
             }
             Section {
@@ -121,7 +137,7 @@ public struct ModelsSettingsView: View {
     }
 
     private var language: LanguageModelsViewState? {
-        languageInput.map(LanguageModelsViewState.make)
+        languageInput.map { LanguageModelsViewState.make($0, selectedID: selectedLanguageModel) }
     }
 
     private var pendingPresented: Binding<Bool> {

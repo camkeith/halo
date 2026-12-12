@@ -327,10 +327,20 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     /// The no-model row's line; the speech rows above use "Recommended for this Mac." (review finding).
     public static let pickRecommendation = "Recommended language model for this Mac."
 
-    public static func make(_ input: LanguageModelsInput) -> LanguageModelsViewState {
+    public static func make(_ input: LanguageModelsInput, selectedID: String? = nil) -> LanguageModelsViewState {
         let byID = Dictionary(input.models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let listed = input.models.filter { $0.phase != .missing || $0.unavailableReason != nil }
-        let rows = listed.map { row($0, input: input) }
+        // An explicit Ask deep link can reveal its one target without opening the general offer gate.
+        let listed = input.models.filter { $0.id == selectedID || $0.phase != .missing || $0.unavailableReason != nil }
+        let rows = listed.map { model in
+            var input = input
+            if model.id == selectedID {
+                switch model.phase {
+                case .missing, .needsDisk: input.offerEnabled = true
+                default: break
+                }
+            }
+            return row(model, input: input)
+        }
         let pickRow = input.offerEnabled && listed.isEmpty ? input.pickID.flatMap { byID[$0] }.map(pick(input)) : nil
         let showsSection = !rows.isEmpty || pickRow != nil
         let downloads = pickRow != nil || rows.contains { $0.actions.contains(where: Self.downloadActions.contains) }

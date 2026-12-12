@@ -1,0 +1,763 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloPlatform
+import HaloUI
+import Observation
+
+/// The library owner supplies the draft and routes; the app-owned runner owns evidence retrieval.
+@Observable final class AskSession {
+    struct Transcript {
+        let thread: AskThread
+        let replies: [String: AskReplyDetails]
+        let blobs: [String: AskAttachmentCardMetadata]
+    }
+
+    @ObservationIgnored private let store: LocalStore
+    @ObservationIgnored private(set) lazy var attachmentPreview = AttachmentPreviewController(store: store)
+    @ObservationIgnored private let runner: AskRunner
+    @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
+    @ObservationIgnored private let languageModels: LanguageModelCoordinator?
+    @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
+    @ObservationIgnored let openMicrophoneSettings: @MainActor () -> Void
+    @ObservationIgnored let checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)?
+    @ObservationIgnored let openSpeechModels: @MainActor () -> Void
+    @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
+    @ObservationIgnored private let writeToPasteboard: (String) -> Bool
+    @ObservationIgnored private let announceCopy: (String) -> Void
+    let readAloud: ReadAloud
+    @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
+    @ObservationIgnored private var chatRead = UUID()
+    private var history = AskHistory(chatID: nil)
+    @ObservationIgnored let composerField = AskComposerFieldHandle()
+    var quickAskShortcut: QuickAskShortcut?
+    @ObservationIgnored var quickAskLookup = ShortcutLookup.fixed()
+    weak var dictation: DictationController?
+
+    var draft = ""
+    struct DraftFile: Identifiable {
+        let id = UUID().uuidString
+        var file: AskAttachmentReader.File
+    }
+
+    struct Draft {
+        let text: String
+        let files: [DraftFile]
+        let scope: AskScope
+    }
+
+    private(set) var draftFiles: [DraftFile] = []
+    private(set) var isAttaching = false
+    private(set) var isSending = false
+    private(set) var notice: String?
+    private(set) var recent: [AskConversationRow] = []
+    private(set) var activity: [String: AskRunner.Activity] = [:]
+    var notices: AskNotices?
+    private(set) var transcript: Transcript?
+    private(set) var preview: AskRunner.Preview?
+    private(set) var queuedMessage: AskRunner.QueuedMessage?
+    private(set) var refusedFollowUp: AskRunner.RefusedFollowUp?
+    private var removedQueue: (chatID: String, parentID: String, message: AskRunner.QueuedMessage)?
+    private(set) var scope = AskScope(shipped: [.dictations, .chats])
+    private(set) var composerFocusRequest = 0
+    private(set) var edit: MessageEdit?
+    private(set) var isChangingVersion = false
+    @ObservationIgnored private var isRevealingSearch = false
+
+    struct MessageEdit {
+        let id = UUID()
+        let versionID: String
+        var text: String
+        var lookIn: AskScope
+        var cards: [Int]
+        var addedFiles: [DraftFile] = []
+
+        var attachmentCount: Int { cards.count + addedFiles.count }
+    }
+
+    init(
+        store: LocalStore, runner: AskRunner,
+        chooseFiles: ((NSWindow) async -> [URL])? = nil,
+        languageModels: LanguageModelCoordinator? = nil,
+        openModels: ((ModelSpec.ID) -> Void)? = nil,
+        openMicrophoneSettings: @escaping @MainActor () -> Void = { SystemSettingsPane.microphone.open() },
+        checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)? = nil,
+        openSpeechModels: @escaping @MainActor () -> Void = {},
+        writeToPasteboard: ((String) -> Bool)? = nil,
+        announceCopy: @escaping (String) -> Void = { announcement in
+            NSAccessibility.post(
+                element: NSApplication.shared, notification: .announcementRequested,
+                userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        },
+        readAloud: ReadAloud = ReadAloud(),
+        presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
+        resolveModel: @escaping () -> AskRunner.Model? = { nil }
+    ) {
+        self.store = store
+        self.runner = runner
+        self.resolveModel = resolveModel
+        self.chooseFiles = chooseFiles ?? Self.openPanel
+        self.languageModels = languageModels
+        self.openModels = openModels
+        self.openMicrophoneSettings = openMicrophoneSettings
+        self.checkSpeechStatus = checkSpeechStatus
+        self.openSpeechModels = openSpeechModels
+        self.writeToPasteboard = writeToPasteboard ?? Self.writeToGeneralPasteboard
+        self.announceCopy = announceCopy
+        self.readAloud = readAloud
+        self.presentReplyMenu = presentReplyMenu
+    }
+
+    private static func writeToGeneralPasteboard(_ text: String) -> Bool {
+        let board = NSPasteboard.general
+        board.clearContents()
+        return board.setString(text, forType: .string)
+    }
+
+    func copyText(_ text: String) -> Bool {
+        guard !text.isEmpty, writeToPasteboard(text) else { return false }
+        announceCopy("Copied")
+        return true
+    }
+
+    func dictationSource(_ id: String) async throws -> DictationRecord? {
+        try await store.dictation(id: id)
+    }
+
+    private func modelForNextReply() -> AskRunner.Model? {
+        if let languageModels { return languageModels.askModel() }
+        return resolveModel()
+    }
+
+    var modelID: String? { modelForNextReply()?.id }
+    var qualifiedModels: [ModelSpec] { languageModels?.qualifiedAskModels ?? [] }
+
+    private var tierModelID: ModelSpec.ID {
+        languageModels?.tierDefaultID ?? HardwareModelTiers.recommend(memoryBytes: 0).assistantModelID
+    }
+
+    var missingModelRecommendation: String? {
+        guard openModels != nil, modelID == nil, languageModels?.hasNoAskModelFiles != false else { return nil }
+        return ModelRegistry.languageModels.first { $0.id == tierModelID }?.name
+    }
+
+    func getModel() { openModels?(tierModelID) }
+
+    var canOpenModels: Bool { openModels != nil }
+
+    func openModelsForFailedReply(_ modelID: ModelSpec.ID?) { openModels?(modelID ?? tierModelID) }
+
+    func chooseModel(_ id: ModelSpec.ID) {
+        guard let model = languageModels?.chooseAskModel(id) else { return }
+        notice = "Next replies use \(model.name)"
+    }
+
+    var canSend: Bool {
+        !isSending && !isAttaching
+            && (!draftFiles.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    var canMoveDraft: Bool { !isSending && !isAttaching && !isChangingVersion && edit == nil }
+
+    func hasPendingReply(in chatID: String) async -> Bool {
+        await runner.hasPendingReply(in: chatID)
+    }
+
+    func watchHistory(in chatID: String?) async {
+        guard !Task.isCancelled else { return }
+        replaceHistory([], in: chatID)
+        do {
+            for try await entries in try await store.observeAskHistory(chatID: chatID) {
+                guard !Task.isCancelled else { return }
+                replaceHistory(entries, in: chatID)
+            }
+        } catch {
+            if !Task.isCancelled { replaceHistory([], in: chatID) }
+        }
+    }
+
+    private func replaceHistory(_ entries: [AskHistory.Entry], in chatID: String?) {
+        if let saved = history.escape() { draft = saved }
+        history = AskHistory(
+            chatID: chatID, session: entries.filter { $0.chatID == chatID },
+            library: entries.filter { $0.chatID != chatID })
+    }
+
+    var historyHint: String? { history.hint }
+
+    func updateDraft(_ text: String) {
+        guard draft != text else { return }
+        _ = history.escape()
+        draft = text
+    }
+
+    func recallHistory(older: Bool, in chatID: String?) -> String? {
+        guard history.chatID == chatID, !isSending, !isAttaching, edit == nil else { return nil }
+        let text = older ? history.up(from: draft) : history.down(from: draft)
+        if let text { draft = text }
+        return text
+    }
+
+    func restoreHistoryDraft() -> String? {
+        guard !isSending, let text = history.escape() else { return nil }
+        draft = text
+        return text
+    }
+
+    var draftForHandoff: Draft { Draft(text: draft, files: draftFiles, scope: scope) }
+
+    /// Do not replace an independent draft already in the receiving window.
+    func adoptDraft(_ incoming: Draft) -> Bool {
+        guard canMoveDraft, draft.isEmpty, draftFiles.isEmpty else { return false }
+        draft = incoming.text
+        draftFiles = incoming.files
+        scope = incoming.scope
+        return true
+    }
+
+    func reportHandoffUnavailable() {
+        notice = "Finish your draft in Halo before moving this chat."
+    }
+
+    func clearAfterHandoff() {
+        chatRead = UUID()
+        draft = ""
+        draftFiles = []
+        scope.everything()
+        transcript = nil
+        preview = nil
+        queuedMessage = nil
+        removedQueue = nil
+        notice = nil
+        refusedFollowUp = nil
+    }
+
+    private static func openPanel(_ window: NSWindow) async -> [URL] {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : []
+    }
+
+    func attachFiles(in window: NSWindow) async {
+        guard !isAttaching, !isSending else { return }
+        isAttaching = true
+        defer { isAttaching = false }
+        let urls = await chooseFiles(window)
+        await readDraftFiles(urls)
+    }
+
+    func acceptDroppedFiles(_ urls: [URL]) -> Bool {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty, canMoveDraft else { return false }
+        isAttaching = true
+        Task {
+            defer { isAttaching = false }
+            await readDraftFiles(files)
+        }
+        return true
+    }
+
+    private func readDraftFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        let batch = await AskAttachmentReader.read(urls, existing: draftFiles.count)
+        guard !Task.isCancelled else { return }
+        draftFiles.append(contentsOf: batch.files.map { DraftFile(file: $0) })
+        notice = batch.failures.first?.message ?? batch.notice
+    }
+
+    func removeDraftFile(id: String) {
+        guard !isSending, !isAttaching else { return }
+        draftFiles.removeAll { $0.id == id }
+    }
+
+    func attachPastedText(_ text: String) -> DraftFile? {
+        guard canMoveDraft else { return nil }
+        let limit = AskAttachmentLimits.accept(count: 1, existing: draftFiles.count)
+        guard limit.accepted == 1 else {
+            notice = limit.message
+            return nil
+        }
+        guard let file = AskAttachmentReader.pastedText(text, ownWriting: false) else {
+            notice =
+                text.utf8.count > AskAttachmentLimits.maxFileBytes
+                ? AskAttachmentLimits.tooLargeMessage(name: "Pasted text") : PastedTextEditorState.emptyHelp
+            return nil
+        }
+        let card = DraftFile(file: file)
+        draftFiles.append(card)
+        notice = nil
+        return card
+    }
+
+    func editPastedText(id: String, text: String, ownWriting: Bool) -> Bool {
+        guard canMoveDraft, let index = draftFiles.firstIndex(where: { $0.id == id && $0.file.draft.kind == "pasted" }),
+            let file = AskAttachmentReader.pastedText(text, ownWriting: ownWriting)
+        else { return false }
+        draftFiles[index].file = file
+        return true
+    }
+
+    func stoppableVersion(in chatID: String?) -> String? {
+        guard let chatID, transcript?.thread.id == chatID, let preview, !preview.saveFailed,
+            let version = visibleVersion(preview.versionID), version.reply?.state.isFinal != true
+        else { return nil }
+        return version.id
+    }
+
+    func stopReply(in chatID: String, versionID: String) async {
+        guard stoppableVersion(in: chatID) == versionID else { return }
+        await runner.stop(chatID: chatID, versionID: versionID)
+    }
+
+    func cancelQueuedReply(in chatID: String, versionID: String) async {
+        guard !isRevealingSearch, transcript?.thread.id == chatID else { return }
+        await runner.cancelQueuedReply(chatID: chatID, versionID: versionID)
+    }
+
+    func chatRow(_ row: AskConversationRow) -> AskChatRowInput {
+        AskViewInputs.chatRow(row, activity: activity[row.id], unread: notices?.unread.contains(row.id) == true)
+    }
+
+    func watchActivity(updateCount: (Int) -> Void = { _ in }) async {
+        for await snapshot in await runner.activityUpdates() {
+            guard !Task.isCancelled else { return }
+            if activity != snapshot { activity = snapshot }
+            updateCount(snapshot.count)
+        }
+    }
+
+    func sendQueuedMessageNow(in chatID: String, versionID: String? = nil) async {
+        guard !isSending, !isChangingVersion, !isRevealingSearch, edit == nil,
+            transcript?.thread.id == chatID
+        else { return }
+        await runner.sendNow(in: chatID, versionID: versionID)
+    }
+
+    func canUndoQueuedRemoval(in chatID: String) -> Bool {
+        guard let removedQueue, removedQueue.chatID == chatID else { return false }
+        return queuedMessage == nil && preview?.versionID == removedQueue.parentID
+    }
+
+    func handleQueueRecovery(_ action: AskMessageAction, in chatID: String, versionID: String) async {
+        switch action {
+        case .retrySend: await retryRefusedFollowUp(in: chatID, versionID: versionID)
+        case .restoreDraft: await restoreRefusedFollowUp(in: chatID, versionID: versionID)
+        case .remove: await removeQueuedMessage(in: chatID, versionID: versionID)
+        default: break
+        }
+    }
+
+    func removeQueuedMessage(in chatID: String, versionID: String) async {
+        guard !isRevealingSearch, transcript?.thread.id == chatID else { return }
+        if refusedFollowUp?.message.version.id == versionID {
+            await runner.takeRefusedFollowUp(in: chatID, versionID: versionID)
+            return
+        }
+        guard let parentID = preview?.versionID else { return }
+        let read = chatRead
+        guard let removed = await runner.removeQueuedMessage(in: chatID, versionID: versionID), chatRead == read else {
+            return
+        }
+        removedQueue = (chatID, parentID, removed)
+    }
+
+    var canRestoreRefusedFollowUp: Bool {
+        canMoveDraft && draft.isEmpty && draftFiles.isEmpty && !isRevealingSearch
+    }
+
+    func restoreRefusedFollowUp(in chatID: String, versionID: String) async {
+        guard canRestoreRefusedFollowUp, transcript?.thread.id == chatID else { return }
+        let read = chatRead
+        isSending = true
+        defer { isSending = false }
+        guard let refused = await runner.takeRefusedFollowUp(in: chatID, versionID: versionID) else { return }
+        guard chatRead == read, draft.isEmpty, draftFiles.isEmpty else {
+            await runner.putBackRefusedFollowUp(refused, in: chatID)
+            return
+        }
+        let message = refused.message
+        _ = history.escape()
+        draft = message.version.text
+        draftFiles = zip(message.version.attachments, message.attachments).map { ref, file in
+            DraftFile(
+                file: .init(reference: ref, draft: file, unreadableMessage: nil, extractedTextWasTruncated: false))
+        }
+        scope = message.version.lookIn
+        requestComposerFocus()
+    }
+
+    func retryRefusedFollowUp(in chatID: String, versionID: String) async {
+        guard !isSending, !isChangingVersion, !isRevealingSearch, edit == nil,
+            transcript?.thread.id == chatID
+        else { return }
+        isSending = true
+        defer { isSending = false }
+        await runner.retryRefusedFollowUp(in: chatID, versionID: versionID)
+    }
+
+    func undoQueuedRemoval(in chatID: String) async {
+        guard canUndoQueuedRemoval(in: chatID), !isRevealingSearch, let removedQueue else { return }
+        self.removedQueue = nil
+        await runner.restoreQueuedMessage(removedQueue.message, in: chatID)
+    }
+
+    func updateScope(_ id: String) {
+        Self.toggleScope(id, in: &scope)
+    }
+
+    func presetScope(for section: String) {
+        scope = AskScope.preset(for: section, shipped: scope.shipped)
+    }
+
+    func requestComposerFocus() {
+        composerFocusRequest += 1
+    }
+
+    private static func toggleScope(_ id: String, in scope: inout AskScope) {
+        if id == "everything" {
+            scope.everything()
+        } else if let kind = AskScope.Kind(rawValue: id) {
+            scope.toggle(kind: kind)
+        }
+    }
+
+    func refreshRecent() async {
+        if let rows = try? await store.recentConversations(limit: 5), !Task.isCancelled { recent = rows }
+    }
+
+    func allChats() async throws -> [AskConversationRow] {
+        try await store.allConversations(before: nil, limit: Int.max)
+    }
+
+    func landingStarters(facts: AskStarters.Facts, recentDictationIDs: [String], now: Date, calendar: Calendar)
+        async -> [String]
+    {
+        (try? await AskRetriever(store: store).landingStarters(
+            facts: facts, recentDictationIDs: recentDictationIDs, now: now, calendar: calendar)) ?? []
+    }
+
+    func watchChat(_ id: String, revealing versionID: String? = nil) async {
+        // A replaced SwiftUI task can first run after its successor has claimed the chat.
+        guard !Task.isCancelled else { return }
+        let read = UUID()
+        chatRead = read
+        edit = nil
+        isRevealingSearch = versionID != nil
+        if transcript?.thread.id != id || versionID != nil { transcript = nil }
+        preview = nil
+        queuedMessage = nil
+        refusedFollowUp = nil
+        removedQueue = nil
+        defer {
+            if chatRead == read {
+                edit = nil
+                transcript = nil
+                preview = nil
+                queuedMessage = nil
+                refusedFollowUp = nil
+                removedQueue = nil
+            }
+        }
+        async let saved: Void = watchSavedConversation(id, revealing: versionID, read: read)
+        let updates = await runner.updates(in: id)
+        for await state in updates {
+            guard !Task.isCancelled, chatRead == read else { return }
+            queuedMessage = versionID == nil ? state.queued : nil
+            refusedFollowUp = versionID == nil ? state.refused : nil
+            if let removedQueue, state.preview?.versionID != removedQueue.parentID || state.queued != nil {
+                self.removedQueue = nil
+            }
+            // Retain the last preview until the atomic terminal snapshot replaces it in the view.
+            if let update = state.preview,
+                transcript?.thread.selectedPath().contains(where: {
+                    $0.id == update.versionID && $0.reply?.state.isFinal == true
+                }) != true
+            {
+                preview = update
+            }
+        }
+        _ = await saved
+    }
+
+    private func watchSavedConversation(_ id: String, revealing versionID: String?, read: UUID) async {
+        do {
+            let snapshots = try await store.observeAskConversation(id: id)
+            for try await snapshot in snapshots {
+                guard !Task.isCancelled, chatRead == read else { return }
+                guard let snapshot else { throw StoreError.invalidChat }
+                var thread = snapshot.thread
+                if let versionID { reveal(versionID, in: &thread) }
+                transcript = Transcript(thread: thread, replies: snapshot.replies, blobs: snapshot.blobs)
+                if thread.selectedPath().contains(where: {
+                    $0.id == preview?.versionID && $0.reply?.state.isFinal == true
+                }) {
+                    preview = nil
+                }
+            }
+        } catch {
+            if !Task.isCancelled, chatRead == read {
+                transcript = nil
+                preview = nil
+                notice = "Ask can’t open your library right now."
+            }
+        }
+    }
+
+    /// A search result can be on a hidden fork. Select its ancestors only in the displayed snapshot.
+    private func reveal(_ versionID: String, in thread: inout AskThread) {
+        var next: String? = versionID
+        var visited = Set<String>()
+        while let id = next, visited.insert(id).inserted,
+            let turn = thread.turns.first(where: { $0.versions.contains { $0.id == id } })
+        {
+            thread.select(versionID: id)
+            next = turn.parentVersionID
+        }
+    }
+
+    func retryReplySave(in chatID: String, versionID: String) async {
+        guard transcript?.thread.id == chatID, visibleVersion(versionID) != nil else { return }
+        await runner.retryReplySave(in: chatID, versionID: versionID)
+    }
+
+    func beginEdit(_ version: AskVersion) {
+        guard !isChangingVersion, !isRevealingSearch, preview?.saveFailed != true,
+            visibleVersion(version.id) != nil
+        else { return }
+        edit = MessageEdit(
+            versionID: version.id, text: version.text, lookIn: version.lookIn, cards: Array(version.attachments.indices)
+        )
+    }
+
+    func changeEdit(_ id: UUID, _ change: (inout MessageEdit) -> Void) {
+        guard !isChangingVersion, var draft = edit, draft.id == id else { return }
+        change(&draft)
+        edit = draft
+    }
+
+    func toggleEditScope(_ id: UUID, kind: String) -> AskScope? {
+        changeEdit(id) { Self.toggleScope(kind, in: &$0.lookIn) }
+        return edit?.id == id ? edit?.lookIn : nil
+    }
+
+    func removeEditCard(_ id: UUID, index: Int) {
+        changeEdit(id) { $0.cards.removeAll { $0 == index } }
+    }
+
+    func removeAddedEditFile(_ id: UUID, fileID: String) {
+        changeEdit(id) { $0.addedFiles.removeAll { $0.id == fileID } }
+    }
+
+    func attachEditFiles(_ id: UUID, in window: NSWindow) async {
+        guard !isAttaching, !isSending, !isChangingVersion, !isRevealingSearch,
+            let edit, edit.id == id, edit.attachmentCount < AskAttachmentLimits.perMessage,
+            visibleVersion(edit.versionID) != nil
+        else { return }
+        isAttaching = true
+        defer { isAttaching = false }
+        let urls = await chooseFiles(window)
+        guard !Task.isCancelled, !urls.isEmpty, let draft = self.edit, draft.id == id else { return }
+        let batch = await AskAttachmentReader.read(urls, existing: draft.attachmentCount)
+        guard !Task.isCancelled, self.edit?.id == id, visibleVersion(edit.versionID) != nil else { return }
+        changeEdit(id) { $0.addedFiles.append(contentsOf: batch.files.map { DraftFile(file: $0) }) }
+        notice = batch.failures.first?.message ?? batch.notice
+    }
+
+    func cancelEdit(_ id: UUID) {
+        guard !isChangingVersion, edit?.id == id else { return }
+        edit = nil
+    }
+
+    func sendEdit(_ id: UUID) async {
+        guard !isAttaching, let edit, edit.id == id, var thread = transcript?.thread,
+            let original = visibleVersion(edit.versionID),
+            edit.attachmentCount > 0 || !edit.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        let files = edit.addedFiles.map(\.file)
+        let refs = edit.cards.map { original.attachments[$0] } + files.map(\.reference)
+        guard
+            let fork = thread.edit(
+                versionID: original.id, text: edit.text, attachments: refs, lookIn: edit.lookIn, at: .now)
+        else {
+            cancelEdit(id)
+            return
+        }
+        await saveFork(fork, from: original.id, attachments: files.map(\.draft), closingEdit: id)
+    }
+
+    func retry(_ versionID: String) async {
+        guard edit == nil, var thread = transcript?.thread, let fork = thread.retry(versionID: versionID, at: .now)
+        else { return }
+        await saveFork(fork, from: versionID)
+    }
+
+    private func saveFork(
+        _ fork: AskVersion, from versionID: String, attachments: [AskDraftAttachment] = [], closingEdit: UUID? = nil
+    ) async {
+        let model = modelForNextReply()
+        await changeVersion(of: versionID) { [self] chatID in
+            let epoch = try await runner.prepareAdmission()
+            try await store.addVersion(
+                turnID: fork.turnID, version: fork, attachments: attachments, select: true, startsReply: true)
+            if edit?.id == closingEdit { edit = nil }
+            try await runner.enqueue(chatID: chatID, versionID: fork.id, model: model, epoch: epoch)
+        }
+    }
+
+    func stepVersion(_ versionID: String, by delta: Int) async {
+        guard edit == nil, let turn = transcript?.thread.turns.first(where: { $0.selectedVersionID == versionID }),
+            let index = turn.versions.firstIndex(where: { $0.id == versionID }),
+            turn.versions.indices.contains(index + delta)
+        else { return }
+        let destination = turn.versions[index + delta].id
+        await changeVersion(of: versionID) { [self] _ in try await store.selectVersion(id: destination) }
+    }
+
+    private func visibleVersion(_ id: String) -> AskVersion? {
+        transcript?.thread.selectedPath().first { $0.id == id }
+    }
+
+    private func changeVersion(of versionID: String, work: (String) async throws -> Void) async {
+        guard !isSending, !isChangingVersion, !isRevealingSearch, let chatID = transcript?.thread.id,
+            visibleVersion(versionID) != nil
+        else { return }
+        let read = chatRead
+        isChangingVersion = true
+        notice = nil
+        defer { isChangingVersion = false }
+        await runner.stopForVersionChange(chatID: chatID)
+        guard await runner.preview(in: chatID)?.saveFailed != true else { return }
+        guard chatRead == read, visibleVersion(versionID) != nil else { return }
+        do {
+            try await work(chatID)
+        } catch StoreError.invalidAttachment {
+            if chatRead == read {
+                notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
+            }
+        } catch {
+            if chatRead == read { notice = "Ask can’t open your library right now." }
+        }
+    }
+
+    private func followUpParent(in chatID: String) -> AskVersion? {
+        guard canSend, refusedFollowUp == nil, !isChangingVersion, edit == nil, !isRevealingSearch, preview == nil,
+            let thread = transcript?.thread, thread.id == chatID,
+            let parent = thread.selectedPath().last, parent.reply?.state.isFinal == true
+        else { return nil }
+        return parent
+    }
+
+    func canSendFollowUp(in chatID: String) -> Bool {
+        if let active = preview, transcript?.thread.id == chatID {
+            return canQueueFollowUp(after: active.versionID)
+        }
+        return followUpParent(in: chatID) != nil
+    }
+
+    func sendFollowUp(in chatID: String) async {
+        if let active = preview, transcript?.thread.id == chatID {
+            await queueFollowUp(in: chatID, after: active.versionID)
+            return
+        }
+        guard let parent = followUpParent(in: chatID) else { return }
+        let read = chatRead
+        let text = draft
+        _ = history.escape()
+        let files = draftFiles.map(\.file)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
+            attachments: files.map(\.reference))
+        let model = modelForNextReply()
+        notice = nil
+        isSending = true
+        defer { isSending = false }
+        // The store can publish a terminal reply just before the runner releases its slot.
+        if let finishing = await runner.preview(in: chatID) {
+            guard finishing.versionID == parent.id else { return }
+            await runner.waitForReply(in: chatID)
+        }
+        do {
+            let epoch = try await runner.prepareAdmission()
+            guard await !runner.hasRefusedFollowUp(in: chatID), chatRead == read,
+                transcript?.thread.selectedPath().last?.id == parent.id
+            else { return }
+            try await store.appendTurn(
+                conversationID: chatID, parentVersionID: parent.id, version: version, attachments: files.map(\.draft),
+                startsReply: true)
+            if draft == text { draft = "" }
+            draftFiles.removeAll()
+            try await runner.enqueue(chatID: chatID, versionID: version.id, model: model, epoch: epoch)
+        } catch StoreError.invalidAttachment {
+            notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
+        } catch {
+            notice = "Ask can’t open your library right now."
+        }
+    }
+
+    private func canQueueFollowUp(after versionID: String) -> Bool {
+        guard canSend, refusedFollowUp == nil, !isChangingVersion, edit == nil, !isRevealingSearch,
+            preview?.saveFailed != true,
+            let parent = transcript?.thread.selectedPath().last
+        else { return false }
+        return parent.id == versionID && parent.reply?.state.isFinal != true
+    }
+
+    private func queueFollowUp(in chatID: String, after versionID: String) async {
+        guard canQueueFollowUp(after: versionID) else { return }
+        let text = draft
+        _ = history.escape()
+        let files = draftFiles.map(\.file)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: .now, lookIn: scope,
+            attachments: files.map(\.reference))
+        let model = modelForNextReply()
+        notice = nil
+        isSending = true
+        defer { isSending = false }
+        do {
+            try await runner.queueMessage(
+                in: chatID, version: version, attachments: files.map(\.draft), model: model,
+                afterVersionID: versionID)
+            if draft == text { draft = "" }
+            draftFiles.removeAll()
+        } catch StoreError.invalidAttachment {
+            notice = "Add up to \(AskAttachmentLimits.perMessage) files to the queued message."
+        } catch {
+            notice = "Couldn’t queue that message. Your draft is still here."
+        }
+    }
+
+    /// Publish the saved first question before waiting for local evidence or a model reply.
+    func sendFirst(open: (String) -> Void) async {
+        guard canSend else { return }
+        let text = draft
+        _ = history.escape()
+        let model = modelForNextReply()
+        let now = Date.now
+        let files = draftFiles.map(\.file)
+        let thread = AskThread.start(text: text, attachments: files.map(\.reference), lookIn: scope, at: now)
+        guard let version = thread.selectedPath().first else { return }
+        notice = nil
+        isSending = true
+        defer { isSending = false }
+        do {
+            let epoch = try await runner.prepareAdmission()
+            let id = try await store.createConversation(
+                id: thread.id, firstVersion: version, attachments: files.map(\.draft), at: now, startsReply: true)
+            if draft == text { draft = "" }
+            draftFiles.removeAll()
+            chatRead = UUID()
+            transcript = Transcript(thread: thread, replies: [:], blobs: [:])
+            preview = nil
+            open(id)
+            try await runner.enqueue(chatID: id, versionID: version.id, model: model, epoch: epoch)
+            await refreshRecent()
+        } catch StoreError.invalidAttachment {
+            notice = "An attachment changed or couldn’t be read. Restore it or remove it to send."
+        } catch {
+            notice = "Ask can’t open your library right now."
+        }
+    }
+}

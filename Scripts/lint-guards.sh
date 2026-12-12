@@ -149,4 +149,8 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
+# 14. No hard-coded 24-hour clock (add-ask D17, CLOCK TIMES): a string literal holding "HH:mm" or "H:mm"
+#     in the app or HaloUI would ignore the Mac's hour cycle; times of day use Date.FormatStyle.
+report clockPatterns "$(grep -rnE --include='*.swift' '"[^"]*H:mm' App Packages/HaloUI/Sources)"
+
 exit $failed

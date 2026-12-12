@@ -15,16 +15,22 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// The responder that had focus when the overlay opened; focus returns to it when the overlay closes.
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
+    private let ask: AskSession?
+    private var confirmingChatDeletion = false
+    var askComposerField: AskComposerFieldHandle? { ask?.composerField }
+    var askNotices: AskNotices? { ask?.notices }
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
-    init(model: LibraryWindowModel, dictations: DictationsModel? = nil) {
+    init(model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil) {
         self.model = model
         self.dictations = dictations
+        self.ask = ask
         if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
+        if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
             MainWindowHost(
                 model: model, actions: model.makeActions(),
-                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations)))
+                ownerView: LibraryOwnerViews.make(library: model, dictations: dictations, ask: ask), ask: ask))
         // After the content and size are set, so a saved frame replaces the centered default one.
         window.center()
         window.setFrameAutosaveName("HaloMainWindow")
@@ -70,6 +76,31 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.section(section))
     }
 
+    @objc func askAboutThis(_ sender: Any?) {
+        guard canAskAboutThis, let ask else { return }
+        let section = model.state.section
+        if section != .ask {
+            ask.presetScope(for: section.rawValue)
+            model.state.select(.section(.ask))
+        }
+        model.state.overlay = nil
+        model.state.lens.query = ""
+        ask.requestComposerFocus()
+    }
+
+    private var canAskAboutThis: Bool {
+        ask != nil && model.state.registry.shipped.contains(.ask)
+    }
+
+    @objc func newAskChat(_ sender: Any?) {
+        guard canNewAskChat, let ask else { return }
+        AskOwnerView.startNewChat(session: ask, library: model)
+    }
+
+    var canNewAskChat: Bool {
+        canAskAboutThis && ask?.canMoveDraft == true && window.attachedSheet == nil
+    }
+
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
         showAndPerform(.mode(mode))
@@ -99,6 +130,39 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         showAndPerform(.moveToTrash)
     }
 
+    @objc func deleteChatImmediately(_ sender: Any?) {
+        guard let id = chatForImmediateDeletion else { return }
+        confirmingChatDeletion = true
+        Task {
+            defer { confirmingChatDeletion = false }
+            guard let title = await model.titleForChatDeletion(id), window.isVisible,
+                window.attachedSheet == nil, model.state.trashableChatIDs == [id]
+            else { return }
+            let alert = Self.makeDeleteChatAlert(title: title)
+            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return }
+            model.deleteChatImmediately(id)
+        }
+    }
+
+    static func makeDeleteChatAlert(title: String) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(title)” immediately?"
+        alert.informativeText =
+            "All messages, versions, replies, and attachments in this chat will be removed. This cannot be undone."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Delete Immediately").hasDestructiveAction = true
+        return alert
+    }
+
+    private var chatForImmediateDeletion: String? {
+        let ids = model.state.trashableChatIDs
+        guard ask != nil, model.state.registry.shipped.contains(.ask), ids.count == 1,
+            model.state.overlay == nil, window.attachedSheet == nil, !confirmingChatDeletion,
+            !(window.firstResponder is NSText)
+        else { return nil }
+        return ids.first
+    }
+
     /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
     @objc func correctDictation(_ sender: Any?) {
         guard let dictations, let id = correctableDictation else { return }
@@ -113,6 +177,9 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
+        if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
+        if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
@@ -121,6 +188,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     /// Playback stops when the window closes (add-dictation-history D8).
     func windowWillClose(_ notification: Notification) {
         dictations?.stopPlayback()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        ask?.notices?.refreshVisibility()
     }
 
     // MARK: Focus around the overlay (D10)
@@ -180,9 +251,31 @@ private struct MainWindowHost: View {
     @Bindable var model: LibraryWindowModel
     let actions: LibraryActions
     let ownerView: @MainActor (LibraryItemRef) -> AnyView?
+    let ask: AskSession?
 
     var body: some View {
         MainWindowView(state: $model.state, actions: actions, ownerView: ownerView)
+            .onChange(of: model.state.path) { ask?.notices?.refreshVisibility() }
+            .onChange(of: model.state.overlay) { ask?.notices?.refreshVisibility() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                ask?.notices?.refreshVisibility()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let notices = ask?.notices, let notice = notices.notice, notice.destination == .mainWindow {
+                    HStack(spacing: HaloTokens.Spacing.sm) {
+                        Text(notice.message).haloTextStyle(HaloTokens.Typography.body)
+                        Button("Open") { notices.open(notice) }.buttonStyle(HaloButtonStyle(.secondary))
+                    }
+                    .padding(HaloTokens.Spacing.sm)
+                    .frame(maxWidth: .infinity)
+                    .background(HaloTokens.Color.surface.color)
+                }
+            }
+            .task {
+                await ask?.watchActivity { count in
+                    if model.state.askWorkingCount != count { model.state.askWorkingCount = count }
+                }
+            }
     }
 }
 

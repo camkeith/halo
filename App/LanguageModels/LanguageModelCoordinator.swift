@@ -101,6 +101,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
 /// guard and never launches the service for Settings or for a key-down.
 @MainActor @Observable final class LanguageModelCoordinator {
     static let mainModelKey = "llm.mainModel"
+    private static let askModelKey = "ask.model"
     static let quickChecksKey = "llm.quickChecks"
     static let speedsKey = "llm.speedMeasurements"
     static let loadRatesKey = "llm.loadRates"
@@ -144,6 +145,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
     let catalog: ModelCatalog?
     /// The assigned main model (`llm.mainModel`), nil until the selection rule picks one (D16, D17).
     private(set) var selectedModelID: ModelSpec.ID?
+    private var preferredAskModelID: ModelSpec.ID?
     private(set) var serviceStatus: LLMServiceStatus?
     private(set) var runningCheck: Check?
     private(set) var queuedSwitch: QueuedSwitch?
@@ -191,6 +193,7 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         self.defaults = defaults
         self.sleep = sleep
         selectedModelID = defaults.string(forKey: Self.mainModelKey)
+        preferredAskModelID = defaults.string(forKey: Self.askModelKey)
         quickCheckRecords = Self.load(Self.quickChecksKey, defaults) ?? [:]
         speedRecords = Self.load(Self.speedsKey, defaults) ?? [:]
         loadRates = Self.load(Self.loadRatesKey, defaults) ?? [:]
@@ -289,6 +292,68 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         MainModelSelection.resolve(
             selected: selectedModelID, installed: installedIDs, quickChecks: quickChecks, tierDefault: tierDefaultID,
             pick: pick)
+    }
+
+    var qualifiedAskModels: [ModelSpec] {
+        let installed = Set(installedIDs)
+        let checks = quickChecks
+        return ModelRegistry.languageModels.filter { installed.contains($0.id) && checks[$0.id]?.passed == true }
+    }
+
+    var hasNoAskModelFiles: Bool {
+        ModelRegistry.languageModels.allSatisfy { spec in
+            switch installs.readiness[spec.id] {
+            case .missing, .none: true
+            default: false
+            }
+        }
+    }
+
+    func chooseAskModel(_ id: ModelSpec.ID) -> ModelSpec? {
+        guard let model = qualifiedAskModels.first(where: { $0.id == id }) else { return nil }
+        preferredAskModelID = id
+        defaults.set(id, forKey: Self.askModelKey)
+        return model
+    }
+
+    func askModel(preferred: ModelSpec.ID? = nil) -> AskRunner.Model? {
+        let qualified = qualifiedAskModels.map(\.id)
+        let candidates = [preferred, preferredAskModelID, mainModelID].compactMap { $0 }
+        if let id = candidates.first(where: qualified.contains) ?? qualified.first {
+            return .init(id: id, contextTokens: FitEstimator.agentContext)
+        }
+        let pending = ModelRegistry.languageModels.map(\.id).filter { askReadiness($0) == .pending }
+        guard let target = pending.first(where: { $0 == tierDefaultID }) ?? pending.first else { return nil }
+        return .init(id: target, contextTokens: FitEstimator.agentContext) { [weak self] in
+            guard let self else { return false }
+            return try await self.waitForAskModel(target)
+        }
+    }
+
+    private enum AskReadiness: Sendable { case pending, ready, checkFailed, unavailable }
+
+    private func askReadiness(_ id: ModelSpec.ID) -> AskReadiness {
+        switch installs.readiness[id] {
+        case .downloading, .queued: return .pending
+        case .ready:
+            guard let check = quickChecks[id] else { return .pending }
+            return check.passed ? .ready : .checkFailed
+        case .failed(.integrity): return .checkFailed
+        default: return .unavailable
+        }
+    }
+
+    private func waitForAskModel(_ id: ModelSpec.ID) async throws -> Bool {
+        for await readiness in Observations({ self.askReadiness(id) }) {
+            try Task.checkCancellation()
+            switch readiness {
+            case .pending: continue
+            case .ready: return true
+            case .unavailable: return false
+            case .checkFailed: throw LLMServiceError.quickCheckFailed("modelCheckFailed")
+            }
+        }
+        return false
     }
 
     /// The LLM budget for the This Mac line; nil below 16 GiB or without a working set (D5). Never asks the service.
@@ -564,7 +629,8 @@ private nonisolated final class PressureSource: @unchecked Sendable {
         case .needsConversion: "needs an MLX conversion"
         case .unsupportedArchitecture(let type): "Halo's engine doesn't run \(type) models"
         case .loadFailed: "it didn't load"
-        case .unsupportedRole, .malformedSpec, .integrity, .notEnoughMemory, .cancelled: nil
+        case .integrity: "its file check failed"
+        case .unsupportedRole, .malformedSpec, .notEnoughMemory, .cancelled: nil
         }
     }
 

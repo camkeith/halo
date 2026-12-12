@@ -4,11 +4,15 @@ import os
 /// Connection setup and the once-only reply that `ServiceClient` and `SpeechServiceClient` share.
 enum XPCConnection {
     /// Creates and activates a connection to `endpoint`, or to the embedded service of `kind` when it is nil.
-    /// XPC calls the handlers on its own queue, so they are `@Sendable` and never actor-isolated.
+    /// XPC calls the handlers on its own queue, so they are `@Sendable` and never actor-isolated. A client that
+    /// receives one-way messages from the service (the language model's stream sink, add-ask D4) passes the object
+    /// and its interface; both are set before `activate()`.
     static func open(
         kind: ServiceKind,
         endpoint: NSXPCListenerEndpoint?,
         interface: NSXPCInterface,
+        exportedInterface: NSXPCInterface? = nil,
+        exportedObject: AnyObject? = nil,
         interruptionHandler: @escaping @Sendable () -> Void,
         invalidated: @escaping @Sendable (ObjectIdentifier) -> Void
     ) -> NSXPCConnection {
@@ -20,6 +24,10 @@ enum XPCConnection {
                     serviceName: kind.serviceName(forMainBundleIdentifier: Bundle.main.bundleIdentifier ?? ""))
             }
         connection.remoteObjectInterface = interface
+        if let exportedInterface, let exportedObject {
+            connection.exportedInterface = exportedInterface
+            connection.exportedObject = exportedObject
+        }
         let id = ObjectIdentifier(connection)
         connection.interruptionHandler = interruptionHandler
         connection.invalidationHandler = { @Sendable in

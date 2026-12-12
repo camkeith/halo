@@ -173,6 +173,34 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         var openWindow: () -> Void = {}
         var openOnboarding: () -> Void = {}
         var openDiagnostics: () -> Void = {}
+        #if DEBUG
+            private var openQuickAskPreview: (() -> Void)?
+            private var quickAskItem: NSMenuItem?
+            private var quickAskShortcut: QuickAskShortcut?
+            private var quickAskLookup = ShortcutLookup.fixed()
+
+            func installQuickAskPreview(
+                shortcut: QuickAskShortcut?, lookup: ShortcutLookup, _ open: @escaping () -> Void
+            ) {
+                guard openQuickAskPreview == nil else { return }
+                openQuickAskPreview = open
+                quickAskShortcut = shortcut
+                quickAskLookup = lookup
+                let item = NSMenuItem(title: "Ask Halo…", action: #selector(showQuickAskPreview), keyEquivalent: "")
+                item.target = self
+                quickAskItem = item
+                menu.insertItem(item, at: menu.index(of: openItem) + 1)
+                refreshQuickAskChord()
+            }
+
+            func refreshQuickAskChord() {
+                guard let quickAskItem else { return }
+                let key = quickAskShortcut?.isRegistered == true ? quickAskLookup.menuKey(.quickAsk) : nil
+                DictationShortcuts.apply(key, to: quickAskItem)
+            }
+
+            @objc private func showQuickAskPreview() { openQuickAskPreview?() }
+        #endif
         /// Opens the main window on Dictations with the given dictation selected.
         var openRecovered: (String) -> Void = { _ in }
         private var onboardingComplete = true
@@ -323,7 +351,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         render()
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) { menuWillShow() }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menuWillShow()
+        #if DEBUG
+            self.menu.refreshQuickAskChord()
+        #endif
+    }
 
     private func render() {
         menu.update(layout: layout, onboardingComplete: onboardingComplete, content: content, shortcuts: shortcuts)

@@ -263,6 +263,26 @@ public struct InputEnvironment: Sendable, Equatable {
     /// Runs on the main actor at the start of `startCapture`, before the microphone starts (add-notch-island D4).
     public var beforeCapturePaint: (@MainActor () -> Void)?
 
+    /// Halo's own focused text field (the Ask composer), nil when none has focus. Consulted synchronously, before
+    /// any await, ahead of every `InsertionTarget.capture`, so a non-activating panel's field is never mistaken for
+    /// the frontmost app's (add-ask D13). It reads a stored flag and never walks the responder chain.
+    public var inProcessTarget: (@MainActor () -> InProcessTarget?)?
+
+    /// What shows the session: `.composer` from the key-down of a session into Halo's own field until the state is
+    /// idle again, when the floating bar and the island stay hidden (add-ask D13).
+    public private(set) var presenter = DictationPresenter.system
+
+    /// The field latched by the session being presented, not whichever editor gains focus later.
+    public var composerFieldID: UUID? {
+        guard let number = presentedSession else { return nil }
+        return sessions[number]?.composer?.id
+    }
+
+    private var presentedSession: SessionNumber? {
+        let snapshot = machine.snapshot
+        return snapshot.active?.id ?? snapshot.finalizing.first
+    }
+
     /// Forwards the gate-open edge to a realtime-safe wake (the island's paused meter link).
     public func setGateOpenedHook(_ hook: (@Sendable () -> Void)?) {
         capture.setGateOpenedHook(hook)
@@ -345,6 +365,8 @@ public struct InputEnvironment: Sendable, Equatable {
         /// The element the context read read and what it found, for the insertion record (D12).
         var readToken: ElementToken?
         var readResult: ContextRead?
+        /// Halo's own field at key-down (add-ask D13): no target read, context read or clipboard snapshot.
+        var composer: InProcessTarget?
 
         init(number: SessionNumber, mode: DictationMode, language: DictationLanguage, keyMachTime: UInt64) {
             self.number = number
@@ -406,6 +428,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var pendingKeyMachTime: UInt64?
     /// The app a menu start targets.
     @ObservationIgnored private var pendingFrontmost: FrontmostApp?
+    /// Halo's own field read at the key-down's `startCapture`, for the `beginSession` that follows it (add-ask D13).
+    @ObservationIgnored private var pendingComposer: InProcessTarget?
     /// Whether the last `startCapture` effect started capture.
     @ObservationIgnored private var captureStarted = false
     /// The session capture records for, nil when the engine is only prepared.
@@ -563,6 +587,35 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.escape)
     }
 
+    /// Read live authorization without requesting permission or starting capture.
+    public var hasMicrophoneAccess: Bool { microphoneAccess() == .granted }
+
+    /// Apply the same language and engine selection as the next dictation session.
+    public func canDictate(using status: SpeechServiceStatus) -> Bool {
+        status.engine(for: settings.language, preferred: settings.speechPin) != nil
+    }
+
+    /// Start only when the clicked editor is the in-process target. Never fall back to another app.
+    public func startFromComposer(fieldID: UUID) {
+        let snapshot = machine.snapshot
+        guard !suspended, !feeding, snapshot.active == nil, snapshot.finalizing.isEmpty,
+            let target = inProcessTarget?(), target.id == fieldID
+        else { return }
+        composerCommandTarget = target
+        defer { composerCommandTarget = nil }
+        feed(.toggle)
+    }
+
+    public func finishFromComposer(fieldID: UUID) {
+        guard let active = machine.snapshot.active, sessions[active.id]?.composer?.id == fieldID else { return }
+        feed(.finishComposer)
+    }
+
+    public func cancelFromComposer(fieldID: UUID) {
+        guard let number = presentedSession, sessions[number]?.composer?.id == fieldID else { return }
+        feed(.cancelComposer(number))
+    }
+
     /// Stop Dictation in the status item menu: ends a locked session and inserts.
     public func stop() {
         guard machine.snapshot.active != nil else { return }
@@ -583,6 +636,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
+        case .quickAsk: break  // registered and handled by `QuickAskShortcut` (add-ask D12)
         }
     }
 
@@ -590,9 +644,19 @@ public struct InputEnvironment: Sendable, Equatable {
     /// (D9). Does nothing when none is stored. `asSpoken` inserts the raw words instead of the cleaned text (the
     /// status menu's Option alternate, add-dictation-cleanup D9).
     public func pasteLast(asSpoken: Bool = false) {
-        guard let last = lastTranscript, let app = frontmost() else { return }
+        guard let last = lastTranscript else { return }
         let text = asSpoken ? last.rawText : last.text
         let previous = insertionTail
+        // Halo's own field first, before any await (add-ask D13): no AX read, no pasteboard.
+        if let composer = inProcessTarget?() {
+            insertionTail = Task { [weak self] in
+                await previous?.value
+                guard let current = self?.inProcessTarget?(), current.id == composer.id else { return }
+                _ = current.insert(text)
+            }
+            return
+        }
+        guard let app = frontmost() else { return }
         insertionTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
@@ -772,6 +836,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .idle, .inserted, .failed: warming = WarmingFraction(0)
         case .finalizing: break
         }
+        if next == .idle { presenter = .system }
         refreshCaptureDot()
         announce(from: previous, to: next)
     }
@@ -810,7 +875,13 @@ public struct InputEnvironment: Sendable, Equatable {
 
     // MARK: Session effects
 
+    private var composerCommandTarget: InProcessTarget?
+
     private func startCapture() {
+        // Read before the island paints, so a session into Halo's own field never shows the bar or island (D13).
+        pendingComposer = composerCommandTarget ?? inProcessTarget?()
+        composerCommandTarget = nil
+        presenter = pendingComposer == nil ? .system : .composer
         history.willCapture()
         beforeCapturePaint?()
         captureStarted = false
@@ -837,7 +908,10 @@ public struct InputEnvironment: Sendable, Equatable {
         HaloLog.app.notice(
             "dictation start mode=\(mode.rawValue, privacy: .public) language=\(session.language.rawValue, privacy: .public)"
         )
-        let app = pendingFrontmost ?? frontmost()
+        let composer = pendingComposer
+        pendingComposer = nil
+        session.composer = composer
+        let app = composer?.app ?? pendingFrontmost ?? frontmost()
         if captureStarted {
             capturing = number
             history.began(
@@ -853,8 +927,9 @@ public struct InputEnvironment: Sendable, Equatable {
             session.captureLost = true
             inputQueue.append(.captureLost)
         }
+        // Halo's own field needs no target read; with no target the context read is skipped too (D13).
         session.targetRead = Task { [weak self] in
-            guard let app, let self else { return nil }
+            guard composer == nil, let app, let self else { return nil }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility)
             targetRead(target, for: session)
@@ -870,7 +945,9 @@ public struct InputEnvironment: Sendable, Equatable {
             guard let self else { return nil }
             return await contextRead(session, target: target)
         }
-        if mode == .pushToTalk {
+        if composer != nil {
+            // No clipboard snapshot: the words never pass through the pasteboard (D13).
+        } else if mode == .pushToTalk {
             session.snapshotTimer = Task { [weak self, clock] in
                 await clock.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, let self, machine.snapshot.active?.id == number, session.snapshot == nil
@@ -1001,7 +1078,7 @@ public struct InputEnvironment: Sendable, Equatable {
                 guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
                 let start = await session.targetRead?.value
                 let personalized = await personalize(
-                    session, transcript, bundleID: start?.app.bundleID, context: nil)
+                    session, transcript, bundleID: (start?.app ?? session.composer?.app)?.bundleID, context: nil)
                 historyTranscribed(session, transcript, words: words, personalized: personalized)
                 keep(personalized, language: transcript.language, session: session, cancelled: true)
                 historySettled(session, .cancelled)
@@ -1079,17 +1156,26 @@ public struct InputEnvironment: Sendable, Equatable {
                 outcome = .failed(.nothingHeard)
             } else {
                 let start = await session.targetRead?.value
-                // The insertion target is read before cleanup, so the caret context is checked against it.
+                let startApp = start?.app ?? session.composer?.app
+                // The insertion target is read before cleanup, so the caret context is checked against it. Halo's
+                // own field is asked first, before any await (add-ask D13).
                 var now: InsertionTarget?
-                if !session.cancelled, holding == nil, let app = frontmost() ?? start?.app {
-                    now = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                var composer: InProcessTarget?
+                if !session.cancelled, holding == nil {
+                    if let field = inProcessTarget?() {
+                        composer = field
+                    } else if session.composer == nil, let app = frontmost() ?? start?.app {
+                        // A session started in the composer must never retarget to another app.
+                        now = await InsertionTarget.capture(
+                            app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                    }
                 }
                 // Personalization waits for the session's one context read, so names on screen apply and the caret
                 // context comes from the same read (add-personalization D1, D21).
                 let context = await caretContext(of: session, insertingInto: now)
                 var personalized = await personalize(
-                    session, transcript, bundleID: (now ?? start)?.app.bundleID, context: context)
+                    session, transcript, bundleID: (composer?.app ?? now?.app ?? startApp)?.bundleID,
+                    context: context)
                 // A model request can take the deadline and its grace, so the target is read again after it. When
                 // the focus moved meanwhile, the words go to the new target: the hands-free focus rule below sees
                 // it, and push-to-talk cleans again for the new app without the old element's caret context. A web leaf
@@ -1097,13 +1183,23 @@ public struct InputEnvironment: Sendable, Equatable {
                 if let before = now, !session.cancelled, let cleaned = session.cleaned, Self.askedTheModel(cleaned),
                     let app = frontmost() ?? start?.app
                 {
-                    let fresh = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-                    if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
-                        now = fresh
-                        if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
+                    if let field = inProcessTarget?() {
+                        // The focus moved into Halo's own field during the request (D13).
+                        now = nil
+                        composer = field
+                        if session.mode == .pushToTalk {
                             personalized = await personalize(
-                                session, transcript, bundleID: fresh.app.bundleID, context: nil)
+                                session, transcript, bundleID: field.app.bundleID, context: nil)
+                        }
+                    } else {
+                        let fresh = await InsertionTarget.capture(
+                            app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                        if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
+                            now = fresh
+                            if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
+                                personalized = await personalize(
+                                    session, transcript, bundleID: fresh.app.bundleID, context: nil)
+                            }
                         }
                     }
                 }
@@ -1120,10 +1216,26 @@ public struct InputEnvironment: Sendable, Equatable {
                 } else {
                     keep(personalized, language: transcript.language, session: session, cancelled: false)
                     if let holding {
-                        outcome = .failed(.notInserted(holding, appName: start?.app.name))
+                        outcome = .failed(.notInserted(holding, appName: startApp?.name))
+                    } else if let composer {
+                        let lockedInOtherApp =
+                            session.mode != .pushToTalk && session.composer == nil && start?.hasTextField == true
+                        // Cleanup can suspend. Recheck the focused field synchronously before writing to it.
+                        let dispatchTime = mach_absolute_time()
+                        if !lockedInOtherApp, (session.composer?.id ?? composer.id) == composer.id,
+                            let current = inProcessTarget?(), current.id == composer.id, current.insert(text)
+                        {
+                            session.appName = composer.app.name
+                            insertionTiming.pasteDispatchHostTime = dispatchTime
+                            insertionTiming.insertedText = text
+                            outcome = .inserted(.verified)
+                            landed(session, outcome: outcome)
+                        } else {
+                            outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name ?? composer.app.name))
+                        }
                     } else if let now {
                         if session.mode != .pushToTalk, Self.focusChanged(from: start, to: now) {
-                            outcome = .failed(.notInserted(.focusChanged, appName: start?.app.name))
+                            outcome = .failed(.notInserted(.focusChanged, appName: startApp?.name))
                         } else {
                             session.appName = now.app.name
                             insertionTiming.pasteDispatchHostTime = mach_absolute_time()
@@ -1138,7 +1250,7 @@ public struct InputEnvironment: Sendable, Equatable {
                             remember(session, words: text, target: now, outcome: inserted.outcome)
                         }
                     } else {
-                        outcome = .failed(.notInserted(.focusChanged, appName: nil))
+                        outcome = .failed(.notInserted(.focusChanged, appName: session.composer?.app.name))
                     }
                 }
             }

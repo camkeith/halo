@@ -5,23 +5,35 @@ import SwiftUI
 /// here, so HaloUI never imports its types. Nil keeps the built-in view. `add-dictation-history` owns the Dictations
 /// section root (its list) and the dictation item view (its detail), pushed onto the window's navigation stack.
 enum LibraryOwnerViews {
+    /// Keep Ask out of the shipping sidebar while its remaining live paths are being wired.
+    nonisolated static let liveRegistry = LibrarySectionRegistry(
+        shipped: LibrarySectionRegistry.shipping.shipped.subtracting([.ask]))
+
     /// The sections whose root an owner supplies, for `LibraryWindowState.ownedSections`.
     static let sections: Set<LibrarySection> = [.dictations]
 
-    /// The live owners. Without a Dictations model (a test host, a snapshot run) every reference keeps the built-in
-    /// view.
-    static func make(library: LibraryWindowModel, dictations: DictationsModel?)
+    /// Missing owners leave their references to the built-in view.
+    static func make(library: LibraryWindowModel, dictations: DictationsModel?, ask: AskSession? = nil)
         -> @MainActor (LibraryItemRef) -> AnyView?
     {
-        guard let dictations else { return { _ in nil } }
-        let actions = actions(library: library, dictations: dictations)
+        let actions = dictations.map { Self.actions(library: library, dictations: $0) }
         let focusSearch: @MainActor () -> Void = { [weak library] in library?.perform(.search) }
         return { ref in
             switch ref {
+            case .section(.ask):
+                ask.map { AnyView(AskOwnerView(session: $0, library: library, dictations: dictations)) }
             case .section(.dictations):
-                AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
+                if let dictations, let actions {
+                    AnyView(DictationsSectionRoot(model: dictations, actions: actions, focusSearch: focusSearch))
+                } else {
+                    nil
+                }
             case .item(.dictation, let id):
-                AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+                if let dictations, let actions {
+                    AnyView(DictationItemRoot(model: dictations, id: id, actions: actions))
+                } else {
+                    nil
+                }
             default:
                 nil
             }

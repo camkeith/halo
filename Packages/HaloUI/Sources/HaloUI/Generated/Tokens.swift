@@ -62,6 +62,8 @@ public enum HaloTokens {
         public static let xxs: CGFloat = 2
     }
     public enum Radius {
+        public static let bubble: CGFloat = 20
+        public static let composer: CGFloat = 24
         public static let lg: CGFloat = 8
         public static let md: CGFloat = 6
         public static let sm: CGFloat = 4
@@ -69,7 +71,9 @@ public enum HaloTokens {
         public static let xs: CGFloat = 2
     }
     public enum Layout {
+        public static let bubbleMaxWidth: CGFloat = 560
         public static let compactRow: CGFloat = 32
+        public static let composerMaxLines: CGFloat = 10
         public static let contentInset: CGFloat = 20
         public static let contentListIdeal: CGFloat = 320
         public static let contentListMax: CGFloat = 420
@@ -87,6 +91,8 @@ public enum HaloTokens {
         public static let paletteTopInset: CGFloat = 64
         public static let paletteWidth: CGFloat = 560
         public static let paragraphGap: CGFloat = 12
+        public static let quickAskMaxLines: CGFloat = 6
+        public static let quickAskWidth: CGFloat = 640
         public static let readingMeasure: CGFloat = 680
         public static let sectionGap: CGFloat = 32
         public static let settingsGuideWidth: CGFloat = 320
@@ -109,6 +115,8 @@ public enum HaloTokens {
         public static let detent: Double = 0.16
         public static let drawOn: Double = 0.22
         public static let hold: Double = 0.24
+        public static let hoverIn: Double = 0.11
+        public static let hoverOut: Double = 0.16
         public static let land: Double = 0.18
         public static let lead: Double = 0.06
         public static let liveAttack: Double = 0.015

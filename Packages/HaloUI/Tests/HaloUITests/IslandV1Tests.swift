@@ -452,6 +452,17 @@ enum IslandFixtures {
 }
 
 @Suite struct DialSnapshotTests {
+    @Test func quickAskHelpNamesOnlyTheRegisteredChord() {
+        let ask = DialCatalog.rest(chord: "Fn").first { $0.id == "ask" }
+        #expect(ask?.help == "Quick Ask")
+        let registered = DialModel(quickAskAvailable: true, quickAskChord: "⌃⌘K")
+        #expect(registered.controls.first { $0.id == "ask" }?.help == "Quick Ask, ⌃⌘K")
+        #expect(DialModel(quickAskAvailable: true).controls.contains { $0.id == "ask" })
+        #expect(!DialModel().controls.contains { $0.id == "ask" })
+        #expect(!DialModel(layout: .capturing, quickAskAvailable: true).controls.contains { $0.id == "ask" })
+        #expect(!DialHover.showsGold(hovered: true))
+    }
+
     @Test func controlsMatchMenuLabels() {
         let controls = DialCatalog.all(chord: "Fn")
         let titles = Set(controls.map(\.menuTitle))

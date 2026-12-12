@@ -1,0 +1,1228 @@
+import CryptoKit
+import Foundation
+import GRDB
+import HaloCore
+import Synchronization
+
+/// Ask chats in the library (add-ask D3, D14). Every call runs inside the store's one-at-a-time `exclusive`, so the
+/// store serializes its own operations. Other stores can open and write the same library.
+extension LocalStore {
+    // MARK: Writes
+
+    /// Creates a chat with its first message and returns the chat id. The title comes from the message (D14) unless
+    /// one is passed. New attachment content is written to `Attachments/` first, then every row in one transaction
+    /// (D3 rule 3); `attachments` are the draft's cards, and only those `firstVersion` lists are stored.
+    @discardableResult
+    public func createConversation(
+        id: String? = nil, title: String? = nil, firstVersion: AskVersion, attachments: [AskDraftAttachment],
+        at time: Date, startsReply: Bool = false
+    ) async throws -> String {
+        let chatID = id ?? Self.newID()
+        let chatTitle = title ?? AskThread.title(from: firstVersion.text, attachments: firstVersion.attachments)
+        let stamp = StoreTime.string(from: time)
+        try await exclusive {
+            try await self.writeVersion(firstVersion, drafts: attachments, startsReply: startsReply) { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO ask_conversation (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
+                        """,
+                    arguments: [chatID, chatTitle, stamp, stamp])
+                try AskStore.insertTurn(
+                    db, id: firstVersion.turnID, conversationID: chatID, parentVersionID: nil,
+                    createdAt: firstVersion.sentAt)
+                return 1
+            }
+        }
+        return chatID
+    }
+
+    /// Sends a message after `parentVersionID` (nil only for a chat's first turn) as a new turn, selected.
+    public func appendTurn(
+        conversationID: String, parentVersionID: String?, version: AskVersion, attachments: [AskDraftAttachment],
+        startsReply: Bool = false
+    ) async throws {
+        try await exclusive {
+            try await self.writeVersion(version, drafts: attachments, startsReply: startsReply) { db in
+                let turns =
+                    try Int.fetchOne(
+                        db,
+                        sql: """
+                            SELECT COUNT(*) FROM ask_turn WHERE conversation_id = ? AND parent_version_id IS ?
+                            """,
+                        arguments: [conversationID, parentVersionID]) ?? 0
+                guard turns == 0, try AskStore.activeConversation(db, id: conversationID) else {
+                    throw StoreError.invalidChat
+                }
+                if let parentVersionID {
+                    guard try AskStore.conversationID(db, versionID: parentVersionID) == conversationID else {
+                        throw StoreError.invalidChat
+                    }
+                }
+                try AskStore.insertTurn(
+                    db, id: version.turnID, conversationID: conversationID, parentVersionID: parentVersionID,
+                    createdAt: version.sentAt)
+                try AskStore.touch(db, conversationID: conversationID, at: version.sentAt)
+                return 1
+            }
+        }
+    }
+
+    /// Adds an edit or retry of `turnID` (rules 1 and 2). Its ordinal is the turn's next one; with `select` it becomes
+    /// the turn's shown version. Turns that followed another version stay attached to it.
+    public func addVersion(
+        turnID: String, version: AskVersion, attachments: [AskDraftAttachment], select: Bool, startsReply: Bool = false
+    ) async throws {
+        guard version.turnID == turnID else { throw StoreError.invalidChat }
+        try await exclusive {
+            try await self.writeVersion(version, drafts: attachments, selected: select, startsReply: startsReply) {
+                db in
+                guard
+                    let chat = try String.fetchOne(
+                        db, sql: "SELECT conversation_id FROM ask_turn WHERE id = ?", arguments: [turnID]),
+                    try AskStore.activeConversation(db, id: chat)
+                else { throw StoreError.invalidChat }
+                if select {
+                    try db.execute(sql: "UPDATE ask_version SET selected = 0 WHERE turn_id = ?", arguments: [turnID])
+                }
+                try AskStore.touch(db, conversationID: chat, at: version.sentAt)
+                return try Int.fetchOne(
+                    db, sql: "SELECT COALESCE(MAX(ordinal), 0) + 1 FROM ask_version WHERE turn_id = ?",
+                    arguments: [turnID]) ?? 1
+            }
+        }
+    }
+
+    /// Shows a version and its own later turns.
+    public func selectVersion(id: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                guard
+                    let turn = try String.fetchOne(
+                        db, sql: "SELECT turn_id FROM ask_version WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidChat }
+                try db.execute(
+                    sql: "UPDATE ask_version SET selected = 0 WHERE turn_id = ? AND selected = 1", arguments: [turn])
+                try db.execute(sql: "UPDATE ask_version SET selected = 1 WHERE id = ?", arguments: [id])
+            }
+        }
+    }
+
+    /// Branch into New Chat (rule 8): copies the selected path through `throughVersionID` into a new chat with new
+    /// ids and the same texts, replies, sources and attachment links (no byte copy), titled from its first message.
+    /// One `branched-chat` change set; undoing it moves the new chat to Trash. Returns the new chat's id.
+    @discardableResult
+    public func branchConversation(throughVersionID: String, at time: Date) async throws -> String {
+        try await branchConversationWithUndo(throughVersionID: throughVersionID, at: time).chatID
+    }
+
+    /// Returns the branch and its change set from the same transaction for the window's Undo command.
+    public func branchConversationWithUndo(throughVersionID: String, at time: Date) async throws
+        -> (chatID: String, changeSetID: String)
+    {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                guard let source = try AskStore.conversationID(db, versionID: throughVersionID),
+                    try AskStore.activeConversation(db, id: source),
+                    let thread = try AskStore.thread(db, id: source)
+                else { throw StoreError.invalidChat }
+                let path = thread.selectedPath()
+                guard let end = path.firstIndex(where: { $0.id == throughVersionID }) else {
+                    throw StoreError.invalidChat
+                }
+                let chatID = Self.newID()
+                let title = AskThread.title(from: path[0].text, attachments: path[0].attachments)
+                try db.execute(
+                    sql: "INSERT INTO ask_conversation (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    arguments: [chatID, title, stamp, stamp])
+                var parent: String?
+                for version in path[...end] {
+                    let turnID = Self.newID()
+                    let versionID = Self.newID()
+                    try AskStore.insertTurn(
+                        db, id: turnID, conversationID: chatID, parentVersionID: parent, createdAt: version.sentAt)
+                    var copy = version
+                    copy.id = versionID
+                    copy.turnID = turnID
+                    try AskStore.insertVersion(db, copy, ordinal: 1, selected: true)
+                    try AskStore.insertLinks(db, versionID: versionID, refs: version.attachments)
+                    try AskStore.copyReply(db, fromVersionID: version.id, toVersionID: versionID, branchedAt: stamp)
+                    parent = versionID
+                }
+                try db.execute(
+                    sql: """
+                        UPDATE ask_conversation SET last_model_id = (
+                          SELECT last_model_id FROM ask_conversation WHERE id = ?) WHERE id = ?
+                        """,
+                    arguments: [source, chatID])
+                let changeSetID = try AskJournal.record(
+                    db, chatID: chatID, key: "branched-chat", field: "trashed_at", before: stamp, after: nil,
+                    createdAt: stamp)
+                return (chatID, changeSetID)
+            }
+        }
+    }
+
+    // MARK: Replies
+
+    /// Starts the reply to a version or returns the id of its existing waiting reply. Never restarts a final reply.
+    @discardableResult
+    public func beginReply(versionID: String, at time: Date) async throws -> String {
+        let id = Self.newID()
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                guard
+                    let chat = try AskStore.conversationID(db, versionID: versionID),
+                    try AskStore.activeConversation(db, id: chat)
+                else { throw StoreError.invalidChat }
+                try db.execute(
+                    sql: """
+                        INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)
+                        ON CONFLICT(version_id) DO NOTHING
+                        """,
+                    arguments: [id, versionID, stamp])
+                guard
+                    let waiting = try String.fetchOne(
+                        db, sql: "SELECT id FROM ask_reply WHERE version_id = ? AND state = 'waiting'",
+                        arguments: [versionID])
+                else { throw StoreError.invalidChat }
+                return waiting
+            }
+        }
+    }
+
+    /// Settles an unadmitted version without changing a reply that already started writing or finished.
+    public func stopUnadmittedReply(versionID: String, at time: Date) async throws {
+        let id = Self.newID()
+        let stamp = StoreTime.string(from: time)
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO ask_reply (id, version_id, state, started_at, finished_at)
+                        SELECT ?, id, 'stopped', ?, ? FROM ask_version WHERE id = ?
+                        ON CONFLICT(version_id) DO UPDATE SET state = 'stopped', finished_at = excluded.finished_at
+                        WHERE ask_reply.state = 'waiting'
+                        """,
+                    arguments: [id, stamp, stamp, versionID])
+            }
+        }
+    }
+
+    /// Records what the reply looked at (the evidence line), as soon as search returns.
+    public func setReplyEvidence(id: String, evidence: AskEvidenceRecord) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE ask_reply SET evidence_kinds = ?, evidence_passages = ?, evidence_items = ?
+                        WHERE id = ?
+                        """,
+                    arguments: [
+                        evidence.kinds.joined(separator: ","), evidence.passages, evidence.items, id,
+                    ])
+            }
+        }
+    }
+
+    /// The once-per-second flush of a streaming reply (D7): the text so far, state `writing`. A final reply is never
+    /// changed here, and the search index is not touched until the reply finishes.
+    public func updateReplyText(id: String, text: String) async throws {
+        try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE ask_reply SET text = ?, state = 'writing'
+                        WHERE id = ? AND state IN ('waiting', 'writing')
+                        """,
+                    arguments: [text, id])
+            }
+        }
+    }
+
+    /// Ends a waiting or writing reply with its text, model, duration and cited sources in one transaction, and
+    /// marks the chat's last activity. Fresh evidence counts can replace the counts shown while waiting.
+    /// An already-final reply throws `invalidChat` without changing the chat.
+    public func finishReply(
+        id: String, state: AskReplyState, text: String, modelID: String?, durationMs: Int?,
+        sources: [AskSourceRecord], failure: String? = nil, memoryRefusal: AskMemoryRefusal? = nil,
+        evidence: AskEvidenceRecord? = nil, at time: Date
+    ) async throws {
+        guard state.isFinal else { throw StoreError.invalidChat }
+        let failureCode = AskLogLine.FailureReason.notEnoughMemory.rawValue
+        let storedFailure = failure == failureCode ? memoryRefusal?.storedFailure ?? failure : failure
+        let stamp = StoreTime.string(from: time)
+        try await exclusive {
+            try await self.write { db in
+                guard
+                    let chat = try String.fetchOne(
+                        db,
+                        sql: """
+                            SELECT ask_turn.conversation_id FROM ask_reply
+                            JOIN ask_version ON ask_version.id = ask_reply.version_id
+                            JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                            WHERE ask_reply.id = ?
+                            """,
+                        arguments: [id])
+                else { throw StoreError.invalidChat }
+                try db.execute(
+                    sql: """
+                        UPDATE ask_reply
+                        SET text = ?, state = ?, finished_at = ?, model_id = ?, duration_ms = ?, failure = ?,
+                            evidence_kinds = COALESCE(?, evidence_kinds), evidence_passages = COALESCE(?, evidence_passages),
+                            evidence_items = COALESCE(?, evidence_items)
+                        WHERE id = ? AND state IN ('waiting', 'writing')
+                        """,
+                    arguments: [
+                        text, state.rawValue, stamp, modelID, durationMs, storedFailure,
+                        evidence?.kinds.joined(separator: ","), evidence?.passages, evidence?.items, id,
+                    ]
+                )
+                guard db.changesCount == 1 else { throw StoreError.invalidChat }
+                try db.execute(sql: "DELETE FROM ask_source WHERE reply_id = ?", arguments: [id])
+                for source in sources {
+                    try AskStore.insertSource(db, replyID: id, AskStore.checkedSource(db, source))
+                }
+                try db.execute(
+                    sql: """
+                        UPDATE ask_conversation SET updated_at = max(updated_at, ?),
+                          last_model_id = COALESCE(?, last_model_id)
+                        WHERE id = ?
+                        """,
+                    arguments: [stamp, state == .done ? modelID : nil, chat])
+            }
+        }
+    }
+
+    /// At start: replies a quit cut off (`waiting` or `writing`) become `stopped` with the code `interrupted`, keeping
+    /// their partial text. Returns how many.
+    @discardableResult
+    public func markInterruptedReplies(at time: Date) async throws -> Int {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                try db.execute(
+                    sql: """
+                        UPDATE ask_reply SET state = 'stopped', failure = 'interrupted', finished_at = ?
+                        WHERE state IN ('waiting', 'writing')
+                        """,
+                    arguments: [stamp])
+                return db.changesCount
+            }
+        }
+    }
+
+    // MARK: Reads
+
+    /// The whole chat tree, trashed or not; nil when no chat has the id.
+    public func conversation(id: String) async throws -> AskThread? {
+        try await exclusive {
+            try await self.read { db in try AskStore.thread(db, id: id) }
+        }
+    }
+
+    /// Each reply's evidence, duration, failure and sources in a chat, by version id.
+    public func replyDetails(conversationID: String) async throws -> [String: AskReplyDetails] {
+        try await exclusive {
+            try await self.read { db in try AskStore.details(db, conversationID: conversationID) }
+        }
+    }
+
+    /// Observe whether the sources held by a running reply still exist, including the initial snapshot.
+    public func observeAskSources(_ sources: [AskSourceRecord]) throws -> AsyncThrowingStream<[AskSourceRecord], Error>
+    {
+        try observeAsk { db in try sources.map { try AskStore.checkedSource(db, $0) } }
+    }
+
+    /// Read the thread and its source cards from the same snapshot, then follow committed changes.
+    public func observeAskConversation(id: String) throws -> AsyncThrowingStream<AskConversationSnapshot?, Error> {
+        try observeAsk { db in
+            guard let thread = try AskStore.thread(db, id: id) else { return nil }
+            let blobs = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT hash, kind, page_count, line_count, thumbnail
+                    FROM ask_blob WHERE hash IN (
+                        SELECT link.blob_hash FROM ask_version_attachment link
+                        JOIN ask_version version ON version.id = link.version_id
+                        JOIN ask_turn turn ON turn.id = version.turn_id
+                        WHERE turn.conversation_id = ?
+                    )
+                    """,
+                arguments: [id]
+            ).map { row in
+                (
+                    row["hash"] as String,
+                    AskAttachmentCardMetadata(
+                        kind: row["kind"], pageCount: row["page_count"], lineCount: row["line_count"],
+                        thumbnail: row["thumbnail"])
+                )
+            }
+            return AskConversationSnapshot(
+                thread: thread, replies: try AskStore.details(db, conversationID: id),
+                blobs: Dictionary(uniqueKeysWithValues: blobs))
+        }
+    }
+
+    private func observeAsk<Value: Equatable & Sendable>(
+        _ fetch: @escaping @Sendable (Database) throws -> Value
+    ) throws -> AsyncThrowingStream<Value, Error> {
+        guard let pool else { throw StoreError.notOpen }
+        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
+            let observation = ValueObservation.tracking(fetch).removeDuplicates().start(
+                in: pool, scheduling: .task,
+                onError: { sink.finish(throwing: $0) },
+                onChange: { sink.yield($0) })
+            sink.onTermination = { _ in observation.cancel() }
+        }
+    }
+
+    /// Recall only sent user text from kept conversations. Prefer this chat before deduplicating messages.
+    public func observeAskHistory(chatID: String?) throws -> AsyncThrowingStream<[AskHistory.Entry], Error> {
+        try observeAsk { db in
+            let rows = try Row.fetchAll(
+                db,
+                sql: """
+                    WITH messages AS (
+                        SELECT version.text, version.sent_at, chat.id AS chat_id, version.rowid AS position,
+                            CASE WHEN chat.id = ? THEN 0 ELSE 1 END AS priority
+                        FROM ask_version version
+                        JOIN ask_turn turn ON turn.id = version.turn_id
+                        JOIN ask_conversation chat ON chat.id = turn.conversation_id
+                        WHERE chat.trashed_at IS NULL AND version.text != ''
+                    ), ranked AS (
+                        SELECT *, ROW_NUMBER() OVER (
+                            PARTITION BY text ORDER BY priority, sent_at DESC, position DESC
+                        ) AS occurrence FROM messages
+                    )
+                    SELECT text, sent_at, chat_id FROM ranked WHERE occurrence = 1
+                    ORDER BY priority, sent_at DESC, position DESC LIMIT ?
+                    """,
+                arguments: [chatID, AskHistory.limit])
+            return try rows.map { row in
+                let stamp: String = row["sent_at"]
+                guard let sentAt = StoreTime.date(from: stamp) else { throw StoreError.invalidChat }
+                return AskHistory.Entry(text: row["text"], chatID: row["chat_id"], sentAt: sentAt)
+            }
+        }
+    }
+
+    /// Chats outside Trash, most recent activity first.
+    public func recentConversations(limit: Int) async throws -> [AskConversationRow] {
+        try await allConversations(before: nil, limit: limit)
+    }
+
+    /// Chats outside Trash, most recent activity first, after the `before` row (keyset paging).
+    public func allConversations(before: AskConversationRow?, limit: Int) async throws -> [AskConversationRow] {
+        let cursor = before.map { (StoreTime.string(from: $0.updatedAt), $0.id) }
+        return try await exclusive {
+            try await self.read { db in
+                var sql = AskStore.rowSelect + " WHERE trashed_at IS NULL"
+                var arguments: [(any DatabaseValueConvertible)?] = []
+                if let cursor {
+                    sql += " AND (updated_at < ? OR (updated_at = ? AND id < ?))"
+                    arguments += [cursor.0, cursor.0, cursor.1]
+                }
+                sql += " ORDER BY updated_at DESC, id DESC LIMIT ?"
+                arguments.append(limit)
+                return try Row.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)).map(AskStore.row)
+            }
+        }
+    }
+
+    /// Stored attachment metadata, or nil when no content has that hash.
+    public func blob(hash: String) async throws -> AskBlob? {
+        try await exclusive {
+            try await self.read { db in
+                try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT hash, kind, uti, byte_count, extracted_text, page_count, line_count, thumbnail,
+                          created_at
+                        FROM ask_blob WHERE hash = ?
+                        """,
+                    arguments: [hash]
+                ).map(AskStore.blob)
+            }
+        }
+    }
+
+    /// The attachment's content, decrypted into memory only (previews never write a plain copy).
+    public func blobData(hash: String) async throws -> Data {
+        try await exclusive {
+            guard let audioKey = self.audioKey else { throw StoreError.notOpen }
+            let row = try await self.read { db in
+                try Row.fetchOne(
+                    db, sql: "SELECT file_id, wrapped_file_key, byte_count FROM ask_blob WHERE hash = ?",
+                    arguments: [hash]
+                ).map { row -> (String, Data, Int) in (row["file_id"], row["wrapped_file_key"], row["byte_count"]) }
+            }
+            guard let (fileID, wrapped, byteCount) = row, let uuid = UUID(uuidString: fileID),
+                uuid.uuidString.lowercased() == fileID
+            else { throw StoreError.invalidAttachment }
+            var fileKey = try self.unwrap(wrapped, audioKey: audioKey)
+            defer { fileKey.resetBytes(in: 0..<fileKey.count) }
+            let bytes = try AskAttachmentCleanup.withDirectory(at: self.root) { directory in
+                try AttachmentFile.read(
+                    name: "\(fileID).haloatt", in: directory, fileKey: SymmetricKey(data: fileKey), expectedID: uuid,
+                    expectedCount: byteCount)
+            }
+            guard let bytes else { throw StoreError.invalidAttachment }
+            return bytes
+        }
+    }
+
+    /// Bytes chats use on this Mac (D15): the text and thumbnails in their rows plus their attachment files.
+    public func askStorageBytes() async throws -> Int64 {
+        try await exclusive {
+            let (rows, fileIDs) = try await self.read { db -> (Int64, [String]) in
+                let rows =
+                    try Int64.fetchOne(
+                        db,
+                        sql: """
+                            SELECT
+                              (SELECT COALESCE(SUM(length(CAST(title AS BLOB))), 0) FROM ask_conversation)
+                              + (SELECT COALESCE(SUM(length(CAST(text AS BLOB)) + length(CAST(look_in AS BLOB))), 0)
+                                 FROM ask_version)
+                              + (SELECT COALESCE(SUM(length(CAST(text AS BLOB))), 0) FROM ask_reply)
+                              + (SELECT COALESCE(SUM(length(CAST(COALESCE(excerpt, '') AS BLOB))
+                                 + length(CAST(COALESCE(title, '') AS BLOB))), 0) FROM ask_source)
+                              + (SELECT COALESCE(SUM(length(CAST(COALESCE(extracted_text, '') AS BLOB))
+                                 + COALESCE(length(thumbnail), 0)), 0) FROM ask_blob)
+                              + (SELECT COALESCE(SUM(length(CAST(name AS BLOB))), 0) FROM ask_version_attachment)
+                            """) ?? 0
+                return (rows, try String.fetchAll(db, sql: "SELECT file_id FROM ask_blob"))
+            }
+            var files: Int64 = 0
+            for fileID in fileIDs {
+                let url = try self.fileURL(AskStore.relativePath(fileID: fileID))
+                let attributes = try? self.fileManager.attributesOfItem(atPath: url.path)
+                files += (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+            }
+            return rows + files
+        }
+    }
+
+    // MARK: Search and retention
+
+    /// Ask's evidence over other chats (D8, D14): the owner's own messages and chat titles, never Halo's replies.
+    /// One hit per matching message, best first: the chat id, its title, the message's sent time, the excerpt and
+    /// the message version id. Trashed chats and `excluding` are left out. A date-only range skips FTS and returns
+    /// messages newest first, using the message's sent time rather than the chat's last activity.
+    public func searchAskOwnWords(
+        _ query: SearchQuery, excluding conversationID: String?, range: DateInterval? = nil, limit: Int
+    ) async throws -> [SearchHit] {
+        guard let plan = query.plan(for: .chat) else { return [] }
+        let match = plan.match
+        guard match != nil || (range != nil && query.positive == nil && query.negations.isEmpty && !query.isEmpty)
+        else { return [] }
+        let started = ContinuousClock.now
+        var clauses = ["ask_conversation.trashed_at IS NULL"]
+        var arguments: [(any DatabaseValueConvertible)?] = []
+        if let match {
+            clauses.append("ask_fts MATCH ?")
+            arguments.append("{title your_words} : (\(match))")
+        }
+        if let conversationID {
+            clauses.append("ask_conversation.id != ?")
+            arguments.append(conversationID)
+        }
+        if let range {
+            clauses.append("ask_version.sent_at >= ? AND ask_version.sent_at < ?")
+            arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
+        }
+        for negation in plan.negations {
+            clauses.append("ask_version.rowid NOT IN (SELECT rowid FROM ask_fts WHERE ask_fts MATCH ?)")
+            arguments.append("{title your_words} : (\(negation))")
+        }
+        arguments.append(limit)
+        let excerpt = match == nil ? "NULL" : "snippet(ask_fts, 1, char(57344), char(57345), '…', 12)"
+        let rank = match == nil ? "NULL" : "bm25(ask_fts)"
+        let fts = match == nil ? "" : "JOIN ask_fts ON ask_fts.rowid = ask_version.rowid"
+        let sql = """
+            SELECT ask_conversation.id AS id, ask_version.sent_at AS created_at, ask_conversation.title AS title,
+              \(excerpt) AS excerpt, ask_version.id AS version_id, \(rank) AS rank
+            FROM ask_version
+            \(fts)
+            JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+            JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
+            WHERE \(clauses.joined(separator: " AND "))
+            ORDER BY rank, ask_version.sent_at DESC, ask_version.id DESC
+            LIMIT ?
+            """
+        let statement = LibrarySearch.Statement(sql: sql, arguments: StatementArguments(arguments))
+        let hits = try await exclusive {
+            do {
+                return try await self.read { db in try LibrarySearch.hits(db, statement, kind: .chat) }
+            } catch  where LibrarySearch.isQuerySyntaxError(error) {
+                return []
+            }
+        }
+        let elapsed = ContinuousClock.now - started
+        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        HaloLog.store.info("\(SearchLogLine(ms: ms, kinds: 1, hits: hits.count).text, privacy: .public)")
+        return hits
+    }
+
+    /// The evidence path fetches only the matched owner-authored message, not the full thread or its replies.
+    public func askOwnMessage(conversationID: String, versionID: String) async throws -> String? {
+        try await exclusive {
+            try await self.read { db in
+                try String.fetchOne(
+                    db,
+                    sql: """
+                        SELECT ask_version.text FROM ask_version
+                        JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                        JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id
+                        WHERE ask_version.id = ? AND ask_conversation.id = ? AND ask_conversation.trashed_at IS NULL
+                        """, arguments: [versionID, conversationID])
+            }
+        }
+    }
+
+    /// Settings › Ask › Keep chats (D14): deletes every chat whose last activity is older than `keepDays` days, in
+    /// Trash or not, without passing through Trash, then the content no chat references. Nil is Forever and deletes
+    /// nothing. Returns how many chats were deleted.
+    @discardableResult
+    public func applyAskRetention(keepDays: Int?, at time: Date) async throws -> Int {
+        guard let keepDays else { return 0 }
+        let cutoff = StoreTime.string(from: time.addingTimeInterval(-Double(keepDays) * 86_400))
+        let deleted = try await exclusive {
+            let (count, paths) = try await self.write { db -> (Int, [String]) in
+                let ids = try String.fetchAll(
+                    db, sql: "SELECT id FROM ask_conversation WHERE updated_at < ?", arguments: [cutoff])
+                return (ids.count, try AskStore.purge(db, conversationIDs: ids))
+            }
+            if count > 0 || !paths.isEmpty {
+                try await self.requireFullTruncate()
+                try self.removePurgedAskAttachments(paths)
+            }
+            return count
+        }
+        HaloLog.store.notice("\(AskLogLine.retention(chats: deleted), privacy: .public)")
+        return deleted
+    }
+
+    /// How many chats `applyAskRetention` would delete, for the shortening confirmation ("Delete 12 chats older than
+    /// 90 days?").
+    public func askRetentionPreview(keepDays: Int?, at time: Date) async throws -> Int {
+        guard let keepDays else { return 0 }
+        let cutoff = StoreTime.string(from: time.addingTimeInterval(-Double(keepDays) * 86_400))
+        return try await exclusive {
+            try await self.read { db in
+                try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM ask_conversation WHERE updated_at < ?", arguments: [cutoff]) ?? 0
+            }
+        }
+    }
+
+    // MARK: Journal, Trash and delete
+
+    /// Moves a chat to Trash in one `trashed-chat` change set. Everything it owns stays until it is purged.
+    @discardableResult
+    public func trashConversation(id: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT trashed_at FROM ask_conversation WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidChat }
+                let existing: String? = row["trashed_at"]
+                guard existing == nil else { throw StoreError.invalidJournal }
+                try db.execute(
+                    sql: "UPDATE ask_conversation SET trashed_at = ? WHERE id = ?", arguments: [stamp, id])
+                return try AskJournal.record(
+                    db, chatID: id, key: "trashed-chat", field: "trashed_at", before: nil, after: stamp,
+                    createdAt: stamp)
+            }
+        }
+    }
+
+    /// Puts a chat back from Trash in one `restored-chat` change set.
+    @discardableResult
+    public func restoreConversation(id: String, at time: Date) async throws -> String {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                guard
+                    let row = try Row.fetchOne(
+                        db, sql: "SELECT trashed_at FROM ask_conversation WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidChat }
+                let existing: String? = row["trashed_at"]
+                guard let existing else { throw StoreError.invalidJournal }
+                try db.execute(sql: "UPDATE ask_conversation SET trashed_at = NULL WHERE id = ?", arguments: [id])
+                return try AskJournal.record(
+                    db, chatID: id, key: "restored-chat", field: "trashed_at", before: existing, after: nil,
+                    createdAt: stamp)
+            }
+        }
+    }
+
+    /// Renames a chat in one `renamed-chat` change set. Nil, recording nothing, when the title does not change.
+    /// Throws `invalidText` for a title that is empty after trimming.
+    @discardableResult
+    public func renameConversation(id: String, title: String, at time: Date) async throws -> String? {
+        let stamp = StoreTime.string(from: time)
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw StoreError.invalidText }
+        return try await exclusive {
+            try await self.write { db in
+                guard
+                    let old = try String.fetchOne(
+                        db, sql: "SELECT title FROM ask_conversation WHERE id = ?", arguments: [id])
+                else { throw StoreError.invalidChat }
+                if old == trimmed { return nil }
+                try db.execute(sql: "UPDATE ask_conversation SET title = ? WHERE id = ?", arguments: [trimmed, id])
+                return try AskJournal.record(
+                    db, chatID: id, key: "renamed-chat", field: "title", before: old, after: trimmed,
+                    createdAt: stamp)
+            }
+        }
+    }
+
+    /// Commits a non-undoable chat purge. Once committed, a cleanup failure does not turn it into a refusal.
+    /// Unreferenced files are removed only after a full WAL truncate, or retried by retention and on open.
+    public func deleteConversationNow(id: String, requiringTrash: Bool = false) async throws {
+        guard includesAsk else { throw StoreError.invalidChat }
+        try await exclusive {
+            let paths = try await self.write { db in
+                try AskStore.purge(db, conversationIDs: [id], requiringTrash: requiringTrash)
+            }
+            do {
+                try self.beforeAskDeleteCheckpoint()
+                try await self.requireFullTruncate()
+                try self.removePurgedAskAttachments(paths)
+            } catch {
+                self.askDeleteCleanupPending = true
+                let reason = (error as? StoreError)?.reason ?? "unknown"
+                HaloLog.store.notice("ask delete cleanup deferred reason=\(reason, privacy: .public)")
+            }
+        }
+    }
+
+    // MARK: Internals
+
+    /// Writes the version's new attachment content to files, then runs `rows` (which inserts what the version hangs
+    /// off and returns its ordinal), the version, the blob rows and the links in one transaction. Files written for a
+    /// rolled-back transaction are removed. A sweep resolves an uncertain commit against current blob rows.
+    private func writeVersion(
+        _ version: AskVersion, drafts: [AskDraftAttachment], selected: Bool = true, startsReply: Bool,
+        rows: @escaping @Sendable (Database) throws -> Int
+    ) async throws {
+        let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
+        defer { try? lease?.close() }
+        let created = StoreTime.string(from: version.sentAt)
+        let replyID = startsReply ? Self.newID() : nil
+        let commitAttempted = Mutex(false)
+        do {
+            let duplicates = try await write { db -> [String] in
+                let ordinal = try rows(db)
+                let duplicates = try AskStore.insertBlobs(db, pending, createdAt: created)
+                try AskStore.insertVersion(db, version, ordinal: ordinal, selected: selected)
+                try AskStore.insertLinks(db, versionID: version.id, refs: version.attachments)
+                if let replyID {
+                    try db.execute(
+                        sql: "INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)",
+                        arguments: [replyID, version.id, created])
+                }
+                // GRDB attempts COMMIT after this closure returns. Its outcome can be uncertain on an I/O error.
+                if !pending.isEmpty { commitAttempted.withLock { $0 = true } }
+                return duplicates
+            }
+            try? removePurgedAskAttachments(duplicates, parent: lease)
+        } catch {
+            if commitAttempted.withLock({ $0 }) {
+                askDeleteCleanupPending = true
+            } else {
+                try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
+            }
+            throw error
+        }
+    }
+
+    /// One encrypted file per hash the refs name that no stored content has yet. A hash with no draft throws.
+    private func writeNewBlobs(refs: [AskAttachmentRef], drafts: [AskDraftAttachment]) async throws
+        -> ([AskStore.PendingBlob], FileHandle?)
+    {
+        var hashes: [String] = []
+        for ref in refs where !hashes.contains(ref.blobHash) { hashes.append(ref.blobHash) }
+        if hashes.isEmpty { return ([], nil) }
+        guard let audioKey else { throw StoreError.notOpen }
+        let wanted = hashes
+        let marks = Array(repeating: "?", count: wanted.count).joined(separator: ",")
+        let stored = try await read { db in
+            try String.fetchSet(
+                db,
+                sql: "SELECT hash FROM ask_blob WHERE hash IN (\(marks))",
+                arguments: StatementArguments(wanted))
+        }
+        let newDrafts = try hashes.filter { !stored.contains($0) }.map { hash in
+            guard let draft = drafts.first(where: { $0.hash == hash }) else { throw StoreError.invalidAttachment }
+            return draft
+        }
+        if newDrafts.isEmpty { return ([], nil) }
+        let lease = try await AskAttachmentCleanup.publicationLease(at: root)
+        var pending: [AskStore.PendingBlob] = []
+        do {
+            try AskAttachmentCleanup.writeBatch(
+                parent: lease, completeProtection: Self.canApplyClassAOnDirectory,
+                beforeSync: beforeAskAttachmentDirectorySync
+            ) { directory in
+                for draft in newDrafts {
+                    let fileID = UUID()
+                    let name = fileID.uuidString.lowercased()
+                    let relative = AskStore.relativePath(fileID: name)
+                    var keyData = try randomBytes(32)
+                    defer { keyData.resetBytes(in: 0..<keyData.count) }
+                    let source: AttachmentFile.Source =
+                        switch draft.content {
+                        case .data(let data): .data(data)
+                        case .file(let url): .file(url, expectedCount: draft.byteCount)
+                        }
+                    let wrapped = try wrap(fileKey: keyData, audioKey: audioKey)
+                    let written = try AttachmentFile.write(
+                        from: source, name: "\(name).haloatt", in: directory, fileID: fileID,
+                        fileKey: SymmetricKey(data: keyData), completeProtection: Self.canApplyClassA)
+                    pending.append(.init(draft: draft, fileID: name, wrappedKey: wrapped, relativePath: relative))
+                    guard written.count == draft.byteCount, written.hash == draft.hash else {
+                        throw StoreError.invalidAttachment
+                    }
+                }
+            }
+        } catch {
+            try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
+            try? lease.close()
+            throw error
+        }
+        return (pending, lease)
+    }
+
+    /// Detach only Ask-owned files in the real directory. Purge callers commit row deletions and truncate the WAL first.
+    func removePurgedAskAttachments(_ paths: [String], parent: FileHandle? = nil) throws {
+        guard !paths.isEmpty else { return }
+        let prefix = AskStore.directoryName + "/"
+        let parent = try parent ?? AskAttachmentCleanup.openRoot(at: root)
+        _ = try AskAttachmentCleanup.withDirectory(parent: parent) { directory in
+            for path in paths {
+                guard path.hasPrefix(prefix) else { throw StoreError.invalidPath }
+                try AskAttachmentCleanup.remove(String(path.dropFirst(prefix.count)), in: directory)
+            }
+        }
+    }
+
+    /// Capture rowless Ask files before the checkpoint so a later purge cannot turn a live file into a candidate.
+    func sweepAttachments() async throws {
+        askDeleteCleanupPending = true
+        guard let lease = try AskAttachmentCleanup.sweepLease(at: root) else { return }
+        defer { try? lease.close() }
+        let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
+        let candidates =
+            try AskAttachmentCleanup.withDirectory(parent: lease) { directory in
+                try AskAttachmentCleanup.candidates(in: directory, keeping: known)
+            } ?? []
+        if !candidates.isEmpty {
+            try await requireFullTruncate()
+            let swept =
+                try AskAttachmentCleanup.withDirectory(parent: lease) { directory in
+                    try candidates.reduce(into: 0) { count, candidate in
+                        if try AskAttachmentCleanup.remove(candidate.name, in: directory, matching: candidate) {
+                            count += 1
+                        }
+                    }
+                } ?? 0
+            if swept > 0 { HaloLog.store.notice("\(AskLogLine.attachmentsSwept(swept), privacy: .public)") }
+        }
+        askDeleteCleanupPending = false
+    }
+}
+
+/// Clears the cited words a chat copied from a note that is purged (D14 derived data). Dictations and meetings are
+/// cleared by the `v6-ask` delete triggers, so every delete path is covered.
+struct AskExcerptHandler: DerivedDataHandler {
+    let kind = "ask"
+
+    func apply(event: DerivedDataEvent, noteID: String, db: Database) throws {
+        guard event == .purge else { return }
+        try db.execute(
+            sql: """
+                UPDATE ask_source SET excerpt = NULL, title = NULL, excerpt_removed = 1
+                WHERE kind = 'note' AND item_id = ?
+                """,
+            arguments: [noteID])
+    }
+}
+
+/// The chat change sets (D14): object kind `ask_conversation`, fields `title` and `trashed_at`.
+enum AskJournal {
+    static let objectKind = "ask_conversation"
+
+    static func record(
+        _ db: Database, chatID: String, key: String, field: String, before: String?, after: String?,
+        createdAt: String
+    ) throws -> String {
+        try ChangeJournal.insertSet(
+            db, refs: "[{\"kind\":\"\(objectKind)\",\"id\":\"\(chatID)\"}]", author: .owner, turnID: nil,
+            messageKey: key, createdAt: createdAt,
+            fields: [
+                ChangeJournal.Field(
+                    kind: objectKind, objectID: chatID, name: field, beforeValue: before, afterValue: after)
+            ])
+    }
+}
+
+/// Ask's statements, run inside a caller's transaction.
+enum AskStore {
+    static let directoryName = "Attachments"
+
+    static func blob(_ row: Row) -> AskBlob {
+        let stamp: String = row["created_at"]
+        return AskBlob(
+            hash: row["hash"], kind: row["kind"], uti: row["uti"], byteCount: row["byte_count"],
+            extractedText: row["extracted_text"], pageCount: row["page_count"], lineCount: row["line_count"],
+            thumbnail: row["thumbnail"], createdAt: StoreTime.date(from: stamp) ?? .distantPast)
+    }
+
+    struct PendingBlob: Sendable {
+        let draft: AskDraftAttachment
+        let fileID: String
+        let wrappedKey: Data
+        let relativePath: String
+    }
+
+    static func relativePath(fileID: String) -> String { "\(directoryName)/\(fileID).haloatt" }
+
+    static func activeConversation(_ db: Database, id: String) throws -> Bool {
+        try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ? AND trashed_at IS NULL)",
+            arguments: [id]) ?? false
+    }
+
+    static func conversationID(_ db: Database, versionID: String) throws -> String? {
+        try String.fetchOne(
+            db,
+            sql: """
+                SELECT ask_turn.conversation_id FROM ask_version JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                WHERE ask_version.id = ?
+                """,
+            arguments: [versionID])
+    }
+
+    static func touch(_ db: Database, conversationID: String, at time: Date) throws {
+        try db.execute(
+            sql: "UPDATE ask_conversation SET updated_at = max(updated_at, ?) WHERE id = ?",
+            arguments: [StoreTime.string(from: time), conversationID])
+    }
+
+    static func insertTurn(
+        _ db: Database, id: String, conversationID: String, parentVersionID: String?, createdAt: Date
+    ) throws {
+        try db.execute(
+            sql: "INSERT INTO ask_turn (id, conversation_id, parent_version_id, created_at) VALUES (?, ?, ?, ?)",
+            arguments: [id, conversationID, parentVersionID, StoreTime.string(from: createdAt)])
+    }
+
+    static func insertVersion(_ db: Database, _ version: AskVersion, ordinal: Int, selected: Bool) throws {
+        let lookIn = String(decoding: try JSONEncoder().encode(version.lookIn), as: UTF8.self)
+        try db.execute(
+            sql: """
+                INSERT INTO ask_version (id, turn_id, ordinal, text, sent_at, look_in, selected)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                version.id, version.turnID, ordinal, version.text, StoreTime.string(from: version.sentAt), lookIn,
+                selected ? 1 : 0,
+            ])
+    }
+
+    static func insertLinks(_ db: Database, versionID: String, refs: [AskAttachmentRef]) throws {
+        for (ordinal, ref) in refs.enumerated() {
+            try db.execute(
+                sql: """
+                    INSERT INTO ask_version_attachment (version_id, ordinal, blob_hash, name, own_writing)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                arguments: [versionID, ordinal, ref.blobHash, ref.name, ref.ownWriting ? 1 : 0])
+        }
+    }
+
+    /// Inserts the blob rows; returns the files of content another write stored first, to remove after the commit.
+    static func insertBlobs(_ db: Database, _ blobs: [PendingBlob], createdAt: String) throws -> [String] {
+        var duplicates: [String] = []
+        for blob in blobs {
+            let draft = blob.draft
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO ask_blob (
+                      hash, file_id, wrapped_file_key, kind, uti, byte_count, extracted_text, page_count,
+                      line_count, thumbnail, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    draft.hash, blob.fileID, blob.wrappedKey, draft.kind, draft.uti, draft.byteCount,
+                    draft.extractedText, draft.pageCount, draft.lineCount, draft.thumbnail, createdAt,
+                ])
+            if db.changesCount == 0 { duplicates.append(blob.relativePath) }
+        }
+        return duplicates
+    }
+
+    static func checkedSource(_ db: Database, _ source: AskSourceRecord) throws -> AskSourceRecord {
+        let query: String
+        switch source.kind {
+        case "dictation": query = "SELECT 1 FROM dictation WHERE id = ?"
+        case "note": query = "SELECT 1 FROM note WHERE id = ?"
+        case "meeting": query = "SELECT 1 FROM meeting WHERE id = ?"
+        case "chat": query = "SELECT 1 FROM ask_conversation WHERE id = ?"
+        default: return source
+        }
+        // Check within the terminal write transaction: a purge may have run before this source had a row.
+        if !source.excerptRemoved, try Int.fetchOne(db, sql: query, arguments: [source.itemID]) != nil { return source }
+        return AskSourceRecord(number: source.number, kind: source.kind, itemID: source.itemID, excerptRemoved: true)
+    }
+
+    static func insertSource(_ db: Database, replyID: String, _ source: AskSourceRecord) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO ask_source (
+                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                replyID, source.number, source.kind, source.itemID, source.spanStart, source.spanEnd, source.excerpt,
+                source.excerptRemoved ? 1 : 0, source.title, source.itemDate.map(StoreTime.string(from:)),
+            ])
+    }
+
+    /// Copies a reply and its sources with a new id. The branch has no run, so an active reply is copied as stopped.
+    static func copyReply(_ db: Database, fromVersionID: String, toVersionID: String, branchedAt: String) throws {
+        guard
+            let replyID = try String.fetchOne(
+                db, sql: "SELECT id FROM ask_reply WHERE version_id = ?", arguments: [fromVersionID])
+        else { return }
+        let copyID = LocalStore.newID()
+        try db.execute(
+            sql: """
+                INSERT INTO ask_reply (
+                  id, version_id, text, state, started_at, finished_at, model_id, duration_ms, evidence_kinds,
+                  evidence_passages, evidence_items, failure)
+                SELECT ?, ?, text,
+                  CASE WHEN state IN ('waiting', 'writing') THEN 'stopped' ELSE state END,
+                  started_at, CASE WHEN state IN ('waiting', 'writing') THEN ? ELSE finished_at END,
+                  model_id, duration_ms, evidence_kinds, evidence_passages, evidence_items,
+                  CASE WHEN state IN ('waiting', 'writing') THEN NULL ELSE failure END
+                FROM ask_reply WHERE id = ?
+                """,
+            arguments: [copyID, toVersionID, branchedAt, replyID])
+        try db.execute(
+            sql: """
+                INSERT INTO ask_source (
+                  reply_id, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date)
+                SELECT ?, number, kind, item_id, span_start, span_end, excerpt, excerpt_removed, title, item_date
+                FROM ask_source WHERE reply_id = ?
+                """,
+            arguments: [copyID, replyID])
+    }
+
+    /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
+    /// any more (rule 4). Returns those files' relative paths: the caller unlinks them after the commit and a full
+    /// WAL truncate, because the wrapped keys must be gone from the database first.
+    static func purge(_ db: Database, conversationIDs: [String], requiringTrash: Bool = false) throws -> [String] {
+        let delete =
+            requiringTrash
+            ? "DELETE FROM ask_conversation WHERE id = ? AND trashed_at IS NOT NULL"
+            : "DELETE FROM ask_conversation WHERE id = ?"
+        for id in conversationIDs {
+            try db.execute(sql: delete, arguments: [id])
+            guard db.changesCount == 1 else { throw StoreError.invalidChat }
+            // Other chats can cite the owner's words in this chat. Keep the citation, not its copied content.
+            try db.execute(
+                sql: """
+                    UPDATE ask_source
+                    SET excerpt = NULL, title = NULL, span_start = NULL, span_end = NULL, item_date = NULL,
+                        excerpt_removed = 1
+                    WHERE kind = 'chat' AND item_id = ?
+                    """, arguments: [id])
+        }
+        let orphans = try String.fetchAll(
+            db,
+            sql: """
+                SELECT file_id FROM ask_blob
+                WHERE NOT EXISTS (SELECT 1 FROM ask_version_attachment WHERE blob_hash = ask_blob.hash)
+                """)
+        try db.execute(
+            sql: """
+                DELETE FROM ask_blob
+                WHERE NOT EXISTS (SELECT 1 FROM ask_version_attachment WHERE blob_hash = ask_blob.hash)
+                """)
+        return orphans.map(relativePath(fileID:))
+    }
+
+    static let rowSelect = """
+        SELECT id, title, created_at, updated_at, trashed_at, last_model_id,
+          (SELECT ask_reply.state FROM ask_reply
+            JOIN ask_version ON ask_version.id = ask_reply.version_id
+            JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+            WHERE ask_turn.conversation_id = ask_conversation.id
+            ORDER BY ask_reply.started_at DESC, ask_reply.rowid DESC LIMIT 1) AS latest_state
+        FROM ask_conversation
+        """
+
+    /// One `rowSelect` row. `latestState` is the chat's most recently started reply's state.
+    static func row(_ row: Row) throws -> AskConversationRow {
+        let created: String = row["created_at"]
+        let updated: String = row["updated_at"]
+        let trashed: String? = row["trashed_at"]
+        let state: String? = row["latest_state"]
+        guard let createdAt = StoreTime.date(from: created), let updatedAt = StoreTime.date(from: updated) else {
+            throw StoreError.invalidChat
+        }
+        return AskConversationRow(
+            id: row["id"], title: row["title"], createdAt: createdAt, updatedAt: updatedAt,
+            trashedAt: trashed.flatMap(StoreTime.date(from:)), lastModelID: row["last_model_id"],
+            latestState: state.flatMap(AskReplyState.init(rawValue:)))
+    }
+
+    /// The chat as the pure tree, or nil when no chat has the id.
+    static func thread(_ db: Database, id: String) throws -> AskThread? {
+        guard
+            let chat = try Row.fetchOne(
+                db, sql: "SELECT title, created_at FROM ask_conversation WHERE id = ?", arguments: [id])
+        else { return nil }
+        let created: String = chat["created_at"]
+        guard let createdAt = StoreTime.date(from: created) else { throw StoreError.invalidChat }
+        var links: [String: [AskAttachmentRef]] = [:]
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT ask_version_attachment.version_id, blob_hash, name, own_writing
+                FROM ask_version_attachment
+                JOIN ask_version ON ask_version.id = ask_version_attachment.version_id
+                JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                WHERE ask_turn.conversation_id = ?
+                ORDER BY ask_version_attachment.version_id, ask_version_attachment.ordinal
+                """,
+            arguments: [id])
+        {
+            let own: Int = row["own_writing"]
+            links[row["version_id"], default: []].append(
+                AskAttachmentRef(blobHash: row["blob_hash"], name: row["name"], ownWriting: own == 1))
+        }
+        var versions: [String: [AskVersion]] = [:]
+        var selected: [String: String] = [:]
+        let decoder = JSONDecoder()
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT ask_version.id, ask_version.turn_id, ordinal, ask_version.text, sent_at, look_in, selected,
+                  ask_reply.id AS reply_id, ask_reply.text AS reply_text, state, started_at, finished_at, model_id
+                FROM ask_version
+                JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                LEFT JOIN ask_reply ON ask_reply.version_id = ask_version.id
+                WHERE ask_turn.conversation_id = ?
+                ORDER BY ask_version.turn_id, ordinal
+                """,
+            arguments: [id])
+        {
+            let versionID: String = row["id"]
+            let turnID: String = row["turn_id"]
+            let sent: String = row["sent_at"]
+            let lookIn: String = row["look_in"]
+            guard let sentAt = StoreTime.date(from: sent),
+                let scope = try? decoder.decode(AskScope.self, from: Data(lookIn.utf8))
+            else { throw StoreError.invalidChat }
+            var reply: AskReply?
+            let replyID: String? = row["reply_id"]
+            if let replyID {
+                let state: String = row["state"]
+                let started: String = row["started_at"]
+                let finished: String? = row["finished_at"]
+                guard let replyState = AskReplyState(rawValue: state), let startedAt = StoreTime.date(from: started)
+                else { throw StoreError.invalidChat }
+                reply = AskReply(
+                    id: replyID, text: row["reply_text"], state: replyState, startedAt: startedAt,
+                    finishedAt: finished.flatMap(StoreTime.date(from:)), modelID: row["model_id"])
+            }
+            versions[turnID, default: []].append(
+                AskVersion(
+                    id: versionID, turnID: turnID, ordinal: row["ordinal"], text: row["text"], sentAt: sentAt,
+                    lookIn: scope, attachments: links[versionID] ?? [], reply: reply))
+            let isSelected: Int = row["selected"]
+            if isSelected == 1 { selected[turnID] = versionID }
+        }
+        var turns: [AskTurn] = []
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, parent_version_id, created_at FROM ask_turn
+                WHERE conversation_id = ? ORDER BY created_at, rowid
+                """,
+            arguments: [id])
+        {
+            let turnID: String = row["id"]
+            let stamp: String = row["created_at"]
+            guard let own = versions[turnID], let first = own.first, let createdAt = StoreTime.date(from: stamp)
+            else { throw StoreError.invalidChat }
+            turns.append(
+                AskTurn(
+                    id: turnID, parentVersionID: row["parent_version_id"], createdAt: createdAt, versions: own,
+                    selectedVersionID: selected[turnID] ?? first.id))
+        }
+        return AskThread(id: id, title: chat["title"], createdAt: createdAt, turns: turns)
+    }
+
+    static func details(_ db: Database, conversationID: String) throws -> [String: AskReplyDetails] {
+        var sources: [String: [AskSourceRecord]] = [:]
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT ask_source.* FROM ask_source
+                JOIN ask_reply ON ask_reply.id = ask_source.reply_id
+                JOIN ask_version ON ask_version.id = ask_reply.version_id
+                JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                WHERE ask_turn.conversation_id = ?
+                ORDER BY ask_source.reply_id, ask_source.number
+                """,
+            arguments: [conversationID])
+        {
+            let removed: Int = row["excerpt_removed"]
+            let date: String? = row["item_date"]
+            sources[row["reply_id"], default: []].append(
+                AskSourceRecord(
+                    number: row["number"], kind: row["kind"], itemID: row["item_id"], spanStart: row["span_start"],
+                    spanEnd: row["span_end"], excerpt: row["excerpt"], excerptRemoved: removed == 1,
+                    title: row["title"], itemDate: date.flatMap(StoreTime.date(from:))))
+        }
+        var details: [String: AskReplyDetails] = [:]
+        for row in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT ask_reply.id, ask_reply.version_id, duration_ms, failure, evidence_kinds, evidence_passages,
+                  evidence_items
+                FROM ask_reply
+                JOIN ask_version ON ask_version.id = ask_reply.version_id
+                JOIN ask_turn ON ask_turn.id = ask_version.turn_id
+                WHERE ask_turn.conversation_id = ?
+                """,
+            arguments: [conversationID])
+        {
+            let replyID: String = row["id"]
+            let versionID: String = row["version_id"]
+            let kinds: String? = row["evidence_kinds"]
+            let passages: Int? = row["evidence_passages"]
+            let items: Int? = row["evidence_items"]
+            let evidence = kinds.map { text in
+                AskEvidenceRecord(
+                    kinds: text.split(separator: ",").map(String.init), passages: passages ?? 0, items: items ?? 0)
+            }
+            let storedFailure: String? = row["failure"]
+            let memoryRefusal = AskMemoryRefusal(storedFailure: storedFailure)
+            details[versionID] = AskReplyDetails(
+                replyID: replyID, versionID: versionID, durationMilliseconds: row["duration_ms"],
+                failure: memoryRefusal == nil ? storedFailure : AskLogLine.FailureReason.notEnoughMemory.rawValue,
+                memoryRefusal: memoryRefusal, evidence: evidence, sources: sources[replyID] ?? [])
+        }
+        return details
+    }
+}

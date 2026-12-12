@@ -128,6 +128,8 @@
   --dur-content-out: 100ms;
   --dur-draw-on: 220ms;
   --dur-hold: 240ms;
+  --dur-hover-in: 110ms;
+  --dur-hover-out: 160ms;
   --dur-land: 180ms;
   --dur-lead: 60ms;
   --dur-quick: 140ms;
@@ -151,6 +153,8 @@
   --space-xl: 20px;
   --space-xs: 4px;
   --space-xxs: 2px;
+  --radius-bubble: 20px;
+  --radius-composer: 24px;
   --radius-lg: 8px;
   --radius-md: 6px;
   --radius-sm: 4px;

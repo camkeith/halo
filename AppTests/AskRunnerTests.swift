@@ -1,0 +1,975 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloUI
+import Testing
+
+@testable import Halo
+
+@Suite struct AskRunnerTests {
+    private let date = Date(timeIntervalSince1970: 1_798_194_600)
+
+    @Test func askRequestsUseAgentRoleAndPersistOnlyCitedSources() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        let request = try #require(requests.first)
+        #expect(requests.count == 1)
+        #expect(request.role == .agent)
+        #expect(request.maxTokens == AskPrompt.replyTokens)
+        #expect(request.messages.last?.content.contains("We promised Dev the deck.") == true)
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .done)
+        #expect(reply.text == "The deck [1], not [9].")
+        #expect(reply.modelID == model.id)
+        let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
+        #expect(details?.evidence?.passages == 1)
+        #expect(details?.sources.map(\.itemID) == [item])
+    }
+
+    @Test @MainActor func failedTerminalWriteKeepsTheFullAnswerAndLetsTheChatRecover() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chatID, versionID) = try await savedQuestion(in: store, text: "What did we promise Dev?")
+        let answer = "The complete answer, including its final sentence."
+        let service = Service(hold: true, finalText: answer)
+        let fault = ReplyWriteFault(failFinish: true)
+        let runner = AskRunner(
+            store: store, service: service, tier: .essentials, beforeSavingReply: { try await fault.check($0) })
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let started = try await eventually { session.preview?.text == "The deck [1], not [9]." }
+        if !started { await service.completeAll() }
+        try #require(started)
+        let followUp = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Only queue these words", sentAt: date,
+            lookIn: .init(shipped: [.dictations]))
+        try await runner.queueMessage(in: chatID, version: followUp, attachments: [], model: nil)
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+
+        #expect(await fault.finishAttempts > 0)
+        #expect(await !runner.isWriting())
+        #expect(await runner.preview(in: chatID)?.text == answer)
+        #expect(try await eventually { session.preview?.text == answer })
+        #expect(try await store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .writing)
+        #expect(try await store.conversation(id: chatID)?.version(id: followUp.id) == nil)
+        #expect(try await eventually { session.refusedFollowUp?.message.version.id == followUp.id })
+        session.draft = "An unrelated draft"
+        #expect(!session.canSendFollowUp(in: chatID))
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        let transcript = try #require(session.transcript)
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: false, moveToTrash: nil,
+                allowsFailedReplyRetry: true),
+            appearance: .init())
+        func saveItem(in view: NSView) -> NSMenuItem? {
+            view.menu?.item(withTitle: "Save Reply") ?? view.subviews.lazy.compactMap { saveItem(in: $0) }.first
+        }
+        let quit = AskQuit(runner: runner, present: { _ in .alertFirstButtonReturn })
+        var quitResult: Bool?
+        #expect(quit.request { quitResult = $0 } == .terminateLater)
+        #expect(try await eventually { quitResult != nil })
+        #expect(quitResult == false)
+
+        await fault.allowFinish()
+        content.layoutSubtreeIfNeeded()
+        try #require(try await eventually { saveItem(in: content) != nil })
+        let save = try #require(saveItem(in: content))
+        let action = try #require(save.action)
+        #expect(NSApp.sendAction(action, to: save.target, from: save))
+        #expect(try await eventually { session.preview == nil })
+        let saved = try await store.conversation(id: chatID)
+        #expect(saved?.version(id: versionID)?.reply?.state == .done)
+        #expect(saved?.version(id: versionID)?.reply?.text == answer)
+        #expect(saved?.version(id: followUp.id) == nil)
+        #expect(await service.requests.count == 1)
+        #expect(session.draft == "An unrelated draft")
+        await runner.retryRefusedFollowUp(in: chatID, versionID: followUp.id)
+        await runner.waitForReply(in: chatID)
+        #expect(try await store.conversation(id: chatID)?.version(id: followUp.id)?.text == followUp.text)
+    }
+
+    @Test @MainActor func completedReplyPublishesWhileAppKitTracksInput() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let gate = AppendGate()
+        var completed: [String] = []
+        let runner = AskRunner(
+            store: fixture.store, service: Service(finalText: "Completed answer"), tier: .essentials,
+            beforeSavingReply: { if $0 == .finish { await gate.hold() } },
+            replyCompleted: { chat, _ in completed.append(chat) })
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        try #require(try await eventually { await gate.isHeld })
+        Task.detached { await gate.release() }
+        pumpRunLoop(in: .eventTracking, until: { !completed.isEmpty })
+        #expect(completed == [chatID])
+        #expect(try await eventually { await !runner.hasPendingReply(in: chatID) })
+        #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .done)
+    }
+
+    @Test @MainActor func quitSavesACompletedReplyInTerminationMode() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let fault = ReplyWriteFault(failFinish: true)
+        let runner = AskRunner(
+            store: fixture.store, service: Service(finalText: "Completed answer"), tier: .essentials,
+            beforeSavingReply: { try await fault.check($0) })
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        await runner.waitForReply(in: chatID)
+        try #require(await runner.preview(in: chatID)?.saveFailed == true)
+        await fault.allowFinish()
+
+        let quit = AskQuit(
+            runner: runner,
+            present: { _ in
+                Issue.record("A completed reply should save without prompting")
+                return .alertFirstButtonReturn
+            })
+        var result: Bool?
+        #expect(quit.request { result = $0 } == .terminateLater)
+        pumpRunLoop(in: .modalPanel, until: { result != nil })
+        #expect(result == true)
+        let stored = try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
+        #expect(stored?.state == .done)
+        #expect(stored?.text == "Completed answer")
+    }
+
+    @Test @MainActor func quitStopsAReplyWaitingForAModelInTerminationMode() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "Synthetic question")
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        var observerStarted = false
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) { @MainActor in
+            observerStarted = true
+            for await ready in updates { return ready }
+            return false
+        }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: pending)
+        try #require(try await eventually { observerStarted })
+
+        let quit = AskQuit(
+            runner: runner,
+            present: { _ in
+                Issue.record("A reply waiting for a model should stop without prompting")
+                return .alertFirstButtonReturn
+            })
+        var result: Bool?
+        #expect(quit.request { result = $0 } == .terminateLater)
+        pumpRunLoop(in: .modalPanel, until: { result != nil })
+        #expect(result == true)
+        #expect(try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply?.state == .stopped)
+        #expect(await service.requests.isEmpty)
+    }
+
+    /// Service just the AppKit mode under test.
+    @MainActor private func pumpRunLoop(in mode: RunLoop.Mode, until done: () -> Bool) {
+        let timer = Timer(timeInterval: 0.025, repeats: true) { _ in }
+        RunLoop.main.add(timer, forMode: mode)
+        defer { timer.invalidate() }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !done(), ContinuousClock.now < deadline {
+            RunLoop.main.run(mode: mode, before: Date(timeIntervalSinceNow: 0.025))
+        }
+    }
+
+    @Test func aFailedFlushDoesNotEndPeriodicSaving() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service(hold: true)
+        let fault = ReplyWriteFault(failFirstFlush: true)
+        let runner = AskRunner(
+            store: fixture.store, service: service, tier: .essentials, beforeSavingReply: { try await fault.check($0) })
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let persistedWhileStreaming = try await eventually {
+            let thread = try? await fixture.store.conversation(id: chatID)
+            return thread?.version(id: versionID)?.reply?.text == "The deck [1], not [9]."
+        }
+        let flushAttempts = await fault.flushAttempts
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+        #expect(flushAttempts >= 2)
+        #expect(persistedWhileStreaming)
+    }
+
+    private actor ReplyWriteFault {
+        private var failFinish: Bool
+        private let failFirstFlush: Bool
+        private(set) var finishAttempts = 0
+        private(set) var flushAttempts = 0
+
+        init(failFinish: Bool = false, failFirstFlush: Bool = false) {
+            self.failFinish = failFinish
+            self.failFirstFlush = failFirstFlush
+        }
+
+        func check(_ write: AskRunner.ReplyWrite) throws {
+            switch write {
+            case .finish:
+                finishAttempts += 1
+                if failFinish { throw StoreError.fileSystem }
+            case .flush:
+                flushAttempts += 1
+                if failFirstFlush && flushAttempts == 1 { throw StoreError.fileSystem }
+            }
+        }
+
+        func allowFinish() { failFinish = false }
+    }
+
+    @Test func noModelPersistsSearchOnlyWithoutCallingTheService() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: nil)
+        await runner.waitForReply(in: chatID)
+
+        #expect(await service.requests.isEmpty)
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .searchOnly)
+        #expect(reply.text.isEmpty)
+        #expect(reply.modelID == nil)
+        let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
+        #expect(details?.sources.map(\.itemID) == [item])
+    }
+
+    @Test func differentModelDoesNotDisplaceAHeldReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = try await savedQuestion(in: fixture.store, text: "First question?")
+        let next = try await savedQuestion(in: fixture.store, text: "Next question?")
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        let replacement = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 16_384)
+        try await runner.enqueue(chatID: first.0, versionID: first.1, model: model)
+        let firstStarted = try await eventually { await service.requests.count == 1 }
+        if firstStarted {
+            try await runner.enqueue(chatID: next.0, versionID: next.1, model: replacement)
+            #expect(try await eventually { await runner.queuePosition(in: next.0) == 1 })
+            #expect(await service.requests.map(\.expectedModelID) == [model.id])
+        }
+        await service.completeAll()
+        try #require(firstStarted)
+        await runner.waitForReply(in: first.0)
+        await runner.waitForReply(in: next.0)
+        #expect(await service.requests.map(\.expectedModelID) == [model.id, replacement.id])
+        #expect(await service.cancellations.isEmpty)
+        let old = try await fixture.store.conversation(id: first.0)?.version(id: first.1)?.reply
+        let new = try await fixture.store.conversation(id: next.0)?.version(id: next.1)?.reply
+        #expect(old?.state == .done && old?.modelID == model.id)
+        #expect(new?.state == .done && new?.modelID == replacement.id)
+    }
+
+    @Test func downloadingModelShowsEvidenceAndWaitsForItsOwnReadiness() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let item = try await fixture.store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let chat = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let model = model
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) {
+            await updates.first { _ in true } ?? false
+        }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        try await runner.enqueue(chatID: chat.0, versionID: chat.1, model: pending)
+        let showsEvidence = try await eventually {
+            let preview = await runner.preview(in: chat.0)
+            return preview?.waitingForModelID == model.id && preview?.sources.map(\.itemID) == [item]
+        }
+        #expect(showsEvidence)
+        #expect(await service.requests.isEmpty)
+        let waiting = try await fixture.store.conversation(id: chat.0)?.version(id: chat.1)?.reply
+        #expect(waiting?.state == .waiting)
+        readiness.yield(true)
+        await runner.waitForReply(in: chat.0)
+        let finished = try await fixture.store.conversation(id: chat.0)?.version(id: chat.1)?.reply
+        #expect(finished?.state == .done && finished?.id == waiting?.id)
+        #expect(await service.requests.map(\.expectedModelID) == [model.id])
+    }
+
+    @Test(arguments: [false, true])
+    func searchOnlyFinishesWhileAnotherChatWaitsForAModel(cancel: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let deck = try await store.insertDictation(
+            rawText: "We promised Dev the deck.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let venue = try await store.insertDictation(
+            rawText: "We reserved the Cedar venue.", cleanedText: nil, bundleID: nil, createdAt: date)
+        let waiting = try await savedQuestion(in: store, text: "What did we promise Dev?")
+        let search = try await savedQuestion(in: store, text: "Where is the Cedar venue?")
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) {
+            await updates.first { _ in true } ?? false
+        }
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: waiting.0, versionID: waiting.1, model: pending)
+        try #require(
+            try await eventually {
+                let preview = await runner.preview(in: waiting.0)
+                return preview?.waitingForModelID == pending.id && preview?.sources.map(\.itemID) == [deck]
+            })
+        let waitingDetails = try await store.replyDetails(conversationID: waiting.0)[waiting.1]
+        #expect(waitingDetails?.evidence?.items == 1)
+
+        try await runner.enqueue(chatID: search.0, versionID: search.1, model: nil)
+        #expect(
+            try await eventually {
+                let details = try? await store.replyDetails(conversationID: search.0)[search.1]
+                return details?.sources.map(\.itemID) == [venue]
+            })
+        let searchReply = try await store.conversation(id: search.0)?.version(id: search.1)?.reply
+        #expect(searchReply?.state == .searchOnly)
+        #expect(await service.requests.isEmpty)
+
+        if cancel { await runner.stop(chatID: waiting.0) }
+        readiness.yield(true)
+        await runner.waitForReply(in: waiting.0)
+        await runner.waitForReply(in: search.0)
+        let reply = try await store.conversation(id: waiting.0)?.version(id: waiting.1)?.reply
+        #expect(reply?.state == (cancel ? .stopped : .done))
+        #expect(await service.requests.map(\.expectedModelID) == (cancel ? [] : [pending.id]))
+        #expect(await service.cancellations.isEmpty)
+    }
+
+    @Test func readinessRechecksPurgedPassagesBeforeDispatchAndRenumbersTheSurvivor() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let removedQuote = "We promised Dev the obsolete prototype."
+        let keptQuote = "We promised Dev the updated deck."
+        let survivor = try await store.insertDictation(
+            rawText: keptQuote, cleanedText: nil, bundleID: nil, createdAt: date.addingTimeInterval(-60))
+        let removed = try await store.insertDictation(
+            rawText: removedQuote, cleanedText: nil, bundleID: nil, createdAt: date)
+        let (chatID, versionID) = try await savedQuestion(in: store, text: "What did we promise Dev?")
+        let (updates, readiness) = AsyncStream<Bool>.makeStream()
+        defer { readiness.finish() }
+        let pending = AskRunner.Model(id: model.id, contextTokens: model.contextTokens) {
+            await updates.first { _ in true } ?? false
+        }
+        let service = Service(finalText: "The updated deck [1], not [2].")
+        let runner = AskRunner(store: store, service: service, tier: .gigabytes16)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: pending)
+        try #require(
+            try await eventually {
+                let preview = await runner.preview(in: chatID)
+                return preview?.waitingForModelID == pending.id && preview?.sources.count == 2
+            })
+        let initial = try #require(await runner.preview(in: chatID)?.sources)
+        #expect(initial.first { $0.itemID == removed }?.number == 1)
+        #expect(initial.first { $0.itemID == survivor }?.number == 2)
+        #expect(await service.requests.isEmpty)
+
+        try await store.deleteDictation(id: removed)
+        // Do not wait for the asynchronous preview observation to catch up before releasing readiness.
+        readiness.yield(true)
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        #expect(requests.count == 1)
+        let prompt = try #require(requests.first?.messages.last?.content)
+        #expect(!prompt.contains(removedQuote))
+        #expect(prompt.contains(keptQuote))
+        #expect(prompt.contains("<passage n=\"1\""))
+        #expect(!prompt.contains("<passage n=\"2\""))
+        let details = try #require(try await store.replyDetails(conversationID: chatID)[versionID])
+        #expect(details.sources.map(\.itemID) == [survivor])
+        #expect(details.sources.map(\.number) == [1])
+        #expect(details.sources.map(\.excerpt) == [keptQuote])
+        #expect(details.evidence?.passages == 1)
+        #expect(details.evidence?.items == 1)
+    }
+
+    @Test func stopKeepsTheReplacedPreviewEvenIfTheServiceReturnsSuccess() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let service = Service(hold: true, finalText: "This late answer must not win.")
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let ready = try await eventually { await runner.preview(in: chatID)?.text == "The deck [1], not [9]." }
+        #expect(ready)
+        #expect(
+            try await eventually {
+                let thread = try? await fixture.store.conversation(id: chatID)
+                let reply = thread?.version(id: versionID)?.reply
+                return reply?.state == .writing && reply?.text == "The deck [1], not [9]."
+            })
+        await runner.stop(chatID: chatID)
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        let id = try #require(requests.first?.id)
+        #expect(await service.cancellations == [id])
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .stopped)
+        #expect(reply.text == "The deck [1], not [9].")
+    }
+
+    @Test(arguments: [false, true])
+    func stoppedReplySettlesBeforeServiceReturns(all: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "First question")
+        let service = Service(hold: true, finalText: "Late terminal text", withholdCancellation: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let partial = "The deck [1], not [9]."
+        try #require(try await eventually { await runner.preview(in: chatID)?.text == partial })
+        let requestID = try #require(await service.requests.first?.id)
+
+        let stop = Task {
+            if all { await runner.stopAll() } else { await runner.stop(chatID: chatID) }
+            await service.markStopReturned()
+        }
+        let cancellationSent = try await eventually { await service.cancellations == [requestID] }
+        await service.emitLateText()
+        let settledBeforeServiceReturned = try await eventually {
+            let reply = try? await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
+            return reply?.state == .stopped && reply?.text == partial
+        }
+        let returnedBeforeService = await service.stopReturned
+        await service.completeAll()
+        await stop.value
+        await runner.waitForReply(in: chatID)
+        #expect(cancellationSent)
+        #expect(settledBeforeServiceReturned)
+        #expect(returnedBeforeService)
+        #expect(await service.cancellations == [requestID])
+        let reply = try await fixture.store.conversation(id: chatID)?.version(id: versionID)?.reply
+        #expect(reply?.state == .stopped)
+        #expect(reply?.text == partial)
+    }
+
+    @Test func twoChatsStreamAndTheThirdStartsWhenOneFinishes() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = try await savedQuestion(in: fixture.store, text: "First question")
+        let second = try await savedQuestion(in: fixture.store, text: "Second question")
+        let third = try await savedQuestion(in: fixture.store, text: "Third question")
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        for (chat, version) in [first, second] {
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+        }
+        #expect(try await eventually { await service.requests.count == 2 })
+        try await runner.enqueue(chatID: third.0, versionID: third.1, model: model)
+        #expect(try await eventually { await runner.queuePosition(in: third.0) == 1 })
+        await service.completeAll()
+        #expect(try await eventually { await service.requests.count == 3 })
+        for (chat, version) in [first, second, third] {
+            await runner.waitForReply(in: chat)
+            let thread = try await fixture.store.conversation(id: chat)
+            #expect(thread?.version(id: version)?.reply?.state == .done)
+        }
+    }
+
+    @Test func stopAllStopsEveryRunWithoutStartingQueuedReplies() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = try await savedQuestion(in: fixture.store, text: "First question")
+        let second = try await savedQuestion(in: fixture.store, text: "Second question")
+        let third = try await savedQuestion(in: fixture.store, text: "Third question")
+        let service = Service(hold: true, finalText: "This late answer must not win.")
+        let runner = AskRunner(store: fixture.store, service: service, tier: .gigabytes16)
+        for (chat, version) in [first, second] {
+            try await runner.enqueue(chatID: chat, versionID: version, model: model)
+        }
+        let partial = "The deck [1], not [9]."
+        #expect(
+            try await eventually {
+                let firstPreview = await runner.preview(in: first.0)
+                let secondPreview = await runner.preview(in: second.0)
+                return firstPreview?.text == partial && secondPreview?.text == partial
+            })
+        try await runner.enqueue(chatID: third.0, versionID: third.1, model: model)
+        #expect(try await eventually { await runner.queuePosition(in: third.0) == 1 })
+
+        await runner.stopAll()
+        for chat in [first.0, second.0, third.0] {
+            #expect(await runner.preview(in: chat) == nil)
+        }
+        #expect(await runner.queuePosition(in: third.0) == nil)
+        await service.completeAll()
+        for chat in [first.0, second.0, third.0] {
+            await runner.waitForReply(in: chat)
+        }
+
+        let requests = await service.requests
+        let cancellations = await service.cancellations
+        #expect(requests.count == 2)
+        #expect(cancellations.count == 2)
+        #expect(Set(cancellations) == Set(requests.map(\.id)))
+        for (chat, version) in [first, second] {
+            let thread = try await fixture.store.conversation(id: chat)
+            let reply = try #require(thread?.version(id: version)?.reply)
+            #expect(reply.state == .stopped)
+            #expect(reply.text == partial)
+        }
+        let queued = try await fixture.store.conversation(id: third.0)
+        #expect(queued?.version(id: third.1)?.reply?.state == .stopped)
+    }
+
+    enum FollowUpAction: CaseIterable {
+        case finish, stop, sendNow, remove, stopAll
+
+        var sends: Bool { self != .remove && self != .stopAll }
+        var stops: Bool { self == .stop || self == .sendNow || self == .stopAll }
+    }
+
+    @Test(arguments: FollowUpAction.allCases)
+    func queuedFollowUpSendsAtMostOnceAfterTheCurrentReply(_ action: FollowUpAction) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "First question")
+        let service = Service(hold: true)
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        let partial = "The deck [1], not [9]."
+        try #require(try await eventually { await runner.preview(in: chatID)?.text == partial })
+
+        let draft = AskDraftAttachment(data: Data("Planning notes".utf8), kind: "text")
+        let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
+        let scope = AskScope(shipped: [.dictations])
+        let first = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date, lookIn: scope,
+            attachments: [ref])
+        let second = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Another paragraph", sentAt: date, lookIn: scope)
+        try await runner.queueMessage(in: chatID, version: first, attachments: [draft], model: model)
+        try await runner.queueMessage(in: chatID, version: second, attachments: [], model: model)
+        #expect(await runner.queuedMessage(in: chatID)?.version.text == "Follow-up\n\nAnother paragraph")
+        #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().map(\.id) == [versionID])
+        #expect(try await fixture.store.blob(hash: draft.hash) == nil)
+        #expect(await service.requests.count == 1)
+
+        switch action {
+        case .finish: break
+        case .stop: await runner.stop(chatID: chatID)
+        case .sendNow: await runner.sendNow(in: chatID)
+        case .remove: await runner.removeQueuedMessage(in: chatID)
+        case .stopAll: await runner.stopAll()
+        }
+        await service.completeAll()
+        if action.sends {
+            try #require(try await eventually { await service.requests.count == 2 })
+        }
+        await runner.waitForReply(in: chatID)
+
+        let requests = await service.requests
+        #expect(requests.count == (action.sends ? 2 : 1))
+        let firstRequest = try #require(requests.first)
+        #expect(await service.cancellations == (action.stops ? [firstRequest.id] : []))
+        #expect(await runner.queuedMessage(in: chatID) == nil)
+        let thread = try #require(try await fixture.store.conversation(id: chatID))
+        let original = try #require(thread.version(id: versionID)?.reply)
+        #expect(original.state == (action.stops ? .stopped : .done))
+        #expect(original.text == partial)
+        if action.sends {
+            #expect(thread.selectedPath().map(\.id) == [versionID, first.id])
+            let followUp = try #require(thread.version(id: first.id))
+            #expect(followUp.text == "Follow-up\n\nAnother paragraph")
+            #expect(followUp.attachments == [ref])
+            #expect(followUp.reply?.state == .done)
+            #expect(try await fixture.store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+        } else {
+            #expect(thread.selectedPath().map(\.id) == [versionID])
+            #expect(try await fixture.store.blob(hash: draft.hash) == nil)
+            if action == .stopAll {
+                let restored = await runner.takeRefusedFollowUp(in: chatID, versionID: first.id)
+                #expect(restored?.message.version.text == "Follow-up\n\nAnother paragraph")
+                #expect(restored?.message.attachments.map(\.hash) == [draft.hash])
+            }
+        }
+    }
+
+    @Test @MainActor func switchingVersionsStopsTheReplyWithoutSendingTheQueuedFile() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chatID, previousID) = try await savedQuestion(in: store, text: "First question")
+        var thread = try #require(try await store.conversation(id: chatID))
+        let fork = thread.retry(versionID: previousID, at: date)
+        let active = try #require(fork)
+        try await store.addVersion(turnID: active.turnID, version: active, attachments: [], select: true)
+        let service = Service(hold: true)
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try await runner.enqueue(chatID: chatID, versionID: active.id, model: model)
+        let partial = "The deck [1], not [9]."
+        try #require(
+            try await eventually {
+                session.transcript?.thread.selectedPath().last?.id == active.id && session.preview?.text == partial
+            })
+
+        let bytes = Data("Planning notes".utf8)
+        let draft = AskDraftAttachment(data: bytes, kind: "text")
+        let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
+        let followUp = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date, lookIn: active.lookIn,
+            attachments: [ref])
+        try await runner.queueMessage(
+            in: chatID, version: followUp, attachments: [draft], model: model, afterVersionID: active.id)
+        try #require(try await eventually { session.queuedMessage?.version.id == followUp.id })
+
+        await session.stepVersion(active.id, by: -1)
+        await service.completeAll()
+        await runner.waitForReply(in: chatID)
+        let switched = try #require(try await store.conversation(id: chatID))
+        #expect(switched.selectedPath().map(\.id) == [previousID])
+        #expect(switched.version(id: active.id)?.reply?.state == .stopped)
+        #expect(switched.version(id: active.id)?.reply?.text == partial)
+        #expect(switched.version(id: followUp.id) == nil)
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        #expect(await service.requests.count == 1)
+        try #require(try await eventually { session.refusedFollowUp?.message.version.id == followUp.id })
+        #expect(session.draft.isEmpty)
+        await session.restoreRefusedFollowUp(in: chatID, versionID: followUp.id)
+        #expect(session.draft == followUp.text)
+        #expect(session.draftFiles.map(\.file.reference) == [ref])
+        let restored = try #require(session.draftFiles.first?.file.draft)
+        if case .data(let restoredBytes) = restored.content {
+            #expect(restoredBytes == bytes)
+        } else {
+            Issue.record("The restored attachment lost its in-memory bytes")
+        }
+
+        watch.cancel()
+        await watch.value
+        await store.close()
+        let reopened = try await fixture.reopened()
+        let durable = try await reopened.conversation(id: chatID)
+        #expect(durable?.selectedPath().map(\.id) == [previousID])
+        #expect(durable?.version(id: followUp.id) == nil)
+        await reopened.close()
+    }
+
+    @Test(arguments: [false, true])
+    func stopAllDuringFollowUpSaveKeepsExactlyOneCopy(committed: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let (chatID, versionID) = try await savedQuestion(in: store, text: "First question")
+        let (otherChat, otherVersion) = try await savedQuestion(in: store, text: "Waiting question")
+        let service = Service(hold: true)
+        let gate = AppendGate()
+        let runner = AskRunner(store: store, service: service, tier: .essentials) { chat, parent, version, drafts in
+            if !committed { await gate.hold() }
+            try await store.appendTurn(
+                conversationID: chat, parentVersionID: parent, version: version, attachments: drafts,
+                startsReply: true)
+            if committed { await gate.hold() }
+        }
+        try await runner.enqueue(chatID: chatID, versionID: versionID, model: model)
+        try #require(try await eventually { await service.requests.count == 1 })
+        try await runner.enqueue(chatID: otherChat, versionID: otherVersion, model: model)
+        #expect(try await eventually { await runner.queuePosition(in: otherChat) == 1 })
+        let draft = AskDraftAttachment(data: Data("Planning notes".utf8), kind: "text")
+        let ref = AskAttachmentRef(blobHash: draft.hash, name: "Plan.txt")
+        let followUp = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: date,
+            lookIn: .init(shipped: [.dictations]), attachments: [ref])
+        try await runner.queueMessage(in: chatID, version: followUp, attachments: [draft], model: model)
+        await service.completeAll()
+        let saveHeld = try await eventually { await gate.isHeld }
+        guard saveHeld else {
+            await gate.release()
+            Issue.record("Follow-up append never reached the gate")
+            return
+        }
+        let stop = Task {
+            await runner.stopAll()
+            await service.markStopReturned()
+        }
+        let clearedAdmission = try await eventually { await runner.queuePosition(in: otherChat) == nil }
+        #expect(clearedAdmission)
+        #expect(await !service.stopReturned)
+        let session = await AskSession(store: store, runner: runner, resolveModel: { model })
+        await MainActor.run { session.draft = "A first question sent while Stop All drains" }
+        await session.sendFirst { _ in }
+        await gate.release()
+        await stop.value
+        await runner.waitForReply(in: otherChat)
+
+        let path = try await store.conversation(id: chatID)?.selectedPath()
+        #expect(await runner.queuedMessage(in: chatID) == nil)
+        #expect(path?.map(\.id) == (committed ? [versionID, followUp.id] : [versionID]))
+        #expect(path?.first?.reply?.state == .done)
+        #expect(path?.last?.attachments == (committed ? [ref] : []))
+        #expect((try await store.blob(hash: draft.hash) != nil) == committed)
+
+        #expect(await service.requests.count == 1)
+        #expect(try await store.conversation(id: otherChat)?.version(id: otherVersion)?.reply?.state == .stopped)
+        let firstSend = try #require(await session.transcript?.thread)
+        let savedFirst = try #require(try await store.conversation(id: firstSend.id)?.selectedPath().first)
+        #expect(savedFirst.reply?.state == .stopped)
+        await MainActor.run { session.draft = "" }
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try #require(try await eventually { await session.transcript?.thread.id == chatID })
+        if committed {
+            #expect(await session.refusedFollowUp == nil)
+            #expect(path?.last?.reply?.state == .stopped)
+            #expect(try await store.blobData(hash: draft.hash) == Data("Planning notes".utf8))
+            watch.cancel()
+            await watch.value
+            await store.close()
+            let reopened = try await fixture.reopened()
+            try await retryStoppedQuestion(followUp, in: chatID, store: reopened, service: service)
+            await reopened.close()
+            return
+        }
+
+        try #require(try await eventually { await session.refusedFollowUp?.message.version.id == followUp.id })
+        let pending = try #require(await session.refusedFollowUp)
+        #expect(pending.parentVersionID == versionID)
+        #expect(!pending.canRetry(after: versionID))
+        #expect(pending.message.version.text == followUp.text)
+        #expect(pending.message.attachments.map(\.hash) == [draft.hash])
+        await MainActor.run { session.draft = "New question" }
+        await session.sendFollowUp(in: chatID)
+        #expect(await session.draft == "New question")
+        #expect(try await store.conversation(id: chatID)?.selectedPath().map(\.id) == [versionID])
+        await MainActor.run { session.draft = "" }
+        await session.restoreRefusedFollowUp(in: chatID, versionID: followUp.id)
+        #expect(await session.draft == followUp.text)
+        let restoredRefs = await MainActor.run { session.draftFiles.map(\.file.reference) }
+        #expect(restoredRefs == [ref])
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        watch.cancel()
+        await watch.value
+    }
+
+    @MainActor private func retryStoppedQuestion(
+        _ original: AskVersion, in chatID: String, store: LocalStore, service: Service
+    ) async throws {
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        #expect(try await runner.start() == 0)
+        let session = AskSession(store: store, runner: runner)
+        let watch = Task { await session.watchChat(chatID) }
+        defer { watch.cancel() }
+        try #require(try await eventually { session.transcript?.thread.selectedPath().last?.id == original.id })
+        let transcript = try #require(session.transcript)
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        // The earlier answer has its own Retry. Look only at the final mounted reply.
+        func menus(in view: NSView) -> [NSMenu] {
+            (view.menu.map { [$0] } ?? []) + view.subviews.flatMap { menus(in: $0) }
+        }
+        func retryMenus() -> [NSMenu] {
+            content.layoutSubtreeIfNeeded()
+            return menus(in: content).filter { $0.item(withTitle: "Retry") != nil }
+        }
+        try #require(try await eventually { retryMenus().count == 2 })
+        let menu = try #require(retryMenus().last)
+        let retry = try #require(menu.item(withTitle: "Retry"))
+        let action = try #require(retry.action)
+        #expect(menu.items.filter { $0.title == "Retry" }.count == 1)
+        #expect(NSApp.sendAction(action, to: retry.target, from: retry))
+        try #require(
+            try await eventually {
+                session.transcript?.thread.selectedPath().last?.reply?.state == .searchOnly
+            })
+        await runner.waitForReply(in: chatID)
+        let thread = try #require(try await store.conversation(id: chatID))
+        let retried = try #require(thread.selectedPath().last)
+        #expect(retried.id != original.id)
+        #expect(thread.turns.first { $0.id == original.turnID }?.versions.map(\.id) == [original.id, retried.id])
+        #expect(thread.version(id: original.id)?.reply?.state == .stopped)
+        #expect(thread.version(id: original.id)?.attachments == original.attachments)
+        #expect(retried.text == original.text)
+        #expect(retried.lookIn == original.lookIn)
+        #expect(retried.attachments == original.attachments)
+        let hash = try #require(original.attachments.first?.blobHash)
+        #expect(try await store.blobData(hash: hash) == Data("Planning notes".utf8))
+        #expect(await service.requests.count == 1)
+        watch.cancel()
+        await watch.value
+    }
+
+    @Test(arguments: [false, true])
+    func savedWaitingQuestionSurvivesStopAllOrRelaunch(relaunchBeforeAdmission: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = Service()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let epoch = try await runner.prepareAdmission()
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Saved before admission", sentAt: date,
+            lookIn: .init(shipped: [.dictations]))
+        let chat = try await fixture.store.createConversation(
+            firstVersion: version, attachments: [], at: date, startsReply: true)
+        #expect(try await fixture.store.conversation(id: chat)?.version(id: version.id)?.reply?.state == .waiting)
+        if !relaunchBeforeAdmission {
+            await runner.stopAll()
+            try await runner.enqueue(chatID: chat, versionID: version.id, model: model, epoch: epoch)
+            await runner.waitForReply(in: chat)
+        }
+        await fixture.store.close()
+        let reopened = try await fixture.reopened()
+        let restarted = AskRunner(store: reopened, service: service, tier: .essentials)
+        #expect(try await restarted.start() == (relaunchBeforeAdmission ? 1 : 0))
+        let saved = try #require(try await reopened.conversation(id: chat)?.selectedPath().first)
+        #expect(saved.id == version.id)
+        #expect(saved.reply?.state == .stopped)
+        #expect(await service.requests.isEmpty)
+        await reopened.close()
+    }
+
+    private actor AppendGate {
+        private var opened = false
+        private var continuation: CheckedContinuation<Void, Never>?
+        var isHeld: Bool { continuation != nil }
+
+        func hold() async {
+            guard !opened else { return }
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        func release() {
+            opened = true
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    @Test func startupRecoveryKeepsPartialTextAndMarksItInterrupted() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (chatID, versionID) = try await savedQuestion(in: fixture.store, text: "What did we promise Dev?")
+        let id = try await fixture.store.beginReply(versionID: versionID, at: date)
+        try await fixture.store.updateReplyText(id: id, text: "The surviving words")
+        let runner = AskRunner(store: fixture.store, service: Service(), tier: .essentials)
+        #expect(try await runner.start() == 1)
+        let thread = try await fixture.store.conversation(id: chatID)
+        let reply = try #require(thread?.version(id: versionID)?.reply)
+        #expect(reply.state == .stopped)
+        #expect(reply.text == "The surviving words")
+        let details = try await fixture.store.replyDetails(conversationID: chatID)[versionID]
+        #expect(details?.failure == "interrupted")
+    }
+
+    private func eventually(
+        isolation: isolated (any Actor)? = #isolation, _ predicate: () async -> Bool
+    ) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline {
+            if await predicate() { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+
+    private var model: AskRunner.Model { .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192) }
+
+    private func savedQuestion(in store: LocalStore, text: String) async throws -> (String, String) {
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: text, sentAt: date, lookIn: .init(shipped: [.dictations]))
+        let id = try await store.createConversation(firstVersion: version, attachments: [], at: date)
+        return (id, version.id)
+    }
+
+    private actor Service: AskStreamingService {
+        private(set) var requests: [LLMRequest] = []
+        private(set) var cancellations: [UUID] = []
+        private var hold: Bool
+        private let finalText: String
+        private let withholdCancellation: Bool
+        private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+        private var cancelWaiters: [CheckedContinuation<Void, Never>] = []
+        private var emitLate: (@Sendable () -> Void)?
+        private(set) var stopReturned = false
+
+        init(hold: Bool = false, finalText: String = "The deck [1], not [9].", withholdCancellation: Bool = false) {
+            self.hold = hold
+            self.finalText = finalText
+            self.withholdCancellation = withholdCancellation
+        }
+
+        func streamAsk(
+            _ generation: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void
+        ) async throws -> LLMResult {
+            requests.append(generation)
+            onEvent(.init(requestID: generation.id, sequence: 0, kind: .text("The first draft")))
+            onEvent(.init(requestID: generation.id, sequence: 1, kind: .replaceText("The deck [1], not [9].")))
+            if withholdCancellation {
+                emitLate = { onEvent(.init(requestID: generation.id, sequence: 2, kind: .replaceText("Late event"))) }
+            }
+            if hold {
+                await withCheckedContinuation { waiters[generation.id] = $0 }
+            }
+            return .init(
+                text: finalText, finish: .stop,
+                stats: .init(modelID: generation.expectedModelID ?? HardwareModelTiers.qwen4B))
+        }
+
+        func cancel(requestID: UUID) async {
+            cancellations.append(requestID)
+            if withholdCancellation, hold {
+                await withCheckedContinuation { cancelWaiters.append($0) }
+            }
+            waiters.removeValue(forKey: requestID)?.resume()
+        }
+
+        func emitLateText() { emitLate?() }
+        func markStopReturned() { stopReturned = true }
+
+        func completeAll() {
+            hold = false
+            emitLate = nil
+            for waiter in waiters.values { waiter.resume() }
+            waiters.removeAll()
+            for waiter in cancelWaiters { waiter.resume() }
+            cancelWaiters.removeAll()
+        }
+    }
+}

@@ -55,6 +55,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var coordinator: ResourceCoordinator?
         /// The language models (add-llm-service D16); nil in a test host.
         var languageModels: LanguageModelCoordinator? = nil
+        var ask: AskSettingsHost.Sources? = nil
         var resetOnboarding: @MainActor () -> Void
         var resetSettings: @MainActor () -> Void
         var copyReport: @MainActor () -> Void
@@ -182,7 +183,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Brings the window forward and, when `tab` names a pane, selects it.
-    func show(tab label: String?) {
+    func show(tab label: String?, selectingModel: ModelSpec.ID? = nil) {
+        live.selectedLanguageModel = selectingModel
         let window = window ?? makeLiveWindow()
         if let label, let tabs = window.contentViewController as? NSTabViewController,
             let index = tabs.tabViewItems.firstIndex(where: { $0.label == label })
@@ -192,6 +194,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+
+    var selectedLanguageModel: ModelSpec.ID? { live.selectedLanguageModel }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         undoManager
@@ -225,6 +229,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         isKey = false
+        live.selectedLanguageModel = nil
         updateMeter()
         speechTask?.cancel()
         speechTask = nil
@@ -233,7 +238,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     // MARK: Window
 
     private func makeLiveWindow() -> NSWindow {
-        let panes = [
+        var panes = [
             Tab(label: "General", symbol: "gearshape", view: AnyView(GeneralHost(live: live, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
@@ -248,6 +253,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
         ]
+        if let ask = sources.ask {
+            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(AskSettingsHost(sources: ask))), at: 5)
+        }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
         self.window = window
@@ -493,6 +501,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    var selectedLanguageModel: ModelSpec.ID?
 }
 
 private struct GeneralHost: View {
@@ -597,11 +606,41 @@ private struct ModelsHost: View {
             languageModels: sources.languageModels.map {
                 LanguageModelFacts.live($0, resources: sources.coordinator).input
             },
-            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator)
+            languageActions: LanguageModelActions.make(sources.languageModels, resources: sources.coordinator),
+            selectedLanguageModel: live.selectedLanguageModel
         )
         // Polls the service's status only while the pane shows and the connection is already live (D16).
         .onAppear { sources.languageModels?.setModelsPaneVisible(true) }
         .onDisappear { sources.languageModels?.setModelsPaneVisible(false) }
+    }
+}
+
+struct AskSettingsHost: View {
+    struct Sources {
+        let model: @MainActor () -> String?
+        let getModel: @MainActor () -> Void
+        let storageBytes: @MainActor () async throws -> Int64
+    }
+
+    let sources: Sources
+    @State private var storage: String?
+
+    static func storageLine(_ bytes: Int64) -> String {
+        "Chats use \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this Mac"
+    }
+
+    var body: some View {
+        AskSettingsView(model: sources.model(), storage: storage, getModel: sources.getModel)
+            .task {
+                do {
+                    let bytes = try await sources.storageBytes()
+                    guard !Task.isCancelled else { return }
+                    storage = Self.storageLine(bytes)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    storage = "Chat storage is unavailable."
+                }
+            }
     }
 }
 

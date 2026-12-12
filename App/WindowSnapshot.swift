@@ -3,6 +3,7 @@
     import HaloCore
     import HaloUI
     import ScreenCaptureKit
+    import SwiftUI
 
     /// Debug-only whole-window snapshots: renders each registered window in light and dark to PNG as the window
     /// server composites it, through ScreenCaptureKit's no-consent path for the app's own windows, then exits
@@ -12,7 +13,27 @@
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
         static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
+            (
+                "ask-quit-alert",
+                {
+                    let alert = AskQuit.makeAlert()
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("main-window", { MainWindowController.makeWindow() }),
+            ("ask-model-check-failed", { askModelCheckFailedWindow() }),
+            ("ask-not-enough-memory", { askMemoryRefusalWindow() }),
+            ("ask-citation-play", { askCitationPlayWindow() }),
+            ("ask-all-chats", { askAllChatsWindow() }),
+            (
+                "ask-delete-immediately-alert",
+                {
+                    let alert = MainWindowController.makeDeleteChatAlert(title: "Planning the next release")
+                    alert.layout()
+                    return alert.window
+                }
+            ),
             ("library-shipping-home-timeline", { L.window(L.shipped()) }),
             ("library-shipping-home-list", { L.window(L.shipped(mode: .list)) }),
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
@@ -128,6 +149,7 @@
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
             ("settings-always-on", { S.alwaysOnWindow() }),
+            ("ask-settings-defaults", { S.askDefaultsWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
@@ -136,6 +158,7 @@
             ("settings-models-llm-downloading-lower", { S.modelsWindow(language: LM.downloading, scrollTo: 300) }),
             ("settings-models-llm-checks", { S.modelsWindow(language: LM.checks) }),
             ("settings-models-llm-none", { S.modelsWindow(language: LM.none) }),
+            ("settings-models-ask-get-model", { S.askGetModelWindow() }),
             // Scrolled to Best for this Mac, below the two installed rows.
             ("settings-models-llm-16gb", { S.modelsWindow(language: LM.sixteen, scrollTo: 440) }),
             ("settings-models-llm-8gb", { S.modelsWindow(language: LM.eightGB) }),
@@ -173,6 +196,7 @@
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
+            ("bar-ask-answer-ready", { FloatingBarFixtures.window(.personal(.answerReady(title: "Release plan"))) }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
@@ -242,11 +266,90 @@
             ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
             ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
             ("island-learned", { IslandFixtures.window(B.personal("learned")) }),
+            ("island-ask-answer-ready", { IslandFixtures.window(.answerReady(title: "Release plan")) }),
             ("island-teach-confirm", { IslandFixtures.window(B.personal("teach-confirm")) }),
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
         ]
+
+        private static func askModelCheckFailedWindow() -> NSWindow {
+            askFailureWindow(AskViewInputs.modelCheckFailure(modelID: HardwareModelTiers.qwen9B, recovery: .openModels))
+        }
+
+        private static func askMemoryRefusalWindow() -> NSWindow {
+            askFailureWindow(
+                AskViewInputs.memoryFailure(
+                    modelID: HardwareModelTiers.qwen9B,
+                    refusal: .init(neededBytes: 12_000_000_000, freeBytes: 4_000_000_000), recovery: .tryAgain))
+        }
+
+        private static func askFailureWindow(_ result: AskReplyResult) -> NSWindow {
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+
+            let reply = AskReplyInput(
+                versionID: "fixture", completed: [], open: nil, sources: [], result: result,
+                workLine: "Looked in your dictations · 1 passage in 1 dictation", evidence: [],
+                time: "2:02 PM", timeTooltip: "",
+                spokenText: "Halo", spokenValue: result.notice?.message ?? "", last: true, readAloudAvailable: false,
+                retryAvailable: false, copyAvailable: false)
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        ScrollView {
+                            AskReplyView(
+                                reply: reply, appearance: .init(), recover: { _ in }, perform: { _ in },
+                                selectVersion: { _ in }, citation: { _, _ in }
+                            ).padding(24)
+                        }.background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+                })
+        }
+
+        private static func askCitationPlayWindow() -> NSWindow {
+            let source = AskSourceInput(
+                id: 1, sourceID: "orchard", title: "Orchard plan", symbol: "waveform", time: "2:02 PM")
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 320, height: 150), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.title = "Halo"
+            window.contentView = NSHostingView(
+                rootView: AskCitationPopover(
+                    input: .available(
+                        source: source, words: .init(cited: "The orchard plan was approved."), recordingDuration: "0:14"
+                    ),
+                    play: {}, openInHalo: {}, dismiss: {}
+                ).background(HaloTokens.Color.ground.color.ignoresSafeArea()))
+            return window
+        }
+
+        private static func askAllChatsWindow() -> NSWindow {
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
+            state.select(.section(.ask))
+            state.open(.askChatList)
+            let titles = [
+                "What did I dictate about the orchard?", "Summarize the greenhouse plan",
+                "What changed in the planting schedule?", "Find my notes about pruning",
+                "When did we discuss the irrigation plan?", "What did I say about the harvest?",
+            ]
+            let chats = titles.enumerated().map { index, title in
+                AskChatRowInput(
+                    id: String(index), title: title, updatedAt: now.addingTimeInterval(Double(-index) * 3600))
+            }
+            return MainWindowController.makeWindow(
+                state: state,
+                ownerView: { item in
+                    guard item == .section(.ask) else { return nil }
+                    return AnyView(
+                        AskChatListView(chats: chats, now: now, open: { _ in }, moveToTrash: { _ in })
+                            .toolbar {
+                                ToolbarItem(placement: .navigation) { Button("Back", systemImage: "chevron.left") {} }
+                            })
+                })
+        }
 
         private static func legal(_ name: String) -> String {
             LegalBundle.markdown(name) ?? "# \(name)\n\nThis document isn't in this copy of Halo."

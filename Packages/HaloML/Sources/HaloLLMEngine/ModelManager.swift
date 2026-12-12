@@ -18,6 +18,12 @@ public enum LLMRequestKind: Sendable {
 /// while higher-priority work waits or memory pressure pauses background work, keeps its KV cache and resumes first
 /// among background jobs. A path that unloads a model first cancels the jobs bound to it, so no job resumes against
 /// a released model; jobs that had not started run on the model loaded when they start.
+///
+/// Interactive jobs share the token round robin (add-ask D5): at a step boundary a job that has run its quantum
+/// (one prefill step or 16 decode steps since it last acquired) yields to another waiting interactive job and
+/// requeues at the back of its class, keeping its own KV cache. Each admitted generation reserves its peak until it
+/// ends, and admission subtracts the part of other reservations not yet allocated, so concurrent streams never
+/// overcommit; an interactive job that waits for memory while another interactive job runs waits without the token.
 public actor ModelManager {
     public struct Environment: Sendable {
         public var loader: any ModelLoading
@@ -33,6 +39,7 @@ public actor ModelManager {
         public var sleep: @Sendable (Duration) async throws -> Void
         public var exit: @Sendable (Int32) -> Void
         public var thermalState: @Sendable () -> ProcessInfo.ThermalState
+        var generationDiagnostic: (@Sendable (String) -> Void)? = nil
 
         public init(
             loader: any ModelLoading, verifier: ServiceVerifier, memory: any MemoryProbe,
@@ -71,6 +78,8 @@ public actor ModelManager {
     /// An interactive generation waits this long for memory (D6).
     public static let interactiveMemoryWait: Duration = .seconds(30)
     static let memoryPoll: Duration = .seconds(1)
+    /// Decode steps an interactive job runs before it yields to another waiting interactive job (add-ask D5).
+    static let decodeQuantum = 16
     /// The longest reply a request may ask for: the catalog models' 262,144-token context.
     static let maxReplyTokens = 262_144
     public static let lastExitKey = "llm.lastExit"
@@ -92,6 +101,18 @@ public actor ModelManager {
         let cancel: @Sendable () -> Void
         /// The epoch of the model a started job runs on.
         var epoch: Int?
+        /// A streaming generation's event sink (add-ask D4).
+        var events: (@Sendable (LLMStreamEvent.Kind) -> Void)?
+        /// The progress when the job last acquired the token; its quantum counts from here (add-ask D5).
+        var quantumMark = GenerationProgress()
+    }
+
+    /// An admitted generation's memory (add-ask D5): its predicted peak, of which `allocated` is already in use.
+    private struct Reservation {
+        let peak: Int64
+        let kvBytesPerToken: Int64
+        let interactive: Bool
+        var allocated: Int64 = 0
     }
 
     private struct Loaded {
@@ -111,6 +132,7 @@ public actor ModelManager {
     private var holder: UUID?
     private var waiters: [Waiter] = []
     private var jobs: [UUID: Job] = [:]
+    private var reservations: [UUID: Reservation] = [:]
     private var backgroundPaused = false
     private var normalTimer: Task<Void, Never>?
 
@@ -197,18 +219,46 @@ public actor ModelManager {
     }
 
     /// Called by a running job at each step boundary. A background job yields the token while higher-priority work
-    /// waits or background work is paused, then waits for it again; it is cancelled if its model was unloaded.
-    private func yieldIfPreempted(jobID: UUID, background: Bool, step: Int) async throws -> Bool {
-        guard background, backgroundPaused || waiters.contains(where: { $0.priority > .background }) else {
-            return false
+    /// waits or background work is paused, then waits for it again ahead of other background work. An interactive
+    /// job yields when another interactive job waits and its quantum is used, then waits at the back of its class
+    /// (add-ask D5). Either is cancelled if its model was unloaded meanwhile.
+    private func yieldIfPreempted(jobID: UUID, background: Bool, progress: GenerationProgress) async throws -> Bool {
+        if let reservation = reservations[jobID] {
+            reservations[jobID]?.allocated = reservation.kvBytesPerToken * Int64(progress.tokens)
         }
-        HaloLog.llm.notice("llm preempted background step=\(step)")
-        release(jobID)
-        try await acquire(jobID, .background, front: true)
+        if background {
+            guard backgroundPaused || waiters.contains(where: { $0.priority > .background }) else { return false }
+            HaloLog.llm.notice("llm preempted background step=\(progress.steps)")
+            jobs[jobID]?.events?(.phase(.waitingForTurn))
+            release(jobID)
+            try await acquire(jobID, .background, front: true)
+        } else {
+            guard waiters.contains(where: { $0.priority == .interactive }), let mark = jobs[jobID]?.quantumMark,
+                progress.prefillSteps > mark.prefillSteps
+                    || progress.decodeSteps - mark.decodeSteps >= Self.decodeQuantum
+            else { return false }
+            jobs[jobID]?.events?(.phase(.waitingForTurn))
+            release(jobID)
+            try await acquire(jobID, .interactive)
+            jobs[jobID]?.quantumMark = progress
+        }
         guard let epoch = jobs[jobID]?.epoch, isResident(epoch) else { throw CancellationError() }
-        HaloLog.llm.notice("llm resumed")
+        if background { HaloLog.llm.notice("llm resumed") }
         return true
     }
+
+    /// Reserved bytes not yet allocated, of every admitted generation but `id`.
+    private func outstandingReservations(excluding id: UUID?) -> Int64 {
+        reservations.reduce(0) { sum, entry in
+            entry.key == id ? sum : sum + max(0, entry.value.peak - entry.value.allocated)
+        }
+    }
+
+    /// The sum of admitted generations' peaks; tests check it never exceeds free memory minus the margin.
+    var reservedBytes: Int64 { reservations.values.reduce(0) { $0 + $1.peak } }
+
+    /// Jobs waiting for the token; tests wait for a queue to form.
+    var waitingJobs: Int { waiters.count }
 
     /// Runs `body` as a cancellable job, tracked for `cancel`, unload, pressure and the XPC transaction.
     private func runJob<T: Sendable>(id: UUID, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
@@ -290,25 +340,34 @@ public actor ModelManager {
     }
 
     /// Generates one reply. Cancellation (by `cancel`, an unload, critical pressure or the caller) returns finish
-    /// `.cancelled`.
-    public func generate(_ request: LLMRequest) async throws -> LLMResult {
-        try await generate(request) { tokenizer in
-            try tokenizer.render(
-                request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
-        }
+    /// `.cancelled`. `events`, when set, gets the phase changes and the text as it is written (add-ask D4).
+    public func generate(
+        _ request: LLMRequest, privateDiagnostics: Bool = false,
+        events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
+    ) async throws -> LLMResult {
+        try await generate(
+            request,
+            render: { tokenizer in
+                try tokenizer.render(
+                    request.messages.map { ["role": $0.role.rawValue, "content": $0.content] }, tools: nil)
+            }, privateDiagnostics: privateDiagnostics, events: events)
     }
 
     /// Generates one reply to the prompt `render` builds on the model's tokenizer. The gate runner (D15) renders
     /// tool schemas and tool turns this way; the contract's requests render their messages without tools.
     func generate(
-        _ request: LLMRequest, render: @escaping @Sendable (any ChatTemplateTokenizer) throws -> [Int]
+        _ request: LLMRequest, render: @escaping @Sendable (any ChatTemplateTokenizer) throws -> [Int],
+        privateDiagnostics: Bool = false,
+        events: (@Sendable (LLMStreamEvent.Kind) -> Void)? = nil
     ) async throws -> LLMResult {
         switch request.role {
         case .embeddings, .cleanup: throw LLMServiceError.unsupportedRole
         case .agent, .rewrite, .notes: break
         }
         do {
-            return try await runJob(id: request.id) { [self] in try await generateHoldingToken(request, render: render)
+            return try await runJob(id: request.id) { [self] in
+                try await generateHoldingToken(
+                    request, render: render, privateDiagnostics: privateDiagnostics, events: events)
             }
         } catch is CancellationError {
             return .cancelled(modelID: selection?.id ?? "")
@@ -320,13 +379,32 @@ public actor ModelManager {
     }
 
     private func generateHoldingToken(
-        _ request: LLMRequest, render: (any ChatTemplateTokenizer) throws -> [Int]
+        _ request: LLMRequest, render: (any ChatTemplateTokenizer) throws -> [Int],
+        privateDiagnostics: Bool,
+        events: (@Sendable (LLMStreamEvent.Kind) -> Void)?
     ) async throws -> LLMResult {
         let interactive = request.role.isInteractive
+        jobs[request.id]?.events = events
+        if holder != nil || !waiters.isEmpty { events?(.phase(.waitingForTurn)) }
         try await acquire(request.id, interactive ? .interactive : .background)
-        defer { release(request.id) }
+        defer {
+            reservations[request.id] = nil
+            release(request.id)
+        }
         let loadStart = env.now()
-        let (target, loaded) = try await model(for: request.role)
+        let willLoad: () -> Void = { events?(.phase(.loading(fraction: 0))) }
+        let (target, loaded): (Loaded, Bool)
+        if request.role == .agent, let expected = request.expectedModelID {
+            (target, loaded) = try await askModel(id: expected, willLoad: willLoad)
+        } else {
+            if let expected = request.expectedModelID, expected != (main?.spec.id ?? selection?.id) {
+                throw LLMServiceError.loadFailed("model changed")
+            }
+            (target, loaded) = try await model(for: request.role, willLoad: willLoad)
+        }
+        if let expected = request.expectedModelID, target.spec.id != expected {
+            throw LLMServiceError.loadFailed("model changed")
+        }
         let loadMilliseconds = loaded ? (env.now() - loadStart).milliseconds : 0
         jobs[request.id]?.epoch = target.epoch
         let prompt = try render(target.model.tokenizer)
@@ -338,7 +416,7 @@ public actor ModelManager {
         try await admit(
             peak: kv * Int64(context)
                 + FitEstimator.prefillTransient(stepTokens: step, context: context, kvBytesPerToken: kv),
-            interactive: interactive, id: request.id)
+            interactive: interactive, id: request.id, reservingKVBytesPerToken: kv)
         guard isResident(target.epoch) else { throw CancellationError() }
 
         let parameters = GenerationParameters(
@@ -346,8 +424,13 @@ public actor ModelManager {
             stepTokens: interactive ? Generator.interactiveStepTokens : nil,
             seedMsPerToken: calibration.seed(for: target.spec)?.prefillMsPerToken ?? Generator.defaultSeedMsPerToken)
         env.mlx.resetPeak()
+        let tokenizer = target.model.tokenizer
+        let stream = events.map { send in
+            GenerationStream(decode: { tokenizer.decode(tokenIds: $0, skipSpecialTokens: false) }, send: send)
+        }
         let output = try await generator(jobID: request.id, background: !interactive).run(
-            runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters)
+            runner: target.model.makeRunner(temperature: request.temperature), prompt: prompt, parameters: parameters,
+            stream: stream, privateDiagnostics: privateDiagnostics)
         if prompt.count > MemoryPolicy.clearCacheAbovePromptTokens { env.mlx.clearCache() }
         noteActivity(on: target)
 
@@ -357,26 +440,76 @@ public actor ModelManager {
             timeToFirstTokenMilliseconds: output.timeToFirstTokenMilliseconds,
             prefillTokensPerSecond: output.prefillTokensPerSecond, decodeTokensPerSecond: output.decodeTokensPerSecond,
             peakBytes: env.mlx.peakBytes(), preemptions: output.preemptions, guardWaits: output.guardWaits)
-        HaloLog.llm.notice(
-            "llm generate model=\(target.spec.id, privacy: .public) role=\(request.role.rawValue, privacy: .public) finish=\(output.finish.rawValue, privacy: .public) promptTokens=\(prompt.count) generatedTokens=\(output.tokens.count) ttftMs=\(stats.timeToFirstTokenMilliseconds) preemptions=\(output.preemptions) guardWaits=\(output.guardWaits)"
-        )
+        if !privateDiagnostics {
+            let line =
+                "llm generate model=\(target.spec.id) role=\(request.role.rawValue) finish=\(output.finish.rawValue) "
+                + "promptTokens=\(prompt.count) generatedTokens=\(output.tokens.count) "
+                + "ttftMs=\(stats.timeToFirstTokenMilliseconds) preemptions=\(output.preemptions) guardWaits=\(output.guardWaits)"
+            env.generationDiagnostic?(line)
+            HaloLog.llm.notice("\(line, privacy: .public)")
+        }
         if output.finish == .cancelled { throw CancellationError() }
         let text = target.model.tokenizer.decode(tokenIds: output.tokens, skipSpecialTokens: false)
         return LLMResult(text: text, finish: output.finish, stats: stats)
     }
 
     private func generator(jobID: UUID, background: Bool) -> Generator {
-        Generator(
+        var generator = Generator(
             gate: env.gate,
-            yieldIfPreempted: { [weak self] step in
-                try await self?.yieldIfPreempted(jobID: jobID, background: background, step: step) ?? false
+            yieldIfPreempted: { [weak self] progress in
+                try await self?.yieldIfPreempted(jobID: jobID, background: background, progress: progress) ?? false
             }, now: env.now, thermalState: env.thermalState)
+        generator.generationDiagnostic = env.generationDiagnostic
+        return generator
+    }
+
+    /// Resolve and bind a qualified Ask request while holding the scheduler token, not in a separate RPC.
+    private func askModel(id: ModelSpec.ID, willLoad: () -> Void) async throws -> (Loaded, Bool) {
+        if second?.spec.id == id { return try await model(for: .agent, willLoad: willLoad) }
+        if main == nil, selection == nil,
+            let spec = ModelRegistry.languageModels.first(where: { $0.id == id })
+        {
+            selection = spec
+        }
+        if id == (main?.spec.id ?? selection?.id) {
+            if borrowing, let epoch = second?.epoch, jobs.values.contains(where: { $0.epoch == epoch }) {
+                throw LLMServiceError.loadFailed("model busy")
+            }
+            return try await model(for: .agent, preferSecond: false, willLoad: willLoad)
+        }
+        guard let spec = ModelRegistry.languageModels.first(where: { $0.id == id }) else {
+            throw LLMServiceError.loadFailed("model changed")
+        }
+        let memoryBytes = env.memory.memoryBytes
+        let free = env.memory.freeBytes() - outstandingReservations(excluding: nil)
+        let mainBytes = main.map { predictedBytes($0.spec, context: FitEstimator.notesContext) } ?? 0
+        let secondBytes = predictedBytes(spec, context: FitEstimator.agentContext)
+        let plan = ResidencyPlanner.plan(
+            memoryBytes: memoryBytes,
+            budgetBytes: LLMBudget.bytes(memoryBytes: memoryBytes, workingSetBytes: env.memory.workingSetBytes),
+            mainBytes: mainBytes, secondBytes: secondBytes, freeBytes: free)
+        let borrow = borrowing || (plan == .borrow && main != nil)
+        let evicted = [second, borrow ? main : nil].compactMap { $0?.epoch }
+        guard !jobs.values.contains(where: { $0.epoch.map(evicted.contains) == true }) else {
+            throw LLMServiceError.loadFailed("model busy")
+        }
+        let needed = predictedBytes(spec, context: 0)
+        let available = free + (borrow ? main?.model.bytes ?? 0 : 0)
+        guard plan != .refused, Admission.admits(freeBytes: available, peakBytes: needed, memoryBytes: memoryBytes)
+        else { throw LLMServiceError.notEnoughMemory(neededBytes: needed, freeBytes: available) }
+        willLoad()
+        _ = try await loadSecond(spec, borrow: borrow, initiator: .owner)
+        guard let second else { throw LLMServiceError.loadFailed("no matching model") }
+        return (second, true)
     }
 
     /// The model a role runs on: `agent` uses a second model when one is active; everything else the main slot,
-    /// ending a borrow and loading the selection when needed. Holds the token. True when it loaded.
-    private func model(for role: ModelRole) async throws -> (Loaded, Bool) {
-        if role == .agent, let second {
+    /// ending a borrow and loading the selection when needed. Holds the token. True when it loaded; `willLoad` runs
+    /// before a load of the selection starts.
+    private func model(
+        for role: ModelRole, preferSecond: Bool = true, willLoad: () -> Void = {}
+    ) async throws -> (Loaded, Bool) {
+        if role == .agent, preferSecond, let second {
             lastSecondRequest = env.now()
             return (second, false)
         }
@@ -390,6 +523,7 @@ public actor ModelManager {
             cancelJobs(boundTo: checking.epoch)
             endCheck(checking.epoch)
         }
+        willLoad()
         try await admit(peak: predictedBytes(selection, context: 0), interactive: true, id: nil)
         await env.gate.waitUntilOpen()
         try Task.checkCancellation()
@@ -411,18 +545,35 @@ public actor ModelManager {
             context: context)
     }
 
-    /// Waits until free plus inactive memory covers `peak` plus the margin; interactive work gives up after 30 s.
-    /// Background work (`id` set) waits without the token, so interactive and control work run meanwhile.
-    private func admit(peak: Int64, interactive: Bool, id: UUID?) async throws {
+    /// Waits until free plus inactive memory, less the unallocated part of other generations' reservations, covers
+    /// `peak` plus the margin; interactive work gives up after 30 s. Background work (`id` set) waits without the
+    /// token, so interactive and control work run meanwhile; so does an interactive generation while another
+    /// interactive generation holds a reservation, which keeps writing (add-ask D5). With
+    /// `reservingKVBytesPerToken`, an admitted generation reserves `peak` until it ends.
+    private func admit(
+        peak: Int64, interactive: Bool, id: UUID?, reservingKVBytesPerToken kv: Int64? = nil
+    ) async throws {
         let deadline = env.now() + Self.interactiveMemoryWait
+        var announced = false
         while true {
-            let free = env.memory.freeBytes()
-            if Admission.admits(freeBytes: free, peakBytes: peak, memoryBytes: env.memory.memoryBytes) { return }
+            let free = env.memory.freeBytes() - outstandingReservations(excluding: id)
+            if Admission.admits(freeBytes: free, peakBytes: peak, memoryBytes: env.memory.memoryBytes) {
+                if let id, let kv {
+                    reservations[id] = Reservation(peak: peak, kvBytesPerToken: kv, interactive: interactive)
+                }
+                return
+            }
             if interactive, env.now() >= deadline {
                 throw LLMServiceError.notEnoughMemory(neededBytes: peak, freeBytes: free)
             }
-            if !interactive, let id {
+            if let id, !announced {
+                announced = true
+                jobs[id]?.events?(.phase(.waitingForMemory))
+            }
+            if let id, !interactive {
                 try await waitWithoutToken(Self.memoryPoll, id: id)
+            } else if let id, reservations.contains(where: { $0.key != id && $0.value.interactive }) {
+                try await waitWithoutToken(Self.memoryPoll, id: id, priority: .interactive)
             } else {
                 try await env.sleep(Self.memoryPoll)
             }
@@ -814,11 +965,12 @@ public actor ModelManager {
         return loaded
     }
 
-    /// Releases the token for `duration`, then waits for it again ahead of other background work.
-    private func waitWithoutToken(_ duration: Duration, id: UUID) async throws {
+    /// Releases the token for `duration`, then waits for it again: background work ahead of other background work,
+    /// interactive work at the back of its class (add-ask D5).
+    private func waitWithoutToken(_ duration: Duration, id: UUID, priority: Priority = .background) async throws {
         release(id)
         try await env.sleep(duration)
-        try await acquire(id, .background, front: true)
+        try await acquire(id, priority, front: priority == .background)
     }
 
     /// Unloads the model loaded only for the check on `epoch`; a model the check found resident stays.

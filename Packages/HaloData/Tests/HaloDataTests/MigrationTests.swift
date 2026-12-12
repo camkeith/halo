@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import GRDB
+import HaloCore
 import Testing
 
 @testable import HaloData
@@ -11,7 +12,12 @@ import Testing
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
-    private let identifiers = ["v1", "v2", "v3", "v4-library-views", "v5-personalization"]
+    private let v6Digest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
+    private let identifiers = ["v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-ask"]
+    private let askTables = [
+        "ask_conversation", "ask_turn", "ask_version", "ask_reply", "ask_source", "ask_blob",
+        "ask_version_attachment",
+    ]
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
         "dictation_replacement",
@@ -56,12 +62,98 @@ import Testing
         #expect(hash == v5Digest)
     }
 
+    @Test func v6TextMatchesThePin() throws {
+        let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/v6-ask.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == v6Digest)
+        let text = try #require(String(data: data, encoding: .utf8))
+        #expect(text.contains("INSERT INTO ask_fts(ask_fts, rank) VALUES('secure-delete', 1);"))
+    }
+
+    @Test func ordinaryLibraryOpensWithoutTheProvisionalAskSchema() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let hasAskTables = try await store.withDatabase { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name GLOB 'ask_*')")
+        }
+        #expect(hasAskTables == false)
+        let now = Date()
+        let dictation = try await store.insertDictation(
+            rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
+        let note = try await store.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
+        try await store.trashNote(id: note, at: now)
+        await store.close()
+
+        let reopened = LocalStore(root: fixture.root, keys: fixture.keys)
+        try await reopened.open()
+        #expect(try await reopened.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        #expect(try await reopened.dictationRawText(id: dictation) == "owner library marker")
+        #expect(try await reopened.trashRows().map(\.id) == [note])
+        try await reopened.emptyTrash()
+        #expect(try await reopened.trashRows().isEmpty)
+    }
+
+    @Test func aV5StoreRunsV6AskOnceAndKeepsItsRows() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let dictation = try await old.insertDictation(
+            rawText: "before ask", cleanedText: "Before ask.", bundleID: nil, createdAt: Date())
+        let note = try await old.insertNote(title: "Kept", body: "note before ask", createdAt: Date())
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        await store.close()
+        let again = fixture.store()
+        try await again.open()
+        #expect(try await again.migrationIdentifiers() == identifiers)
+        #expect(try await again.dictationRawText(id: dictation) == "before ask")
+        #expect(try await again.noteBody(id: note) == "note before ask")
+        let tables = askTables
+        let counts = try await again.withDatabase { db in
+            try tables.map { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \($0)") ?? -1 }
+        }
+        #expect(counts == Array(repeating: 0, count: tables.count))
+    }
+
+    @Test func aStreamingFlushDoesNotTouchTheChatIndex() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let when = Date(timeIntervalSince1970: 1_796_000_000)
+        let version = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "what did I promise", sentAt: when,
+            lookIn: AskScope(shipped: [.dictations]))
+        let chat = try await store.createConversation(firstVersion: version, attachments: [], at: when)
+        let reply = try await store.beginReply(versionID: version.id, at: when)
+        let indexed = { () async throws -> String? in
+            try await store.withDatabase { db in
+                try String.fetchOne(db, sql: "SELECT halo_words FROM ask_fts")
+            }
+        }
+        try await store.updateReplyText(id: reply, text: "zanzibarflush partial")
+        #expect(try await indexed() == nil)
+        #expect(try await store.search(.chat, query: "zanzibarflush").isEmpty)
+        try await store.finishReply(
+            id: reply, state: .done, text: "zanzibarflush final", modelID: nil, durationMs: 10, sources: [], at: when)
+        #expect(try await indexed() == "zanzibarflush final")
+        #expect(try await store.search(.chat, query: "zanzibarflush") == [chat])
+    }
+
     @Test func aV4DictationMigratesToV5WithEmptyPersonalization() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
         let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
         try await old.open()
-        #expect(try await old.migrationIdentifiers() == Array(identifiers.dropLast()))
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(4)))
         let id = try await old.insertDictation(
             rawText: "before personalization", cleanedText: "Before personalization.", bundleID: nil,
             createdAt: Date())

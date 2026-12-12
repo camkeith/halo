@@ -115,7 +115,7 @@ public struct OverlayCatalog: Sendable {
 
     public init(snapshot: LibrarySnapshot, registry: LibrarySectionRegistry) {
         // Dictations have no title; search finds them.
-        items = snapshot.items(of: registry.visibleKinds.subtracting([.dictation]))
+        items = snapshot.items(of: registry.kinds(in: .home).subtracting([.dictation]))
         folders = registry.shipped.contains(.folders) ? snapshot.folders : []
         tags = registry.shipped.contains(.tags) ? snapshot.tags : []
     }
@@ -150,7 +150,7 @@ public struct CommandOverlayState: Sendable {
     /// dictations alone, which have no title, typed words end in "Search for ...".
     public var prompt: String {
         guard mode == .palette else { return "Open a note, folder or tag" }
-        let titled = !context.registry.visibleKinds.subtracting([.dictation]).isEmpty
+        let titled = !context.registry.kinds(in: .home).subtracting([.dictation]).isEmpty
         return titled ? "Type a command or a title" : "Type a command or search"
     }
 

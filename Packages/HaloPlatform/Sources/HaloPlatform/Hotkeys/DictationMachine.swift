@@ -30,6 +30,8 @@ public enum MachineInput: Sendable, Equatable {
     case pause
     /// The Toggle Dictation chord, or Start or Stop Dictation in the menu.
     case toggle
+    case finishComposer
+    case cancelComposer(SessionNumber)
     /// The target read found a focused secure text field for this session.
     case secureFieldDetected(SessionNumber)
     /// The microphone went away during the session.
@@ -188,6 +190,13 @@ public struct DictationMachine: Sendable {
         case .toggle:
             if let active, active.session.mode != .pushToTalk { return finish(holding: nil) }
             return active == nil ? start(.toggle, chord: false, at: time) : []
+        case .finishComposer:
+            return active == nil ? [] : finish(holding: nil)
+        case .cancelComposer(let id):
+            if active?.session.id == id { return escape(at: time) }
+            guard let index = finalizing.firstIndex(of: id) else { return [] }
+            finalizing.remove(at: index)
+            return [.cancelKeepingTranscript(id), .signal(.settled(id, .cancelled))]
         case .secureFieldDetected(let id):
             guard let active, active.session.id == id, !active.session.isPaused else { return [] }
             return drop(.cancel(id), outcome: .failed(.notInserted(.secureField, appName: nil)))

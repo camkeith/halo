@@ -232,6 +232,7 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
     let exits: Recorder<Int32>
     /// One entry each time the manager cleared MLX's cache.
     let cacheClears: Recorder<Bool>
+    let generationDiagnostics = Recorder<String>()
     let manager: ModelManager
 
     init(
@@ -261,21 +262,22 @@ final class Harness: @unchecked Sendable {  // Immutable after init; UserDefault
         self.loader = loader
         let cacheClears = Recorder<Bool>()
         self.cacheClears = cacheClears
-        manager = ModelManager(
-            environment: ModelManager.Environment(
-                loader: loader,
-                verifier: verifier
-                    ?? ServiceVerifier(
-                        root: FileManager.default.temporaryDirectory.appending(path: "HaloLLMEngineTests-\(UUID())"),
-                        hash: { _, _, _ in }),
-                memory: memory, transaction: transaction, gate: gate,
-                mlx: MLXMemoryHooks(clearCache: { cacheClears.append(true) }),
-                machine: MachineInfo(chip: "Test", memoryGB: 48),
-                defaults: ServiceDefaults(defaults), now: now, sleep: sleep,
-                exit: { code in
-                    onExit()
-                    exits.append(code)
-                }))
+        var environment = ModelManager.Environment(
+            loader: loader,
+            verifier: verifier
+                ?? ServiceVerifier(
+                    root: FileManager.default.temporaryDirectory.appending(path: "HaloLLMEngineTests-\(UUID())"),
+                    hash: { _, _, _ in }),
+            memory: memory, transaction: transaction, gate: gate,
+            mlx: MLXMemoryHooks(clearCache: { cacheClears.append(true) }),
+            machine: MachineInfo(chip: "Test", memoryGB: 48),
+            defaults: ServiceDefaults(defaults), now: now, sleep: sleep,
+            exit: { code in
+                onExit()
+                exits.append(code)
+            })
+        environment.generationDiagnostic = { [generationDiagnostics] in generationDiagnostics.append($0) }
+        manager = ModelManager(environment: environment)
     }
 
     func residency() async -> [String: ModelSlot] {

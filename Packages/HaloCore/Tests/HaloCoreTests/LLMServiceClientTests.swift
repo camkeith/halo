@@ -7,7 +7,7 @@ import os
 /// What one fake connection received, in order.
 private enum LLMEvent: Equatable, Sendable {
     case guardState(held: Bool, sequence: UInt64)
-    case status, activate, generate, quickCheck, speedCheck, unload
+    case status, activate, generate, generateStreaming, quickCheck, speedCheck, unload
     case cancel(String)
     case pressure(String)
 }
@@ -15,14 +15,26 @@ private enum LLMEvent: Equatable, Sendable {
 /// Answers the LLM interface from fixed data and records what arrives on its connection.
 private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable {
     static let hang = "hang"
+    static let replyBeforeTail = "reply before tail"
+    static let rewrittenDecode = "rewritten decode"
     static let status = LLMServiceStatus(
         memoryBytes: 48 * HardwareModelTiers.gibibyte, workingSetBytes: 40_201_000_000, freeBytes: 30_000_000_000)
 
     let events = OSAllocatedUnfairLock(initialState: [LLMEvent]())
     let invalidateOnStatus: OSAllocatedUnfairLock<Bool>
+    /// A streaming reply waits (up to 5 s) until this is true. NSXPC hands a client's incoming messages and its
+    /// replies to different queues, so a reply sent right after events may overtake them; the test holds the reply
+    /// until its handler saw the events, so the check is about the client's routing, not about that race.
+    let streamReplyWhen: (@Sendable () -> Bool)?
+    let streamFinish: LLMFinish
 
-    init(invalidateOnStatus: OSAllocatedUnfairLock<Bool>) {
+    init(
+        invalidateOnStatus: OSAllocatedUnfairLock<Bool>, streamReplyWhen: (@Sendable () -> Bool)? = nil,
+        streamFinish: LLMFinish = .stop
+    ) {
         self.invalidateOnStatus = invalidateOnStatus
+        self.streamReplyWhen = streamReplyWhen
+        self.streamFinish = streamFinish
     }
 
     private func record(_ event: LLMEvent) {
@@ -75,6 +87,46 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
         Self.send(LLMReply.value(result), to: reply)
     }
 
+    /// "stream" sends a phase, two text events with a repeated sequence between them, then replies "Hello";
+    /// `hang` sends one text event and drops the connection (add-ask D4).
+    func generateStreaming(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record(.generateStreaming)
+        guard let request = try? LLMRequest(jsonData: request) else {
+            Self.send(LLMReply<LLMResult>.failure(.malformedSpec), to: reply)
+            return
+        }
+        let connection = NSXPCConnection.current()
+        let sink = connection?.remoteObjectProxy as? any HaloLLMStreamSinkXPC
+        let send = { (sequence: Int, kind: LLMStreamEvent.Kind) in
+            let event = LLMStreamEvent(requestID: request.id, sequence: sequence, kind: kind)
+            sink?.deliver((try? event.jsonData()) ?? Data())
+        }
+        if request.messages.first?.content == Self.hang {
+            send(1, .text("Hel"))
+            connection?.invalidate()
+            return
+        }
+        send(1, .phase(.prefill))
+        send(2, .text("Hel"))
+        send(2, .text("stale"))
+        let rewrites = request.messages.first?.content == Self.rewrittenDecode
+        if rewrites {
+            send(3, .replaceText("not a final reply"))
+        }
+        if request.messages.first?.content != Self.replyBeforeTail, !rewrites {
+            send(3, .text("lo"))
+        }
+        let result = LLMResult(
+            text: rewrites ? "Hi" : "Hello", finish: streamFinish,
+            stats: LLMStats(modelID: "fake", generatedTokens: 2))
+        let ready = streamReplyWhen ?? { true }
+        DispatchQueue.global().async {
+            let deadline = Date().addingTimeInterval(5)
+            while !ready(), Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+            Self.send(LLMReply.value(result), to: reply)
+        }
+    }
+
     func cancel(requestID: String) {
         record(.cancel(requestID))
     }
@@ -101,6 +153,13 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
     func simulatePressure(level: String) {
         record(.pressure(level))
     }
+}
+
+/// Collects one request's stream events.
+private final class EventLog: Sendable {
+    private let events = OSAllocatedUnfairLock(initialState: [LLMStreamEvent]())
+    var all: [LLMStreamEvent] { events.withLock { $0 } }
+    var handler: @Sendable (LLMStreamEvent) -> Void { { event in self.events.withLock { $0.append(event) } } }
 }
 
 /// Gives each accepted connection its own recording responder, so the tests count connections.
@@ -267,6 +326,110 @@ private func eventually(_ condition: () async -> Bool) async -> Bool {
                 .guardState(held: false, sequence: 2), .status,
             ])
         #expect(await eventually { await sleeper.waiting == 0 })
+    }
+
+    /// The production delegate with the sink factory, as `HaloLLM.xpc` builds it (add-ask D4).
+    private static func serveStreaming(
+        finish: LLMFinish = .stop, replyWhen: (@Sendable () -> Bool)? = nil
+    ) -> (ServiceListenerDelegate, NSXPCListener) {
+        let delegate = ServiceListenerDelegate(
+            responder: RecordingLLMResponder(
+                invalidateOnStatus: OSAllocatedUnfairLock(initialState: false), streamReplyWhen: replyWhen,
+                streamFinish: finish),
+            makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
+            makeRemoteInterface: { NSXPCInterface(with: HaloLLMStreamSinkXPC.self) })
+        return (delegate, startListener(delegate))
+    }
+
+    @Test func streamEventsArriveInOrderBeforeTheReplyAndARepeatIsDropped() async throws {
+        let log = EventLog()
+        let (delegate, listener) = Self.serveStreaming(replyWhen: { log.all.last?.sequence == 3 })
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let request = LLMRequest(role: .agent, messages: [LLMMessage(role: .user, content: "stream")], maxTokens: 8)
+
+        let result = try await client.generateStreaming(request, onEvent: log.handler)
+
+        // The handler stops at return, so whatever it holds now arrived before the reply.
+        let events = log.all
+        #expect(events.map(\.sequence) == [1, 2, 3])
+        #expect(events.allSatisfy { $0.requestID == request.id })
+        #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel"), .text("lo")])
+        #expect(result.text == "Hello")
+        #expect(result.finish == .stop)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test(arguments: [LLMFinish.stop, .length, .cancelled])
+    func terminalReplyCompletesTextOnlyForSuccessfulFinishes(_ finish: LLMFinish) async throws {
+        let log = EventLog()
+        let (delegate, listener) = Self.serveStreaming(finish: finish, replyWhen: { log.all.last?.sequence == 2 })
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let request = LLMRequest(
+            role: .agent, messages: [LLMMessage(role: .user, content: RecordingLLMResponder.replyBeforeTail)],
+            maxTokens: 8)
+
+        let result = try await client.generateStreaming(request, onEvent: log.handler)
+
+        #expect(result.finish == finish)
+        #expect(result.text == "Hello")
+        let events = log.all
+        if finish == .cancelled {
+            #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel")])
+            #expect(events.map(\.sequence) == [1, 2])
+        } else {
+            #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel"), .text("lo")])
+            #expect(events.map(\.sequence) == [1, 2, 3])
+        }
+        #expect(events.allSatisfy { $0.requestID == request.id })
+        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 4, kind: .text("lo"))
+        client.sink.deliver(try lateTail.jsonData())
+        #expect(log.all == events)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test(arguments: [LLMFinish.stop, .length])
+    func terminalReplyReconcilesARewrittenDecodeBeforeReturning(_ finish: LLMFinish) async throws {
+        let log = EventLog()
+        let (delegate, listener) = Self.serveStreaming(finish: finish, replyWhen: { log.all.last?.sequence == 2 })
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let request = LLMRequest(
+            role: .agent, messages: [LLMMessage(role: .user, content: RecordingLLMResponder.rewrittenDecode)],
+            maxTokens: 8)
+
+        let result = try await client.generateStreaming(request, onEvent: log.handler)
+
+        #expect(result.finish == finish)
+        #expect(result.text == "Hi")
+        let events = log.all
+        #expect(events.map(\.kind) == [.phase(.prefill), .text("Hel"), .replaceText(result.text)])
+        #expect(events.map(\.sequence) == [1, 2, 3])
+        #expect(events.allSatisfy { $0.requestID == request.id })
+        let lateTail = LLMStreamEvent(requestID: request.id, sequence: 4, kind: .text("lo"))
+        client.sink.deliver(try lateTail.jsonData())
+        #expect(log.all == events)
+        withExtendedLifetime(delegate) {}
+    }
+
+    @Test func invalidationMidStreamEndsCancelledAndLaterEventsAreIgnored() async throws {
+        let (delegate, listener) = Self.serveStreaming()
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint, sleep: Self.parked)
+        let log = EventLog()
+        let request = LLMRequest(
+            role: .agent, messages: [LLMMessage(role: .user, content: RecordingLLMResponder.hang)], maxTokens: 8)
+
+        let result = try await client.generateStreaming(request, onEvent: log.handler)
+
+        #expect(result.finish == .cancelled)
+        #expect(result.text.isEmpty)
+        #expect(log.all.map(\.kind) == [.text("Hel")])
+        let late = LLMStreamEvent(requestID: request.id, sequence: 9, kind: .text("late"))
+        client.sink.deliver(try late.jsonData())
+        #expect(log.all.count == 1)
+        withExtendedLifetime(delegate) {}
     }
 
     @Test func invalidationDuringGenerateEndsItCancelled() async throws {

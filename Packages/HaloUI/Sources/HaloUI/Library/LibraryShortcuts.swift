@@ -82,8 +82,11 @@ public enum LibraryShortcuts {
     public static let commandPalette = KeyChord("k", .command)
     public static let searchLibrary = KeyChord("f", [.shift, .command])
     public static let back = KeyChord("[", .command)
+    public static let askAboutThis = KeyChord("j", .command)
+    public static let newAskChat = KeyChord("n", [.option, .command])
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
+    public static let deleteChatImmediately = KeyChord(KeyChord.deleteKey, [.option, .command])
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
     /// Edit › Correct Dictation… (add-personalization D11). Halo's Edit menu has no Find submenu, so macOS's Use
@@ -129,7 +132,20 @@ public enum LibraryShortcuts {
         add(correctDictation, "Correct Dictation", "add-personalization", .bound)
         let notes: ShortcutEntry.Status = registry.showsNoteActions ? .bound : .reserved
         add(openQuickly, "Open Quickly", owner, notes)
-        add(moveToTrash, "Move to Trash", owner, notes)
+        add(moveToTrash, "Move to Trash", owner, registry.showsMoveToTrash ? .bound : .reserved)
+
+        // add-agent and add-graph-ask-link extend Ask About This to items and selections.
+        let askOwner = "add-ask"
+        let ask: ShortcutEntry.Status = registry.shipped.contains(.ask) ? .bound : .reserved
+        add(askAboutThis, "Ask About This", askOwner, ask)
+        add(newAskChat, "New Chat", askOwner, ask)
+        add(deleteChatImmediately, "Delete Immediately", askOwner, ask)
+        add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
+        add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, .reserved)
+        add(KeyChord(".", .command), "Stop Reply", askOwner, .reserved)
+        add(KeyChord("c", [.shift, .command]), "Copy Answer", askOwner, .reserved)
+        add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, .reserved)
+        add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 
         // The standard items the main menu already has.
         add(KeyChord("s", [.control, .command]), "Show Sidebar", "macOS", .system)
@@ -151,6 +167,7 @@ public enum LibraryShortcuts {
         add(KeyChord("v", [.control, .command]), "Paste Last Transcript", "add-dictation", .global)
         add(KeyChord("c", [.control, .command]), "Copy Last Transcript", "add-dictation", .global)
         add(KeyChord("r", [.option, .command]), "Start or Stop Recording", "add-meeting-capture", .global)
+        add(KeyChord("k", [.control, .command]), "Quick Ask", askOwner, .global)
 
         // Reserved by planned changes (synthesis 5.5).
         add(KeyChord("g", [.control, .command]), "Go to Date", "add-time-views", .reserved)
@@ -173,7 +190,6 @@ public enum LibraryShortcuts {
         add(KeyChord("2", .control), "Summary Tab", "add-meeting-notes", .reserved)
         add(KeyChord("3", .control), "Transcript Tab", "add-meeting-notes", .reserved)
         add(KeyChord(KeyChord.returnKey, [.shift, .command]), "Regenerate Summary", "add-meeting-notes", .reserved)
-        add(KeyChord("j", .command), "Ask", "add-agent", .reserved)
 
         // Keys handled inside views, never menu items.
         add(KeyChord(KeyChord.upArrow, []), "Previous Row", owner, .bound, .view)

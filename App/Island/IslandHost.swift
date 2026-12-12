@@ -76,6 +76,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             case paste
             /// The main window on Dictations, selecting the dictation (add-dictation-history D13).
             case open(String?)
+            case openAnswer(AskNotices.Notice)
             /// A learning or Teach Halo notice's Undo or Add (add-personalization D17).
             case personal
         }
@@ -96,6 +97,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private var noFieldSaved = false
     /// The recovered notice's count and the dictation its Open selects (D4).
     private var recovered: (count: Int, id: String)?
+    private weak var askNotices: AskNotices?
+    private var shownAskNoticeID: UUID?
     /// The learning or Teach Halo notice on the island, and one asked for during a dictation, shown when the island
     /// is back at rest (add-personalization D17).
     private var personal: PersonalNotice?
@@ -177,9 +180,10 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     /// Builds the three panels. Nothing is ordered front until the island is the surface and there is something to draw.
-    func start() {
+    func start(askNotices: AskNotices? = nil) {
         guard !started else { return }
         started = true
+        self.askNotices = askNotices
         let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 200, height: 40)
         canvas = makePanel(frame)
         sensor = makePanel(frame)
@@ -224,7 +228,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     /// Hotkey path: the wing animation is committed and flushed before capture starts (D4).
     private func commitListeningFrame() {
-        let show = currentSurface() == .island && dictation.hideState == .shown && !locked
+        let show = DictationSurfaces.islandShows(
+            surface: currentSurface(), hideState: dictation.hideState, locked: locked, presenter: dictation.presenter)
         dictation.islandOwnsAnnouncements = show
         guard show else { return }
         if machine.capture == .listening || machine.capture == .warming { return }
@@ -253,6 +258,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         withObservationTracking {
             _ = dictation.state
             _ = dictation.hideState
+            _ = dictation.presenter
             _ = settings.showHaloIn
             _ = settings.showLatency
             _ = settings.showLastDictation
@@ -307,6 +313,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     private func refresh() {
+        let ask = askNotices?.notice.flatMap { $0.destination == .island ? $0 : nil }
         let preference = HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic
         let staged = IslandSettings(
             showHaloIn: preference, showLatency: settings.showLatency, showLastDictation: settings.showLastDictation)
@@ -318,9 +325,14 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         machine.showLatency = live.showLatency
         machine.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let surface = currentSurface()
-        let showIsland = surface == .island && dictation.hideState == .shown && !locked
+        let showIsland = DictationSurfaces.islandShows(
+            surface: surface, hideState: dictation.hideState, locked: locked, presenter: dictation.presenter)
         dictation.islandOwnsAnnouncements = showIsland
         bar.setYieldsToIsland(showIsland)
+        if machine.capture == .fault(.askReady), !showIsland || shownAskNoticeID != ask?.id {
+            noticeTask?.cancel()
+            post(machine.handle(.noticeEnded))
+        }
         guard showIsland else {
             hidePanels()
             return
@@ -331,6 +343,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         else {
             hidePanels()
             return
+        }
+        if machine.capture == .rest, dictation.state == .idle, let ask, shownAskNoticeID != ask.id {
+            shownAskNoticeID = ask.id
+            post(machine.handle(.askReady))
+            armNotice()
         }
         hover.setClickOnly(hover.clickOnly || geometry.menuBarAutoHides)
         layout(geometry, on: screen, spring: spring(for: token))
@@ -572,6 +589,9 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             return Notice(
                 kind: .noField, title: FloatingBarNotice.recovered(count: recovered?.count ?? 1).message,
                 action: "Open", effect: .open(recovered?.id))
+        case .askReady:
+            guard let ask = askNotices?.notice, ask.id == shownAskNoticeID else { return nil }
+            return Notice(kind: .noField, title: ask.message, action: "Open", effect: .openAnswer(ask))
         case .personal:
             let notice = personal?.notice ?? .teachHaloNeedsSelection
             return Notice(
@@ -920,6 +940,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             switch currentNotice()?.effect {
             case .paste: dictation.pasteLast()
             case .open(let id): openDictations(id)
+            case .openAnswer(let ask): askNotices?.open(ask)
             case .personal: personal?.action?()
             case .dismiss, nil: break
             }

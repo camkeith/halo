@@ -12,13 +12,21 @@ public struct SearchHit: Equatable, Sendable {
     public let title: String
     public let createdAt: Date
     public let excerpt: String?
+    /// For a chat, the message version whose words matched, so the thread opens there; nil otherwise.
+    public let versionID: String?
+    public let rank: Double?
 
-    public init(id: String, kind: SearchScope, title: String, createdAt: Date, excerpt: String?) {
+    public init(
+        id: String, kind: SearchScope, title: String, createdAt: Date, excerpt: String?, versionID: String? = nil,
+        rank: Double? = nil
+    ) {
         self.id = id
         self.kind = kind
         self.title = title
         self.createdAt = createdAt
         self.excerpt = excerpt
+        self.versionID = versionID
+        self.rank = rank
     }
 }
 
@@ -90,6 +98,7 @@ enum LibrarySearch {
     static func statements(
         kind: SearchScope, plan: SearchQuery.Plan, range: DateInterval?, calendar: Calendar, limit: Int
     ) -> (hits: Statement, count: Statement) {
+        if kind == .chat { return chatStatements(plan: plan, range: range, calendar: calendar, limit: limit) }
         let table = kind.rawValue
         let fts = "\(table)_fts"
         let title: String
@@ -101,6 +110,8 @@ enum LibrarySearch {
             title =
                 "CASE WHEN \(table).title IS NULL OR trim(\(table).title) = '' THEN 'Note' ELSE "
                 + "\(table).title END"
+        case .chat:
+            title = "ask_conversation.title"
         }
         var clauses: [String] = []
         var arguments: [(any DatabaseValueConvertible)?] = []
@@ -128,9 +139,11 @@ enum LibrarySearch {
             plan.match == nil ? "FROM \(table)" : "FROM \(fts) JOIN \(table) ON \(table).rowid = \(fts).rowid"
         let wherePart = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         let excerpt = plan.match == nil ? "NULL" : "snippet(\(fts), -1, char(57344), char(57345), '…', 12)"
-        let order = (plan.match == nil ? "" : "bm25(\(fts)), ") + "\(table).created_at DESC, \(table).id DESC"
+        let rank = plan.match == nil ? "NULL" : "bm25(\(fts))"
+        let order = (plan.match == nil ? "" : "rank, ") + "\(table).created_at DESC, \(table).id DESC"
         let hits = """
-            SELECT \(table).id AS id, \(table).created_at AS created_at, \(title) AS title, \(excerpt) AS excerpt \
+            SELECT \(table).id AS id, \(table).created_at AS created_at, \(title) AS title, \(excerpt) AS excerpt, \
+            \(rank) AS rank \
             \(from)\(wherePart) ORDER BY \(order) LIMIT ?
             """
         return (
@@ -181,13 +194,88 @@ enum LibrarySearch {
         }
     }
 
+    /// Chats (add-ask D14): one hit per conversation, its best-ranked matching version, the conversation's last
+    /// activity as the date. `after:`, `before:` and the range read that date. A negation leaves out every chat with a
+    /// message or reply that matches it. Trashed chats are left out.
+    static func chatStatements(
+        plan: SearchQuery.Plan, range: DateInterval?, calendar: Calendar, limit: Int
+    ) -> (hits: Statement, count: Statement) {
+        var clauses = ["ask_conversation.trashed_at IS NULL"]
+        var arguments: [(any DatabaseValueConvertible)?] = []
+        for negation in plan.negations {
+            clauses.append(
+                """
+                ask_conversation.id NOT IN (SELECT ask_turn.conversation_id FROM ask_fts \
+                JOIN ask_version ON ask_version.rowid = ask_fts.rowid \
+                JOIN ask_turn ON ask_turn.id = ask_version.turn_id WHERE ask_fts MATCH ?)
+                """)
+            arguments.append(negation)
+        }
+        for filter in plan.filters {
+            switch filter.kind {
+            case .after(let day):
+                clauses.append("ask_conversation.updated_at \(filter.negated ? "<" : ">=") ?")
+                arguments.append(StoreTime.string(from: day.start(in: calendar)))
+            case .before(let day):
+                clauses.append("ask_conversation.updated_at \(filter.negated ? ">=" : "<") ?")
+                arguments.append(StoreTime.string(from: day.start(in: calendar)))
+            case .type, .tag, .path, .audio:
+                continue
+            }
+        }
+        if let range {
+            clauses.append("ask_conversation.updated_at >= ? AND ask_conversation.updated_at < ?")
+            arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
+        }
+        let wherePart = " WHERE " + clauses.joined(separator: " AND ")
+        guard let match = plan.match else {
+            let hits = """
+                SELECT id, updated_at AS created_at, title, NULL AS excerpt, NULL AS version_id \
+                FROM ask_conversation\(wherePart) ORDER BY updated_at DESC, id DESC LIMIT ?
+                """
+            return (
+                Statement(sql: hits, arguments: StatementArguments(arguments + [limit])),
+                Statement(
+                    sql: "SELECT COUNT(*) FROM ask_conversation\(wherePart)",
+                    arguments: StatementArguments(arguments))
+            )
+        }
+        // MATERIALIZED keeps bm25() and snippet() inside the full-text query: a flattened subquery cannot call them.
+        let with = """
+            WITH matched AS MATERIALIZED (SELECT rowid, bm25(ask_fts) AS score, \
+            snippet(ask_fts, -1, char(57344), char(57345), '…', 12) AS excerpt \
+            FROM ask_fts WHERE ask_fts MATCH ?)
+            """
+        let from = """
+            FROM matched \
+            JOIN ask_version ON ask_version.rowid = matched.rowid \
+            JOIN ask_turn ON ask_turn.id = ask_version.turn_id \
+            JOIN ask_conversation ON ask_conversation.id = ask_turn.conversation_id\(wherePart)
+            """
+        // SQLite takes the bare columns of a MIN() aggregate from the row that holds the minimum.
+        let hits = """
+            \(with) SELECT ask_conversation.id AS id, ask_conversation.updated_at AS created_at, \
+            ask_conversation.title AS title, matched.excerpt AS excerpt, ask_version.id AS version_id, \
+            MIN(matched.score) AS rank \(from) GROUP BY ask_conversation.id \
+            ORDER BY rank, ask_conversation.updated_at DESC, ask_conversation.id DESC LIMIT ?
+            """
+        return (
+            Statement(sql: hits, arguments: StatementArguments([match] + arguments + [limit])),
+            Statement(
+                sql: "\(with) SELECT COUNT(DISTINCT ask_conversation.id) \(from)",
+                arguments: StatementArguments([match] + arguments))
+        )
+    }
+
     /// Reads one statement's hits.
     static func hits(_ db: Database, _ statement: Statement, kind: SearchScope) throws -> [SearchHit] {
         try Row.fetchAll(db, sql: statement.sql, arguments: statement.arguments).map { row in
             let stamp: String = row["created_at"]
             guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+            let versionID: String? = kind == .chat ? row["version_id"] : nil
             return SearchHit(
-                id: row["id"], kind: kind, title: row["title"], createdAt: createdAt, excerpt: row["excerpt"])
+                id: row["id"], kind: kind, title: row["title"], createdAt: createdAt, excerpt: row["excerpt"],
+                versionID: versionID, rank: row.hasColumn("rank") ? row["rank"] : nil)
         }
     }
 

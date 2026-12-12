@@ -102,10 +102,17 @@ extension LocalStore {
 
     /// Dictations newest first, `limit` at a time, starting after `before`. A live `recording` row is not listed.
     public func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
+        try await dictationSummaries(before: before, limit: limit, range: nil)
+    }
+
+    /// The same paging, bounded to the half-open evidence range.
+    public func dictationSummaries(
+        before: DictationSummary?, limit: Int, range: DateInterval?
+    ) async throws -> [DictationSummary] {
         let cursor = before.map { (StoreTime.string(from: $0.createdAt), $0.id) }
         return try await exclusive {
             try await self.read { db in
-                try Self.summaries(db, cursor: cursor, id: nil, limit: limit)
+                try Self.summaries(db, cursor: cursor, id: nil, limit: limit, range: range)
             }
         }
     }
@@ -120,7 +127,7 @@ extension LocalStore {
     }
 
     private static func summaries(
-        _ db: Database, cursor: (String, String)?, id: String?, limit: Int
+        _ db: Database, cursor: (String, String)?, id: String?, limit: Int, range: DateInterval? = nil
     ) throws -> [DictationSummary] {
         var sql = """
             SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
@@ -144,6 +151,10 @@ extension LocalStore {
             WHERE state != 'recording'
             """
         var arguments: StatementArguments = []
+        if let range {
+            sql += " AND created_at >= ? AND created_at < ?"
+            arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
+        }
         if let cursor {
             sql += " AND (created_at, id) < (?, ?)"
             arguments += [cursor.0, cursor.1]

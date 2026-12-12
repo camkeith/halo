@@ -23,7 +23,7 @@ public struct LibraryActions {
     public var deleteFolder: @MainActor (_ id: String) -> Void
     public var renameTag: @MainActor (_ id: String, _ path: String) -> Void
     public var deleteTag: @MainActor (_ id: String) -> Void
-    /// Trash (D13).
+    /// Trash (D13). Restore and Delete Now take kind-qualified Trash row IDs.
     public var restore: @MainActor ([String]) -> Void
     public var deleteNow: @MainActor (String) -> Void
     public var emptyTrash: @MainActor () -> Void

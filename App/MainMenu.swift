@@ -5,7 +5,7 @@ import HaloUI
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
-    static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
+    static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry) -> NSMenu {
         let windowMenu = menu(
             "Window",
             [
@@ -26,14 +26,27 @@ enum MainMenu {
         NSApp.helpMenu = helpMenu
 
         let mainMenu = NSMenu()
-        // The File menu holds only note commands, so it exists only when Notes ship.
-        let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
+        let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
+        let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
+        let menus =
+            [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry)] + askMenus
+            + [windowMenu, helpMenu]
+        for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
         }
         return mainMenu
+    }
+
+    private static func askMenu() -> NSMenu {
+        menu(
+            "Ask",
+            [
+                chordItem("Ask About This", #selector(AppDelegate.askAboutThis(_:)), LibraryShortcuts.askAboutThis),
+                chordItem("New Chat", #selector(AppDelegate.newAskChat(_:)), LibraryShortcuts.newAskChat),
+                item("Stop All", #selector(AppDelegate.stopAllAskReplies(_:))),
+            ])
     }
 
     private static func appMenu() -> NSMenu {
@@ -72,16 +85,25 @@ enum MainMenu {
             ])
     }
 
-    private static func fileMenu() -> NSMenu {
-        menu(
-            "File",
-            [
+    private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
+        var items: [NSMenuItem] = []
+        if registry.showsNoteActions {
+            items += [
                 chordItem("Open Quickly…", #selector(AppDelegate.openQuickly(_:)), LibraryShortcuts.openQuickly),
                 item("New Folder…", #selector(AppDelegate.newLibraryFolder(_:))),
                 .separator(),
+            ]
+        }
+        items.append(
+            chordItem("Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash)
+        )
+        if registry.shipped.contains(.ask) {
+            items.append(
                 chordItem(
-                    "Move to Trash", #selector(AppDelegate.moveLibraryItemsToTrash(_:)), LibraryShortcuts.moveToTrash),
-            ])
+                    "Delete Immediately…", #selector(MainWindowController.deleteChatImmediately(_:)),
+                    LibraryShortcuts.deleteChatImmediately))
+        }
+        return menu("File", items)
     }
 
     /// The visible primary sections with Command-digits by position, the modes some visible section offers, Back and

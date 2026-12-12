@@ -16,8 +16,10 @@ import Testing
         harness = try await Harness()
         let responder = LLMServiceResponder(
             ping: PingResponder(kind: .llm, version: "1", build: "1"), manager: harness.manager, gate: harness.gate)
+        // As `Services/HaloLLM/main.swift` builds it, with the stream sink's interface (add-ask D4).
         delegate = ServiceListenerDelegate(
-            responder: responder, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) },
+            makeRemoteInterface: { NSXPCInterface(with: HaloLLMStreamSinkXPC.self) })
         listener = NSXPCListener.anonymous()
         listener.delegate = delegate
         listener.resume()
@@ -41,6 +43,74 @@ import Testing
         #expect(result.stats.promptTokens > 0)
         let status = try await client.status()
         #expect(status.residency.map(\.modelID) == [spec4B.id])
+    }
+
+    /// Events reach the client's sink while the generation runs, before its reply (add-ask D4).
+    @Test func aStreamingGenerationSendsEventsBeforeTheReply() async throws {
+        #expect(try await client.activate(ActivateRequest(spec: spec4B, loadNow: true)) != .selected)
+        harness.log.stepSeconds.withLock { $0 = 0.01 }
+        let events = Recorder<LLMStreamEvent>()
+        let request = LLMRequest(role: .agent, messages: userMessage("hi"), maxTokens: 4)
+
+        let result = try await client.generateStreaming(request) { events.append($0) }
+
+        #expect(result.text == "OK")
+        #expect(result.finish == .stop)
+        let received = events.all
+        #expect(!received.isEmpty)
+        #expect(received.first?.kind == .phase(.prefill))
+        #expect(received.allSatisfy { $0.requestID == request.id })
+        #expect(zip(received, received.dropFirst()).allSatisfy { $0.sequence < $1.sequence })
+        let text = received.compactMap { event -> String? in
+            if case .text(let text) = event.kind { return text }
+            return nil
+        }
+        #expect(result.text.hasPrefix(text.joined()))
+    }
+
+    @Test func askStreamDoesNotLogGenerationTokenCounts() async throws {
+        #expect(try await client.activate(ActivateRequest(spec: spec4B, loadNow: true)) != .selected)
+
+        var request = LLMRequest(role: .agent, messages: userMessage("Synthetic private Ask words"), maxTokens: 4)
+        request.expectedModelID = spec4B.id
+        let result = try await client.generateStreaming(request) { _ in }
+        #expect(result.stats.generatedTokens > 0)
+        _ = try await client.generate(
+            LLMRequest(role: .rewrite, messages: userMessage("Ordinary control"), maxTokens: 4))
+
+        let lines = harness.generationDiagnostics.all
+        #expect(lines.contains { $0.contains("role=rewrite") && $0.contains("generatedTokens=") })
+        #expect(lines.contains { $0.hasPrefix("llmStep role=rewrite") })
+        #expect(lines.contains("llmFirstToken role=rewrite"))
+        #expect(!lines.contains { $0.contains("role=agent") })
+        #expect(!lines.contains { $0.contains("Synthetic private Ask words") || $0.contains("OK") })
+    }
+
+    @Test func aBoundAskStreamSelectsItsModelWithoutChangingTheMainSlot() async throws {
+        let main = ModelRegistry.qwen35_4B
+        let next = ModelRegistry.qwen35_9B
+        #expect(try await client.activate(ActivateRequest(spec: main)) == .selected)
+        var request = LLMRequest(role: .agent, messages: userMessage("Bound Ask request"), maxTokens: 4)
+        request.expectedModelID = main.id
+        #expect(try await client.generateStreaming(request) { _ in }.stats.modelID == main.id)
+        request.id = UUID()
+        request.expectedModelID = next.id
+        #expect(try await client.generateStreaming(request) { _ in }.stats.modelID == next.id)
+        request.id = UUID()
+        request.expectedModelID = main.id
+        #expect(try await client.generateStreaming(request) { _ in }.stats.modelID == main.id)
+        #expect(await harness.residency() == [main.id: .main, next.id: .second])
+        #expect(harness.loader.loads.withLock { $0 } == [main.id, next.id])
+    }
+
+    @Test func boundAskRequestDoesNotUseASelectedDifferentModelForAnUnknownID() async throws {
+        #expect(try await client.activate(ActivateRequest(spec: spec4B)) == .selected)
+        var request = LLMRequest(role: .agent, messages: userMessage("Bound Ask request"), maxTokens: 4)
+        request.expectedModelID = "unknown"
+        await #expect(throws: LLMServiceError.loadFailed("model changed")) {
+            try await self.client.generateStreaming(request) { _ in }
+        }
+        #expect(harness.loader.loads.withLock { $0 }.isEmpty)
     }
 
     @Test func embeddingsReplyUnsupportedRole() async throws {

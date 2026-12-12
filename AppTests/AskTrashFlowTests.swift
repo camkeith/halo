@@ -1,0 +1,564 @@
+import AppKit
+import HaloCore
+import HaloUI
+import Testing
+import Vision
+
+@testable import Halo
+@testable import HaloData
+
+@Suite(.serialized) @MainActor struct AskTrashFlowTests {
+    @Test func openChatMovesToTrashAndWindowUndoRestoresEveryVersion() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let id = try await store.insertNote(title: "Synthetic note", body: "noteneighbor", createdAt: now)
+        let bytes = Data("Synthetic attachment".utf8)
+        let blob = AskDraftAttachment(data: bytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: blob.hash, name: "Fixture.txt")
+        var thread = AskThread.start(
+            text: "firstquestion", attachments: [card], lookIn: AskScope(shipped: [.dictations]), at: now)
+        let first = try #require(thread.selectedPath().first)
+        try await store.createConversation(id: id, firstVersion: first, attachments: [blob], at: now)
+        let fork = thread.edit(versionID: first.id, text: "otherquestion", attachments: [], at: now)
+        let second = try #require(fork)
+        try await store.addVersion(turnID: first.turnID, version: second, attachments: [], select: true)
+        for version in [first, second] {
+            let reply = try await store.beginReply(versionID: version.id, at: now)
+            try await store.finishReply(
+                id: reply, state: .done, text: "Answer to \(version.text)", modelID: nil, durationMs: nil,
+                sources: [], at: now)
+        }
+        let original = try #require(try await store.conversation(id: id))
+        let details = try await store.replyDetails(conversationID: id)
+        let library = await model(store)
+        let runner = AskRunner(store: store, service: NoGeneration(), tier: .essentials)
+        let session = AskSession(store: store, runner: runner)
+        let controller = MainWindowController(model: library, ask: session)
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+        library.state.open(.item(.chat, id))
+        try #require(library.state.path.last == .item(.chat, id))
+        let undo = try #require(controller.window.undoManager)
+        var announcement: String?
+        library.announce = { announcement = $0 }
+
+        controller.perform(.moveToTrash)
+        try await waitUntil { library.state.path.isEmpty && library.state.trash.count == 1 && undo.canUndo }
+        #expect(undo.undoActionName == "Move Chat to Trash")
+        #expect(announcement == "Moved chat to Trash. Press Command-Z to undo.")
+        #expect(library.state.trashRows.map(\.id) == [LibraryWindowState.rowID(.chat, id)])
+        #expect(try await store.trashRows().map(\.kind) == [.chat])
+        #expect(try await store.search(.chat, query: "firstquestion").isEmpty)
+        #expect(try await store.search(.note, query: "noteneighbor") == [id])
+        #expect(try await store.blobData(hash: blob.hash) == bytes)
+
+        undo.undo()
+        try await waitUntil { library.state.trash.isEmpty }
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.conversation(id: id) == original)
+        #expect(try await store.replyDetails(conversationID: id) == details)
+        #expect(try await store.blobData(hash: blob.hash) == bytes)
+        #expect(try await store.search(.chat, query: "firstquestion") == [id])
+        #expect(try await store.search(.note, query: "noteneighbor") == [id])
+    }
+
+    @Test func trashStopsWritingAndUndoKeepsThePartialWithoutSendingTheDraft() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let bytes = Data("Original attachment".utf8)
+        let blob = AskDraftAttachment(data: bytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: blob.hash, name: "Original.txt")
+        let scope = AskScope(shipped: [.dictations])
+        let thread = AskThread.start(text: "First question", attachments: [card], lookIn: scope, at: .now)
+        let first = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(firstVersion: first, attachments: [blob], at: .now)
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        let library = await self.model(store)
+        library.askRunner = runner
+        let session = AskSession(store: store, runner: runner, resolveModel: { model })
+        let controller = MainWindowController(model: library, ask: session)
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+        library.state.select(.section(.ask))
+        library.state.open(.item(.chat, id))
+        controller.show()
+        let undo = try #require(controller.window.undoManager)
+        try await runner.enqueue(chatID: id, versionID: first.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let draft = AskDraftAttachment(data: Data("Unsent attachment".utf8), kind: "text")
+        let draftCard = AskAttachmentRef(blobHash: draft.hash, name: "Draft.txt")
+        let next = AskVersion(
+            turnID: UUID().uuidString, ordinal: 1, text: "Follow-up", sentAt: .now, lookIn: scope,
+            attachments: [draftCard])
+        try await runner.queueMessage(in: id, version: next, attachments: [draft], model: model)
+
+        controller.perform(.moveToTrash)
+        try await waitUntil { library.state.trash.count == 1 && undo.canUndo }
+        #expect(await runner.preview(in: id) == nil)
+        #expect(try await store.conversation(id: id)?.selectedPath().first?.reply?.state == .stopped)
+        #expect(try await store.trashRows().map(\.id) == [id])
+
+        undo.undo()
+        try await waitUntil { library.state.trash.isEmpty }
+        let restored = try #require(try await store.conversation(id: id))
+        #expect(restored.selectedPath().map(\.id) == [first.id])
+        #expect(restored.version(id: first.id)?.reply?.text == "Original partial")
+        #expect(restored.version(id: first.id)?.attachments == [card])
+        #expect(try await store.blobData(hash: blob.hash) == bytes)
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        library.state.open(.item(.chat, id))
+        try await waitUntil { session.transcript?.thread.id == id && session.refusedFollowUp != nil }
+        let recovery = try #require(session.refusedFollowUp)
+        #expect(recovery.message.version == next)
+        #expect(recovery.message.attachments.map(\.hash) == [draft.hash])
+        #expect(!recovery.canRetry(after: first.id))
+        #expect(session.canRestoreRefusedFollowUp)
+        #expect(session.queuedMessage == nil)
+        #expect(await service.requestCount == 1)
+
+        session.draft = "New question"
+        await session.sendFollowUp(in: id)
+        #expect(session.draft == "New question")
+        await session.handleQueueRecovery(.remove, in: id, versionID: next.id)
+        try await waitUntil { session.refusedFollowUp == nil }
+        await session.sendFollowUp(in: id)
+        try await waitUntil {
+            session.preview?.text == "Original partial"
+                && session.transcript?.thread.selectedPath().last?.text == "New question"
+        }
+        session.draft = "New queued message"
+        await session.sendFollowUp(in: id)
+        try await waitUntil { session.queuedMessage != nil }
+        let queued = try #require(session.queuedMessage)
+        #expect(queued.version.text == "New queued message")
+        #expect(queued.attachments.isEmpty)
+        await session.sendQueuedMessageNow(in: id, versionID: queued.version.id)
+        let sent = try #require(try await store.conversation(id: id)?.selectedPath().last)
+        #expect(sent.text == "New queued message")
+        #expect(sent.attachments.isEmpty)
+        #expect(try await store.blob(hash: draft.hash) == nil)
+        await runner.stopAll()
+    }
+
+    @Test func mountedTrashRowsExposeTheirKindAndRetention() async throws {
+        try await withMountedTrash { library, _ in
+            let labels = library.state.trashRows.map(\.accessibilityLabel).sorted()
+            #expect(
+                labels == [
+                    "Harbor question, Chat, Trashed 11/20/2026, Erased in 16 days",
+                    "Orchard plan, Note, Trashed 11/20/2026, Erased in 16 days",
+                ])
+        }
+    }
+
+    @Test(.disabled(if: ProcessInfo.processInfo.environment["HALO_SKIP_CAPTURE_TESTS"] == "1"))
+    func mountedTrashRowsNameTheirKindAndRetention() async throws {
+        try await withMountedTrash { _, window in
+            var text = ""
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                try await Task.sleep(for: .milliseconds(150))
+                let image = try await WindowSnapshot.capture(window)
+                let request = VNRecognizeTextRequest()
+                request.usesLanguageCorrection = false
+                try VNImageRequestHandler(cgImage: image).perform([request])
+                text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            } while !text.contains("Erased in 16 days") && ContinuousClock.now < deadline
+            let retention = "Trashed 11/20/2026 Erased in 16 days"
+            #expect(text.contains("Harbor question Chat " + retention), "Mounted Trash copy: \(text)")
+            #expect(text.contains("Orchard plan Note " + retention), "Mounted Trash copy: \(text)")
+        }
+    }
+
+    private func withMountedTrash(_ check: (LibraryWindowModel, NSWindow) async throws -> Void) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let deletedAt = try #require(ISO8601DateFormatter().date(from: "2026-11-20T12:00:00Z"))
+        let noteID = try await store.insertNote(title: "Orchard plan", body: "Fixture note", createdAt: deletedAt)
+        let thread = AskThread.start(text: "Harbor question", lookIn: AskScope(shipped: [.dictations]), at: deletedAt)
+        try await store.createConversation(
+            id: noteID, firstVersion: try #require(thread.selectedPath().first), attachments: [], at: deletedAt)
+        try await store.trashNote(id: noteID, at: deletedAt)
+        try await store.trashConversation(id: noteID, at: deletedAt)
+        let library = await model(store)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        library.state.calendar = calendar
+        library.state.fixedNow = deletedAt.addingTimeInterval(14 * 86_400)
+        library.state.select(.section(.trash))
+        let controller = MainWindowController(model: library)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        controller.show()
+        try #require(library.state.section == .trash)
+        try #require(Set(library.state.trashRows.map(\.kind)) == [.note, .chat])
+        try await check(library, window)
+    }
+
+    @Test func trashActionsNeverRestoreOrEraseTheNoteWithTheSameID() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let id = try await store.insertNote(title: "Synthetic note", body: "noteneighbor", createdAt: now)
+        let thread = AskThread.start(text: "Synthetic chat", lookIn: AskScope(shipped: [.dictations]), at: now)
+        try await store.createConversation(
+            id: id, firstVersion: try #require(thread.selectedPath().first), attachments: [], at: now)
+        try await store.trashNote(id: id, at: now)
+        try await store.trashConversation(id: id, at: now)
+        let library = await model(store)
+        let actions = library.makeActions()
+        let chat = try #require(library.state.trashRows.first { $0.title == "Synthetic chat" })
+        let note = try #require(library.state.trashRows.first { $0.title == "Synthetic note" })
+        #expect(chat.id != note.id)
+
+        actions.restore([chat.id])
+        try await waitUntil { library.state.trashRows.map(\.title) == ["Synthetic note"] }
+        #expect(try await store.trashRows().map(\.kind) == [.note])
+        #expect(try await store.recentConversations(limit: 5).map(\.id) == [id])
+
+        try await store.trashConversation(id: id, at: now)
+        await library.reload()
+        actions.deleteNow(chat.id)
+        try await waitUntil { library.state.trashRows.map(\.title) == ["Synthetic note"] }
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(try await store.trashRows().map(\.kind) == [.note])
+    }
+
+    @Test func trashConfirmationKeepsAChatRestoredByAnotherStore() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let bytes = Data("Restored attachment".utf8)
+        let blob = AskDraftAttachment(data: bytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: blob.hash, name: "Restored.txt")
+        let now = Date.now
+        let thread = AskThread.start(
+            text: "Restored chat", attachments: [card], lookIn: .init(shipped: [.dictations]), at: now)
+        let version = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(id: thread.id, firstVersion: version, attachments: [blob], at: now)
+        try await store.trashConversation(id: id, at: now)
+        let library = await model(store)
+        library.state.select(.section(.trash))
+        let row = try #require(library.state.trashRows.first { $0.kind == .chat && $0.itemID == id })
+        let notices = AskNotices(visibility: { .init() }, openChat: { _, _ in false })
+        library.askNotices = notices
+        notices.completed(chatID: id, title: thread.title)
+        let notice = try #require(notices.notice)
+        var announcements: [String] = []
+        library.announce = { announcements.append($0) }
+
+        let second = try await fixture.reopened()
+        try await second.restoreConversation(id: id, at: now.addingTimeInterval(1))
+        await second.close()
+        try #require(try await store.recentConversations(limit: 1).first?.id == id)
+        try #require(try await store.trashRows().isEmpty)
+        try #require(library.state.trashRows.contains { $0.id == row.id })
+
+        // Intercept any attempted deletion of a live chat without changing its row or its attachment.
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TABLE attempted_live_chat_delete (id TEXT);
+                    CREATE TEMP TRIGGER intercept_live_chat_delete BEFORE DELETE ON main.ask_conversation
+                    WHEN OLD.trashed_at IS NULL BEGIN
+                        INSERT INTO attempted_live_chat_delete VALUES (OLD.id);
+                        SELECT RAISE(IGNORE);
+                    END;
+                    """)
+        }
+        library.makeActions().deleteNow(row.id)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        let attemptedDeletes = try await store.withWrite { db in
+            try db.execute(sql: "DELETE FROM attempted_live_chat_delete")
+            return db.changesCount
+        }
+        #expect(attemptedDeletes == 0)
+        #expect(try await store.conversation(id: id)?.selectedPath().first?.attachments == [card])
+        #expect(try await store.blobData(hash: blob.hash) == bytes)
+        #expect(!announcements.contains("Chat deleted."))
+        #expect(notices.notice == notice && notices.unread.contains(id))
+        await store.close()
+    }
+
+    @Test func staleTrashConfirmationLeavesARestoredReplyAndItsQueuedDraftRunning() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let scope = AskScope(shipped: [.dictations])
+        let thread = AskThread.start(text: "Restored question", lookIn: scope, at: .now)
+        let first = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(firstVersion: first, attachments: [], at: .now)
+        try await store.trashConversation(id: id, at: .now)
+        let library = await model(store)
+        let row = try #require(library.state.trashRows.first { $0.kind == .chat && $0.itemID == id })
+        let second = try await fixture.reopened()
+        try await second.restoreConversation(id: id, at: .now)
+        await second.close()
+
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        library.askRunner = runner
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        try await runner.enqueue(chatID: id, versionID: first.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let draft = AskVersion(turnID: UUID().uuidString, ordinal: 1, text: "Queued draft", sentAt: .now, lookIn: scope)
+        try await runner.queueMessage(in: id, version: draft, attachments: [], model: model)
+
+        library.makeActions().deleteNow(row.id)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(await runner.isWriting())
+        #expect(await runner.preview(in: id)?.text == "Original partial")
+        #expect(await runner.queuedMessage(in: id)?.version == draft)
+        #expect(await !runner.hasRefusedFollowUp(in: id))
+        #expect(try await store.conversation(id: id)?.selectedPath().map(\.id) == [first.id])
+
+        // The separately confirmed open-chat action still stops the run and clears the unsent draft.
+        library.state.open(.item(.chat, id))
+        library.deleteChatImmediately(id)
+        try await waitUntil { library.state.path.isEmpty }
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(await !runner.hasPendingReply(in: id))
+        #expect(await runner.queuedMessage(in: id) == nil)
+        #expect(await !runner.hasRefusedFollowUp(in: id))
+        #expect(await service.requestCount == 1)
+        await store.close()
+    }
+
+    @Test(arguments: [false, true])
+    func trashDeleteNowClearsRetainedFollowUpAndUnreadNotice(blockUnlink: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let id = try await store.insertNote(title: "Same-ID note", body: "Keep this note", createdAt: now)
+        let sharedBytes = Data("Shared attachment".utf8)
+        let shared = AskDraftAttachment(data: sharedBytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: shared.hash, name: "Shared.txt")
+        let unique = AskDraftAttachment(data: Data("Unique attachment".utf8), kind: "text")
+        let uniqueCard = AskAttachmentRef(blobHash: unique.hash, name: "Unique.txt")
+        let scope = AskScope(shipped: [.dictations])
+        func firstVersion(_ text: String, cards: [AskAttachmentRef]) throws -> AskVersion {
+            let thread = AskThread.start(text: text, attachments: cards, lookIn: scope, at: now)
+            return try #require(thread.selectedPath().first)
+        }
+        let first = try firstVersion("Erase this chat", cards: [card, uniqueCard])
+        try await store.createConversation(id: id, firstVersion: first, attachments: [shared, unique], at: now)
+        let survivor = try await store.createConversation(
+            firstVersion: firstVersion("Keep this chat", cards: [card]), attachments: [shared], at: now)
+        try await store.trashNote(id: id, at: now)
+
+        let service = HeldGeneration()
+        let app = AppDelegate()
+        app.configureLibrary(
+            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
+            defaults: LibraryTestStore.defaults(), askVisibility: { .init() }, makeStore: { _ in store })
+        await app.openStore()
+        let library = app.libraryModel
+        let runner = try #require(library.askRunner)
+        let controller = app.makeMainWindowController()
+        controller.window.setFrameAutosaveName("")
+        defer { controller.window.close() }
+        let notices = try #require(controller.askNotices)
+
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        try await runner.enqueue(chatID: id, versionID: first.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let followUp = AskVersion(turnID: UUID().uuidString, ordinal: 1, text: "Unsent", sentAt: now, lookIn: scope)
+        try await runner.queueMessage(in: id, version: followUp, attachments: [], model: model)
+        library.moveChatToTrash(id)
+        let chatRow = LibraryWindowState.rowID(.chat, id)
+        try await waitUntil { library.state.trashRows.map(\.id) == [chatRow] }
+        #expect(await runner.queuedMessage(in: id) == nil)
+        var updates = await runner.updates(in: id).makeAsyncIterator()
+        let refused = try #require(await updates.next()?.refused)
+        #expect(refused.message.version == followUp)
+        #expect(refused.parentVersionID == first.id)
+        #expect(refused.reason == .replyCancelled)
+        #expect(!refused.canRetry(after: first.id))
+        let trashed = try #require(try await store.conversation(id: id))
+        #expect(trashed.selectedPath().map(\.id) == [first.id])
+        #expect(trashed.version(id: first.id)?.reply?.state == .stopped)
+        notices.completed(chatID: survivor, title: "Keep this chat")
+        notices.completed(chatID: id, title: "Erase this chat")
+        try #require(notices.notice?.chatID == id)
+
+        let directory = fixture.root.appending(path: "Attachments", directoryHint: .isDirectory)
+        func setPermissions(_ mode: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: directory.path)
+        }
+        func fileCount() throws -> Int {
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).count
+        }
+        try #require(fileCount() == 2)
+        defer { try? setPermissions(0o700) }
+        if blockUnlink { try setPermissions(0o500) }
+        var announcement: String?
+        library.announce = { announcement = $0 }
+        library.makeActions().deleteNow(chatRow)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(library.state.alert == nil)
+        #expect(announcement == "Chat deleted.")
+        #expect(await runner.queuedMessage(in: id) == nil)
+        #expect(await !runner.hasRefusedFollowUp(in: id))
+        #expect(notices.unread == [survivor])
+        #expect(notices.notice == nil)
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(try await store.trashRows().map(\.kind) == [.note])
+        #expect(try await store.conversation(id: survivor)?.selectedPath().first?.attachments == [card])
+        #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
+        #expect(try fileCount() == (blockUnlink ? 2 : 1))
+        try setPermissions(0o700)
+        try await store.runRetention(at: now)
+        #expect(try fileCount() == 1)
+        #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
+        #expect(await service.requestCount == 1)
+    }
+
+    @Test func deleteImmediatelyConfirmsBeforeErasingOnlyTheOpenChat() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let sharedBytes = Data("Shared attachment".utf8)
+        let shared = AskDraftAttachment(data: sharedBytes, kind: "text")
+        let unique = AskDraftAttachment(data: Data("Unique attachment".utf8), kind: "text")
+        let sharedCard = AskAttachmentRef(blobHash: shared.hash, name: "Shared.txt")
+        let uniqueCard = AskAttachmentRef(blobHash: unique.hash, name: "Unique.txt")
+        let scope = AskScope(shipped: [.dictations])
+        func firstVersion(_ text: String, cards: [AskAttachmentRef]) throws -> AskVersion {
+            let thread = AskThread.start(text: text, attachments: cards, lookIn: scope, at: now)
+            return try #require(thread.selectedPath().first)
+        }
+        let id = try await store.createConversation(
+            firstVersion: firstVersion("Erase this chat", cards: [sharedCard, uniqueCard]),
+            attachments: [shared, unique], at: now)
+        let neighbor = try await store.createConversation(
+            firstVersion: firstVersion("Keep this chat", cards: [sharedCard]), attachments: [shared], at: now)
+        let library = await model(store)
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        library.askRunner = runner
+        let controller = MainWindowController(model: library, ask: AskSession(store: store, runner: runner))
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+        }
+        controller.show()
+        library.state.open(.item(.chat, id))
+        let menu = withAppMenusKept { MainMenu.make(registry: library.state.registry) }
+        let item = try #require(menu.item(withTitle: "File")?.submenu?.item(withTitle: "Delete Immediately…"))
+        #expect(ShortcutCollisions.chord(item) == KeyChord(KeyChord.deleteKey, [.option, .command]))
+        let action = try #require(item.action)
+        let original = try #require(try await store.conversation(id: id))
+
+        func startDelete() async throws -> NSView {
+            try #require(window.makeFirstResponder(nil))
+            try #require(controller.validateMenuItem(item))
+            try #require(NSApp.sendAction(action, to: controller, from: item))
+            try await waitUntil { window.attachedSheet != nil }
+            return try #require(window.attachedSheet?.contentView)
+        }
+        func button(_ title: String, in sheet: NSView) throws -> NSButton {
+            try #require(allViews(in: sheet).compactMap { $0 as? NSButton }.first { $0.title == title })
+        }
+
+        let sheet = try await startDelete()
+        let copy = allViews(in: sheet).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ")
+        #expect(copy.contains("Erase this chat"))
+        for kind in ["messages", "versions", "replies", "attachments"] { #expect(copy.contains(kind)) }
+        let cancel = try button("Cancel", in: sheet)
+        #expect(cancel.keyEquivalent == "\u{1b}")
+        #expect(try button("Delete Immediately", in: sheet).keyEquivalent.isEmpty)
+        cancel.performClick(nil)
+        try await waitUntil { window.attachedSheet == nil }
+        #expect(try await store.conversation(id: id) == original)
+        #expect(try await store.trashRows().isEmpty)
+        #expect(try await store.blob(hash: unique.hash) != nil)
+        #expect(library.state.path.last == .item(.chat, id))
+
+        let version = try #require(original.selectedPath().first)
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        try await runner.enqueue(chatID: id, versionID: version.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let queued = AskVersion(turnID: UUID().uuidString, ordinal: 1, text: "Unsent", sentAt: now, lookIn: scope)
+        try await runner.queueMessage(in: id, version: queued, attachments: [], model: model)
+
+        let confirmation = try await startDelete()
+        try button("Delete Immediately", in: confirmation).performClick(nil)
+        try await waitUntil { library.state.path.isEmpty }
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(await runner.preview(in: id) == nil)
+        #expect(await runner.queuedMessage(in: id) == nil)
+        #expect(await service.requestCount == 1)
+        #expect(try await store.conversation(id: neighbor)?.selectedPath().first?.attachments == [sharedCard])
+        #expect(try await store.blobData(hash: shared.hash) == sharedBytes)
+        #expect(try await store.blob(hash: unique.hash) == nil)
+        #expect(try await store.trashRows().isEmpty)
+        #expect(window.undoManager?.canUndo == false)
+    }
+
+    private func model(_ store: LocalStore) async -> LibraryWindowModel {
+        let registry = LibrarySectionRegistry(shipped: [.home, .ask, .notes, .dictations])
+        let library = LibraryWindowModel(store: store, registry: registry, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        return library
+    }
+
+    private func waitUntil(at location: SourceLocation = #_sourceLocation, _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(condition(), sourceLocation: location)
+    }
+
+    private actor HeldGeneration: AskStreamingService {
+        private(set) var requestCount = 0
+
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            requestCount += 1
+            onEvent(.init(requestID: request.id, sequence: 1, kind: .text("Original partial")))
+            try await Task.sleep(for: .seconds(10))
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+
+    private actor NoGeneration: AskStreamingService {
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            Issue.record("The Trash fixture must not start a model")
+            throw LLMServiceError.cancelled
+        }
+        func cancel(requestID: UUID) async {}
+    }
+}

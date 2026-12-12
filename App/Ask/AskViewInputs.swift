@@ -1,0 +1,379 @@
+import AppKit
+import HaloCore
+import HaloData
+import HaloUI
+import SwiftUI
+
+/// Map stored values into the package's presentation inputs without giving HaloUI access to the library.
+enum AskViewInputs {
+    static func chatRow(_ row: AskConversationRow, activity: AskRunner.Activity?, unread: Bool) -> AskChatRowInput {
+        .init(
+            id: row.id, title: row.title, updatedAt: row.updatedAt,
+            state: activity == nil && unread ? .unread : chatState(activity))
+    }
+
+    private static func chatState(_ activity: AskRunner.Activity?) -> AskChatRowInput.State {
+        switch activity {
+        case .none: .idle
+        case .waitingForModel: .waiting
+        case .queued(let position, let predecessor): .queued(position: position, predecessor: predecessor)
+        case .writing(let since): .writing(since: since)
+        }
+    }
+
+    static func draftCard(_ item: AskSession.DraftFile) -> AskCardInput {
+        let draft = item.file.draft
+        if draft.kind == "pasted", let text = draft.extractedText {
+            return AskCardInput(
+                id: item.id, kind: .pasted, name: item.file.reference.name, typeName: "Text",
+                firstLine: AskPaste.firstLine(text), wordCount: AskPaste.wordCount(text))
+        }
+        return card(
+            id: item.id, name: item.file.reference.name, kind: draft.kind, pages: draft.pageCount,
+            lines: draft.lineCount, thumbnail: draft.thumbnail)
+    }
+
+    private static func card(
+        id: String, name: String, kind: String, pages: Int?, lines: Int?, thumbnail: Data?
+    ) -> AskCardInput {
+        let type: String
+        switch kind {
+        case "pdf": type = "PDF"
+        case "image": type = "Image"
+        case "markdown": type = "Markdown"
+        case "rtf": type = "Rich text"
+        case "text": type = "Text"
+        default: type = "File"
+        }
+        let detail =
+            pages.map { "\($0) \($0 == 1 ? "page" : "pages")" }
+            ?? lines.map { "\($0) \($0 == 1 ? "line" : "lines")" }
+        return AskCardInput(
+            id: id, kind: kind == "image" ? .image : .file, name: name, typeName: type, detail: detail,
+            unreadable: kind == "file", symbol: kind == "image" ? "photo" : "doc",
+            thumbnail: thumbnail.flatMap(NSImage.init(data:)))
+    }
+
+    static func lookIn(_ scope: AskScope) -> AskComposerState.LookIn {
+        let all = LookInRowInput(id: "everything", label: "Everything", checked: scope.isEverything)
+        let kinds = scope.shipped.map {
+            LookInRowInput(id: $0.rawValue, label: $0.title, checked: scope.kinds.contains($0))
+        }
+        return .init(
+            label: scope.label, symbol: "line.3.horizontal.decrease", narrowed: !scope.isEverything,
+            menu: .init(sections: [[all], kinds]))
+    }
+
+    static func message(
+        _ transcript: AskSession.Transcript, version: AskVersion, now: Date, edit: AskSession.MessageEdit? = nil,
+        count: Int = 1
+    ) -> AskMessageInput {
+        let savedCards = (edit?.cards ?? Array(version.attachments.indices)).compactMap { index in
+            let ref = version.attachments[index]
+            return transcript.blobs[ref.blobHash].map { blob in
+                card(
+                    id: String(index), name: ref.name, kind: blob.kind, pages: blob.pageCount,
+                    lines: blob.lineCount, thumbnail: blob.thumbnail)
+            }
+        }
+        let format = AskTimeFormat()
+        return AskMessageInput(
+            text: edit?.text ?? version.text, cards: savedCards + (edit?.addedFiles.map(draftCard) ?? []),
+            lookIn: lookIn(edit?.lookIn ?? version.lookIn),
+            time: format.time(version.sentAt, now: now), sentTooltip: format.sentTooltip(version.sentAt),
+            ordinal: version.ordinal, count: count)
+    }
+
+    static func queuedRow(
+        _ queued: AskRunner.QueuedMessage, appearance: AskAppearance, refused: AskRunner.RefusedFollowUp? = nil,
+        canRetry: Bool = false, canRestore: Bool = false, perform: @escaping (AskMessageAction) -> Void
+    ) -> AskThreadRow {
+        let version = queued.version
+        let cards = zip(version.attachments, queued.attachments).enumerated().map { index, pair in
+            let (ref, file) = pair
+            return card(
+                id: String(index), name: ref.name, kind: file.kind, pages: file.pageCount,
+                lines: file.lineCount, thumbnail: file.thumbnail)
+        }
+        let failure = refused.map { pending in
+            switch pending.reason {
+            case .invalidAttachment: "Not sent. An attachment changed or couldn’t be read."
+            case .libraryUnavailable: "Not sent. Couldn’t save to your library."
+            case .versionChanged: "Not sent. Restore the draft to send it again."
+            case .replyCancelled: "Not sent. You cancelled the reply."
+            case .stoppedAll: "Not sent. You stopped all replies."
+            }
+        }
+        let label = failure ?? "Queued message"
+        let message = AskMessageInput(
+            text: version.text, cards: cards, lookIn: lookIn(version.lookIn), time: "",
+            sentTooltip: label, queued: true, queueFailure: failure, canRetryQueue: canRetry,
+            canRestoreQueue: canRestore)
+        return AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: label) {
+            AskMessageRow(
+                message: message, canSend: false, appearance: appearance, cards: AskCardActions(),
+                toggleLookIn: { _ in nil }, perform: perform)
+        }
+    }
+
+    static func rows(
+        _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
+        moveToTrash: (@MainActor () -> Void)?,
+        allowsFailedReplyRetry: Bool = false,
+        branch: (@MainActor (String) -> Void)? = nil,
+        addEditFiles: (@MainActor (UUID) -> Void)? = nil,
+        showCitation: ((AskSourceRecord, AskSourceInput, NSView) -> Void)? = nil
+    ) -> [AskThreadRow] {
+        let versions = transcript.thread.selectedPath()
+        let counts = Dictionary(uniqueKeysWithValues: transcript.thread.turns.map { ($0.id, $0.versions.count) })
+        let format = AskTimeFormat()
+        let now = Date.now
+        let preview = session.preview
+        let canChangeVersion = canChangeVersion && preview?.saveFailed != true
+        let edit = session.edit
+        let changing = session.isChangingVersion
+        let attaching = session.isAttaching
+        return versions.flatMap { version -> [AskThreadRow] in
+            let draft = edit.flatMap { $0.versionID == version.id ? $0 : nil }
+            let count = canChangeVersion && edit == nil ? (counts[version.turnID] ?? 1) : 1
+            let message = message(transcript, version: version, now: now, edit: draft, count: count)
+            let pdfs =
+                draft == nil
+                ? version.attachments.indices.filter {
+                    transcript.blobs[version.attachments[$0].blobHash]?.kind == "pdf"
+                } : []
+            let owner = AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "You") {
+                AskMessageRow(
+                    message: message,
+                    editing: draft.map { draft in
+                        Binding(
+                            get: { session.edit?.id == draft.id ? session.edit?.text ?? draft.text : draft.text },
+                            set: { text in session.changeEdit(draft.id) { $0.text = text } })
+                    },
+                    canSend: !changing && !attaching
+                        && (draft.map {
+                            $0.attachmentCount > 0 || !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        } ?? false),
+                    canAddFiles: canChangeVersion && addEditFiles != nil
+                        && (draft.map { $0.attachmentCount < AskAttachmentLimits.perMessage } ?? false),
+                    canEdit: canChangeVersion && edit == nil,
+                    appearance: appearance,
+                    cards: AskCardActions(
+                        remove: { card in
+                            guard let draft else { return }
+                            if let index = Int(card) {
+                                session.removeEditCard(draft.id, index: index)
+                            } else {
+                                session.removeAddedEditFile(draft.id, fileID: card)
+                            }
+                        },
+                        anchoredPreview: { id, anchor in
+                            guard let card = Int(id), let index = pdfs.firstIndex(of: card),
+                                session.transcript?.thread.id == transcript.thread.id,
+                                session.transcript?.thread.selectedPath().contains(where: { $0.id == version.id })
+                                    == true
+                            else { return }
+                            let items = pdfs.map { index in
+                                let reference = version.attachments[index]
+                                return AttachmentPreviewController.Item(hash: reference.blobHash, name: reference.name)
+                            }
+                            session.attachmentPreview.show(items, at: index, from: anchor)
+                        }, anchoredPreviewIDs: Set(pdfs.map(String.init))),
+                    toggleLookIn: { kind in
+                        guard let draft else { return nil }
+                        return session.toggleEditScope(draft.id, kind: kind).map { lookIn($0).menu }
+                    },
+                    copy: { session.copyText(version.text) },
+                    perform: { action in
+                        switch action {
+                        case .edit: session.beginEdit(version)
+                        case .addFiles: if let draft { addEditFiles?(draft.id) }
+                        case .cancel: if let draft { session.cancelEdit(draft.id) }
+                        case .send: if let draft { Task { await session.sendEdit(draft.id) } }
+                        case .previous: Task { await session.stepVersion(version.id, by: -1) }
+                        case .next: Task { await session.stepVersion(version.id, by: 1) }
+                        default: break
+                        }
+                    })
+            }
+            let reply = version.reply
+            let details = transcript.replies[version.id]
+            let live = reply?.state.isFinal == true || preview?.versionID != version.id ? nil : preview
+            guard reply != nil || live?.evidenceLine != nil else { return [owner] }
+            let text = live?.text ?? reply?.text ?? ""
+            let records = live?.sources ?? details?.sources ?? []
+            let citations = AskCitations(text, passages: Set(records.map(\.number)))
+            // The prompt's numbers label evidence until a citation appears. Then show only the cited cards,
+            // in first-use order, so an uncited passage cannot share a displayed number with a citation.
+            let shown =
+                citations.cited.isEmpty
+                ? records
+                : citations.cited.compactMap { number in
+                    records.first { $0.number == number }
+                }
+            let sources = shown.enumerated().map { index, record in
+                source(record, number: citations.cited.isEmpty ? record.number : index + 1, format: format, now: now)
+            }
+            let evidence =
+                live?.evidenceLine
+                ?? details?.evidence.map {
+                    AskPassages.evidenceLine(
+                        kinds: $0.kinds.compactMap(AskScope.Kind.init(rawValue:)), passages: $0.passages,
+                        items: $0.items)
+                }
+            let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
+            let canRetry = canChangeVersion && edit == nil && !changing
+            let result: AskReplyResult
+            if live?.saveFailed == true {
+                result = .failed(
+                    "Halo couldn’t save this reply. It’s still available while Halo is open.", recovery: .saveReply)
+            } else {
+                result = replyResult(
+                    reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
+                    canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing)
+            }
+            let blocks = AskMarkdown.blocks(text, final: result != .working)
+            let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
+            let pause = live?.phase == .pausedForDictation ? "Paused while you dictate" : nil
+            let queueStatus: String?
+            if live != nil, case .queued = session.activity[transcript.thread.id] {
+                queueStatus = chatState(session.activity[transcript.thread.id]).status(at: now)
+            } else {
+                queueStatus = nil
+            }
+            let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.name) is ready" }
+            let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
+            let completed = blocks.completed.map { block($0, citations: citations) }
+            let readable =
+                reply?.state.isFinal == true ? session.readAloud.reply(versionID: version.id, blocks: completed) : nil
+            let reading = session.readAloud.readingVersionID == version.id
+            let input = AskReplyInput(
+                versionID: version.id,
+                completed: completed,
+                open: blocks.open.map { block($0, citations: citations) }, sources: sources, result: result,
+                workLine: line, evidence: status == nil ? [] : evidence.map { [$0] } ?? [],
+                time: format.time(date, now: now),
+                timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
+                spokenText: "Halo", spokenValue: text.isEmpty ? line : text, last: version.id == versions.last?.id,
+                readAloudAvailable: readable != nil || reading, reading: reading,
+                ordinal: version.ordinal, count: count,
+                retryAvailable: canRetry && result != .working && result.notice?.recovery == nil
+                    && details?.failure != AskLogLine.FailureReason.modelCheckFailed.rawValue,
+                copyAvailable: !text.isEmpty, branchAvailable: branch != nil && canRetry && reply != nil,
+                canCancelWait: queueStatus != nil && canChangeVersion)
+            let answer = AskThreadRow(
+                turn: version.turnID, version: version.id, side: .reply, label: "Halo",
+                accessibilityStatus: pause ?? queueStatus,
+                finished: result != .working
+            ) {
+                AskReplyView(
+                    reply: input, appearance: appearance,
+                    recover: { recovery in
+                        switch recovery {
+                        case .retry, .tryAgain: Task { await session.retry(version.id) }
+                        case .openModels: session.openModelsForFailedReply(reply?.modelID)
+                        case .saveReply:
+                            Task { await session.retryReplySave(in: transcript.thread.id, versionID: version.id) }
+                        case .cancelWait:
+                            Task { await session.cancelQueuedReply(in: transcript.thread.id, versionID: version.id) }
+                        default: break
+                        }
+                    },
+                    copy: { session.copyText(text) },
+                    presentMenu: session.presentReplyMenu,
+                    perform: { action in
+                        switch action {
+                        case .retry: Task { await session.retry(version.id) }
+                        case .readAloud: if let readable { session.readAloud.read(readable) }
+                        case .stopReading: session.readAloud.stop(versionID: version.id)
+                        case .branch: if input.branchAvailable { branch?(version.id) }
+                        case .trash: moveToTrash?()
+                        default: break
+                        }
+                    },
+                    selectVersion: { delta in
+                        Task { await session.stepVersion(version.id, by: delta) }
+                    },
+                    citation: { number, anchor in
+                        guard let index = sources.firstIndex(where: { $0.id == number }) else { return }
+                        showCitation?(shown[index], sources[index], anchor)
+                    })
+            }
+            return [owner, answer]
+        }
+    }
+
+    static func replyResult(
+        _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false,
+        canRetryFailedReply: Bool = false
+    ) -> AskReplyResult {
+        switch reply?.state {
+        case .searchOnly: .searchOnly
+        case .stopped where details?.failure == "interrupted":
+            .interrupted("Halo quit while this was writing.", recovery: canRetry ? .retry : nil)
+        case .stopped: .stopped
+        case .done: reply?.modelID.map { .generated(model: $0, mode: "Ask") } ?? .stopped
+        case .failed where details?.failure == AskLogLine.FailureReason.serviceQuit.rawValue:
+            .failed(
+                "The model service quit while answering. Your question is kept.",
+                recovery: canRetry || canRetryFailedReply ? .retry : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.modelCheckFailed.rawValue:
+            modelCheckFailure(
+                modelID: reply?.modelID,
+                recovery: canOpenModels ? .openModels : nil)
+        case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
+            memoryFailure(
+                modelID: reply?.modelID, refusal: details?.memoryRefusal,
+                recovery: canRetry || canRetryFailedReply ? .tryAgain : nil)
+        case .failed: .failed("Ask couldn’t show this reply.")
+        default: .working
+        }
+    }
+
+    static func modelCheckFailure(modelID: ModelSpec.ID?, recovery: AskReplyRecovery?) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "The model"
+        return .failed("\(name) didn't load because its file check failed.", recovery: recovery)
+    }
+
+    static func memoryFailure(
+        modelID: ModelSpec.ID?, refusal: AskMemoryRefusal?, recovery: AskReplyRecovery?
+    ) -> AskReplyResult {
+        let name = ModelRegistry.languageModels.first { $0.id == modelID }?.name ?? "this model"
+        var message = "Not enough free memory for \(name) right now"
+        if let refusal {
+            let needed = LanguageModelsViewState.gigabytes(refusal.neededBytes)
+            let free = LanguageModelsViewState.gigabytes(refusal.freeBytes)
+            message += " (\(needed) needed, \(free) free)"
+        }
+        return .failed(message + ".", recovery: recovery)
+    }
+
+    private static func block(_ value: AskMarkdown.Block, citations: AskCitations) -> AskBlockInput {
+        func runs(_ text: String) -> [AskRunInput] {
+            citations.runs(for: text).map {
+                switch $0 {
+                case .text(let text): .text(text)
+                case .anchor(let number, _): .anchor(number)
+                }
+            }
+        }
+        switch value {
+        case .paragraph(let text): return .paragraph(runs(text))
+        case .bullet(let text): return .bullet(runs(text))
+        case .numbered(let number, let text): return .numbered(number, runs(text))
+        case .code(_, let text): return .code(text)
+        }
+    }
+
+    private static func source(
+        _ source: AskSourceRecord, number: Int, format: AskTimeFormat, now: Date
+    ) -> AskSourceInput {
+        let kind = ItemKind(rawValue: source.kind)
+        return AskSourceInput(
+            id: number, sourceID: "\(source.number):\(source.itemID)",
+            title: source.excerptRemoved ? "This source was deleted." : (source.title ?? kind?.title ?? "Source"),
+            symbol: kind?.section.systemImage ?? "doc.text",
+            time: source.itemDate.map { format.time($0, now: now) } ?? "",
+            excerpt: source.excerpt ?? "")
+    }
+}

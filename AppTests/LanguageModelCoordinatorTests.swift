@@ -177,6 +177,54 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(coordinator.loadRate(.background) == 1_500_000_000)
     }
 
+    @Test func askWaitsForTheSelectedDownloadToPassItsQuickCheck() async throws {
+        let coordinator = makeCoordinator()
+        installs.readiness[Self.model4B] = .downloading(completedBytes: 1, totalBytes: 2)
+        let model = try #require(coordinator.askModel(preferred: nil))
+        #expect(model.id == Self.model4B)
+        let wait = try #require(model.waitUntilReady)
+        let readiness = Task { try await wait() }
+        defer { readiness.cancel() }
+
+        installs.install(Self.model9B)
+        try #require(await coordinator.useAsMainModel(Self.model9B) == .switched)
+        #expect(coordinator.askModel(preferred: nil)?.id == Self.model9B)
+        installs.install(Self.model4B)
+        #expect(!coordinator.qualifiedAskModels.contains { $0.id == Self.model4B })
+        try #require(await coordinator.useAsMainModel(Self.model4B) == .switched)
+        #expect(try await readiness.value)
+
+        let selected = coordinator.askModel(preferred: Self.model9B)
+        #expect(selected?.id == Self.model9B)
+        #expect(selected?.waitUntilReady == nil)
+        #expect(coordinator.mainModelID == Self.model4B)
+    }
+
+    @Test func waitingAskReplyKeepsTheFileCheckFailure() async throws {
+        let coordinator = makeCoordinator()
+        let modelID = Self.model4B
+        installs.readiness[modelID] = .downloading(completedBytes: 1, totalBytes: 2)
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = AskServiceExitTests.FileCheckFailure()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, languageModels: coordinator)
+        let question = "What did we decide about the orchard?"
+        session.draft = question
+        var chat: String?
+        await session.sendFirst { chat = $0 }
+        let id = try #require(chat)
+        installs.readiness[modelID] = .failed(.integrity(.checksumMismatch(path: "model.safetensors")))
+        await runner.waitForReply(in: id)
+        let version = try #require(try await fixture.store.conversation(id: id)?.selectedPath().first)
+        let details = try await fixture.store.replyDetails(conversationID: id)[version.id]
+        #expect(version.text == question)
+        #expect(version.reply?.state == .failed)
+        #expect(version.reply?.modelID == modelID)
+        #expect(details?.failure == AskLogLine.FailureReason.modelCheckFailed.rawValue)
+        #expect(await service.requests.isEmpty)
+    }
+
     @Test func theFirstPassingInstallBecomesTheMainModel() async {
         let coordinator = makeCoordinator()
         coordinator.start()

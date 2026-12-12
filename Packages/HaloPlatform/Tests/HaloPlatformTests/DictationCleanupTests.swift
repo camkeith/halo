@@ -29,6 +29,15 @@ final class FakeCleaner: Sendable {
     var requests: [CleanupModelRequest] { state.withLock { $0.requests } }
     var calls: Int { requests.count }
     func answer(_ answer: Answer) { state.withLock { $0.answer = answer } }
+    var hungCount: Int { state.withLock { $0.hung.count } }
+
+    func releaseHung() {
+        let hung = state.withLock { state in
+            defer { state.hung.removeAll() }
+            return state.hung
+        }
+        for waiter in hung { waiter.resume() }
+    }
 
     var cleaner: DictationCleaner {
         DictationCleaner { request in

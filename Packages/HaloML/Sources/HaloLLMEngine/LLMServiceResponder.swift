@@ -1,5 +1,6 @@
 import Foundation
 import HaloCore
+import os
 
 /// The object `HaloLLM.xpc` exports (add-llm-service D3). Each call decodes its JSON, runs on the `ModelManager`
 /// and replies an `LLMReply`; a request that does not decode replies `malformedSpec` and never crashes the service.
@@ -39,6 +40,37 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
         let manager = manager
         Task(priority: request.role.isInteractive ? .userInitiated : .utility) {
             Self.send(await Self.reply { try await manager.generate(request) }, to: reply)
+        }
+    }
+
+    /// `generate` that also sends the request's events to the sink the client exported on this connection
+    /// (add-ask D4). The proxy is captured now, while `NSXPCConnection.current()` names the caller's connection.
+    /// Sequences start at 1 per request. Streaming agent requests are Ask; even event counts can expose length.
+    public func generateStreaming(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        guard let request = try? LLMRequest(jsonData: request) else {
+            return Self.send(LLMReply<LLMResult>.failure(.malformedSpec), to: reply)
+        }
+        let sink = NSXPCConnection.current()?.remoteObjectProxy as? any HaloLLMStreamSinkXPC
+        let sequence = OSAllocatedUnfairLock(initialState: 0)
+        let events = sink.map { sink in
+            { @Sendable (kind: LLMStreamEvent.Kind) in
+                let next = sequence.withLock { value in
+                    value += 1
+                    return value
+                }
+                guard let data = try? LLMStreamEvent(requestID: request.id, sequence: next, kind: kind).jsonData()
+                else { return }
+                sink.deliver(data)
+            }
+        }
+        let manager = manager
+        Task(priority: request.role.isInteractive ? .userInitiated : .utility) {
+            let privateDiagnostics = request.role == .agent
+            let result = await Self.reply {
+                try await manager.generate(request, privateDiagnostics: privateDiagnostics, events: events)
+            }
+            if !privateDiagnostics { HaloLog.llm.debug("llm stream events=\(sequence.withLock { $0 })") }
+            Self.send(result, to: reply)
         }
     }
 

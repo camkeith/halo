@@ -18,13 +18,13 @@ struct TemporaryStore {
             path: "halo-history-\(UUID().uuidString)", directoryHint: .isDirectory)
         root = StoreLocation.root(applicationSupport: support, bundleIdentifier: "io.github.camkeith.halo.dev")
         keys = MemoryKeyStore()
-        store = LocalStore(root: root, keys: keys)
+        store = LocalStore.askPreview(root: root, keys: keys)
         try await store.open()
     }
 
     /// A second store over the same files and keys, opened: what the next launch sees.
     func reopened() async throws -> LocalStore {
-        let next = LocalStore(root: root, keys: keys)
+        let next = LocalStore.askPreview(root: root, keys: keys)
         try await next.open()
         return next
     }

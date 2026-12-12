@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Foundation
 import HaloCore
+import HaloData
 import HaloModels
 import HaloPlatform
 import HaloUI
@@ -10,6 +11,81 @@ import SwiftUI
 import Testing
 
 @testable import Halo
+
+@MainActor extension AskSettingsTests {
+    @Test(arguments: [false, true]) func previewSettingsUsesOnlyThePreviewLibrary(preview: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let app = AppDelegate()
+        app.configureLibrary(
+            arguments: preview ? ["Halo", "-HaloQuickAskPreview"] : ["Halo"],
+            service: NoGeneration(), tier: .essentials, defaults: LibraryTestStore.defaults(),
+            makeStore: { _ in fixture.store })
+        let attachment = AskDraftAttachment(data: Data(repeating: 65, count: 2_000_000), kind: "file")
+        let chat = AskThread.start(
+            text: "Settings storage fixture", attachments: [.init(blobHash: attachment.hash, name: "fixture.bin")],
+            lookIn: AskScope(shipped: [.dictations, .chats]), at: .now)
+        try await fixture.store.createConversation(
+            id: chat.id, firstVersion: try #require(chat.selectedPath().first), attachments: [attachment], at: .now)
+
+        let controller = app.makeSettingsWindow(SettingsWindowTests.sources(.init()))
+        controller.show(tab: "Ask")
+        let window = try #require(controller.window)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        let labels = tabs.tabViewItems.map(\.label)
+        guard preview else {
+            #expect(!labels.contains("Ask"))
+            return
+        }
+        let selected = tabs.selectedTabViewItemIndex
+        try #require(labels[selected] == "Ask")
+        #expect(
+            labels == [
+                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Ask", "Models", "Privacy", "Advanced",
+                "About",
+            ])
+        let pane = try #require(tabs.tabViewItems[selected].viewController?.view)
+        let deadline = ContinuousClock.now + .seconds(4)
+        var copy = mountedCopy(in: pane)
+        while !copy.contains("Chats use 2 MB on this Mac") && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            copy = mountedCopy(in: pane)
+        }
+        for value in ["15 minutes", "Forever", "Off", "Chats use 2 MB on this Mac"] {
+            #expect(copy.contains(value))
+        }
+        #expect(!copy.contains("Delete All Chats"))
+        #expect(AskSettingsHost.storageLine(312_000_000) == "Chats use 312 MB on this Mac")
+    }
+
+    private func mountedCopy(in root: NSView) -> String {
+        root.layoutSubtreeIfNeeded()
+        var pending: [Any] = [root]
+        var visited = Set<ObjectIdentifier>()
+        var strings: [String] = []
+        while let next = pending.popLast() {
+            guard let element = next as? any NSAccessibilityProtocol,
+                visited.insert(ObjectIdentifier(element)).inserted
+            else { continue }
+            strings += [element.accessibilityLabel(), element.accessibilityValue() as? String].compactMap { $0 }
+            pending.append(contentsOf: element.accessibilityChildren() ?? [])
+            if let view = element as? NSView { pending.append(contentsOf: view.subviews) }
+        }
+        return strings.joined(separator: "\n")
+    }
+
+    private actor NoGeneration: AskStreamingService {
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            Issue.record("Settings should not generate an answer")
+            throw LLMServiceError.cancelled
+        }
+
+        func cancel(requestID: UUID) async {}
+    }
+}
 
 /// The Settings window as a whole window (add-dictation design.md D11, D17): its token size and style, the two tabs,
 /// one window however often it opens, each pane's form filling the window under the toolbar, the ground color under
