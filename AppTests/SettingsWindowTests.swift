@@ -21,6 +21,19 @@ import Testing
             arguments: preview ? ["Halo", "-HaloQuickAskPreview"] : ["Halo"],
             service: NoGeneration(), tier: .essentials, defaults: LibraryTestStore.defaults(),
             makeStore: { _ in fixture.store })
+        #if DEBUG
+            let suite = "halo-ask-preview-settings-" + UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let provider = AskWebProviderSettings(
+                defaults: defaults, credentials: AskWebKeychain(bundleIdentifier: suite))
+            app.installAskWebProviderSettings(provider) { _ in
+                Issue.record("Provider Settings must issue zero searches")
+                throw CancellationError()
+            }
+            try provider.saveInstance("https://search.fixture.invalid")
+            provider.select(.searxng)
+        #endif
         let attachment = AskDraftAttachment(data: Data(repeating: 65, count: 2_000_000), kind: "file")
         let chat = AskThread.start(
             text: "Settings storage fixture", attachments: [.init(blobHash: attachment.hash, name: "fixture.bin")],
@@ -55,6 +68,11 @@ import Testing
         for value in ["15 minutes", "Forever", "Off", "Chats use 2 MB on this Mac"] {
             #expect(copy.contains(value))
         }
+        #if DEBUG
+            #expect(copy.contains("Ask web search"))
+            #expect(copy.contains("SearXNG"))
+            #expect(copy.contains("https://search.fixture.invalid"))
+        #endif
         #expect(!copy.contains("Delete All Chats"))
         #expect(AskSettingsHost.storageLine(312_000_000) == "Chats use 312 MB on this Mac")
     }
