@@ -511,7 +511,7 @@ public struct NoticeQueue: Sendable {
         case .p0:
             if shown.notice.home == .menuLine { menu = Held(notice: shown.notice, until: time + Self.menuLineLife) }
         case .p1:
-            if shown.notice.row == .operationResult {
+            if shown.notice.row == .operationResult || (shown.notice.row == .d8 && conditions.locked) {
                 list.insert(
                     Entry(notice: shown.notice, surface: shown.surface, returnShow: false, announced: true), at: 0)
                 return
@@ -519,8 +519,6 @@ public struct NoticeQueue: Sendable {
             if shown.notice.row == .c1 { return }
             if !conditions.locked {
                 route(shown.notice, at: time, announce: false)
-            } else if shown.notice.row == .d8 {
-                list.insert(Entry(notice: shown.notice, surface: shown.surface, returnShow: false), at: 0)
             }
         case .p2, .p3:
             list.insert(

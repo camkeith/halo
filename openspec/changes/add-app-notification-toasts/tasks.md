@@ -4,6 +4,7 @@
   - Keyed 2x captures covered six inline scenarios in both appearances, including an oversized notice with its action and Dismiss visible. The mounted size and dismissal regression passed.
 - [x] 1.2 Mount the toast in owned app windows and route personal and recovery events. Test expiration and replacement, action identity, announcement, and unchanged focus.
   - Mounted App tests covered replacement without a focus change. NoticeCenter tests verified personal and recovery action identity, expiration, replacement, and one announcement per notice. [Hosted CI](https://github.com/camkeith/halo/actions/runs/48733449461)
+  - A queue regression verified that a visible “Interrupted by sleep” toast returns with Paste after unlock and announces once, whether the consumer reads its announcement before or after locking. A notice first posted while locked still announces on unlock.
 
 ## 2. Background notices and notch
 

@@ -448,6 +448,22 @@ import Testing
 
     // MARK: Suppression
 
+    @Test(arguments: [false, true])
+    func visibleSleepInterruptionAnnouncesOnceAcrossLock(drainedBeforeLock: Bool) {
+        var queue = restingQueue()
+        let interrupted = C.d8()
+        queue.post(interrupted, at: 10)
+        #expect(queue.visible?.notice == interrupted)
+        if drainedBeforeLock { #expect(queue.takeAnnouncements() == [interrupted.announce]) }
+
+        queue.update(with(queue) { $0.locked = true }, at: 11)
+        #expect(queue.visible == nil)
+        queue.update(with(queue) { $0.locked = false }, at: 20)
+        #expect(queue.visible?.notice == interrupted)
+        #expect(queue.visible?.notice.action?.effect == .pasteLast)
+        #expect(queue.takeAnnouncements() == (drainedBeforeLock ? [] : [interrupted.announce]))
+    }
+
     @Test func lockDropsP1ExceptInterruptedBySleep() {
         var queue = restingQueue()
         queue.post(C.d6(), at: 10)
