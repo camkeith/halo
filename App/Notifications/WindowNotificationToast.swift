@@ -1,44 +1,60 @@
 import AppKit
 import HaloUI
+import Observation
 import SwiftUI
 
-/// Mounts a toast without replacing the window's content, delegate, or responder chain.
-@MainActor final class WindowNotificationToast {
-    private var hostingView: NSHostingView<AnyView>?
-    private weak var anchoredContent: NSView?
-
-    @discardableResult func show(_ toast: NotificationToast, id: UUID, in window: NSWindow) -> Bool {
-        guard let content = window.contentView, let container = content.superview else { return false }
-        let view = AnyView(toast.id(id))
-        if let hostingView, hostingView.superview === container, anchoredContent === content {
-            hostingView.rootView = view
-            return true
+/// A Halo content window with a toast layer in its view tree.
+@MainActor final class ToastContentWindow: NSWindow {
+    @Observable final class Presentation {
+        struct Item {
+            let card: AnyView
+            let id: UUID
         }
 
-        dismiss()
-        let host = NSHostingView(rootView: view)
-        host.translatesAutoresizingMaskIntoConstraints = false
-        host.safeAreaRegions = []
-        // AppKit lays out this sibling even when SwiftUI owns the window's content view.
-        container.addSubview(host, positioned: .above, relativeTo: content)
-        let layout = content.safeAreaLayoutGuide
-        let inset = HaloTokens.Layout.contentInset
-        let preferredWidth = host.widthAnchor.constraint(equalToConstant: 360)
-        preferredWidth.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            preferredWidth,
-            host.widthAnchor.constraint(lessThanOrEqualTo: layout.widthAnchor, constant: -2 * inset),
-            host.trailingAnchor.constraint(equalTo: layout.trailingAnchor, constant: -inset),
-            host.bottomAnchor.constraint(equalTo: layout.bottomAnchor, constant: -inset),
-        ])
-        hostingView = host
-        anchoredContent = content
+        fileprivate(set) var item: Item?
+    }
+
+    let toastPresentation = Presentation()
+
+    func contentWithToast<Content: View>(_ content: Content, isSelected: @escaping () -> Bool = { true }) -> some View {
+        ToastWindowContent(content: content, presentation: toastPresentation, isSelected: isSelected)
+    }
+}
+
+private struct ToastWindowContent<Content: View>: View {
+    let content: Content
+    let presentation: ToastContentWindow.Presentation
+    let isSelected: () -> Bool
+
+    var body: some View {
+        content.overlay(alignment: .bottomTrailing) {
+            if isSelected(), let item = presentation.item {
+                item.card.id(item.id)
+                    .padding(HaloTokens.Layout.contentInset)
+            }
+        }
+    }
+}
+
+/// Moves the card between owned windows while leaving their controllers and responders in place.
+@MainActor final class WindowNotificationToast {
+    private weak var window: ToastContentWindow?
+    private var id: UUID?
+
+    @discardableResult func show(_ toast: some View, id: UUID, in window: NSWindow) -> Bool {
+        guard let target = window as? ToastContentWindow else { return false }
+        if self.window !== target { dismiss() }
+        self.window = target
+        self.id = id
+        target.toastPresentation.item = .init(card: AnyView(toast), id: id)
         return true
     }
 
     func dismiss() {
-        hostingView?.removeFromSuperview()
-        hostingView = nil
-        anchoredContent = nil
+        if let window, window.toastPresentation.item?.id == id {
+            window.toastPresentation.item = nil
+        }
+        window = nil
+        id = nil
     }
 }

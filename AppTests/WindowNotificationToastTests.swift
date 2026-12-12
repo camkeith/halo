@@ -9,10 +9,7 @@ import Testing
 @MainActor @Suite struct WindowNotificationToastTests {
     @Test(arguments: [101, 202, nil] as [pid_t?])
     func pasteChecksItsRenderedTargetAtDispatch(frontmostAtDispatch: pid_t?) throws {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 480), styleMask: .titled,
-            backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = MainWindowController.makeWindow()
         defer { window.close() }
         let session = UUID()
         var pasted: [UUID] = []
@@ -42,31 +39,39 @@ import Testing
         #expect(!window.isVisible)
     }
 
-    @Test func replacingNoticeResizesAboveHostedContentWithoutMovingFocus() throws {
-        let controller = NSHostingController(rootView: Color.clear.frame(minWidth: 720, minHeight: 480))
-        let window = NSWindow(
+    @Test func replacingNoticeResizesAboveHostedContentWithoutMovingFocus() async throws {
+        let window = ToastContentWindow(
             contentRect: .zero, styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
+        let controller = NSHostingController(rootView: window.contentWithToast(Color.clear))
         window.contentViewController = controller
+        controller.sizingOptions = []
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 720, height: 480))
         defer { window.close() }
         let content = try #require(window.contentView)
         let container = try #require(content.superview)
         let editor = NSTextField(string: "Current draft")
+        editor.frame = NSRect(x: 25, y: 50, width: 125, height: 28)
         content.addSubview(editor)
         try #require(window.makeFirstResponder(editor))
         let responder = window.firstResponder
         let host = WindowNotificationToast()
         defer { host.dismiss() }
-        let originalViews = Set((container.subviews + content.subviews).map(ObjectIdentifier.init))
+        let originalViews = container.subviews.map(ObjectIdentifier.init)
 
-        func positionedHeight(_ view: NSView) -> CGFloat {
+        func positionedHeight(replacing previous: NSView? = nil) async throws -> CGFloat {
+            try await waitUntil {
+                container.layoutSubtreeIfNeeded()
+                guard let view = marker(in: content), view !== previous else { return false }
+                return !view.bounds.isEmpty
+            }
+            let view = try #require(marker(in: content))
             container.layoutSubtreeIfNeeded()
             let safe = content.convert(content.safeAreaRect, to: nil)
             let frame = view.convert(view.bounds, to: nil)
             let inset = HaloTokens.Layout.contentInset
-            #expect(abs(frame.width - 360) < 0.5)
+            #expect(abs(frame.width - min(360, safe.width - 2 * inset)) < 0.5)
             #expect(abs(frame.maxX - (safe.maxX - inset)) < 0.5)
             #expect(abs(frame.minY - (safe.minY + inset)) < 0.5)
             #expect(frame.height > 0 && frame.maxY <= safe.maxY)
@@ -74,36 +79,100 @@ import Testing
         }
 
         try #require(
-            host.show(NotificationToast(message: "Recovered a dictation.", onDismiss: {}), id: UUID(), in: window))
-        let mounted = try #require(
-            (container.subviews + content.subviews).first { !originalViews.contains(ObjectIdentifier($0)) })
-        let shortHeight = positionedHeight(mounted)
+            host.show(
+                marked(NotificationToast(message: "Recovered a dictation.", onDismiss: {})), id: UUID(), in: window))
+        let shortHeight = try await positionedHeight()
+        let firstMarker = try #require(marker(in: content))
         #expect(window.firstResponder === responder)
+        let pointOutsideCard = content.convert(NSPoint(x: editor.frame.midX, y: editor.frame.midY), to: container)
+        #expect(content.hitTest(pointOutsideCard) === editor)
 
         let detail = Array(
             repeating: "The draft and original audio are available in your Dictations library.", count: 4
         ).joined(separator: " ")
         try #require(
             host.show(
-                NotificationToast(message: "Recovered a dictation.", detail: detail, onDismiss: {}), id: UUID(),
+                marked(NotificationToast(message: "Recovered a dictation.", detail: detail, onDismiss: {})), id: UUID(),
                 in: window))
-        #expect(mounted.window === window)
-        #expect(positionedHeight(mounted) > shortHeight)
+        let detailHeight = try await positionedHeight(replacing: firstMarker)
+        #expect(detailHeight > shortHeight)
         #expect(window.contentViewController === controller)
         #expect(window.firstResponder === responder)
 
         let oversized = String(repeating: "Unusually long external device name ", count: 200)
         let actionToast = NotificationToast(
             message: oversized, detail: oversized, actionTitle: "Choose a microphone", onAction: {}, onDismiss: {})
-        try #require(host.show(actionToast, id: UUID(), in: window))
-        #expect(positionedHeight(mounted) <= 220)
-        let narrowHost = NSHostingView(rootView: actionToast.frame(width: 180))
-        #expect(narrowHost.fittingSize.height <= 220)
+        let secondMarker = try #require(marker(in: content))
+        try #require(host.show(marked(actionToast), id: UUID(), in: window))
+        window.setContentSize(NSSize(width: 240, height: 480))
+        let narrowHeight = try await positionedHeight(replacing: secondMarker)
+        #expect(narrowHeight <= 220)
 
         host.dismiss()
-        #expect(mounted.superview == nil)
+        try await waitUntil {
+            container.layoutSubtreeIfNeeded()
+            return marker(in: content) == nil
+        }
+        #expect(container.subviews.map(ObjectIdentifier.init) == originalViews)
         #expect(window.contentView === content)
         #expect(window.firstResponder === responder)
+    }
+
+    @Test func switchingSettingsTabsMountsTheCardOnlyInTheSelectedPane() async throws {
+        let window = SettingsWindowController.makeWindow(
+            tabs: [
+                .init(label: "One", symbol: "1.circle", view: AnyView(Color.clear)),
+                .init(label: "Two", symbol: "2.circle", view: AnyView(Color.clear)),
+            ], selectedIndex: 0)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? SettingsTabViewController)
+        let content = tabs.view
+        let firstPane = try #require(tabs.tabViewItems[0].viewController?.view)
+        let secondPane = try #require(tabs.tabViewItems[1].viewController?.view)
+        let owner = try #require(window as? ToastContentWindow)
+        let host = WindowNotificationToast()
+        let id = UUID()
+        let toast = marked(NotificationToast(message: "Ready", onDismiss: {}))
+        try #require(host.show(toast, id: id, in: window))
+
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return marker(in: firstPane)?.window === window
+        }
+        #expect(marker(in: secondPane)?.window !== window)
+        tabs.selectedTabViewItemIndex = 1
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return marker(in: secondPane)?.window === window && marker(in: firstPane)?.window !== window
+        }
+        #expect(owner.toastPresentation.item?.id == id)
+        #expect(window.contentViewController === tabs)
+
+        host.dismiss()
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return marker(in: content) == nil
+        }
+    }
+
+    private func marked(_ toast: NotificationToast) -> some View {
+        toast.background { CardMarker().allowsHitTesting(false) }
+    }
+
+    private func marker(in view: NSView) -> NSView? {
+        allViews(in: view).first { $0.identifier == CardMarker.identifier }
+    }
+
+    private struct CardMarker: NSViewRepresentable {
+        static let identifier = NSUserInterfaceItemIdentifier("toast-card-marker")
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            view.identifier = Self.identifier
+            return view
+        }
+
+        func updateNSView(_ nsView: NSView, context: Context) {}
     }
 
     enum Destination: CaseIterable {
@@ -139,8 +208,9 @@ import Testing
     }
 
     private func captureTable(in window: NSWindow, selectedRow: Int = 29) async throws
-        -> (overlays: () -> [NSView], check: () -> Void)
+        -> (toastID: () -> UUID?, check: () -> Void)
     {
+        let owner = try #require(window as? ToastContentWindow)
         let content = try #require(window.contentView)
         let container = try #require(content.superview)
         func mountedTable() -> NSTableView? {
@@ -159,8 +229,8 @@ import Testing
         try #require(clip.bounds.minY > 0 && table.selectedRowIndexes == selection)
         let origin = clip.bounds.origin
         let responder = try #require(window.firstResponder)
-        let original = Set(container.subviews.map(ObjectIdentifier.init))
-        func overlays() -> [NSView] { container.subviews.filter { !original.contains(ObjectIdentifier($0)) } }
+        let original = container.subviews.map(ObjectIdentifier.init)
+        func toastID() -> UUID? { owner.toastPresentation.item?.id }
         func checkWindow() {
             container.layoutSubtreeIfNeeded()
             #expect(window.contentView === content)
@@ -170,9 +240,10 @@ import Testing
             #expect(window.firstResponder === responder)
             #expect(table.selectedRowIndexes == selection)
             #expect(clip.bounds.origin == origin)
+            #expect(container.subviews.map(ObjectIdentifier.init) == original)
         }
 
-        return (overlays, checkWindow)
+        return (toastID, checkWindow)
     }
 
     @Test(arguments: Destination.allCases)
@@ -196,7 +267,7 @@ import Testing
         conditions.presenting = false
         conditions.dictationActive = true
         center.apply(conditions)
-        #expect(state.overlays().isEmpty)
+        #expect(state.toastID() == nil)
         #expect(announcements.isEmpty)
         state.check()
 
@@ -204,7 +275,7 @@ import Testing
         center.apply(conditions)
         let first = try #require(center.queue.visible)
         #expect(first.notice == newer)
-        let mounted = try #require(state.overlays().first)
+        let mounted = try #require(state.toastID())
         #expect(announcements == [newer.announce.text])
         state.check()
 
@@ -215,7 +286,7 @@ import Testing
         #expect(replacement.notice == older)
         center.closeCard(presentationID: first.presentationID, surface: first.surface)
         #expect(center.queue.visible?.presentationID == replacement.presentationID)
-        #expect(state.overlays().first === mounted)
+        #expect(state.toastID() != nil && state.toastID() != mounted)
         state.check()
 
         center.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
@@ -227,7 +298,7 @@ import Testing
         #expect(taught == [privateText])
         #expect(announcements == [newer.announce.text, older.announce.text, teach.notice.announce.text])
         #expect(announcements.allSatisfy { !$0.contains(privateText) })
-        #expect(state.overlays().isEmpty)
+        #expect(state.toastID() == nil)
         state.check()
     }
 
@@ -252,17 +323,16 @@ import Testing
         var taught: [String] = []
         center.postPersonal(.init(.teachHaloConfirm(text: word)) { taught.append(word) })
         let shown = try #require(center.queue.visible)
-        try #require(source.overlays().count == 1 && destination.overlays().isEmpty)
-        let oldHost = try #require(source.overlays().first)
+        try #require(source.toastID() != nil && destination.toastID() == nil)
+        let oldView = try #require(source.toastID())
         center.setToastInteraction(true, presentationID: shown.presentationID)
         try #require(center.queue.visible?.pausedRemaining != nil)
 
         // The app-level observer reads the newly key window on its next main-actor turn.
         keyWindow.current = dictionary
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: library)
-        try await waitUntil { oldHost.superview == nil && destination.overlays().count == 1 }
-        try #require(source.overlays().isEmpty && destination.overlays().count == 1)
-        #expect(destination.overlays().first?.window === dictionary)
+        try await waitUntil { source.toastID() == nil && destination.toastID() != nil }
+        #expect(destination.toastID() != oldView)
         #expect(center.queue.visible?.presentationID == shown.presentationID)
         #expect(center.queue.visible?.pausedRemaining == nil && center.queue.visible?.deadline != nil)
         #expect(announcements == [shown.notice.announce.text] && taught.isEmpty)
@@ -272,7 +342,7 @@ import Testing
         center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         center.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         #expect(taught == [word] && announcements == [shown.notice.announce.text])
-        #expect(source.overlays().isEmpty && destination.overlays().isEmpty)
+        #expect(source.toastID() == nil && destination.toastID() == nil)
         #expect(!library.isVisible && !dictionary.isVisible)
         source.check()
         destination.check()
@@ -293,22 +363,14 @@ import Testing
         try await waitUntil { window.isVisible && window.isKeyWindow && NSApp.keyWindow === window }
         try #require(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
 
-        let content = try #require(window.contentView)
-        let container = try #require(content.superview)
-        let original = Set(container.subviews.map(ObjectIdentifier.init))
+        let owner = try #require(window as? ToastContentWindow)
         let center = NoticeCenter(.init(clock: { 10 }, announce: { _ in }, defaults: LibraryTestStore.defaults()))
         let router = AppNotificationToasts(keyWindow: { window })
         defer { withExtendedLifetime((router, center)) {} }
         center.toast = router
         let notice = destination.outcomes.newer
         center.post(notice)
-        container.layoutSubtreeIfNeeded()
-        let addedHosts = container.subviews.drop(while: { $0 !== content }).dropFirst()
-            .filter { !original.contains(ObjectIdentifier($0)) }
-            .compactMap { $0 as? NSHostingView<AnyView> }
-        try #require(addedHosts.count == 1)
-        let mounted = try #require(addedHosts.first)
-        try #require(mounted.window === window && !mounted.bounds.isEmpty)
+        let mounted = try #require(owner.toastPresentation.item?.id)
 
         let detail = try #require(notice.accessibilityDetail)
         var result: (title: Bool, detail: Bool, privateText: Bool)?
@@ -321,7 +383,7 @@ import Testing
             return result?.privateText == true || (result?.title == true && result?.detail == true)
         }
         #expect(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
-        #expect(mounted.window === window)
+        #expect(owner.toastPresentation.item?.id == mounted)
         let observed = try #require(result, "Expected one Dismiss notification button in a distinct toast group.")
         #expect(observed.title)
         #expect(observed.detail)

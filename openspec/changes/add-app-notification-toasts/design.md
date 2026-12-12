@@ -10,7 +10,7 @@ The running app routes recovery and personal notices through AppDelegate and ren
 
 ## Decisions
 
-1. Implement a shared compact card aligned to the trailing edge of the current window. Mount it above the owned window content so toast state does not replace the collection, sidebar, or Settings tab controller.
+1. Implement a shared compact card aligned to the trailing edge of the current window. Give each Halo content window an overlay in its own view tree. Settings shares its presentation across tabs and draws it only in the selected pane, preserving its native tab controller.
 2. Keep the notice identity with the dismissal timer and action. An expiring or replaced notice cannot dismiss a later entry. Make the primary action optional and consume it before running the closure.
 3. Route personal notices and recovery first, then move dictation failures once their handoff behavior is verified. Keep the recovery menu command as the path back after expiry.
 4. Use a nonactivating toast for feedback while working outside Halo. Map any notch cue into the existing surface without expanding the body or changing its hit area. Final appearance gets a keyed light and dark review.

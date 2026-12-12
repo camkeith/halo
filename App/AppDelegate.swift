@@ -25,9 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Halo's notices for the notch and the floating bar (improve-notch-island D16).
     private var notices: NoticeCenter?
     private lazy var notificationToasts = AppNotificationToasts {
-        guard NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow,
+        guard NSApp.isActive, NSApp.modalWindow == nil, let window = NSApp.keyWindow as? ToastContentWindow,
             window.isVisible, !window.isMiniaturized, window.attachedSheet == nil, window.sheetParent == nil,
-            window.styleMask.contains(.titled), !(window is NSPanel), window.contentViewController != nil
+            window.styleMask.contains(.titled), window.contentViewController != nil
         else { return nil }
         return window
     }

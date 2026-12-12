@@ -151,17 +151,17 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     private static func makeHosting<Content: View>(_ root: Content) -> NSWindow {
-        let hosting = NSHostingController(rootView: root)
-        // Bridges the navigation title and toolbar, including the sidebar toggle, to the window.
-        hosting.sceneBridgingOptions = .all
         // The window must exist before the hosting controller is assigned; NSWindow(contentViewController:)
         // leaves the title "Untitled" and the window without a toolbar.
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: .zero,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(root))
+        // Bridges the navigation title and toolbar, including the sidebar toggle, to the window.
+        hosting.sceneBridgingOptions = .all
         window.contentViewController = hosting
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false

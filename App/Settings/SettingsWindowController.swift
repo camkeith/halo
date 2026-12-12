@@ -85,18 +85,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     ) -> NSWindow {
         let size = contentSize
         let tabs = SettingsTabViewController()
-        tabs.tabStyle = .toolbar
-        for pane in panes {
-            tabs.symbols[pane.label] = pane.symbol
-            tabs.addTabViewItem(item(pane.view, label: pane.label, symbol: pane.symbol, size: size))
-        }
-        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        tabs.tabStyle = .toolbar
+        let selection = tabs.selection
+        for pane in panes {
+            tabs.symbols[pane.label] = pane.symbol
+            let content = window.contentWithToast(pane.view) { selection.label == pane.label }
+            tabs.addTabViewItem(item(content, label: pane.label, symbol: pane.symbol, size: size))
+        }
+        tabs.selectedTabViewItemIndex = panes.isEmpty ? 0 : min(max(selectedIndex, 0), panes.count - 1)
         window.delegate = delegate
         window.toolbarStyle = .preference
         // Without it macOS 26 draws the preference toolbar over an opaque band with a hairline, whatever scrolls
