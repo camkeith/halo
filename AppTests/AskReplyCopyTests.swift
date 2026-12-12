@@ -3,11 +3,134 @@ import HaloCore
 import HaloData
 import HaloModels
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct AskReplyCopyTests {
+    #if DEBUG
+        enum ProviderChangeAt: CaseIterable { case review, transportStart, publication }
+
+        @Test(arguments: [false, true], ProviderChangeAt.allCases)
+        func savedProviderChangesRetireWebWorkInBothHosts(quick: Bool, phase: ProviderChangeAt) async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            let suite = "halo-ask-provider-hosts-" + UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = AskWebProviderSettings(
+                defaults: defaults, credentials: AskWebProviderSettingsTests.MemoryCredentials())
+            let egress = ModelEgressSettings(defaults: defaults).policy
+            let (holdTransport, releaseTransport) = AsyncStream<Void>.makeStream()
+            let (holdCommit, releaseCommit) = AsyncStream<Void>.makeStream()
+            defer {
+                releaseTransport.finish()
+                releaseCommit.finish()
+            }
+            let prepared = Mutex<[URLRequest]>([])
+            let requests = Mutex<[URLRequest]>([])
+            let startResult = Mutex<Bool?>(nil)
+            let committing = Mutex(false)
+            let runner = AskRunner(
+                store: fixture.store, service: NoGeneration(), tier: .essentials,
+                beforeSavingReply: { write in
+                    guard case .finish = write, phase == .publication else { return }
+                    committing.withLock { $0 = true }
+                    for await _ in holdCommit {}
+                })
+            let configuration = AskLiveWebConfiguration(
+                runner: runner, egress: egress, openSettings: {}, openCitation: { _ in })
+            configuration.bindProviderSettings(settings) { request in
+                prepared.withLock { $0.append(request.http) }
+                if phase == .transportStart { for await _ in holdTransport {} }
+                let started = request.start { requests.withLock { $0.append(request.http) } }
+                startResult.withLock { $0 = started }
+                guard started else { throw CancellationError() }
+                return .body(
+                    Data(#"{"results":[{"title":"Public result","url":"https://fixture.invalid/public"}]}"#.utf8))
+            }
+            let session = AskSession(store: fixture.store, runner: runner, liveWebConfiguration: configuration)
+            let sibling = AskSession(store: fixture.store, runner: runner, liveWebConfiguration: configuration)
+            let host = try await mount(session, store: fixture.store, chatID: nil, quick: quick)
+            defer { host.close() }
+            let content = try #require(host.window.contentView)
+            try await waitUntil {
+                content.layoutSubtreeIfNeeded()
+                return allViews(in: content).contains { $0 is AskComposerTextView }
+            }
+            #expect(session.needsWebSetup && sibling.needsWebSetup)
+            try settings.saveInstance("https://search.fixture.invalid")
+            settings.select(.exa)
+            try settings.saveExaKey("fixture-initial")
+            try await waitUntil { configuration.canReview }
+            #expect(session.hasWebSearch && sibling.hasWebSearch)
+            session.draft = "Private orchard question"
+            let publicQuery = "Public weather"
+            var review = try #require(session.reviewWeb(publicQuery, in: nil))
+            #expect(review.query.destination.provider == "Exa")
+            #expect(review.query.destination.endpoint.absoluteString == "https://api.exa.ai/search")
+            #expect(prepared.withLock { $0.isEmpty })
+
+            var openedChat: String?
+            if phase == .review {
+                try settings.saveExaKey("fixture-replacement")
+                try await waitUntil { configuration.canReview }
+                await session.sendFirst(webReview: review) { openedChat = $0 }
+                #expect(openedChat == nil && session.draft == "Private orchard question")
+                #expect(try await fixture.store.recentConversations(limit: 1).isEmpty)
+                #expect(prepared.withLock { $0.isEmpty })
+                review = try #require(session.reviewWeb(publicQuery, in: nil))
+            }
+            await session.sendFirst(webReview: review) { openedChat = $0 }
+            let id = try #require(openedChat)
+            switch phase {
+            case .review: break
+            case .transportStart:
+                try await waitUntil { prepared.withLock { $0.count == 1 } }
+                settings.select(.searxng)
+                settings.select(.exa)
+                releaseTransport.finish()
+                try await waitUntil { startResult.withLock { $0 != nil } }
+                #expect(startResult.withLock { $0 == false })
+            case .publication:
+                try await waitUntil { committing.withLock { $0 } }
+                try settings.removeExaKey()
+                #expect(session.needsWebSetup && sibling.needsWebSetup)
+                releaseCommit.finish()
+            }
+
+            await runner.waitForReply(in: id)
+            let stream = await runner.updates(in: id)
+            var updates = stream.makeAsyncIterator()
+            let reply = try #require(try await fixture.store.conversation(id: id)?.selectedPath().first?.reply)
+            #expect(reply.state == .searchOnly && reply.text.isEmpty)
+            #expect(try await fixture.store.search(.chat, query: "Public result").isEmpty)
+            #expect(prepared.withLock { $0.count == 1 })
+            let outbound = requests.withLock { $0 }
+            let webReplies = await updates.next()?.sessionWebReplies
+            if phase == .transportStart {
+                #expect(outbound.isEmpty)
+            } else {
+                #expect(outbound.count == 1)
+                let request = try #require(outbound.first)
+                #expect(request.url?.absoluteString == "https://api.exa.ai/search" && request.httpMethod == "POST")
+                #expect(
+                    request.value(forHTTPHeaderField: "x-api-key")
+                        == (phase == .review ? "fixture-replacement" : "fixture-initial"))
+                let bodyData = try #require(request.httpBody)
+                let body = try #require(try JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+                #expect(body["query"] as? String == publicQuery)
+                #expect(Set(body.keys) == ["query", "numResults", "contents"])
+            }
+            if phase == .review {
+                #expect(webReplies?.values.first?.citations.map(\.title) == ["Public result"])
+            } else {
+                #expect(webReplies?.isEmpty == true)
+            }
+        }
+    #endif
+
     @Test(arguments: [false, true])
     func configuredWebAnswerMountsInBothHostsAndRetiresItsActions(quick: Bool) async throws {
         let fixture = try await TemporaryStore()
@@ -487,14 +610,14 @@ import Testing
         #expect(announcements == ["Copied", "Copied"])
     }
 
-    private func mount(_ session: AskSession, store: LocalStore, chatID: String, quick: Bool) async throws
+    private func mount(_ session: AskSession, store: LocalStore, chatID: String?, quick: Bool) async throws
         -> (window: NSWindow, leaveChat: () -> Void, close: () -> Void)
     {
         if quick {
             let controller = QuickAskController(
                 session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
                 dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
-            try #require(controller.openChat(chatID))
+            if let chatID { try #require(controller.openChat(chatID)) } else { controller.summon() }
             return (
                 controller.panel,
                 {
@@ -506,7 +629,7 @@ import Testing
         let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
         await library.storeOpened()
         library.state.select(.section(.ask))
-        library.state.open(.item(.chat, chatID))
+        if let chatID { library.state.open(.item(.chat, chatID)) }
         let controller = MainWindowController(model: library, ask: session)
         controller.window.setFrameAutosaveName("")
         return (controller.window, { library.state.select(.section(.home)) }, { controller.window.close() })

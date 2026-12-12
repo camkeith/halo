@@ -6,7 +6,7 @@
     @testable import Halo
 
     @MainActor struct AskWebProviderSettingsTests {
-        private final class MemoryCredentials: AskWebCredentialStore {
+        final class MemoryCredentials: AskWebCredentialStore {
             struct State {
                 var key: String?
                 var reads = 0

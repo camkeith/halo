@@ -359,24 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) {
             guard let configuration = askLiveWebConfiguration, askWebProviderSettings == nil else { return }
             askWebProviderSettings = settings
-            let egress = modelEgressSettings.policy
-            settings.onChange = { [weak settings, weak configuration] in
-                guard let settings, let configuration else { return }
-                let permit = settings.configurationPermit()
-                let provider: AskWebSearch.Provider?
-                switch settings.provider {
-                case .none: provider = nil
-                case .searxng: provider = settings.instanceURL.map { .searxng(instance: $0) }
-                case .exa: provider = (try? settings.credentials.readExaKey()).map { .exa(apiKey: $0) }
-                }
-                let search = provider.flatMap {
-                    AskWebSearch(
-                        provider: $0, maximumQueryBytes: 512, egress: egress, providerPermit: permit,
-                        transport: transport)
-                }
-                configuration.configureLiveWebSearch(search)
-            }
-            settings.onChange()
+            configuration.bindProviderSettings(settings, transport: transport)
         }
 
         private var askVisibility: AskNotices.Visibility {

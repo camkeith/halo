@@ -44,6 +44,28 @@ import Observation
         }
     }
 
+    #if DEBUG
+        func bindProviderSettings(_ settings: AskWebProviderSettings, transport: @escaping AskWebSearch.Transport) {
+            settings.onChange = { [weak self, weak settings] in
+                guard let self, let settings else { return }
+                let permit = settings.configurationPermit()
+                let provider: AskWebSearch.Provider?
+                switch settings.provider {
+                case .none: provider = nil
+                case .searxng: provider = settings.instanceURL.map { .searxng(instance: $0) }
+                case .exa: provider = (try? settings.credentials.readExaKey()).map { .exa(apiKey: $0) }
+                }
+                let search = provider.flatMap {
+                    AskWebSearch(
+                        provider: $0, maximumQueryBytes: 512, egress: egress, providerPermit: permit,
+                        transport: transport)
+                }
+                configureLiveWebSearch(search)
+            }
+            settings.onChange()
+        }
+    #endif
+
     func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
         retire()
