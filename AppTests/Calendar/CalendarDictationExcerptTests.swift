@@ -319,8 +319,10 @@ import Vision
         let calls = Mutex<[String]>([])
         private let pending = Mutex<[CheckedContinuation<String?, Never>]>([])
         func read(_ id: String) async -> String? {
-            calls.withLock { $0.append(id) }
-            return await withCheckedContinuation { continuation in pending.withLock { $0.append(continuation) } }
+            return await withCheckedContinuation { continuation in
+                pending.withLock { $0.append(continuation) }
+                calls.withLock { $0.append(id) }
+            }
         }
         func completeFirst(_ text: String) { pending.withLock { $0.removeFirst() }.resume(returning: text) }
         func completeLast(_ text: String) { pending.withLock { $0.removeLast() }.resume(returning: text) }

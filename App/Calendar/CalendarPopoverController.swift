@@ -894,10 +894,12 @@ struct CalendarDictationDetails: View {
         .onExitCommand(perform: close)
         .onAppear { lifetime = UUID() }
         .task(id: readRequest) { [request = readRequest] in
+            guard !Task.isCancelled else { return }
             guard let request, let readText else {
-                excerpt.invalidate()
+                if readRequest == nil { excerpt.invalidate() }
                 return
             }
+            guard readRequest == request else { return }
             excerpt.begin(request)
             do {
                 let text = try await readText(request.id)
