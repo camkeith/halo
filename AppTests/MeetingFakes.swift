@@ -141,7 +141,7 @@ final class FakeMeetingSpeech: MeetingSpeech {
     }
 }
 
-/// A Me source with no audio: every recording ends at `stopInput()`. With `fails` it cannot start, as with no
+/// A Me source the test can feed with timed chunks. With `fails` it cannot start, as with no
 /// input device or microphone access turned off.
 final class NullMic: MeetingMicSource {
     private let continuation = Mutex<AsyncStream<TimedChunk>.Continuation?>(nil)
@@ -170,6 +170,8 @@ final class NullMic: MeetingMicSource {
         self.continuation.withLock { $0 = continuation }
         return stream
     }
+
+    func yield(_ chunk: TimedChunk) { continuation.withLock { _ = $0?.yield(chunk) } }
 
     var startCount: Int { starts.withLock { $0 } }
 }
@@ -270,6 +272,7 @@ final class GatedMeetingStore: MeetingStore {
     let base: LocalStore
     private let gate = Mutex(Gate())
     private let journalsFail = Mutex(false)
+    @MainActor var onCreate: (@MainActor @Sendable () -> Void)?
 
     init(_ base: LocalStore) { self.base = base }
 
@@ -296,7 +299,8 @@ final class GatedMeetingStore: MeetingStore {
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
         calendarSeriesKey: String?, occurrenceDate: Date?
     ) async throws -> String {
-        try await base.createMeeting(
+        onCreate?()
+        return try await base.createMeeting(
             createdAt: createdAt, title: title, sourceApp: sourceApp, inPerson: inPerson, language: language,
             calendarSeriesKey: calendarSeriesKey, occurrenceDate: occurrenceDate)
     }

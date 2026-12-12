@@ -137,7 +137,7 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private var latestActivity = CallActivity.idle
     @ObservationIgnored private var offered: Set<pid_t> = []
     @ObservationIgnored private var suppressed: Set<pid_t> = []
-    @ObservationIgnored private var dictationActive = false
+    @ObservationIgnored private var activeDictations: Set<UUID> = []
     @ObservationIgnored private var pendingOffer: CallCandidate?
     /// The recording a forced sleep stopped, until the wake.
     @ObservationIgnored private var slept: Live?
@@ -418,10 +418,10 @@ enum MeetingStartSource: Sendable, Equatable {
     func dictationSignal(_ signal: DictationSignal) {
         live?.recorder.dictation(signal)
         switch signal {
-        case .keyDown:
-            dictationActive = true
-        case .settled:
-            dictationActive = false
+        case .keyDown(let id, _):
+            activeDictations.insert(id)
+        case .settled(let id, _, _, _, _):
+            guard activeDictations.remove(id) != nil, activeDictations.isEmpty else { return }
             guard let waiting = pendingOffer else { return }
             pendingOffer = nil
             if offer?.pid == waiting.pid, live == nil { presentOffer(waiting) }
@@ -559,7 +559,7 @@ enum MeetingStartSource: Sendable, Equatable {
                 candidateRunsOutput: { [weak self] in self?.candidateRunsOutput ?? false }),
             system: tap ? dependencies.makeSystemAudio() : nil)
         // Never two recordings at once; the start and resume guards keep this from happening.
-        if live != nil || (try? recorder.start()) == nil {
+        if live != nil || (try? recorder.start(mutingDictations: activeDictations)) == nil {
             HaloLog.app.notice("meeting state=notStarted")
             notify(.microphoneUnavailable)
             return nil
@@ -751,7 +751,7 @@ enum MeetingStartSource: Sendable, Equatable {
     // MARK: Offers and notices
 
     private func presentOffer(_ candidate: CallCandidate) {
-        if dictationActive {
+        if !activeDictations.isEmpty {
             pendingOffer = candidate
             return
         }

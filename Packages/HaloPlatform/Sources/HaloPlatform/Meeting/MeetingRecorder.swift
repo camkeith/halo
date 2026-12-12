@@ -117,7 +117,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     @ObservationIgnored private var othersMissingSince: Int? = 0
     @ObservationIgnored private var pausedAt: Int?
     @ObservationIgnored private var mutes: [Mute] = []
-    @ObservationIgnored private var dictation: (id: UUID, start: Int)?
+    @ObservationIgnored private var activeDictations: Set<UUID> = []
     /// The reason the next Others discontinuity is stored with.
     @ObservationIgnored private var othersReason: MeetingGapReason?
     @ObservationIgnored private var zeros = ZerosSignal()
@@ -153,11 +153,14 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// Starts the Me track at once and the Others track when a source was given. Throws only when the microphone
     /// cannot start; an Others source that cannot start is reported as `othersUnavailable`.
-    public func start() throws {
+    /// Dictations already in progress mute Me from sample zero.
+    public func start(mutingDictations sessions: Set<UUID> = []) throws {
         guard !started else { return }
         try dependencies.mic.startInput()
         started = true
         timeline = TrackTimeline(startHostTime: dependencies.now(), timebase: dependencies.timebase)
+        activeDictations = sessions
+        if !sessions.isEmpty { mutes.append(Mute(start: 0)) }
         writers[.me] = makeWriter(.me, at: 0)
         consumeMic()
         if let system { startSystem(system) }
@@ -227,13 +230,12 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         guard started, !stopped else { return }
         switch signal {
         case .keyDown(let id, let uptimeNanoseconds):
-            guard dictation == nil else { return }
+            guard activeDictations.insert(id).inserted, activeDictations.count == 1 else { return }
             let index = max(0, timeline.index(at: ticks(uptimeNanoseconds: uptimeNanoseconds)))
-            dictation = (id, index)
-            mutes.append(Mute(start: index, end: nil))
+            mutes.append(Mute(start: index))
         case .settled(let id, _, _, _, _):
-            guard let open = dictation, open.id == id else { return }
-            closeDictation(at: max(open.start, timeline.index(at: dependencies.now())))
+            guard activeDictations.remove(id) != nil, activeDictations.isEmpty else { return }
+            closeDictation(at: timeline.index(at: dependencies.now()))
         }
     }
 
@@ -245,7 +247,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         let end = (now + TrackTimeline.sampleRate - 1) / TrackTimeline.sampleRate * TrackTimeline.sampleRate
         dependencies.mic.stopInput()
         if systemRunning { system?.stop() }
-        if dictation != nil { closeDictation(at: now) }
+        closeDictation(at: now)
         if writers[.others] != nil, let since = othersMissingSince, now > since {
             onEvent?(.gap(MeetingGap(track: .others, start: since, end: now, reason: .othersUnavailable)))
         }
@@ -395,10 +397,11 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     }
 
     private func closeDictation(at index: Int) {
-        guard let open = dictation else { return }
-        dictation = nil
-        if let last = mutes.lastIndex(where: { $0.start == open.start && $0.end == nil }) { mutes[last].end = index }
-        onEvent?(.gap(MeetingGap(track: .me, start: open.start, end: index, reason: .dictation)))
+        guard let last = mutes.indices.last, mutes[last].end == nil else { return }
+        let start = mutes[last].start
+        let end = max(start, index)
+        mutes[last].end = end
+        onEvent?(.gap(MeetingGap(track: .me, start: start, end: end, reason: .dictation)))
     }
 
     private func runProbe() {
