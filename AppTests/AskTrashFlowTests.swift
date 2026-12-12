@@ -1,11 +1,11 @@
 import AppKit
 import HaloCore
-import HaloData
 import HaloUI
 import Testing
 import Vision
 
 @testable import Halo
+@testable import HaloData
 
 @Suite(.serialized) @MainActor struct AskTrashFlowTests {
     @Test func openChatMovesToTrashAndWindowUndoRestoresEveryVersion() async throws {
@@ -235,6 +235,62 @@ import Vision
         try await waitUntil { library.state.trashRows.map(\.title) == ["Synthetic note"] }
         #expect(try await store.conversation(id: id) == nil)
         #expect(try await store.trashRows().map(\.kind) == [.note])
+    }
+
+    @Test func trashConfirmationKeepsAChatRestoredByAnotherStore() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let bytes = Data("Restored attachment".utf8)
+        let blob = AskDraftAttachment(data: bytes, kind: "text")
+        let card = AskAttachmentRef(blobHash: blob.hash, name: "Restored.txt")
+        let now = Date.now
+        let thread = AskThread.start(
+            text: "Restored chat", attachments: [card], lookIn: .init(shipped: [.dictations]), at: now)
+        let version = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(id: thread.id, firstVersion: version, attachments: [blob], at: now)
+        try await store.trashConversation(id: id, at: now)
+        let library = await model(store)
+        library.state.select(.section(.trash))
+        let row = try #require(library.state.trashRows.first { $0.kind == .chat && $0.itemID == id })
+        let notices = AskNotices(visibility: { .init() }, openChat: { _, _ in false })
+        library.askNotices = notices
+        notices.completed(chatID: id, title: thread.title)
+        let notice = try #require(notices.notice)
+        var announcements: [String] = []
+        library.announce = { announcements.append($0) }
+
+        let second = try await fixture.reopened()
+        try await second.restoreConversation(id: id, at: now.addingTimeInterval(1))
+        await second.close()
+        try #require(try await store.recentConversations(limit: 1).first?.id == id)
+        try #require(try await store.trashRows().isEmpty)
+        try #require(library.state.trashRows.contains { $0.id == row.id })
+
+        // Intercept any attempted deletion of a live chat without changing its row or its attachment.
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TABLE attempted_live_chat_delete (id TEXT);
+                    CREATE TEMP TRIGGER intercept_live_chat_delete BEFORE DELETE ON main.ask_conversation
+                    WHEN OLD.trashed_at IS NULL BEGIN
+                        INSERT INTO attempted_live_chat_delete VALUES (OLD.id);
+                        SELECT RAISE(IGNORE);
+                    END;
+                    """)
+        }
+        library.makeActions().deleteNow(row.id)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        let attemptedDeletes = try await store.withWrite { db in
+            try db.execute(sql: "DELETE FROM attempted_live_chat_delete")
+            return db.changesCount
+        }
+        #expect(attemptedDeletes == 0)
+        #expect(try await store.conversation(id: id)?.selectedPath().first?.attachments == [card])
+        #expect(try await store.blobData(hash: blob.hash) == bytes)
+        #expect(!announcements.contains("Chat deleted."))
+        #expect(notices.notice == notice && notices.unread.contains(id))
+        await store.close()
     }
 
     @Test(arguments: [false, true])
