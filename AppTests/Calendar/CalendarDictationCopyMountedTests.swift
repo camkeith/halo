@@ -122,7 +122,7 @@ import Testing
         #expect(mounted.router.performed == [.openDictation("words")])
     }
 
-    private final class Mounted {
+    @MainActor private final class Mounted {
         let source: Source
         let model: CalendarModel
         let router: Router
@@ -196,7 +196,7 @@ import Testing
         func changes() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
     }
 
-    private final class Router: CalendarLinkRouter {
+    @MainActor private final class Router: CalendarLinkRouter {
         let accepted: Bool
         let held: Bool
         var available = true
