@@ -687,10 +687,7 @@ extension LocalStore {
         guard includesAsk else { throw StoreError.invalidChat }
         try await exclusive {
             let paths = try await self.write { db in
-                guard try AskStore.conversationExists(db, id: id, requiringTrash: requiringTrash) else {
-                    throw StoreError.invalidChat
-                }
-                return try AskStore.purge(db, conversationIDs: [id])
+                try AskStore.purge(db, conversationIDs: [id], requiringTrash: requiringTrash)
             }
             do {
                 try self.beforeAskDeleteCheckpoint()
@@ -871,12 +868,6 @@ enum AskStore {
 
     static func relativePath(fileID: String) -> String { "\(directoryName)/\(fileID).haloatt" }
 
-    static func conversationExists(_ db: Database, id: String, requiringTrash: Bool) throws -> Bool {
-        try Bool.fetchOne(
-            db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ? AND (NOT ? OR trashed_at IS NOT NULL))",
-            arguments: [id, requiringTrash]) ?? false
-    }
-
     static func activeConversation(_ db: Database, id: String) throws -> Bool {
         try Bool.fetchOne(
             db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ? AND trashed_at IS NULL)",
@@ -1012,9 +1003,14 @@ enum AskStore {
     /// Deletes the chats (turns, versions, replies, sources and links cascade), then the content no link references
     /// any more (rule 4). Returns those files' relative paths: the caller unlinks them after the commit and a full
     /// WAL truncate, because the wrapped keys must be gone from the database first.
-    static func purge(_ db: Database, conversationIDs: [String]) throws -> [String] {
+    static func purge(_ db: Database, conversationIDs: [String], requiringTrash: Bool = false) throws -> [String] {
+        let delete =
+            requiringTrash
+            ? "DELETE FROM ask_conversation WHERE id = ? AND trashed_at IS NOT NULL"
+            : "DELETE FROM ask_conversation WHERE id = ?"
         for id in conversationIDs {
-            try db.execute(sql: "DELETE FROM ask_conversation WHERE id = ?", arguments: [id])
+            try db.execute(sql: delete, arguments: [id])
+            guard db.changesCount == 1 else { throw StoreError.invalidChat }
             // Other chats can cite the owner's words in this chat. Keep the citation, not its copied content.
             try db.execute(
                 sql: """

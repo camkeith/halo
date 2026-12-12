@@ -468,7 +468,9 @@ actor AskRunner: AskQuitWork {
     }
 
     func retryReplySave(in chatID: String, versionID: String) async {
-        guard removals[chatID] != .stoppingWork, unwrittenReplies[chatID]?.preview.versionID == versionID else { return }
+        guard removals[chatID] != .stoppingWork, unwrittenReplies[chatID]?.preview.versionID == versionID else {
+            return
+        }
         _ = await saveUnwrittenReply(in: chatID)
     }
 
