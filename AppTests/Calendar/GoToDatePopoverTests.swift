@@ -95,10 +95,11 @@ import Testing
         let view = MainMenu.viewMenu(controller: { controller })
         let item = try #require(view.item(withTitle: "Go to Date…"))
         item.target = controller
+        // AppKit compares the unmodified character with the item's lowercase key and checks Shift separately.
         let chord = try #require(
             NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [.shift, .command], timestamp: 0,
-                windowNumber: window.windowNumber, context: nil, characters: "T", charactersIgnoringModifiers: "T",
+                windowNumber: window.windowNumber, context: nil, characters: "T", charactersIgnoringModifiers: "t",
                 isARepeat: false, keyCode: 17))
         try #require(view.performKeyEquivalent(with: chord))
         try await requirePickerCondition("a key shared Go to Date picker") {
@@ -111,7 +112,9 @@ import Testing
         }
         try await requirePickerCondition("the March parse and Apply preview") {
             provider.state.value == date
-                && AXItem.picker(in: child).items.contains { $0.id == DatePickerIdentifier.apply }
+                && AXItem.picker(in: child).items.contains {
+                    $0.id == DatePickerIdentifier.apply && $0.label == provider.state.applyAccessibilityLabel
+                }
         }
         NSApp.sendEvent(Key.returnKey.event(in: child))
         try await requirePickerCondition("Go to Date to close while leaving Year focused on March 1") {
