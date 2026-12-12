@@ -39,6 +39,7 @@ import Testing
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
+        postLibraryOutcome: @escaping @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in },
         cleanup: DictationRetryCleanup? = nil
     ) async -> DictationsModel {
         let last = last
@@ -51,7 +52,8 @@ import Testing
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) },
+                isCapturing: isCapturing, clock: { Self.clock }, postLibraryOutcome: postLibraryOutcome,
+                announce: { spoken.lines.append($0) },
                 glossary: { personal?.snapshot.glossary ?? .empty },
                 snippets: { personal?.snapshot.snippets ?? .empty },
                 commonWords: { words, language in
@@ -458,14 +460,25 @@ import Testing
         #expect(player.loadedID == older)
     }
 
-    @Test func aFailedDeleteSaysSo() async throws {
+    @Test func aRefusedDictationDeleteKeepsTheSelectionAndPostsOneToast() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let id = DictationHistory.key(try await dictate(fixture.store, "send the report today", minutesAgo: 5))
-        let model = await makeModel(FailingStore(fixture.store), speech: ScriptedSpeech([]).transcriber)
-        await model.delete(id: id)
-        #expect(model.state.detail?.failureLine == DictationsCopy.deleteFailed)
-        #expect(spoken.lines == [DictationsCopy.deleteFailed])
+        let rig = NotchRig()
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        let model = await makeModel(
+            FailingStore(fixture.store), speech: ScriptedSpeech([]).transcriber,
+            postLibraryOutcome: { rig.notices.post(NoticeCatalog.library($0)) })
+        await model.select(id: id)
+
+        #expect(await model.delete(id: id) == .failed)
+        #expect(model.state.selection == id)
+        #expect(model.state.detail?.failureLine == nil)
+        #expect(spoken.lines.isEmpty)
+        #expect(toast.shown?.notice.title == "Couldn't delete this dictation")
+        #expect(toast.shown?.notice.detail == "The dictation was kept.")
+        #expect(rig.announcements.texts == ["Couldn't delete this dictation The dictation was kept."])
         #expect(try await fixture.store.dictation(id: id) != nil)
         #expect(await model.deleteAll() == .failed)
     }
