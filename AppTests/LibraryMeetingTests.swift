@@ -157,6 +157,56 @@ import Testing
     }
 
     @Test(arguments: [ItemKind.note, .meeting])
+    func trashContextMenuTargetsTheClickedKind(kind: ItemKind) async throws {
+        let model = LibraryWindowModel(
+            store: nil, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        model.state = LibraryFixtures.state()
+        let id = "shared-id"
+        let now = Date()
+        model.state.trash = [
+            LibraryTrashItem(id: id, title: "Note", trashedAt: now, eraseAt: now, kind: .note),
+            LibraryTrashItem(
+                id: id, title: "Meeting", trashedAt: now.addingTimeInterval(-1), eraseAt: now, kind: .meeting),
+        ]
+        model.state.select(.section(.trash))
+        let controller = MainWindowController(model: model)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return collectionTable(in: window)?.numberOfRows == 2
+        }
+        let table = try #require(collectionTable(in: window))
+        let target = LibraryWindowState.rowID(kind, id)
+        let sibling = LibraryWindowState.rowID(kind == .note ? .meeting : .note, id)
+        let rows = model.state.trashRows
+        let index = try #require(rows.firstIndex { $0.id == target })
+        let other = try #require(rows.firstIndex { $0.id == sibling })
+        let rect = table.rect(ofRow: index)
+        let point = table.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let click = try #require(
+            NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        table.selectRowIndexes(IndexSet([index, other]), byExtendingSelection: false)
+        try await waitUntil { model.state.selection == [target, sibling] }
+        let multiple = try #require(table.menu(for: click))
+        #expect(multiple.item(withTitle: "Restore") != nil)
+        #expect(multiple.item(withTitle: "Delete Now…") == nil)
+
+        table.selectRowIndexes(IndexSet(integer: other), byExtendingSelection: false)
+        try await waitUntil { model.state.selection == [sibling] }
+        let menu = try #require(table.menu(for: click))
+        let delete = try #require(menu.item(withTitle: "Delete Now…"))
+        #expect(model.state.alert == nil)
+        menu.performActionForItem(at: menu.index(of: delete))
+        #expect(model.state.alert == .deleteNow(rowID: target))
+        #expect(!window.isVisible)
+    }
+
+    @Test(arguments: [ItemKind.note, .meeting])
     func aSecondOwnerCanRestoreBeforeTrashConfirmation(kind: ItemKind) async throws {
         let temporary = try await TemporaryStore()
         defer { temporary.remove() }

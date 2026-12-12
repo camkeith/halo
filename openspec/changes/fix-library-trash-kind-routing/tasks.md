@@ -5,3 +5,5 @@
 - [x] 1.3 Verify mixed restore and Undo, destructive confirmation, and focused regressions. Run formatting and strict spec checks.
 
 The four focused App tests passed, including note and meeting cases restored by another store. The 20 Library window-state tests passed. The App runner prohibited activation and verified that it had no delegate or visible windows before and after the run.
+
+The mounted context-menu regression exercised a note and a meeting with the same raw ID in the main window’s Trash table. With both selected, the menu offered Restore and omitted Delete Now. With only the sibling selected, Delete Now on the clicked row requested confirmation for its exact kind and ID. Both cases passed against signed Capture build `a946d086`, whose Library sources match `30ab065d`. Directing the window-local event to the sibling failed both confirmation assertions. Physical hover and keyboard input remain open on #94.
