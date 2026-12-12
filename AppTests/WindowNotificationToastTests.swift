@@ -280,10 +280,10 @@ import Testing
         try await waitUntil {
             try #require(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
             let nodes = AXTree.read(windowIdentifier: identifier)
-            result = Self.toastText(in: nodes).map {
-                ($0.contains(notice.accessibilityTitle), $0.contains(detail), $0.contains(privateText))
+            result = Self.toastText(in: nodes, privateText: privateText).map {
+                ($0.labels.contains(notice.accessibilityTitle), $0.labels.contains(detail), $0.containsPrivateText)
             }
-            return result?.title == true && result?.detail == true
+            return result?.privateText == true || (result?.title == true && result?.detail == true)
         }
         #expect(window.isVisible && window.isKeyWindow && NSApp.keyWindow === window)
         #expect(mounted.window === window)
@@ -293,7 +293,34 @@ import Testing
         #expect(!observed.privateText)
     }
 
-    private static func toastText(in nodes: [AXNode]) -> String? {
+    @Test(arguments: [nil, kAXTitleAttribute, kAXValueAttribute])
+    func toastPrivacyChecksSecondaryTextOnlyInsideItsGroup(privateAttribute: String?) throws {
+        let sentinel = "Private fixture 7C93"
+        let group = "/AXWindow/AXGroup"
+        func node(_ role: String, parent: String, attributes: [String: String] = [:]) -> AXNode {
+            let text = AXTree.accessibleText(role: role) { attributes[$0] }
+            let path = parent + "/" + role + (text.label.isEmpty ? "" : "(\(text.label))")
+            return AXNode(
+                role: role, subrole: "", label: text.label, textValues: text.values, path: path, isHeader: false,
+                inner: [])
+        }
+        var message = [kAXDescriptionAttribute: "Public outcome"]
+        if let privateAttribute { message[privateAttribute] = sentinel }
+        let nodes = [
+            node("AXGroup", parent: "/AXWindow"),
+            node("AXStaticText", parent: group, attributes: message),
+            node("AXButton", parent: group, attributes: [kAXDescriptionAttribute: "Dismiss notification"]),
+            node("AXTable", parent: "/AXWindow", attributes: [kAXValueAttribute: sentinel]),
+        ]
+        let observed = try #require(Self.toastText(in: nodes, privateText: sentinel))
+        #expect(observed.labels.contains("Public outcome"))
+        #expect(!observed.labels.contains(sentinel))
+        #expect(observed.containsPrivateText == (privateAttribute != nil))
+    }
+
+    private static func toastText(in nodes: [AXNode], privateText: String) -> (
+        labels: String, containsPrivateText: Bool
+    )? {
         let dismiss = "Dismiss notification"
         let buttons = nodes.indices.filter { nodes[$0].role == "AXButton" && nodes[$0].label == dismiss }
         let suffix = "/AXButton(" + dismiss + ")"
@@ -306,6 +333,9 @@ import Testing
         let fixtureRoles = ["AXTable", "AXOutline", "AXScrollArea", "AXTabGroup"]
         guard group + children.count >= button, !children.contains(where: { fixtureRoles.contains($0.role) })
         else { return nil }
-        return ([nodes[group].label] + children.map(\.label)).joined(separator: "\n")
+        let toast = nodes[group...(group + children.count)]
+        let labels = toast.map(\.label).joined(separator: "\n")
+        let containsPrivateText = toast.contains { node in node.textValues.contains { $0.contains(privateText) } }
+        return (labels, containsPrivateText)
     }
 }
