@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         private var askRunner: AskRunner?
         private var askQuit: AskQuit?
         private var askSession: AskSession?
+        private var askLiveWebConfiguration: AskLiveWebConfiguration?
+        private var askWebProviderSettings: AskWebProviderSettings?
         private var askMenuActivity: Task<Void, Never>?
         private var hasAskActivity = false
         private var stoppingAskReplies = false
@@ -125,6 +127,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             arguments: ProcessInfo.processInfo.arguments, service: llmClient, tier: tier, languageModels: llm,
             quickAskRegistration: DictationShortcuts.live.quickAskRegistration,
             quickAskLookup: DictationShortcuts.live.lookup)
+        #if DEBUG
+            if previewsAsk {
+                let suite = (Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo") + ".ask-preview"
+                if let defaults = UserDefaults(suiteName: suite) {
+                    installAskWebProviderSettings(
+                        AskWebProviderSettings(defaults: defaults, credentials: AskWebKeychain(bundleIdentifier: suite))
+                    )
+                }
+            }
+        #endif
         let installs = producers.installs
         onboardingInstalls = installs
         // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
@@ -270,6 +282,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, service: service, tier: tier, webSearch: webSearch,
                 replyCompleted: { [weak notices] chatID, title in notices?.completed(chatID: chatID, title: title) })
             askRunner = runner
+            let liveWebConfiguration = AskLiveWebConfiguration(
+                runner: runner, egress: policy, openSettings: { [weak self] in self?.showSettings(tab: "Ask") },
+                openCitation: { NSWorkspace.shared.open($0) })
+            askLiveWebConfiguration = liveWebConfiguration
             // Keep the menu current even when neither Ask host is showing.
             askMenuActivity = Task { [weak self] in
                 for await activity in await runner.activityUpdates() {
@@ -284,7 +300,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, runner: runner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
                 checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") })
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") },
+                liveWebConfiguration: liveWebConfiguration)
             askSession?.notices = notices
             if let quickAskRegistration {
                 let state = QuickAskChordState(defaults: defaults)
@@ -334,6 +351,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if DEBUG
+        func installAskWebProviderSettings(
+            _ settings: AskWebProviderSettings,
+            transport: @escaping AskWebSearch.Transport = { request in
+                .body(try await AskWebHTTPTransport.body(for: request.http, start: request.start))
+            }
+        ) {
+            guard let configuration = askLiveWebConfiguration, askWebProviderSettings == nil else { return }
+            askWebProviderSettings = settings
+            settings.onChange = { [weak settings, weak configuration] in
+                guard let settings, let configuration else { return }
+                let permit = settings.configurationPermit()
+                let provider: AskWebSearch.Provider?
+                switch settings.provider {
+                case .none: provider = nil
+                case .searxng: provider = settings.instanceURL.map { .searxng(instance: $0) }
+                case .exa: provider = (try? settings.credentials.readExaKey()).map { .exa(apiKey: $0) }
+                }
+                let search = provider.flatMap {
+                    AskWebSearch(
+                        provider: $0, maximumQueryBytes: 512, egress: configuration.egress, providerPermit: permit,
+                        transport: transport)
+                }
+                configuration.configureLiveWebSearch(search)
+            }
+            settings.onChange()
+        }
+
         private var askVisibility: AskNotices.Visibility {
             let state = libraryModel.state
             let mainChat: String? =
@@ -374,7 +418,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: store, runner: askRunner, languageModels: languageModels,
                 openModels: { [weak self] id in self?.showSettings(tab: "Models", selectingModel: id) },
                 checkSpeechStatus: { [weak self] in try? await self?.speechClient?.prepare() },
-                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud)
+                openSpeechModels: { [weak self] in self?.showSettings(tab: "Models") }, readAloud: readAloud,
+                liveWebConfiguration: askLiveWebConfiguration)
             session.dictation = dictation?.controller
             session.notices = askSession?.notices
             quickAsk = QuickAskController(
@@ -810,7 +855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
             if previewsAsk, let store = localStore, let askSession {
                 var sources = base
-                sources.ask = AskSettingsHost.Sources(
+                var askSources = AskSettingsHost.Sources(
                     model: { [weak askSession, weak languageModels] in
                         guard let askSession, let id = askSession.modelID,
                             let spec = askSession.qualifiedModels.first(where: { $0.id == id })
@@ -819,6 +864,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     },
                     getModel: { [weak askSession] in askSession?.getModel() },
                     storageBytes: { try await store.askStorageBytes() })
+                askSources.webSearch = askWebProviderSettings
+                sources.ask = askSources
                 return SettingsWindowController(sources: sources)
             }
         #endif

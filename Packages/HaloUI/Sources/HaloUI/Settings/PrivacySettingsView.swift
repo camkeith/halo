@@ -235,20 +235,31 @@ public struct PrivacySettingsView: View {
     private let state: PrivacySettingsViewState
     private let actions: PrivacySettingsActions
     private let offline: Binding<Bool>?
+    private let askWebAvailable: Bool
     @State private var confirmDelete = false
     @State private var confirmReset = false
     @State private var confirmDeleteAll = false
 
-    public init(state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil) {
+    public init(
+        state: PrivacySettingsViewState, actions: PrivacySettingsActions, offline: Binding<Bool>? = nil,
+        askWebAvailable: Bool = false
+    ) {
         self.state = state
         self.actions = actions
         self.offline = offline
+        self.askWebAvailable = askWebAvailable
+    }
+
+    private var offlineDetail: String {
+        askWebAvailable
+            ? S.offlineDetail + " Offline also cancels Ask web searches. Review a new query to search again."
+            : S.offlineDetail
     }
 
     public var body: some View {
         SettingsPane {
             Section {
-                Text(S.statement)
+                Text(askWebAvailable ? "Your library stays on this Mac." : S.statement)
                     .haloTextStyle(HaloTokens.Typography.body)
                     .foregroundStyle(HaloTokens.Color.ink.color)
                 SettingsLine(text: S.statementDetail)
@@ -277,10 +288,13 @@ public struct PrivacySettingsView: View {
             Section {
                 if let offline {
                     Toggle(S.offlineTitle, isOn: offline)
-                        .accessibilityHint(S.offlineDetail)
-                    SettingsLine(text: S.offlineDetail)
+                        .accessibilityHint(offlineDetail)
+                    SettingsLine(text: offlineDetail)
                 }
                 SettingsLine(text: S.leavesDetail)
+                if askWebAvailable {
+                    SettingsLine(text: "Ask web search sends the public query you approve to your chosen provider.")
+                }
             } header: {
                 Text(S.leavesTitle)
             }

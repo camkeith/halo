@@ -620,6 +620,9 @@ struct AskSettingsHost: View {
         let model: @MainActor () -> String?
         let getModel: @MainActor () -> Void
         let storageBytes: @MainActor () async throws -> Int64
+        #if DEBUG
+            var webSearch: AskWebProviderSettings? = nil
+        #endif
     }
 
     let sources: Sources
@@ -629,23 +632,40 @@ struct AskSettingsHost: View {
         "Chats use \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) on this Mac"
     }
 
+    private var webSearchSection: AnyView? {
+        #if DEBUG
+            if let settings = sources.webSearch { return AnyView(AskWebProviderSettingsSection(settings: settings)) }
+        #endif
+        return nil
+    }
+
     var body: some View {
-        AskSettingsView(model: sources.model(), storage: storage, getModel: sources.getModel)
-            .task {
-                do {
-                    let bytes = try await sources.storageBytes()
-                    guard !Task.isCancelled else { return }
-                    storage = Self.storageLine(bytes)
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    storage = "Chat storage is unavailable."
-                }
+        AskSettingsView(
+            model: sources.model(), storage: storage, webSearchSection: webSearchSection, getModel: sources.getModel
+        )
+        .task {
+            do {
+                let bytes = try await sources.storageBytes()
+                guard !Task.isCancelled else { return }
+                storage = Self.storageLine(bytes)
+            } catch {
+                guard !Task.isCancelled else { return }
+                storage = "Chat storage is unavailable."
             }
+        }
     }
 }
 
 struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
+
+    private var askWebAvailable: Bool {
+        #if DEBUG
+            sources.ask?.webSearch != nil
+        #else
+            false
+        #endif
+    }
 
     var offline: Binding<Bool>? {
         guard let network = sources.network else { return nil }
@@ -688,7 +708,7 @@ struct PrivacyHost: View {
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
                 deleteAllDictations: { Task { await history.deleteAll() } }),
-            offline: offline)
+            offline: offline, askWebAvailable: askWebAvailable)
     }
 }
 

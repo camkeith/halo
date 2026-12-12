@@ -12,7 +12,7 @@ This build of Halo is a Mac app for dictation. It runs on your Mac.
 - We do not receive what you dictate. This build keeps your dictations and their audio in the encrypted library on your Mac, keeps the last transcript in memory, and stores dictation settings in UserDefaults.
 - Speech recognition and cleanup run on your Mac. Cleanup never sends your words anywhere.
 - Your dictionary, your snippets and the spellings Halo learns stay in the encrypted library on your Mac. Names and text Halo reads on screen are used for that dictation only; nothing it reads is kept unless it ends up in your dictated text, you add it, or Halo learns a spelling from it as described below.
-- A model download from huggingface.co can leave your Mac when you choose it. That download is listed in [What leaves your Mac](privacy.md#what-leaves-your-mac). Offline in Settings › Privacy pauses managed model downloads.
+- Model downloads and optional public web searches in the Ask developer preview are described in [What leaves your Mac](privacy.md#what-leaves-your-mac). Offline in Settings › Privacy pauses managed model downloads and stops Ask web searches.
 
 ## What Halo stores on your Mac
 
@@ -23,10 +23,12 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 - meeting notes, summaries, decisions and next steps;
 - your notes and their version history;
 - the knowledge graph Halo builds from them: the people, projects, decisions and dates it finds, and the links between them;
-- your conversations with Ask, Halo's agent, and the record of the changes it made for you, so that they can be undone;
+- your Ask conversations when Ask becomes available outside the developer preview, plus the record of changes Halo's agent made for you so they can be undone;
 - if you connect them, events from your calendars (including the past 12 months) and names, organizations, job titles and email addresses from your contacts.
 
 **Dictations.** Halo writes each dictation into the encrypted library while you speak. Its audio is sealed in encrypted pieces of about one second as it arrives, so if Halo quits unexpectedly during a dictation, about the last second of audio is lost, and if your Mac loses power, about the last ten seconds. The next time Halo opens, it transcribes a dictation that was cut off, on your Mac, tells you once that it recovered it, and keeps it in Dictations. Halo never types recovered words into an app. In Dictations you can search your dictations, play their audio, and transcribe one again with another speech model on your Mac; Halo keeps the earlier text, so a retry does not lose words. The last transcript is also kept in memory until you quit Halo, for Paste Last Transcript, and it is not written into a note.
+
+**Ask developer preview.** When you send a chat message, Halo saves it, its accepted attachments and local-only replies in a separate encrypted preview library on this Mac. Halo keeps the separately approved public search query, results, public citations and Web-informed replies in memory for the session.
 
 **Dictionary and snippets.** This build keeps your dictionary in the encrypted library: the words you add, import or teach Halo, the ways they sound or get misspelled ("sounds like"), which words you starred, how often each one was used, and the spellings Halo learned, with how it learned each one. It also keeps your snippets (the phrase you say, the text Halo types, and how often you used it), the spelling changes Halo is still waiting to see a second time, and the replacements you told Halo to stop making. With each dictation it keeps the replacements Halo made in it (the words it heard and the words it wrote) and your corrected text if you corrected it. Every change to your dictionary and snippets is recorded in the library, including the words of the entry before and after the change, so that you can undo it.
 
@@ -38,7 +40,7 @@ This build keeps your dictation history in an encrypted library on your Mac: the
 
 ## How Halo processes your data
 
-Speech recognition and cleanup for dictation, for a recovered dictation and for a retry run on your Mac, and so does the keyword search over your dictations. Summaries, semantic search, Ask, a knowledge graph, an agent and an external engine are not in this build.
+Speech recognition and cleanup for dictation, for a recovered dictation and for a retry run on your Mac, and so does the keyword search over your dictations. In the Ask developer preview, local search and reply generation run on your Mac. Summaries, semantic search, a knowledge graph, an agent and an external engine are not in this build.
 
 **Cleanup.** When Clean up dictation is on, Halo removes filler words, applies corrections you speak and fixes punctuation and capitals before it types. For English dictations of up to 40 words it uses S1-mini by Superwhisper, a small model that runs on your Mac's processor inside Halo's speech service. For longer dictations, for German, French, Spanish, Portuguese, Italian and Dutch, in Low Power Mode, and in terminals, code editors and the apps in Keep my wording in, Halo uses its own language rules instead. Nothing is sent off your Mac. Halo keeps the words as you spoke them next to the cleaned text, so you can choose Paste Last Transcript as Spoken or Copy Last Transcript as Spoken in the Halo menu (hold Option), and, in Dictations, Undo AI Edit to show and paste the words as you spoke them. A retry in Dictations cleans the new words again. You can turn cleanup off in Settings.
 
@@ -62,6 +64,7 @@ Not in this build.
 
 - **Model search.** Not in this build. This build has no model browser, so a search is not sent anywhere.
 - **Model downloads.** Halo downloads speech, cleanup and language models from huggingface.co and its download network when you set it up or when you choose Download, Resume or Re-download. This build has no Download button for language models yet; it arrives with the first feature that uses one. The word boosting model (about 103 MB) is downloaded only when you choose Download in Settings, Dictionary or check it in Settings, Models. Halo shows the size before you download. Hugging Face sees each request and your IP address, under the Hugging Face Privacy Policy. Each model is pinned to an exact version and checked before use.
+- **Ask web search in the developer preview.** You can set up a SearXNG instance or use your own Exa API key in Settings › Ask. Before sending a search, Ask shows the recipient and the exact public query you entered. The recipient receives that query and your IP address. Exa also receives your API key for authentication and may charge usage to your account. Other chat text, dictations, attachments and local search results stay on your Mac. Halo stores the Exa key in your macOS Keychain and keeps results, citations and Web-informed replies in memory for the session. Each provider or instance operator has its own handling and retention practices.
 - **Tools and servers you add.** Not in this build.
 - **An external engine.** Not in this build.
 - **Calendar and Contacts changes.** Not in this build.
@@ -69,7 +72,7 @@ Not in this build.
 - **Sharing with other assistants.** Not in this build.
 - **Links and remote images.** Halo does not load a web page or a remote image by itself. If you click a link in Halo, your Mac opens that page in your browser, and the control says so.
 
-Offline in Settings › Privacy prevents managed model downloads from starting and pauses active downloads. Halo keeps the downloaded files. After you turn Offline off, choose Resume or Download to continue.
+Offline in Settings › Privacy prevents managed model downloads from starting, pauses active downloads and cancels outstanding Ask web searches. Halo keeps the downloaded files. After you turn Offline off, choose Resume or Download to continue a download, or review a new public query in Ask to search.
 
 ### Files you write out
 

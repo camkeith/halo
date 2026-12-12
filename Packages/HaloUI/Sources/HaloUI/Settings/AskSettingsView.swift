@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// The read-only Settings pane for the isolated Ask preview.
+/// The Settings pane for the isolated Ask preview.
 public struct AskSettingsView: View {
     private let model: String?
     private let storage: String?
+    private let webSearchSection: AnyView?
     private let getModel: @MainActor () -> Void
 
-    public init(model: String?, storage: String?, getModel: @escaping @MainActor () -> Void) {
+    public init(
+        model: String?, storage: String?, webSearchSection: AnyView? = nil, getModel: @escaping @MainActor () -> Void
+    ) {
         self.model = model
         self.storage = storage
+        self.webSearchSection = webSearchSection
         self.getModel = getModel
     }
 
@@ -31,6 +35,7 @@ public struct AskSettingsView: View {
             Section {
                 LabeledContent("Notify me when an answer is ready while Halo is in the background", value: "Off")
             }
+            webSearchSection
         }
     }
 }
