@@ -115,4 +115,47 @@ import Testing
         #expect(library.state.copied.isEmpty)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func copyUsesTheAuthoritativeShownText(corrected: Bool, aiEditUndone: Bool) async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let id = try await fixture.store.insertDictation(
+            rawText: "Raw words", cleanedText: "Cleaned words", bundleID: nil, createdAt: LibraryFixtures.now)
+        if corrected { try await fixture.store.setCorrectedText(id: id, text: "  Corrected words\n") }
+        try await fixture.store.setAIEditUndone(id: id, aiEditUndone)
+        let record = try #require(try await fixture.store.dictation(id: id))
+        let board = NSPasteboard(name: .init("halo-calendar-copy-shown-\(UUID())"))
+        defer { board.releaseGlobally() }
+        let library = LibraryWindowModel(
+            store: fixture.store, defaults: LibraryTestStore.defaults(), pasteboard: board)
+        var announced: [String] = []
+        library.announce = { announced.append($0) }
+        let router = CalendarDefaultRouter(workspace: FakeCalendarWorkspace(), pasteboard: board, library: library)
+        #expect(await router.perform(.copyDictation(id)))
+        #expect(board.string(forType: .string) == record.shownText)
+        #expect(
+            board.string(forType: .string)
+                == (corrected ? "  Corrected words\n" : aiEditUndone ? "Raw words" : "Cleaned words"))
+        #expect(library.state.copied == [LibraryWindowState.rowID(.dictation, id)] && announced == ["Copied"])
+        await fixture.store.close()
+    }
+
+    @Test func anEmptyCorrectionDoesNotCopySupersededWords() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let id = try await fixture.store.insertDictation(
+            rawText: "Raw words", cleanedText: "Cleaned words", bundleID: nil, createdAt: LibraryFixtures.now)
+        try await fixture.store.setCorrectedText(id: id, text: "")
+        let board = NSPasteboard(name: .init("halo-calendar-copy-empty-correction-\(UUID())"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        try #require(board.setString("Private sentinel", forType: .string))
+        let library = LibraryWindowModel(
+            store: fixture.store, defaults: LibraryTestStore.defaults(), pasteboard: board)
+        library.announce = { _ in Issue.record("Empty shown text must not announce a copy") }
+        #expect(await !library.copyDictations([id]))
+        #expect(board.string(forType: .string) == "Private sentinel" && library.state.copied.isEmpty)
+        await fixture.store.close()
+    }
+
 }
