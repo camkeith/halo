@@ -88,6 +88,73 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func guardedSearchFinishOnlyCommitsWithApproval(approved: Bool) async throws {
+        try await withAskStore { store, fixture in
+            let thread = AskThread.start(text: "localquestion", lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+            let dictation = try await store.insertDictation(
+                rawText: "local evidence", cleanedText: nil, bundleID: nil, createdAt: askEpoch)
+            let source = AskSourceRecord(number: 1, kind: "dictation", itemID: dictation, excerpt: "local evidence")
+            let evidence = AskEvidenceRecord(kinds: ["dictation"], passages: 1, items: 1)
+            let finishTime = askEpoch.addingTimeInterval(60)
+            let before = try await store.recentConversations(limit: 1)
+
+            do {
+                try await store.finishReply(
+                    id: reply, state: .searchOnly, text: "", modelID: nil, durationMs: nil, sources: [source],
+                    evidence: evidence, approvingSearchOnlyCommit: { commit in if approved { try commit() } },
+                    at: finishTime)
+                #expect(approved)
+            } catch AskSearchOnlyCommitError.approvalRevoked {
+                #expect(!approved)
+                #expect(try await store.recentConversations(limit: 1) == before)
+                let pending = try await store.conversation(id: thread.id)?.selectedPath().first?.reply
+                #expect(pending?.state.isFinal == false)
+                let pendingResult = try await store.replyDetails(conversationID: thread.id)[version.id]
+                #expect(pendingResult?.sources.isEmpty == true)
+                #expect(pendingResult?.evidence == nil)
+                try await store.finishReply(
+                    id: reply, state: .done, text: "localfallback", modelID: "local-model", durationMs: 1_000,
+                    sources: [source], evidence: evidence, at: finishTime)
+            }
+
+            let reopened = fixture.store()
+            try await reopened.open()
+            let saved = try #require(try await reopened.conversation(id: thread.id)?.selectedPath().first?.reply)
+            #expect(saved.state == (approved ? .searchOnly : .done))
+            #expect(saved.text == (approved ? "" : "localfallback"))
+            #expect(try await reopened.replyDetails(conversationID: thread.id)[version.id]?.sources == [source])
+            let own = try await reopened.searchLibrary(query("localquestion"), kinds: [.chat], calendar: calendar)
+            #expect(own.groups.first?.hits.map(\.id) == [thread.id])
+            let local = try await reopened.searchLibrary(query("localfallback"), kinds: [.chat], calendar: calendar)
+            #expect(local.isEmpty == approved)
+            await reopened.close()
+        }
+    }
+
+    @Test func guardedSearchFinishRefusesProviderTextEvenWithApproval() async throws {
+        try await withAskStore { store, _ in
+            let thread = AskThread.start(text: "local question", lookIn: askScope(), at: askEpoch)
+            let version = try #require(thread.selectedPath().first)
+            try await store.createConversation(id: thread.id, firstVersion: version, attachments: [], at: askEpoch)
+            let reply = try await store.beginReply(versionID: version.id, at: askEpoch)
+
+            await #expect(throws: StoreError.invalidChat) {
+                try await store.finishReply(
+                    id: reply, state: .searchOnly, text: "providerword", modelID: nil, durationMs: nil, sources: [],
+                    approvingSearchOnlyCommit: { try $0() }, at: askEpoch)
+            }
+            #expect(
+                try await store.searchLibrary(query("providerword"), kinds: [.chat], calendar: calendar).isEmpty)
+            let pending = try await store.conversation(id: thread.id)?.selectedPath().first?.reply
+            #expect(pending?.state.isFinal == false)
+            #expect(pending?.text.isEmpty == true)
+        }
+    }
+
     @Test func trashedChatsAreLeftOut() async throws {
         try await withAskStore { store, _ in
             let chat = try await askChat(store, text: "bilbyword question", answer: "bilbyword answer")

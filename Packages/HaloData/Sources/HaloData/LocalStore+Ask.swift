@@ -4,6 +4,14 @@ import GRDB
 import HaloCore
 import Synchronization
 
+/// Refusal leaves the reply writable so Ask can finish the same turn with local evidence.
+public enum AskSearchOnlyCommitError: Error, Equatable {
+    case approvalRevoked
+}
+
+/// Calls the actual SQLite commit synchronously while approval is still current.
+public typealias AskSearchOnlyCommit = @Sendable (_ commit: () throws -> Void) throws -> Void
+
 /// Ask chats in the library (add-ask D3, D14). Every call runs inside the store's one-at-a-time `exclusive`, so the
 /// store serializes its own operations. Other stores can open and write the same library.
 extension LocalStore {
@@ -247,14 +255,19 @@ extension LocalStore {
     public func finishReply(
         id: String, state: AskReplyState, text: String, modelID: String?, durationMs: Int?,
         sources: [AskSourceRecord], failure: String? = nil, memoryRefusal: AskMemoryRefusal? = nil,
-        evidence: AskEvidenceRecord? = nil, at time: Date
+        evidence: AskEvidenceRecord? = nil, approvingSearchOnlyCommit: AskSearchOnlyCommit? = nil, at time: Date
     ) async throws {
         guard state.isFinal else { throw StoreError.invalidChat }
+        if approvingSearchOnlyCommit != nil {
+            guard state == .searchOnly, text.isEmpty, modelID == nil, durationMs == nil, failure == nil,
+                memoryRefusal == nil
+            else { throw StoreError.invalidChat }
+        }
         let failureCode = AskLogLine.FailureReason.notEnoughMemory.rawValue
         let storedFailure = failure == failureCode ? memoryRefusal?.storedFailure ?? failure : failure
         let stamp = StoreTime.string(from: time)
         try await exclusive {
-            try await self.write { db in
+            let writeReply: @Sendable (Database) throws -> Void = { db in
                 guard
                     let chat = try String.fetchOne(
                         db,
@@ -291,6 +304,19 @@ extension LocalStore {
                         WHERE id = ?
                         """,
                     arguments: [stamp, state == .done ? modelID : nil, chat])
+            }
+            guard let approvingSearchOnlyCommit else { return try await self.write(writeReply) }
+            guard let pool = self.pool else { throw StoreError.notOpen }
+            try await pool.writeWithoutTransaction { db in
+                try db.beginTransaction()
+                do {
+                    try writeReply(db)
+                    try approvingSearchOnlyCommit(db.commit)
+                    guard !db.isInsideTransaction else { throw AskSearchOnlyCommitError.approvalRevoked }
+                } catch {
+                    if db.isInsideTransaction { try db.rollback() }
+                    throw error
+                }
             }
         }
     }
