@@ -623,6 +623,76 @@ extension CalendarPointerTests {
     }
 
     @Test(arguments: [false, true])
+    func heldMonthPillReleaseIgnoresADeletedOccurrenceOrRevocation(revoke: Bool) async throws {
+        let harness = CalendarModelHarness(events: [retreat(9), retreat(13)])
+        let model = harness.model
+        harness.setAccessibility(reduceMotion: true)
+        let suite = "CalendarMountedInputTests.Month.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let section = CalendarSection(
+            model: model, settingsStore: CalendarSettingsStore(defaults: defaults),
+            clock: FakeCalendarClock(now: day), router: CalendarFixtureRouter(),
+            datePicker: SystemCalendarDatePickerProvider())
+        section.openMonth(day)
+        let key = occurrence(9)
+        let sibling = occurrence(13)
+        try #require(await eventually { Set(model.occurrences.keys) == [key, sibling] })
+        let siblingOccurrence = try #require(model.occurrences[sibling])
+        let siblingFields = try #require(
+            harness.database.state.withLock { state in
+                state.events.first {
+                    $0.fields.itemID == sibling.itemID && $0.fields.occurrenceDate == FakeCalendar.date(13)
+                }?.fields
+            })
+        let period = model.period
+        let window = mount(CalendarMonthView(section: section), size: CGSize(width: 980, height: 540))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        func targets(in view: NSView) -> [CalendarEventPointerView.HitView] {
+            if let hit = view as? CalendarEventPointerView.HitView, hit.key == key, !hit.visibleRect.isEmpty {
+                return [hit]
+            }
+            return view.subviews.flatMap { targets(in: $0) }
+        }
+        try #require(
+            await eventually {
+                root.layoutSubtreeIfNeeded()
+                return !targets(in: root).isEmpty
+            })
+        let held = try #require(targets(in: root).first)
+        let point = held.convert(NSPoint(x: held.bounds.midX, y: held.bounds.midY), to: nil)
+        try #require(try await hit(key, at: point, in: window) === held)
+        try #require(!window.isVisible && model.selection == nil && model.openPopover == nil)
+        try mouse(.leftMouseDown, at: point, in: window, on: held)
+        try #require(held.pressed && model.selection == nil && model.openPopover == nil)
+        if revoke {
+            harness.database.setAuthorization(.denied)
+            harness.backend.postChange()
+            try #require(await eventually { model.service.access == .denied && model.occurrences.isEmpty })
+        } else {
+            harness.database.state.withLock { state in
+                state.events.removeAll { $0.fields.itemID == key.itemID && $0.fields.occurrenceDate == day }
+            }
+            harness.refetch()
+            try #require(await eventually { Set(model.occurrences.keys) == [sibling] })
+            #expect(model.occurrences[sibling] == siblingOccurrence)
+        }
+        // Release to the original responder even if the live Month view has removed its pill.
+        try #require(held.key == key && held.pressed)
+        try mouse(.leftMouseUp, at: point, in: window, on: held)
+        #expect(!held.pressed && model.selection == nil && model.openPopover == nil)
+        #expect(model.period == period && !window.isVisible)
+        #expect((window.childWindows ?? []).allSatisfy { !$0.isVisible })
+        #expect(
+            harness.database.state.withLock { state in
+                state.events.first {
+                    $0.fields.itemID == sibling.itemID && $0.fields.occurrenceDate == FakeCalendar.date(13)
+                }?.fields
+            } == siblingFields)
+    }
+
+    @Test(arguments: [false, true])
     func heldWeekHeaderReleaseIgnoresADeletedOccurrenceOrRevocation(revoke: Bool) async throws {
         let harness = CalendarModelHarness(events: [retreat(9), retreat(13)])
         let model = harness.model
