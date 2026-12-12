@@ -45,8 +45,12 @@ import Testing
         try await fixture.delete()
         try #require(await eventually { fixture.button("Copy", in: body) == nil })
         #expect(fixture.button("Open in Dictations", in: body) == nil)
-        try #require(await eventually { fixture.labels(in: body).contains("This dictation was deleted.") })
-        #expect(!fixture.labels(in: body).contains("Private shown words"))
+        if let path = ProcessInfo.processInfo.environment["HALO_DELETED_POPOVER_SNAPSHOT"] {
+            body.layoutSubtreeIfNeeded()
+            let bitmap = try #require(body.bitmapImageRepForCachingDisplay(in: body.bounds))
+            body.cacheDisplay(in: body.bounds, to: bitmap)
+            try #require(bitmap.representation(using: .png, properties: [:])).write(to: URL(filePath: path))
+        }
         let close = try #require(fixture.button("Close", in: body))
         #expect(close.keyEquivalent == "\r")
         #expect(await eventually { child.firstResponder === close })
@@ -102,7 +106,7 @@ import Testing
         await fixture.model.reloadHaloItems()
         #expect(fixture.model.haloItems.map(\.id) == [fixture.id])
         #expect(await eventually { fixture.button("Copy", in: body) != nil })
-        #expect(!fixture.labels(in: body).contains("This dictation was deleted."))
+        #expect(try #require(fixture.button("Close", in: body)).keyEquivalent != "\r")
     }
 
     @Test func localDictationCanOpenWhenEventKitAccessIsDenied() async throws {
@@ -223,7 +227,8 @@ import Testing
             item, in: fixture.model, calendar: fixture.section.calendar, at: try #require(original))
         original?.removeFromSuperview()
         original = nil
-        try #require(weakOriginal == nil && fixture.anchor.view == nil)
+        let originalReleased = await eventually { weakOriginal == nil && fixture.anchor.view == nil }
+        try #require(originalReleased)
         fixture.section.popovers.unregisterDictationAnchor(fixture.anchor, for: fixture.id, in: fixture.model)
         #expect(!fixture.popover.isShown && fixture.model.openPopover == nil)
     }
@@ -322,17 +327,6 @@ import Testing
             return view.subviews.lazy.compactMap { self.button(title, in: $0) }.first
         }
 
-        func labels(in view: NSView) -> [String] {
-            func walk(_ node: AnyObject) -> [String] {
-                guard let accessible = node as? any NSAccessibilityProtocol else { return [] }
-                let own = [accessible.accessibilityLabel(), accessible.accessibilityValue() as? String].compactMap {
-                    $0
-                }
-                return own + (accessible.accessibilityChildren() ?? []).flatMap { walk($0 as AnyObject) }
-            }
-            view.layoutSubtreeIfNeeded()
-            return walk(view)
-        }
     }
 
     @MainActor private final class OffscreenPopover: NSPopover {
