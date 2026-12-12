@@ -88,7 +88,9 @@ else:
                         dd / "Build/Intermediates.noindex")
             if args[0] == "archive":
                 root /= "ArchiveIntermediates/Distribution/IntermediateBuildFilesPath"
-            objects = root / "mlx-swift.build" / arg("-configuration") / "Cmlx.build" / variant / architecture
+            version = os.environ.get("FAKE_XCODE_VERSION", "Xcode 26.0.1")
+            target = "Cmlx-t.build" if version.startswith("Xcode 27.") else "Cmlx.build"
+            objects = root / "mlx-swift.build" / arg("-configuration") / target / variant / architecture
             objects.mkdir(parents=True, exist_ok=True)
             for stem in ["allocator", "scheduler"]:
                 sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
@@ -448,6 +450,40 @@ class GuardedBuild(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, out)
         self.assertEqual(len(set((self.root / "resolve.log").read_text().splitlines())), 2)
         self.assertEqual(sha(self.lock), self.original_lock)
+
+    def test_xcode_27_uses_its_own_target_evidence(self):
+        xcode27 = dict(self.env, FAKE_XCODE_VERSION="Xcode 27.2\nBuild version 27B52")
+        for action, configuration, setting in (("build", "Debug", "DERIVED"),
+                                                ("release-lane-build", "Debug", "DERIVED"),
+                                                ("release-lane-archive", "Distribution", "LANE_DERIVED")):
+            with self.subTest(action=action):
+                derived = self.root / "build" / action
+                command = (action, f"{setting}={derived}")
+                receipt = derived / f"mlx-{configuration}-{action}.json"
+                self.command(*command)
+                ordinary = json.loads(receipt.read_text())
+                intermediates = derived / "Build/Intermediates.noindex"
+                if action == "release-lane-archive":
+                    intermediates /= "ArchiveIntermediates/Distribution/IntermediateBuildFilesPath"
+                objects = intermediates / "mlx-swift.build" / configuration
+                self.assertEqual(ordinary["compiler"]["allocator"]["directory"],
+                                 str((objects / "Cmlx.build/Objects-normal/arm64").relative_to(derived)))
+
+                self.command(*command, env=xcode27)
+                updated = json.loads(receipt.read_text())
+                self.assertNotEqual(updated["source"], ordinary["source"])
+                self.assertEqual(updated["compiler"]["allocator"]["directory"],
+                                 str((objects / "Cmlx-t.build/Objects-normal/arm64").relative_to(derived)))
+                (self.root / "warm").touch()
+                self.command(*command, env=xcode27)
+                self.assertEqual(json.loads(receipt.read_text()), updated)
+
+                (objects / "Cmlx-t.build/Objects-normal/arm64/allocator.d").unlink()
+                self.assertTrue((objects / "Cmlx.build/Objects-normal/arm64/allocator.d").is_file())
+                message = self.command(*command, env=xcode27, success=False)
+                self.assertIn("missing Cmlx compiler evidence for allocator", message)
+                self.assertFalse(receipt.exists())
+                (self.root / "warm").unlink()
 
     def test_maintenance_waits_for_build(self):
         self.command("build")

@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 
@@ -70,13 +71,15 @@ def check_sources(packages, pins, manifest, *, must_be_patched):
     return patched
 
 
-def compiler_evidence(derived, configuration, core, manifest, action):
+def compiler_evidence(derived, configuration, core, manifest, action, toolchain):
     variant = "Objects-normal-tsan" if action == "test-tsan" else "Objects-normal"
     intermediates = derived / "Build/Intermediates.noindex"
     if action == "release-lane-archive":
         intermediates /= "ArchiveIntermediates/Distribution/IntermediateBuildFilesPath"
+    # Xcode 27 names SwiftPM Clang target build directories with a -t suffix.
+    target = "Cmlx-t.build" if re.match(r"^Xcode 27(?:[.\s]|$)", toolchain) else "Cmlx.build"
     objects = (intermediates / "mlx-swift.build" / configuration
-               / "Cmlx.build" / variant / "arm64")
+               / target / variant / "arm64")
     records = {}
     seen = set()
     for stem in ("allocator", "scheduler"):
@@ -123,7 +126,7 @@ def apply_backport(packages, pins, manifest, patch):
 def build_receipt(derived, configuration, packages, pins, manifest, lock_bytes, toolchain, action):
     check_sources(packages, pins, manifest, must_be_patched=True)
     core = packages / "checkouts/mlx-swift" / CORE
-    evidence = compiler_evidence(derived, configuration, core, manifest, action)
+    evidence = compiler_evidence(derived, configuration, core, manifest, action, toolchain)
     return {"action": action, "configuration": configuration, "toolchain": toolchain, "lockSHA256": digest(lock_bytes),
             "pins": manifest["pins"], "core": manifest["core"], "patch": manifest["patch"],
             "source": str(packages), "patchedSHA256": manifest["after"], "compiler": evidence}

@@ -12,6 +12,10 @@ The preparation regressions also exercise all outer checkouts present with an em
 
 Release-pipeline composition `f548cfc` passed the actual unsigned Release layout and the network-denied Distribution archive on Xcode 26.0.1. The archive is non-promotable, preserved the pinned input lock, and retained the MLX compiler evidence. The hosted peer and remaining unsigned Debug and Distribution layout lanes are still open for the composed head. Developer ID signing remains under the release pipeline.
 
+The Xcode 27.2 canary compiled the patched target under `Cmlx-t.build`. The build driver now verifies that directory for Xcode 27 and the original directory for Xcode 26. A regression leaves the two toolchains' objects in the same DerivedData and requires current evidence on fresh and incremental builds. Missing Xcode 27 evidence still fails when the Xcode 26 files remain. [Canary finding](https://github.com/camkeith/halo/actions/runs/48934924694)
+
+The remaining `f548cfc` unsigned Debug and Distribution layouts passed on Xcode 26.0.1, and the original three-lane fixture suite passed using the retained Release evidence. An incremental manual ad hoc hosted build-for-testing passed and retained its source-bound plan, host, engine test bundle and MLX receipt. Hosted tests were not executed. Its host and both test bundles carried only ad hoc signatures. Exact receipts remain in `.gstack/codex-artifacts/halo/2026-12-11-release-f548cfc-remaining-layouts`; they do not qualify a later merged source revision.
+
 ## 2. Qualify the Capture candidate
 
 - [x] 2.1 Independently review the exact applied files and verify compiler dependency paths and sanitizer linkage. Run the original Generator and Loader CPU regressions twice each with zero skips and zero race reports.
@@ -24,6 +28,7 @@ Release-pipeline composition `f548cfc` passed the actual unsigned Release layout
 
 - [x] 3.1 Route the unsigned layout and hosted peer entries through the same inspected backport. Verify source paths and the original layout, compile flags and signing behavior for all three configurations.
 - [x] 3.2 Verify that the offline Distribution archive uses the staged backport under the existing network and write restrictions. Check the pristine warmed cache, the dependency lock and the compiled inputs before retaining the non-promotable archive. Exercise corrupt-stage and missing-input refusal.
+- [ ] 3.3 Compose the landed Xcode 27 compiler-directory check into the shared helper without changing the Xcode 26 paths or release fixture policies. Verify normal, unsigned and archive fresh, incremental and stale earlier-toolchain compiler evidence with the focused Python suites. Keep actual Xcode 26 and Xcode 27 qualification gates open for the new merged source.
 
 Release fixture qualification ran at `13028bf5b017fe58089955af0eece412880843f0` on Xcode 26.0.1 (17A400) and Metal 17A324. Fresh Debug, Release and Distribution products passed all three layout inspections. HaloCore compiled for arm64 in each lane, with `HALO_DISTRIBUTION` present only in Distribution. Each retained the arm64 linker's ad hoc signature and failed strict signed-bundle verification as expected. The fresh manual ad hoc hosted build passed strict verification and bound its generated test plan, host, both test bundles and compiler receipt. Its build receipt SHA-256 was `bce53669ff20b4b74607430e5b927f081016425098426f3c7328a4fea8879914`.
 
