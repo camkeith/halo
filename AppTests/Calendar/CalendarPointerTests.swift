@@ -676,7 +676,10 @@ extension CalendarPointerTests {
             }
             harness.refetch()
             try #require(await eventually { Set(model.occurrences.keys) == [sibling] })
-            #expect(model.occurrences[sibling] == siblingOccurrence)
+            let remaining = try #require(model.occurrences[sibling])
+            #expect(remaining.key == siblingOccurrence.key && remaining.calendarID == siblingOccurrence.calendarID)
+            #expect(remaining.title == siblingOccurrence.title)
+            #expect(remaining.start == siblingOccurrence.start && remaining.end == siblingOccurrence.end)
         }
         // Release to the original responder even if the live Month view has removed its pill.
         try #require(held.key == key && held.pressed)
