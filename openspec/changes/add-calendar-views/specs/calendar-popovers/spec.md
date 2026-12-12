@@ -404,6 +404,11 @@ A live meeting's popover SHALL add the gold dot in its well and the elapsed time
 ### Requirement: Dictation popover
 A dictation tick SHALL open a popover with its time, its first three lines of words cut at a word boundary (full text for VoiceOver), its length, Open in Dictations (primary) and Copy, which SHALL copy the same text as Dictations' Copy through the same function. A cluster SHALL list its dictations by time and first line, open with focus on the list and the first row selected, with ↑ ↓ moving the row selection and Return opening the selected one in Dictations.
 
+#### Scenario: Dictation length in the popover
+- **WHEN** the owner opens a dictation with a measured length of 59,999 ms
+- **THEN** the detail shows `0:59` using the Dictations clock format, with an accessibility label of "Duration, 59 seconds"
+- **AND** a measured zero shows `0:00`, while an unknown length is omitted
+
 #### Scenario: Dictation cluster
 - **WHEN** the user clicks a tick that clusters four dictations and presses ↓ then Return
 - **THEN** the second dictation opens in Dictations

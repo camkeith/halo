@@ -39,11 +39,13 @@ nonisolated struct CalendarHaloItem: Sendable, Equatable, Identifiable {
     var openNextSteps: Int?
     /// Recording now (the gold dot in its well, D7).
     var isLive: Bool
+    /// The stored audio length, when the item is a dictation whose length is known.
+    var audioMilliseconds: Int?
 
     init(
         id: String, kind: CalendarHaloKind, start: Date, end: Date, title: String, state: State = .ready,
         linkedEvent: OccurrenceKey? = nil, sourceApp: String? = nil, summaryFirstLine: String? = nil,
-        openNextSteps: Int? = nil, isLive: Bool = false
+        openNextSteps: Int? = nil, isLive: Bool = false, audioMilliseconds: Int? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -56,6 +58,7 @@ nonisolated struct CalendarHaloItem: Sendable, Equatable, Identifiable {
         self.summaryFirstLine = summaryFirstLine
         self.openNextSteps = openNextSteps
         self.isLive = isLive
+        self.audioMilliseconds = audioMilliseconds
     }
 }
 
@@ -114,11 +117,12 @@ nonisolated final class DictationCalendarSource: CalendarHaloItemSource {
     }
 
     static func item(_ summary: DictationSummary) -> CalendarHaloItem {
-        let length = TimeInterval(summary.audioMilliseconds ?? 0) / 1000
+        let milliseconds = summary.audioMilliseconds.map { max(0, $0) }
+        let length = TimeInterval(milliseconds ?? 0) / 1000
         return CalendarHaloItem(
             id: summary.id, kind: .dictation, start: summary.createdAt,
-            end: summary.createdAt.addingTimeInterval(max(0, length)), title: summary.preview,
-            state: summary.state == .untranscribed ? .untranscribed : .ready)
+            end: summary.createdAt.addingTimeInterval(length), title: summary.preview,
+            state: summary.state == .untranscribed ? .untranscribed : .ready, audioMilliseconds: milliseconds)
     }
 
     /// The lane's ticks (D7): items in start order, grouped while each starts less than 15 minutes after its group's

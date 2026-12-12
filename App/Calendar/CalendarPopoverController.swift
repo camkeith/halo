@@ -805,9 +805,16 @@ struct CalendarDictationDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             if let item = liveItem {
-                Text(CalendarTimeText.time(item.start, calendar: calendar))
-                    .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .foregroundStyle(HaloTokens.Color.ink2.color)
+                HStack(spacing: HaloTokens.Spacing.md) {
+                    Text(CalendarTimeText.time(item.start, calendar: calendar))
+                    if let milliseconds = item.audioMilliseconds {
+                        let spoken = DictationsViewState.spokenDuration(milliseconds / 1000 * 1000)
+                        Text(DictationsViewState.duration(milliseconds))
+                            .accessibilityLabel("Duration, \(spoken)")
+                    }
+                }
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.ink2.color)
                 Text(item.title)
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .lineLimit(3)

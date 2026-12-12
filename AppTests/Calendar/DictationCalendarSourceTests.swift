@@ -1,5 +1,6 @@
 import Foundation
 import HaloData
+import HaloUI
 import Synchronization
 import Testing
 
@@ -45,6 +46,7 @@ nonisolated final class ThreadProbeStore: DictationCalendarStore {
         #expect(items.allSatisfy { $0.kind == .dictation && $0.state == .ready && $0.linkedEvent == nil })
         // No audio length: the item is a moment.
         #expect(items[0].start == base && items[0].end == base)
+        #expect(items[0].audioMilliseconds == nil)
         // Called from the main actor, the read ran elsewhere.
         #expect(probe.onMain.withLock { $0 } == [false])
     }
@@ -55,7 +57,19 @@ nonisolated final class ThreadProbeStore: DictationCalendarStore {
             outcome: nil, recovered: true, shownEqualsRaw: true)
         let item = DictationCalendarSource.item(summary)
         #expect(item.end.timeIntervalSince(item.start) == 12.5)
+        #expect(item.audioMilliseconds == 12_500)
         #expect(item.state == .untranscribed)
+    }
+
+    @Test(arguments: [0, 59_999])
+    func knownLengthUsesTheDictationsClock(milliseconds: Int) {
+        let summary = DictationSummary(
+            id: "d", createdAt: base, preview: "Words", appName: nil, audioMilliseconds: milliseconds, state: .done,
+            outcome: nil, recovered: false, shownEqualsRaw: true)
+        let item = DictationCalendarSource.item(summary)
+        #expect(item.audioMilliseconds == milliseconds)
+        #expect(item.end == item.start.addingTimeInterval(Double(milliseconds) / 1000))
+        #expect(item.audioMilliseconds.map(DictationsViewState.duration) == (milliseconds == 0 ? "0:00" : "0:59"))
     }
 
     @Test func clustersWithinFifteenMinutesOnOneDay() throws {
