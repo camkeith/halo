@@ -317,11 +317,19 @@ def totals(units: List[dict], field: str) -> Dict[str, object]:
 
 def load_run(run_dir: Path) -> Tuple[dict, Dict[str, List[dict]]]:
     meta_path = run_dir / "meta.json"
-    if not meta_path.exists():
-        raise BenchError(f"{run_dir}: no meta.json")
-    meta = read_json(meta_path)
+    try:
+        manifest = meta_path.read_bytes()
+    except FileNotFoundError as error:
+        raise BenchError(f"{run_dir}: no meta.json") from error
+    meta = json.loads(manifest)
     sets = sorted(meta.get("sets", {}), key=lambda s: (DEFAULT_SETS.index(s) if s in DEFAULT_SETS else 99, s))
     records = {s: read_jsonl(run_dir / f"{s}.jsonl") for s in sets if (run_dir / f"{s}.jsonl").exists()}
+    try:
+        current = meta_path.read_bytes()
+    except FileNotFoundError as error:
+        raise BenchError(f"{run_dir}: meta.json disappeared while reading run logs") from error
+    if current != manifest:
+        raise BenchError(f"{run_dir}: meta.json changed while reading run logs")
     return meta, records
 
 
@@ -346,7 +354,11 @@ def model_attempted(record: dict) -> bool:
 
 def score_run(run_dir: Path, data_dir: Path, leaderboard: Optional[Path], pins_path: Path = PINS) -> dict:
     meta, records = load_run(run_dir)
-    pins = read_json(pins_path)
+    return score_snapshot(run_dir, data_dir, leaderboard, read_json(pins_path), meta, records)
+
+
+def score_snapshot(run_dir: Path, data_dir: Path, leaderboard: Optional[Path], pins: dict,
+                   meta: dict, records: Dict[str, List[dict]]) -> dict:
     scorer = Scorer()
     report: dict = {"run": run_dir.name, "sets": {}, "mac": {k: meta.get(k) for k in MAC_FIELDS},
                     "python": ".".join(map(str, sys.version_info[:3])), "unicode": unicodedata.unidata_version,
@@ -781,7 +793,7 @@ def publish(run_dir: Path, out: Path, data_dir: Path, pins_path: Path, leaderboa
         refusal = latency_refusal(latency)
         if refusal:
             return refusal
-    report = score_run(run_dir, data_dir, leaderboard, pins_path)
+    report = score_snapshot(run_dir, data_dir, leaderboard, pins, meta, records)
     board = read_json(leaderboard) if leaderboard.exists() else None
     results = build_results(report, meta, pins, board, latency, wer_only)
     problem = forbidden_content(results)
@@ -940,6 +952,30 @@ def close(a: Optional[float], b: float) -> bool:
 
 
 def selftest_run(check) -> None:
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for change in ("replace", "remove"):
+            run = copy_run(Path(tmp), change)
+            manifest = run / "meta.json"
+            original_read = read_jsonl
+
+            def change_during_read(path):
+                rows = original_read(path)
+                if path.name == "ami-cleaned.jsonl":
+                    if change == "replace":
+                        edit_meta(run, lambda meta: meta["sets"].pop("ami-cleaned"))
+                    else:
+                        manifest.unlink()
+                return rows
+
+            with patch.object(sys.modules[__name__], "read_jsonl", change_during_read):
+                try:
+                    load_run(run)
+                except BenchError as error:
+                    check(f"reject manifest {change} during read", "meta.json" in str(error), str(error))
+                else:
+                    check(f"reject manifest {change} during read", False)
     report = score_run(TESTDATA / "run", TESTDATA / "data", TESTDATA / "leaderboard.json")
     sets = report["sets"]
     ami, monsoon, vox, e22 = (sets[s] for s in DEFAULT_SETS[:1] + DEFAULT_SETS[2:] + [E22])
@@ -1133,6 +1169,24 @@ def selftest_publish(check) -> None:
         license_pins.write_text(json.dumps(changed))
         refusal = attempt(copy_run(tmp, "license"), license_pins)
         check("publish refuses a non-commercial set", refusal is not None and "license class" in refusal, str(refusal))
+
+        # A writer may replace the run immediately after publication validates its snapshot.
+        from unittest.mock import patch
+
+        run = copy_run(tmp, "replaced-after-validation")
+        validate = publish_refusal
+
+        def replace_validated_log(meta, records, data_dir, pins):
+            refusal = validate(meta, records, data_dir, pins)
+            clip_log = run / "ami-cleaned.jsonl"
+            changed = [dict(record, raw="different") for record in read_jsonl(clip_log)]
+            clip_log.write_text("".join(json.dumps(record) + "\n" for record in changed))
+            return refusal
+
+        with patch.object(sys.modules[__name__], "publish_refusal", replace_validated_log):
+            refusal = attempt(run)
+        check("publish scores the validated run snapshot", refusal is None
+              and read_json(out)["sets"][0]["werRaw"] == 0.0, str(refusal))
 
         refusal = attempt(TESTDATA / "run")
         check("publish complete run", refusal is None, str(refusal))
