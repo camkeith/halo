@@ -126,7 +126,8 @@ actor AskRunner: AskQuitWork {
     private var queuedMessages: [String: QueuedMessage] = [:]
     private var refusedFollowUps: [String: RefusedFollowUp] = [:]
     private var followUpRetries: [String: Task<Void, Never>] = [:]
-    private var trashingChats: Set<String> = []
+    private enum RemovalPhase { case checkingTrash, stoppingWork }
+    private var removals: [String: RemovalPhase] = [:]
     private var recovery: Task<Int, Error>?
     private var stoppingAll = 0
     private var admissionEpoch = UUID()
@@ -180,7 +181,7 @@ actor AskRunner: AskQuitWork {
         if let epoch { ticket = epoch } else { ticket = try await prepareAdmission() }
         if runs[chatID]?.versionID == versionID { return }
         guard stoppingAll == 0, admissionEpoch == ticket, runs[chatID] == nil, unwrittenReplies[chatID] == nil,
-            !trashingChats.contains(chatID)
+            removals[chatID] != .stoppingWork
         else {
             try await store.stopUnadmittedReply(versionID: versionID, at: .now)
             return
@@ -324,7 +325,7 @@ actor AskRunner: AskQuitWork {
     }
 
     func retryRefusedFollowUp(in chatID: String, versionID: String) async {
-        guard stoppingAll == 0, !trashingChats.contains(chatID), runs[chatID] == nil, unwrittenReplies[chatID] == nil,
+        guard stoppingAll == 0, removals[chatID] != .stoppingWork, runs[chatID] == nil, unwrittenReplies[chatID] == nil,
             followUpRetries[chatID] == nil, let refused = refusedFollowUps[chatID],
             refused.message.version.id == versionID
         else { return }
@@ -400,26 +401,34 @@ actor AskRunner: AskQuitWork {
 
     /// Stop just this chat and keep its unsent follow-up in memory. Keep admission closed until Trash commits.
     func trashConversation(id: String, at time: Date) async throws -> String {
-        try await removeConversation(id: id) {
-            guard await saveUnwrittenReply(in: id) else { throw StoreError.fileSystem }
-            return try await self.store.trashConversation(id: id, at: time)
-        }
+        guard removals[id] == nil else { throw StoreError.invalidChat }
+        removals[id] = .stoppingWork
+        defer { removals[id] = nil }
+        await stopWorkForRemoval(in: id)
+        guard await saveUnwrittenReply(in: id) else { throw StoreError.fileSystem }
+        return try await store.trashConversation(id: id, at: time)
     }
 
-    /// Keep admission closed until the purge completes, then discard that chat's retained follow-up.
-    func deleteConversationNow(id: String) async throws {
-        try await removeConversation(id: id) {
-            try await self.store.deleteConversationNow(id: id)
-            unwrittenReplies[id] = nil
-            queuedMessages[id] = nil
-            refusedFollowUps[id] = nil
-            publishPreview(in: id)
+    func deleteConversationNow(id: String, requiringTrash: Bool = false) async throws {
+        guard removals[id] == nil else { throw StoreError.invalidChat }
+        removals[id] = requiringTrash ? .checkingTrash : .stoppingWork
+        defer { removals[id] = nil }
+        if requiringTrash {
+            // A stale Trash row can name a restored chat with new work. Let it run until the store commits.
+            try await store.deleteConversationNow(id: id, requiringTrash: true)
+            removals[id] = .stoppingWork
+            await stopWorkForRemoval(in: id)
+        } else {
+            await stopWorkForRemoval(in: id)
+            try await store.deleteConversationNow(id: id)
         }
+        unwrittenReplies[id] = nil
+        queuedMessages[id] = nil
+        refusedFollowUps[id] = nil
+        publishPreview(in: id)
     }
 
-    private func removeConversation<T: Sendable>(id: String, _ remove: () async throws -> T) async throws -> T {
-        guard trashingChats.insert(id).inserted else { throw StoreError.invalidChat }
-        defer { trashingChats.remove(id) }
+    private func stopWorkForRemoval(in id: String) async {
         let retry = followUpRetries[id]
         retry?.cancel()
         await retry?.value
@@ -427,7 +436,6 @@ actor AskRunner: AskQuitWork {
             await stopKeepingFollowUp(in: id, run: run, reason: .replyCancelled)
         }
         _ = await unwrittenReplies[id]?.retry?.value
-        return try await remove()
     }
 
     /// Stop all current work and wait for its terminal writes. Do not admit a queued reply as a slot frees.
@@ -453,14 +461,14 @@ actor AskRunner: AskQuitWork {
         stoppingAll += 1
         defer { stoppingAll -= 1 }
         await stopAll()
-        for id in unwrittenReplies.keys.sorted() where !trashingChats.contains(id) {
+        for id in unwrittenReplies.keys.sorted() where removals[id] != .stoppingWork {
             _ = await saveUnwrittenReply(in: id)
         }
         return unwrittenReplies.isEmpty
     }
 
     func retryReplySave(in chatID: String, versionID: String) async {
-        guard !trashingChats.contains(chatID), unwrittenReplies[chatID]?.preview.versionID == versionID else { return }
+        guard removals[chatID] != .stoppingWork, unwrittenReplies[chatID]?.preview.versionID == versionID else { return }
         _ = await saveUnwrittenReply(in: chatID)
     }
 

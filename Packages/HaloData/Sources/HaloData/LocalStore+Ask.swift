@@ -683,11 +683,13 @@ extension LocalStore {
 
     /// Commits a non-undoable chat purge. Once committed, a cleanup failure does not turn it into a refusal.
     /// Unreferenced files are removed only after a full WAL truncate, or retried by retention and on open.
-    public func deleteConversationNow(id: String) async throws {
+    public func deleteConversationNow(id: String, requiringTrash: Bool = false) async throws {
         guard includesAsk else { throw StoreError.invalidChat }
         try await exclusive {
             let paths = try await self.write { db in
-                guard try AskStore.conversationExists(db, id: id) else { throw StoreError.invalidChat }
+                guard try AskStore.conversationExists(db, id: id, requiringTrash: requiringTrash) else {
+                    throw StoreError.invalidChat
+                }
                 return try AskStore.purge(db, conversationIDs: [id])
             }
             do {
@@ -869,9 +871,10 @@ enum AskStore {
 
     static func relativePath(fileID: String) -> String { "\(directoryName)/\(fileID).haloatt" }
 
-    static func conversationExists(_ db: Database, id: String) throws -> Bool {
-        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ?)", arguments: [id])
-            ?? false
+    static func conversationExists(_ db: Database, id: String, requiringTrash: Bool) throws -> Bool {
+        try Bool.fetchOne(
+            db, sql: "SELECT EXISTS (SELECT 1 FROM ask_conversation WHERE id = ? AND (NOT ? OR trashed_at IS NOT NULL))",
+            arguments: [id, requiringTrash]) ?? false
     }
 
     static func activeConversation(_ db: Database, id: String) throws -> Bool {

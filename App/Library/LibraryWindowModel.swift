@@ -447,7 +447,7 @@ final class LibraryWindowModel {
         }
     }
 
-    func deleteChatImmediately(_ id: String) {
+    func deleteChatImmediately(_ id: String, requiringTrash: Bool = false) {
         let didDelete: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             state.selection.remove(LibraryWindowState.rowID(.chat, id))
@@ -457,9 +457,9 @@ final class LibraryWindowModel {
         }
         write(nil, onSuccess: didDelete) { [askRunner] store, _ in
             if let askRunner {
-                try await askRunner.deleteConversationNow(id: id)
+                try await askRunner.deleteConversationNow(id: id, requiringTrash: requiringTrash)
             } else {
-                try await store.deleteConversationNow(id: id)
+                try await store.deleteConversationNow(id: id, requiringTrash: requiringTrash)
             }
             return []
         }
@@ -566,7 +566,7 @@ final class LibraryWindowModel {
     private func deleteTrashRow(_ rowID: String) {
         guard let row = state.trashRows.first(where: { $0.id == rowID }) else { return }
         if row.kind == .chat {
-            deleteChatImmediately(row.itemID)
+            deleteChatImmediately(row.itemID, requiringTrash: true)
             return
         }
         write(nil) { store, _ in

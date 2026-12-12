@@ -57,6 +57,10 @@ Moving a chat to Trash SHALL keep it, all its versions, replies and attachments 
 - **WHEN** the Trash holds one chat and no notes
 - **THEN** the sidebar shows the Trash section with that chat's row
 
+#### Scenario: A chat is restored before Delete Now from Trash
+- **WHEN** the owner confirms Delete Now from a Trash row after another store has restored that chat
+- **THEN** Halo keeps the chat, attachments, running reply, queued draft and unread notice, refreshes Trash, and omits the deletion announcement
+
 #### Scenario: Purge after 30 days
 - **WHEN** a chat has been in Trash for 30 days
 - **THEN** it is deleted with everything it owns, and attachment content no other chat references is removed

@@ -293,6 +293,54 @@ import Vision
         await store.close()
     }
 
+    @Test func staleTrashConfirmationLeavesARestoredReplyAndItsQueuedDraftRunning() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let scope = AskScope(shipped: [.dictations])
+        let thread = AskThread.start(text: "Restored question", lookIn: scope, at: .now)
+        let first = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(firstVersion: first, attachments: [], at: .now)
+        try await store.trashConversation(id: id, at: .now)
+        let library = await model(store)
+        let row = try #require(library.state.trashRows.first { $0.kind == .chat && $0.itemID == id })
+        let second = try await fixture.reopened()
+        try await second.restoreConversation(id: id, at: .now)
+        await second.close()
+
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        library.askRunner = runner
+        let model = AskRunner.Model(id: HardwareModelTiers.qwen4B, contextTokens: 8_192)
+        try await runner.enqueue(chatID: id, versionID: first.id, model: model)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        let draft = AskVersion(turnID: UUID().uuidString, ordinal: 1, text: "Queued draft", sentAt: .now, lookIn: scope)
+        try await runner.queueMessage(in: id, version: draft, attachments: [], model: model)
+
+        library.makeActions().deleteNow(row.id)
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(await runner.isWriting())
+        #expect(await runner.preview(in: id)?.text == "Original partial")
+        #expect(await runner.queuedMessage(in: id)?.version == draft)
+        #expect(await !runner.hasRefusedFollowUp(in: id))
+        #expect(try await store.conversation(id: id)?.selectedPath().map(\.id) == [first.id])
+
+        // The separately confirmed open-chat action still stops the run and clears the unsent draft.
+        library.state.open(.item(.chat, id))
+        library.deleteChatImmediately(id)
+        try await waitUntil { library.state.path.isEmpty }
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(await !runner.hasPendingReply(in: id))
+        #expect(await runner.queuedMessage(in: id) == nil)
+        #expect(await !runner.hasRefusedFollowUp(in: id))
+        #expect(await service.requestCount == 1)
+        await store.close()
+    }
+
     @Test(arguments: [false, true])
     func trashDeleteNowClearsRetainedFollowUpAndUnreadNotice(blockUnlink: Bool) async throws {
         let fixture = try await TemporaryStore()
