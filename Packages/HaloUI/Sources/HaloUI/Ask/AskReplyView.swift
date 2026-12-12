@@ -158,7 +158,9 @@ public struct AskReplyInput {
         (copyAvailable ? [.copy] : []) + (retryAvailable ? [.retry] : [])
             + (readAloudAvailable ? [reading ? .stopReading : .readAloud] : []) + [.showWork, .more]
     }
-    var moreItems: [AskReplyAction] { [.showWork, .markdown] + (branchAvailable ? [.branch] : []) + [.trash] }
+    var moreItems: [AskReplyAction] {
+        [.showWork] + (copyAvailable ? [.markdown] : []) + (branchAvailable ? [.branch] : []) + [.trash]
+    }
     var timeLabel: String { result.isStopped ? "Stopped \(time)" : time }
     var visibleHallmark: String? { last ? result.provenance : nil }
 }
@@ -358,7 +360,7 @@ private struct VersionReplyView: View {
             }
         case .showWork:
             expanded = true
-        case .copy:
+        case .copy, .markdown:
             if reply.copyAvailable && copy() { copyFeedback.confirm() }
         default: perform(action)
         }

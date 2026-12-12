@@ -45,7 +45,29 @@ import Testing
         let model = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
         await model.storeOpened()
         let runner = AskRunner(store: store, service: NoGeneration(), tier: .essentials)
-        let session = AskSession(store: store, runner: runner)
+        let board = NSPasteboard(name: .init("halo-ask-search-copy-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        var chooseMarkdown: (() -> Void)?
+        defer { chooseMarkdown = nil }
+        var writes = 0
+        let session = AskSession(
+            store: store, runner: runner,
+            writeToPasteboard: { text in
+                writes += 1
+                board.clearContents()
+                return board.setString(text, forType: .string)
+            }, announceCopy: { _ in },
+            presentReplyMenu: { menu, _ in chooseMarkdown = retainedMarkdownAction(in: menu) })
+        let unavailableReveal = UUID().uuidString
+        let fallbackRead = Task { await session.watchChat(thread.id, revealing: unavailableReveal) }
+        defer { fallbackRead.cancel() }
+        try await waitUntil {
+            session.transcript(in: thread.id, revealing: unavailableReveal)?.thread.selectedPath().first?.id
+                == current.id
+        }
+        fallbackRead.cancel()
+        await fallbackRead.value
+
         let controller = MainWindowController(model: model, ask: session)
         let window = controller.window
         window.setFrameAutosaveName("")
@@ -83,12 +105,34 @@ import Testing
             visible.size.height -= pane.contentInsets.bottom
             return visible.intersects(anchor.convert(anchor.bounds, to: clip))
         }
-        #expect(
-            session.transcript?.thread.selectedPath().contains {
-                $0.id == older.id && $0.reply?.text.contains(phrase) == true
-            } == true)
+        let shown = try #require(session.transcript(in: thread.id, revealing: older.id))
+        let historical = try #require(shown.thread.selectedPath().first { $0.id == older.id })
+        #expect(historical.reply?.text == "\(phrase) [1].")
         #expect(try await store.conversation(id: thread.id)?.selectedPath().map(\.id) == [current.id])
 
+        func moreButton() -> NSButton? {
+            allViews(in: content).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "More" }
+        }
+        let more = try #require(moreButton())
+        more.performClick(nil)
+        let chooseHistorical = try #require(chooseMarkdown)
+        chooseHistorical()
+        try #require(writes == 1 && board.string(forType: .string) == historical.reply?.text)
+        let afterCopy = board.changeCount
+
+        // Opening this same chat normally clears the reveal before the replacement watch can run.
+        model.state.open(.item(.chat, thread.id))
+        try #require(model.state.askSearchVersionID == nil && session.transcript?.requestedRevealID == older.id)
+        #expect(session.transcript(in: thread.id, revealing: model.state.askSearchVersionID) == nil)
+        #expect(!session.copyReply(historical, in: thread.id, revealing: model.state.askSearchVersionID))
+        chooseHistorical()
+        #expect(writes == 1 && board.changeCount == afterCopy)
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return session.transcript(in: thread.id)?.thread.selectedPath().first?.id == current.id
+                && moreButton() == nil
+        }
+        controller.perform(.back)
         controller.perform(.back)
         #expect(model.state.path.isEmpty)
         #expect(model.state.showsSearchResults)

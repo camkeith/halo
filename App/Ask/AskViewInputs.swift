@@ -119,6 +119,7 @@ enum AskViewInputs {
     static func rows(
         _ transcript: AskSession.Transcript, session: AskSession, appearance: AskAppearance, canChangeVersion: Bool,
         moveToTrash: (@MainActor () -> Void)?,
+        isShowingChat: @escaping @MainActor () -> Bool = { true },
         allowsFailedReplyRetry: Bool = false,
         branch: (@MainActor (String) -> Void)? = nil,
         addEditFiles: (@MainActor (UUID) -> Void)? = nil,
@@ -198,7 +199,7 @@ enum AskViewInputs {
             }
             let reply = version.reply
             let details = transcript.replies[version.id]
-            let live = reply?.state.isFinal == true || preview?.versionID != version.id ? nil : preview
+            let live = session.livePreview(for: version)
             guard reply != nil || live?.evidenceLine != nil else { return [owner] }
             let text = live?.text ?? reply?.text ?? ""
             let records = live?.sources ?? details?.sources ?? []
@@ -279,7 +280,11 @@ enum AskViewInputs {
                         default: break
                         }
                     },
-                    copy: { session.copyText(text) },
+                    copy: {
+                        isShowingChat()
+                            && session.copyReply(
+                                version, in: transcript.thread.id, revealing: transcript.requestedRevealID)
+                    },
                     presentMenu: session.presentReplyMenu,
                     perform: { action in
                         switch action {

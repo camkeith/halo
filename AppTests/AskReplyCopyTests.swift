@@ -15,7 +15,7 @@ import Testing
         let scope = AskScope(shipped: [.dictations, .chats])
         let thread = AskThread.start(text: "First question", attachments: [], lookIn: scope, at: now)
         let first = try #require(thread.selectedPath().first)
-        let firstAnswer = "First **reply** [1].\nSecond line."
+        let firstAnswer = "# First **reply** [1]\r\n\r\n```swift\nlet cafe = \"cafe\u{301}\"\n```\n"
         let secondAnswer = "Later reply, not selected."
         try await store.createConversation(id: thread.id, firstVersion: first, attachments: [], at: now)
         let second = AskVersion(
@@ -38,6 +38,8 @@ import Testing
         var attempts: [String] = []
         var acceptsWrite = false
         var announcements: [String] = []
+        var chooseMarkdown: (() -> Void)?
+        defer { chooseMarkdown = nil }
         let session = AskSession(
             store: store, runner: AskRunner(store: store, service: NoGeneration(), tier: .essentials),
             writeToPasteboard: { text in
@@ -45,7 +47,8 @@ import Testing
                 guard acceptsWrite else { return false }
                 board.clearContents()
                 return board.setString(text, forType: .string)
-            }, announceCopy: { announcements.append($0) })
+            }, announceCopy: { announcements.append($0) },
+            presentReplyMenu: { menu, _ in chooseMarkdown = retainedMarkdownAction(in: menu) })
         let host = try await mount(session, store: store, chatID: thread.id, quick: quick)
         let window = host.window
         defer { host.close() }
@@ -91,6 +94,50 @@ import Testing
         try await verifyFeedback(selectedCopy, originalGlyph: originalGlyph, in: window)
         #expect(attempts == [firstAnswer, firstAnswer, firstAnswer, firstAnswer])
         #expect(announcements == ["Copied", "Copied"])
+
+        func openMarkdownMenu(beside copy: NSButton) throws -> () -> Void {
+            let more = try #require(
+                copy.superview?.subviews.compactMap { $0 as? NSButton }.first {
+                    $0.identifier?.rawValue == "More"
+                })
+            chooseMarkdown = nil
+            more.performClick(nil)
+            return try #require(chooseMarkdown)
+        }
+        let choose = try openMarkdownMenu(beside: selectedCopy)
+        let beforeRefusal = board.changeCount
+        choose()
+        #expect(board.changeCount == beforeRefusal)
+        #expect(attempts.count == 5 && announcements.count == 2)
+        #expect(try glyph(selectedCopy) == originalGlyph)
+
+        acceptsWrite = true
+        choose()
+        content.layoutSubtreeIfNeeded()
+        #expect(attempts.count == 6 && announcements == ["Copied", "Copied", "Copied"])
+        let written = try #require(board.string(forType: .string))
+        #expect(Array(written.utf8) == Array(firstAnswer.utf8))
+        #expect(try glyph(selectedCopy) != originalGlyph)
+        #expect(try glyph(buttons[1]) == originalGlyph)
+
+        let afterCopy = board.changeCount
+        let alternate = AskVersion(
+            id: UUID().uuidString, turnID: first.turnID, ordinal: 2, text: "Other version",
+            sentAt: now, lookIn: scope, attachments: [])
+        try await store.addVersion(turnID: first.turnID, version: alternate, attachments: [], select: true)
+        try await waitUntil { session.transcript?.thread.selectedPath().first?.id == alternate.id }
+        choose()
+        #expect(attempts.count == 6 && board.changeCount == afterCopy)
+
+        try await store.selectVersion(id: first.id)
+        try await waitUntil {
+            session.transcript?.thread.selectedPath().first?.id == first.id && replyCopyButtons().count == 2
+        }
+        let restored = try #require(replyCopyButtons().first)
+        let chooseAfterLeaving = try openMarkdownMenu(beside: restored)
+        host.leaveChat()
+        chooseAfterLeaving()
+        #expect(attempts.count == 6 && board.changeCount == afterCopy && announcements.count == 3)
     }
 
     @Test(arguments: [false, true]) func selectedOwnerMessageCopiesExactlyAndConfirmsOnlyOnSuccess(quick: Bool)
@@ -179,14 +226,20 @@ import Testing
     }
 
     private func mount(_ session: AskSession, store: LocalStore, chatID: String, quick: Bool) async throws
-        -> (window: NSWindow, close: () -> Void)
+        -> (window: NSWindow, leaveChat: () -> Void, close: () -> Void)
     {
         if quick {
             let controller = QuickAskController(
                 session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
                 dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
             try #require(controller.openChat(chatID))
-            return (controller.panel, { controller.hide() })
+            return (
+                controller.panel,
+                {
+                    controller.hide()
+                    #expect(controller.chatID == chatID && !controller.isPresented)
+                }, { controller.hide() }
+            )
         }
         let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
         await library.storeOpened()
@@ -194,7 +247,13 @@ import Testing
         library.state.open(.item(.chat, chatID))
         let controller = MainWindowController(model: library, ask: session)
         controller.window.setFrameAutosaveName("")
-        return (controller.window, { controller.window.close() })
+        return (controller.window, { library.state.select(.section(.home)) }, { controller.window.close() })
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(condition())
     }
 
     private func glyph(_ button: NSButton) throws -> Data {
@@ -227,4 +286,12 @@ import Testing
         }
         func cancel(requestID: UUID) async {}
     }
+}
+
+/// Allows a captured menu action to be invoked after the route changes, like a selection in its nested event loop.
+@MainActor func retainedMarkdownAction(in menu: NSMenu) -> (() -> Void)? {
+    guard let index = menu.items.firstIndex(where: { $0.title == "Copy as Markdown" }),
+        let target = menu.items[index].target
+    else { return nil }
+    return { withExtendedLifetime(target) { menu.performActionForItem(at: index) } }
 }

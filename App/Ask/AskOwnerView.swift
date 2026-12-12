@@ -96,12 +96,15 @@ struct AskOwnerView: View {
                     .accessibilityHidden(id != nil)
                 if let id {
                     AskThreadSurface(
-                        rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }
-                            .map {
+                        rows: session.transcript(in: id, revealing: target?.versionID)
+                            .map { transcript in
                                 AskViewInputs.rows(
-                                    $0, session: session, appearance: appearance,
+                                    transcript, session: session, appearance: appearance,
                                     canChangeVersion: target?.versionID == nil,
                                     moveToTrash: { if chatID == id { library.moveChatToTrash(id) } },
+                                    isShowingChat: {
+                                        chatID == id && library.state.askSearchVersionID == transcript.requestedRevealID
+                                    },
                                     branch: { library.branchChat(id, through: $0) },
                                     addEditFiles: { editID in
                                         Task {
@@ -113,7 +116,7 @@ struct AskOwnerView: View {
                                     },
                                     showCitation: { record, source, anchor in
                                         showCitation(record, source: source, anchor: anchor, chat: id)
-                                    }) + queuedRows(in: id, transcript: $0, appearance: appearance)
+                                    }) + queuedRows(in: id, transcript: transcript, appearance: appearance)
                             } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
                         revealedVersion: target?.versionID)

@@ -11,6 +11,8 @@ import Observation
         let thread: AskThread
         let replies: [String: AskReplyDetails]
         let blobs: [String: AskAttachmentCardMetadata]
+        /// The search route that loaded this snapshot, even if that version was no longer available.
+        var requestedRevealID: String?
     }
 
     @ObservationIgnored private let store: LocalStore
@@ -118,6 +120,27 @@ import Observation
         guard !text.isEmpty, writeToPasteboard(text) else { return false }
         announceCopy("Copied")
         return true
+    }
+
+    func transcript(in chatID: String, revealing versionID: String? = nil) -> Transcript? {
+        guard let transcript, transcript.thread.id == chatID, transcript.requestedRevealID == versionID else {
+            return nil
+        }
+        return transcript
+    }
+
+    func livePreview(for version: AskVersion) -> AskRunner.Preview? {
+        guard version.reply?.state.isFinal != true, preview?.versionID == version.id else { return nil }
+        return preview
+    }
+
+    func copyReply(_ version: AskVersion, in chatID: String, revealing versionID: String?) -> Bool {
+        guard transcript(in: chatID, revealing: versionID) != nil, let current = visibleVersion(version.id),
+            current.reply?.id == version.reply?.id
+        else { return false }
+        let live = livePreview(for: current)
+        guard current.reply != nil || live?.evidenceLine != nil else { return false }
+        return copyText(live?.text ?? current.reply?.text ?? "")
     }
 
     func dictationSource(_ id: String) async throws -> DictationRecord? {
@@ -445,7 +468,7 @@ import Observation
         chatRead = read
         edit = nil
         isRevealingSearch = versionID != nil
-        if transcript?.thread.id != id || versionID != nil { transcript = nil }
+        if transcript(in: id, revealing: versionID) == nil { transcript = nil }
         preview = nil
         queuedMessage = nil
         refusedFollowUp = nil
@@ -489,7 +512,8 @@ import Observation
                 guard let snapshot else { throw StoreError.invalidChat }
                 var thread = snapshot.thread
                 if let versionID { reveal(versionID, in: &thread) }
-                transcript = Transcript(thread: thread, replies: snapshot.replies, blobs: snapshot.blobs)
+                transcript = Transcript(
+                    thread: thread, replies: snapshot.replies, blobs: snapshot.blobs, requestedRevealID: versionID)
                 if thread.selectedPath().contains(where: {
                     $0.id == preview?.versionID && $0.reply?.state.isFinal == true
                 }) {

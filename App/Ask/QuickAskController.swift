@@ -298,10 +298,13 @@ private struct QuickAskContent: View {
                             title: session.transcript.flatMap { $0.thread.id == id ? $0.thread.title : nil }
                                 ?? "Quick Ask")
                         AskThreadSurface(
-                            rows: session.transcript.flatMap { $0.thread.id == id ? $0 : nil }.map {
+                            rows: session.transcript(in: id).map {
                                 AskViewInputs.rows(
                                     $0, session: session, appearance: appearance, canChangeVersion: false,
-                                    moveToTrash: nil, allowsFailedReplyRetry: true)
+                                    moveToTrash: nil,
+                                    isShowingChat: { [weak controller] in
+                                        controller?.isPresented == true && controller?.chatID == id
+                                    }, allowsFailedReplyRetry: true)
                                     + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
                     }

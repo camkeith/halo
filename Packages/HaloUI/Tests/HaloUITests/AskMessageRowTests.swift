@@ -32,6 +32,7 @@ import Testing
         #expect(!input.actions.contains(.readAloud))
         input.copyAvailable = false
         #expect(!input.actions.contains(.copy))
+        #expect(!input.moreItems.contains(.markdown))
         input.result = .stopped
         #expect(input.visibleHallmark == nil)
         #expect(input.timeLabel == "Stopped 3:06 PM")
