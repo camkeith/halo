@@ -85,6 +85,30 @@ struct DictationControllerTests {
         #expect(controller.lastTranscript?.text == "hello there")
     }
 
+    @Test func lateSubscriberReplaysOnlyUnsettledKeyDownsBeforeLiveSignals() async throws {
+        let original = SignalLog(controller.signals())
+        controller.startFromMenu()
+        controller.stop()
+        controller.cancelFromMenu()  // Settled, even if delivery is still winding down.
+
+        controller.startFromMenu()
+        controller.stop()  // Finalizing while the next session listens.
+        controller.startFromMenu()
+        let capture = SignalLog(controller.signals(replayingUnsettled: true))
+        let liveOnly = SignalLog(controller.signals())
+        // Both settles are published before either new subscriber has a turn to read.
+        controller.cancelFromMenu()
+        controller.cancelFromMenu()
+
+        try #require(
+            await eventually {
+                original.settled.count == 3 && capture.settled.count == 2 && liveOnly.settled.count == 2
+            })
+        #expect(original.keyDowns.count == 3)
+        #expect(capture.signals == Array(original.signals.dropFirst(2)))
+        #expect(liveOnly.signals == Array(original.signals.suffix(2)))
+    }
+
     @Test func fiveSessionsGiveFivePairsToTwoSubscribers() async {
         let first = SignalLog(controller.signals())
         let second = SignalLog(controller.signals())

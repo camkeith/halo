@@ -246,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard meetings == nil, let dictation, let speechClient else { return }
         let hub = dictation.hub
         let controller = dictation.controller
+        let dictationSignals = controller.signals(replayingUnsettled: true)
         let dictationSettings = dictation.settings
         let calendar = meetingCalendar
         let route = OutputRouteObserver { [weak self] route in
@@ -297,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for await activity in detector.activities { coordinator.callActivityChanged(activity) }
             },
             Task {
-                for await signal in controller.signals() { coordinator.dictationSignal(signal) }
+                for await signal in dictationSignals { coordinator.dictationSignal(signal) }
             },
             Task { [weak self] in
                 await recovery.run()
