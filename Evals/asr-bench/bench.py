@@ -84,6 +84,8 @@ VENDORED_SHA256 = {
 MAC_FIELDS = ["chip", "model", "memoryBytes", "macOS", "macOSBuild"]
 LATENCY_FIXTURES = ("latency-3s", "latency-6s", "latency-10s")
 LATENCY_MIN_TRIALS = 30
+LATENCY_P50_MAX_MS = 300
+LATENCY_P95_MAX_MS = 500
 LATENCY_TARGET = "com.apple.TextEdit"
 LATENCY_NOTE = ("Audio came from a file through the add-dictation harness, so neither microphone buffering nor the "
                 "capture hub is included.")
@@ -555,10 +557,19 @@ def compare_runs(run_a: Path, run_b: Path, data_dir: Path, sets: Optional[List[s
             raise BenchError(f"{set_id}: not in both runs")
         units_a = {u["id"]: u for u in set_units(scorer, set_id, rec_a[set_id], data_dir) if not u.get("excluded")}
         units_b = {u["id"]: u for u in set_units(scorer, set_id, rec_b[set_id], data_dir) if not u.get("excluded")}
-        ids = sorted(set(units_a) & set(units_b))
         modes_a = {r["id"]: r.get("mode") for r in rec_a[set_id]}
         modes_b = {r["id"]: r.get("mode") for r in rec_b[set_id]}
-        changed = sum(1 for i in modes_a if i in modes_b and modes_a[i] != modes_b[i])
+        unmatched = units_a.keys() ^ units_b.keys()
+        paired_clips = modes_a.keys() & modes_b.keys()
+        if set_id == E22:
+            for call in units_a.keys() & units_b.keys():
+                chunks_a = {r["id"] for r in units_a[call]["records"]}
+                chunks_b = {r["id"] for r in units_b[call]["records"]}
+                if chunks_a != chunks_b:
+                    unmatched.add(call)
+                    paired_clips.difference_update(chunks_a)
+        ids = sorted(units_a.keys() - unmatched)
+        changed = sum(modes_a[i] != modes_b[i] for i in paired_clips)
         errors_a = [units_a[i]["rawCounts"]["total"] for i in ids]
         errors_b = [units_b[i]["rawCounts"]["total"] for i in ids]
         words = [units_a[i]["words"] for i in ids]
@@ -569,7 +580,7 @@ def compare_runs(run_a: Path, run_b: Path, data_dir: Path, sets: Optional[List[s
             verdict = "b is lower (fewer errors)"
         else:
             verdict = "b is higher (more errors)"
-        out.append({"set": set_id, "units": len(ids), "unmatched": len(set(units_a) ^ set(units_b)),
+        out.append({"set": set_id, "units": len(ids), "unmatched": len(unmatched),
                     "werA": wer(sum(errors_a), sum(words)), "werB": wer(sum(errors_b), sum(words)),
                     "difference": diff, "low": low, "high": high, "modeChanged": changed, "verdict": verdict})
     return out
@@ -597,7 +608,7 @@ def format_compare(rows: List[dict]) -> str:
                      f"difference {fmt_signed(r['difference'])} points, 95% interval [{fmt(r['low'])}, "
                      f"{fmt(r['high'])}]; {r['modeChanged']} clips changed mode; {r['verdict']}")
         if r["unmatched"]:
-            lines.append(f"  {r['unmatched']} units are in only one run and were left out")
+            lines.append(f"  {r['unmatched']} unmatched units were left out")
     return "\n".join(lines)
 
 
@@ -628,8 +639,8 @@ def publish_refusal(meta: dict, records: Dict[str, List[dict]], data_dir: Path, 
     raw_only = [s for s, info in sets.items() if info.get("cleanup", True) is not True]
     if raw_only:
         return f"a run without cleanup cannot be published ({', '.join(raw_only)})"
-    for key in ("commit", "engine", "variant", "limit"):
-        values = {json.dumps(info.get(key)) for info in sets.values()}
+    for key in ("commit", "engine", "variant", "limit", "model", "cleanupModel", "fluidAudio"):
+        values = {json.dumps(info.get(key), sort_keys=True) for info in sets.values()}
         if len(values) > 1:
             return f"the sets differ in {key}: {', '.join(sorted(values))}"
     missing = [s for s in DEFAULT_SETS if s not in sets or s not in records]
@@ -680,6 +691,8 @@ def latency_refusal(latency: object) -> Optional[str]:
             return f"{name}: latency percentiles and maximum must be finite numbers"
         if not 0 <= p50 <= p95 <= maximum:
             return f"{name}: latency percentiles and maximum are inconsistent"
+        if p50 > LATENCY_P50_MAX_MS or p95 > LATENCY_P95_MAX_MS:
+            return f"{name}: public latency requires p50 <= {LATENCY_P50_MAX_MS} ms and p95 <= {LATENCY_P95_MAX_MS} ms"
     return None
 
 
@@ -1017,6 +1030,14 @@ def selftest_compare(check) -> None:
         check("compare mode change", rows[0]["modeChanged"] == 1 and close(rows[0]["difference"], -100 / 13),
               format_compare(rows))
 
+        chunks = read_jsonl(run / f"{E22}.jsonl")
+        partial = [dict(r, mode="split2") if r["id"] == "e0" else r for r in chunks if r["id"] != "e2"]
+        (run / f"{E22}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in reversed(partial)))
+        rows = compare_runs(TESTDATA / "run", run, TESTDATA / "data", [E22])
+        row = rows[0]
+        check("compare excludes a call missing a chunk", row["units"] == 2 and row["unmatched"] == 1
+              and row["difference"] == 0 and row["modeChanged"] == 0, format_compare(rows))
+
 
 def selftest_publish(check) -> None:
     pins = read_json(PINS)
@@ -1047,6 +1068,9 @@ def selftest_publish(check) -> None:
         refused("engine", lambda m: [s.update(engine="parakeetV2") for s in m["sets"].values()], "default engine")
         refused("variant", lambda m: [s.update(variant="split2") for s in m["sets"].values()], "default variant")
         refused("commits", lambda m: m["sets"]["ami-cleaned"].update(commit="1" * 40), "differ in commit")
+        for field, other in (("model", "different-model"), ("cleanupModel", "different-cleanup")):
+            refused(field, lambda m: m["sets"][E22][field].update(revision=other), f"differ in {field}")
+        refused("fluidAudio", lambda m: m["sets"][E22].update(fluidAudio="other"), "differ in fluidAudio")
         refused("no-cleanup", lambda m: m["sets"]["ami-cleaned"].update(cleanup=False), "without cleanup")
         refused("mac", lambda m: m.pop("chip"), "lacks the Mac fields chip")
         refused("missing-load", lambda m: m["sets"]["ami-cleaned"].pop("loadStart"), "--wer-only")
@@ -1085,6 +1109,8 @@ def selftest_publish(check) -> None:
             ("alternate route", fixtures[:2] + [dict(fixtures[2], routes={"axWrite": 29, "paste": 1})]),
             ("incorrect target", fixtures[:2] + [dict(fixtures[2], target="com.example.other")]),
             ("invalid percentile", fixtures[:2] + [dict(fixtures[2], p95=50)]),
+            ("over median budget", fixtures[:2] + [dict(fixtures[2], p50=301, p95=400, max=400)]),
+            ("over p95 budget", fixtures[:2] + [dict(fixtures[2], p95=501, max=501)]),
             ("unrecorded load", fixtures[:2] + [dict(fixtures[2], loadAverage=None)]),
             ("high latency load", fixtures[:2] + [dict(fixtures[2], loadAverage={"start": [51], "end": [1]})]),
             ("battery-powered run", fixtures[:2] + [dict(fixtures[2], power="Battery Power")]),
@@ -1094,7 +1120,7 @@ def selftest_publish(check) -> None:
             refusal = attempt(TESTDATA / "run", latency=latency)
             check(f"publish refuses {name} latency", refusal is not None and out.read_text() == sentinel, str(refusal))
         for count in (30, 31):
-            measured = [dict(entry, count=count, inserted=count, outcomes={"inserted": count},
+            measured = [dict(entry, p50=300, p95=500, max=700, count=count, inserted=count, outcomes={"inserted": count},
                              routes={"axWrite": count}) for entry in fixtures]
             latency.write_text(json.dumps({"fixtures": measured}))
             refusal = attempt(TESTDATA / "run", latency=latency)

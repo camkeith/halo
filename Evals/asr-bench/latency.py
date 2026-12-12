@@ -25,7 +25,7 @@ from typing import Dict, Iterable, List, Optional
 # `python3 -I` leaves the script's directory off sys.path.
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bench import LATENCY_NOTE, LATENCY_TARGET, ROOT, percentile  # noqa: E402
+from bench import LATENCY_NOTE, LATENCY_P50_MAX_MS, LATENCY_P95_MAX_MS, LATENCY_TARGET, ROOT, percentile  # noqa: E402
 
 OUT = ROOT / "build" / "bench" / "latency.json"
 TARGET = LATENCY_TARGET
@@ -63,10 +63,11 @@ def summarize(lines: Iterable[str], fixture: str, target: str, load_start: Optio
     maximum = max(inserted, default=None)
     if expect_trials is not None and not (
         target == TARGET and expect_trials > 0 and count == verified_ax == expect_trials
-        and maximum is not None and math.isfinite(maximum) and p50 <= 300 and p95 <= 500
+        and maximum is not None and math.isfinite(maximum) and p50 <= LATENCY_P50_MAX_MS and p95 <= LATENCY_P95_MAX_MS
     ):
         raise ValueError(f"{fixture}: expected {expect_trials} timed, verified axWrite trials into {TARGET}, "
-                         f"p50 <= 300 ms, p95 <= 500 ms and a finite maximum. Got target={target} count={count} "
+                         f"p50 <= {LATENCY_P50_MAX_MS} ms, p95 <= {LATENCY_P95_MAX_MS} ms and a finite maximum. "
+                         f"Got target={target} count={count} "
                          f"inserted={len(inserted)} verifiedAxWrite={verified_ax} p50={p50} p95={p95} max={maximum} "
                          f"outcomes={outcomes} routes={routes}")
     return {"fixture": fixture, "count": count, "inserted": len(inserted), "p50": p50,
