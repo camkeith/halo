@@ -822,6 +822,14 @@ struct CalendarDictationDetails: View {
             && model.haloItems.contains(where: { $0.id == id && $0.kind == .dictation && $0.state == .ready })
     }
 
+    private var readRequest: CalendarDictationExcerptRequest? {
+        guard let lifetime, readText != nil, canCopy,
+            CalendarDictationCluster.items(at: id, in: model, calendar: calendar).count == 1
+        else { return nil }
+        return CalendarDictationExcerptRequest(
+            id: id, revision: model.dictationContentRevision, period: model.period, lifetime: lifetime)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.sm) {
             if let item = liveItem {
@@ -835,10 +843,18 @@ struct CalendarDictationDetails: View {
                 }
                 .haloTextStyle(HaloTokens.Typography.monoMeta)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                Text(item.title)
+                let words = excerpt.currentText(for: readRequest) ?? item.title
+                Text(CalendarDictationExcerptLayout.text(words, width: excerpt.width))
                     .haloTextStyle(HaloTokens.Typography.callout)
                     .lineLimit(3)
                     .textSelection(.enabled)
+                    .accessibilityLabel(words)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.width
+                    } action: { width in
+                        if width > 0, excerpt.width != width { excerpt.width = width }
+                    }
                 if item.state == .ready, let router,
                     case .shown(let help) = router.availability(.copyDictation(id))
                 {
@@ -877,17 +893,39 @@ struct CalendarDictationDetails: View {
         .padding(HaloTokens.Spacing.lg)
         .onExitCommand(perform: close)
         .onAppear { lifetime = UUID() }
+        .task(id: readRequest) { [request = readRequest] in
+            guard let request, let readText else {
+                excerpt.invalidate()
+                return
+            }
+            excerpt.begin(request)
+            do {
+                let text = try await readText(request.id)
+                guard !Task.isCancelled, readRequest == request else { return }
+                excerpt.accept(text, for: request)
+            } catch {
+                // A failed read is not a deletion. The current grid preview remains until a successful refresh.
+            }
+        }
+        .onChange(of: readRequest) { _, request in
+            if request == nil { excerpt.invalidate() }
+        }
         .onChange(of: model.openPopover) { _, target in
-            if lifetime != nil, target != .halo(.dictation, id) { close() }
+            if lifetime != nil, target != .halo(.dictation, id) {
+                excerpt.invalidate()
+                close()
+            }
         }
         .onChange(of: isDeleted) { _, deleted in
             if deleted {
+                excerpt.invalidate()
                 copiedTask?.cancel()
                 copiedTask = nil
                 copied = false
             }
         }
         .onDisappear {
+            excerpt.invalidate()
             lifetime = nil
             copiedTask?.cancel()
             copiedTask = nil

@@ -61,6 +61,8 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
     private(set) var occurrences: [OccurrenceKey: CalendarOccurrence] = [:]
     /// Halo's items in the same interval, from every source with one (D7, D29).
     private(set) var haloItems: [CalendarHaloItem] = []
+    /// A successful dictation refresh can change words beyond the grid's 200-character preview.
+    private(set) var dictationContentRevision = 0
     /// The last reload's motion per changed block, and a count that moves once per reload that animates.
     private(set) var blockMotion: [OccurrenceKey: CalendarBlockMotion] = [:]
     private(set) var motionGeneration = 0
@@ -320,15 +322,18 @@ nonisolated struct CalendarAccessibility: Equatable, Sendable {
         let started = haloGeneration
         let interval = drawnInterval
         var items: [CalendarHaloItem] = []
+        var dictationReadSucceeded = false
         for source in haloSources {
             do {
                 items += try await source.items(in: interval)
+                if source.kind == .dictation { dictationReadSucceeded = true }
             } catch {
                 items += haloItems.filter { $0.kind == source.kind }
             }
         }
         guard started == haloGeneration else { return }
         if items != haloItems { haloItems = items }
+        if dictationReadSucceeded { dictationContentRevision += 1 }
         if case .halo(let kind, let id)? = selection, !items.contains(where: { $0.kind == kind && $0.id == id }) {
             clearSelectionSilently()
         }
