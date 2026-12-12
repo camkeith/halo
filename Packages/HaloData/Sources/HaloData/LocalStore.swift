@@ -1213,7 +1213,6 @@ public actor LocalStore {
         try removePurgedAskAttachments(askPaths)
         if askDeleteCleanupPending {
             try await sweepAttachments()
-            askDeleteCleanupPending = false
         }
         HaloLog.store.notice("retention dictations=\(deleted, privacy: .public) audio=\(shredded, privacy: .public)")
     }

@@ -3,20 +3,57 @@ import Foundation
 
 /// Access the library's Attachments entry relative to an open store root.
 enum AskAttachmentCleanup {
+    // The store root survives creation or replacement of the Attachments entry. Independent opens get
+    // independent BSD locks, including two LocalStore actors in the same process.
+    private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+
+    static func openRoot(at root: URL) throws -> FileHandle {
+        let fd = open(root.path, directoryFlags)
+        guard fd >= 0 else { throw StoreError.fileSystem }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    static func publicationLease(at root: URL) async throws -> FileHandle {
+        // A sweep can suspend while checkpointing. Wait for its lock off the cooperative executor.
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                let fd = open(root.path, directoryFlags | O_SHLOCK)
+                guard fd >= 0 else {
+                    continuation.resume(throwing: StoreError.fileSystem)
+                    return
+                }
+                continuation.resume(returning: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+            }
+        }
+    }
+
+    static func sweepLease(at root: URL) throws -> FileHandle? {
+        let fd = open(root.path, directoryFlags | O_EXLOCK | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == EWOULDBLOCK { return nil }
+            throw StoreError.fileSystem
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     static func withDirectory<T>(
         at root: URL, _ body: (Int32) throws -> T
     ) throws -> T? {
-        try withDirectory(at: root, create: false, completeProtection: false) { directory, _ in
+        try withDirectory(parent: openRoot(at: root), body)
+    }
+
+    static func withDirectory<T>(parent: FileHandle, _ body: (Int32) throws -> T) throws -> T? {
+        try withDirectory(parent: parent, create: false, completeProtection: false) { directory, _ in
             try body(directory)
         }
     }
 
     /// Flush the files' directory entries and the directory's own entry before publishing any blob rows.
     static func writeBatch(
-        at root: URL, completeProtection: Bool, beforeSync: (Int32) throws -> Void, _ body: (Int32) throws -> Void
+        parent: FileHandle, completeProtection: Bool, beforeSync: (Int32) throws -> Void, _ body: (Int32) throws -> Void
     ) throws {
         let synced: Void? = try withDirectory(
-            at: root, create: true, completeProtection: completeProtection
+            parent: parent, create: true, completeProtection: completeProtection
         ) { dir, parent in
             try body(dir)
             // A previous attempt may have created Attachments but failed to sync its parent.
@@ -29,18 +66,16 @@ enum AskAttachmentCleanup {
     }
 
     private static func withDirectory<T>(
-        at root: URL, create: Bool, completeProtection: Bool, _ body: (Int32, Int32) throws -> T
+        parent: FileHandle, create: Bool, completeProtection: Bool, _ body: (Int32, Int32) throws -> T
     ) throws -> T? {
-        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        let rootFD = open(root.path, flags)
-        guard rootFD >= 0 else { throw StoreError.fileSystem }
-        defer { _ = close(rootFD) }
+        defer { withExtendedLifetime(parent) {} }
+        let rootFD = parent.fileDescriptor
         var created = false
         if create {
             created = mkdirat(rootFD, AskStore.directoryName, 0o700) == 0
             guard created || errno == EEXIST else { throw StoreError.fileSystem }
         }
-        let directory = openat(rootFD, AskStore.directoryName, flags)
+        let directory = openat(rootFD, AskStore.directoryName, directoryFlags)
         guard directory >= 0 else {
             // No attachment directory, or the entry is not a real directory. Leave it alone.
             if errno == ENOENT || errno == ENOTDIR || errno == ELOOP { return nil }
@@ -76,20 +111,48 @@ enum AskAttachmentCleanup {
         }
     }
 
+    struct Candidate: Equatable {
+        let name: String
+        let device: dev_t
+        let inode: ino_t
+        let generation: UInt32
+        let birthSeconds: Int
+        let birthNanoseconds: Int
+    }
+
+    static func candidates(in directory: Int32, keeping knownIDs: Set<String>) throws -> [Candidate] {
+        try names(in: directory).compactMap { name in
+            withCandidate(name, in: directory, keeping: knownIDs) { $0 }
+        }
+    }
+
     @discardableResult
-    static func remove(_ name: String, in directory: Int32, keeping knownIDs: Set<String> = []) throws -> Bool {
+    static func remove(_ name: String, in directory: Int32, matching candidate: Candidate? = nil) throws -> Bool {
+        try withCandidate(name, in: directory) { current in
+            guard candidate == nil || candidate == current else { return false }
+            guard unlinkat(directory, name, 0) == 0 else {
+                if errno == ENOENT { return false }
+                throw StoreError.fileSystem
+            }
+            return true
+        } ?? false
+    }
+
+    private static func withCandidate<T>(
+        _ name: String, in directory: Int32, keeping knownIDs: Set<String> = [], _ body: (Candidate) throws -> T
+    ) rethrows -> T? {
         let suffix = ".haloatt"
-        guard name.hasSuffix(suffix) else { return false }
+        guard name.hasSuffix(suffix) else { return nil }
         let id = String(name.dropLast(suffix.count))
         guard !knownIDs.contains(id), let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id else {
-            return false
+            return nil
         }
         var entry = stat()
         guard fstatat(directory, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
             entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1
-        else { return false }
+        else { return nil }
         let leaf = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard leaf >= 0 else { return false }
+        guard leaf >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: leaf, closeOnDealloc: true)
         defer { try? handle.close() }
         var opened = stat()
@@ -97,11 +160,10 @@ enum AskAttachmentCleanup {
             AttachmentFile.hasHeader(in: handle, fileID: uuid),
             fstatat(directory, name, &entry, AT_SYMLINK_NOFOLLOW) == 0,
             entry.st_dev == opened.st_dev, entry.st_ino == opened.st_ino, entry.st_nlink == 1
-        else { return false }
-        guard unlinkat(directory, name, 0) == 0 else {
-            if errno == ENOENT { return false }
-            throw StoreError.fileSystem
-        }
-        return true
+        else { return nil }
+        return try body(
+            Candidate(
+                name: name, device: opened.st_dev, inode: opened.st_ino, generation: opened.st_gen,
+                birthSeconds: opened.st_birthtimespec.tv_sec, birthNanoseconds: opened.st_birthtimespec.tv_nsec))
     }
 }

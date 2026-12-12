@@ -174,6 +174,147 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func peerSweepDuringSendKeepsTheNewFileThroughReopen(atTransactionBegin: Bool) async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let peer = fixture.store()
+        let first = Mutex(true)
+        let sweep: @Sendable () throws -> Void = {
+            let run = first.withLock { flag in
+                defer { flag = false }
+                return flag
+            }
+            guard run else { return }
+            let files = attachmentFiles(fixture)
+            #expect(files.count == 1)
+            _ = try writeOrphan(in: fixture.root.appending(path: "Attachments"))
+            let swept = DispatchSemaphore(value: 0)
+            Task.detached {
+                defer { swept.signal() }
+                do {
+                    try await peer.open()
+                    // A retention retry while the sender still owns the lease must remain pending.
+                    try await peer.runRetention(at: askEpoch)
+                } catch {
+                    Issue.record(error)
+                }
+            }
+            guard swept.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+            #expect(attachmentFiles(fixture).contains(where: files.contains))
+        }
+        let sender = LocalStore(
+            root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: true,
+            beforeAskAttachmentDirectorySync: { _ in if !atTransactionBegin { try sweep() } })
+        try await sender.open()
+        if atTransactionBegin {
+            let pool = try #require(await sender.pool)
+            try await pool.writeWithoutTransaction { db in
+                db.trace { event in
+                    guard case .statement(let statement) = event, statement.sql.hasPrefix("BEGIN") else { return }
+                    do { try sweep() } catch { Issue.record(error) }
+                }
+            }
+        }
+        let draft = askDraft("sent while another store sweeps")
+        try await askChat(sender, text: "send", drafts: [(draft, "sent.txt")])
+        #expect(await peer.askDeleteCleanupPending)
+        #expect(attachmentFiles(fixture).count == 2)
+        try await peer.runRetention(at: askEpoch)
+        #expect(!(await peer.askDeleteCleanupPending))
+        #expect(attachmentFiles(fixture).count == 1)
+        await sender.close()
+        await peer.close()
+
+        try await peer.open()
+        #expect(try await peer.blobData(hash: draft.hash) == Data("sent while another store sweeps".utf8))
+        #expect(attachmentFiles(fixture).count == 1)
+        await peer.close()
+    }
+
+    @Test func peerReadBlockingTheSweepCheckpointKeepsOrphanBytesForRetry() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let peer = fixture.store()
+        try await peer.open()
+        let directory = fixture.root.appending(path: "Attachments")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let orphan = try writeOrphan(in: directory)
+        let bytes = try Data(contentsOf: orphan)
+        let (snapshot, ready) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let reading = Task {
+            defer { ready.finish() }
+            try await peer.withDatabase { db in
+                _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM ask_conversation")
+                ready.finish()
+                guard release.wait(timeout: .now() + 15) == .success else { throw StoreError.fileSystem }
+            }
+        }
+        defer { release.signal() }
+        for await _ in snapshot {}
+        try await askChat(store, text: "advance the WAL")
+        await #expect(throws: StoreError.checkpointIncomplete) {
+            try await store.sweepAttachments()
+        }
+        #expect((try? Data(contentsOf: orphan)) == bytes)
+        release.signal()
+        try await reading.value
+        try await store.runRetention(at: askEpoch)
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        await peer.close()
+        await store.close()
+    }
+
+    @Test func commitFailureLeavesNewFileForTheNextSweep() async throws {
+        try await withAskStore { store, fixture in
+            // A deferred constraint fails in COMMIT, after the version-writing closure has returned.
+            try await store.write { db in
+                try db.execute(
+                    sql: """
+                        CREATE TABLE pending_test(chat TEXT REFERENCES ask_conversation(id) DEFERRABLE INITIALLY DEFERRED);
+                        CREATE TRIGGER pending_test_failure AFTER INSERT ON ask_blob BEGIN
+                          INSERT INTO pending_test(chat) VALUES ('missing');
+                        END;
+                        """)
+            }
+            let draft = askDraft("commit failure")
+            await #expect(throws: DatabaseError.self) {
+                try await askChat(store, text: "send", drafts: [(draft, "test.txt")])
+            }
+            #expect(try await askCount(store, "ask_blob") == 0)
+            #expect(attachmentFiles(fixture).count == 1)
+            try await store.runRetention(at: askEpoch)
+            #expect(attachmentFiles(fixture).isEmpty)
+        }
+    }
+
+    @Test func sweepKeepsARecognizableReplacementAtTheSamePath() async throws {
+        try await withAskStore { _, fixture in
+            let directory = fixture.root.appending(path: "Attachments")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let orphan = try writeOrphan(in: directory)
+            let candidate = try #require(
+                AskAttachmentCleanup.withDirectory(at: fixture.root) { fd in
+                    try AskAttachmentCleanup.candidates(in: fd, keeping: [])
+                }?.first)
+            // Keep the old inode alive and install another authentic file with the same embedded UUID.
+            try FileManager.default.moveItem(at: orphan, to: fixture.support.appending(path: "moved"))
+            let id = try #require(UUID(uuidString: orphan.deletingPathExtension().lastPathComponent))
+            try AttachmentFile.write(
+                from: .data(Data("replacement".utf8)), to: orphan, fileID: id,
+                fileKey: SymmetricKey(size: .bits256))
+            let bytes = try Data(contentsOf: orphan)
+            let removed = try AskAttachmentCleanup.withDirectory(at: fixture.root) { fd in
+                try AskAttachmentCleanup.remove(candidate.name, in: fd, matching: candidate)
+            }
+            #expect(removed == false)
+            #expect(try Data(contentsOf: orphan) == bytes)
+        }
+    }
+
     @Test func theOpenSweepRemovesOnlyUncommittedAttachmentFiles() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

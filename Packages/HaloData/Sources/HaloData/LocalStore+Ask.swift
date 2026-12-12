@@ -2,9 +2,10 @@ import CryptoKit
 import Foundation
 import GRDB
 import HaloCore
+import Synchronization
 
 /// Ask chats in the library (add-ask D3, D14). Every call runs inside the store's one-at-a-time `exclusive`, so the
-/// blob checks before a write and the write itself see the same library.
+/// store serializes its own operations. Other stores can open and write the same library.
 extension LocalStore {
     // MARK: Writes
 
@@ -705,14 +706,16 @@ extension LocalStore {
 
     /// Writes the version's new attachment content to files, then runs `rows` (which inserts what the version hangs
     /// off and returns its ordinal), the version, the blob rows and the links in one transaction. Files written for a
-    /// transaction that failed are removed; content another write stored first is not duplicated.
+    /// rolled-back transaction are removed. A sweep resolves an uncertain commit against current blob rows.
     private func writeVersion(
         _ version: AskVersion, drafts: [AskDraftAttachment], selected: Bool = true, startsReply: Bool,
         rows: @escaping @Sendable (Database) throws -> Int
     ) async throws {
-        let pending = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
+        let (pending, lease) = try await writeNewBlobs(refs: version.attachments, drafts: drafts)
+        defer { try? lease?.close() }
         let created = StoreTime.string(from: version.sentAt)
         let replyID = startsReply ? Self.newID() : nil
+        let commitAttempted = Mutex(false)
         do {
             let duplicates = try await write { db -> [String] in
                 let ordinal = try rows(db)
@@ -724,22 +727,28 @@ extension LocalStore {
                         sql: "INSERT INTO ask_reply (id, version_id, state, started_at) VALUES (?, ?, 'waiting', ?)",
                         arguments: [replyID, version.id, created])
                 }
+                // GRDB attempts COMMIT after this closure returns. Its outcome can be uncertain on an I/O error.
+                if !pending.isEmpty { commitAttempted.withLock { $0 = true } }
                 return duplicates
             }
-            try? removePurgedAskAttachments(duplicates)
+            try? removePurgedAskAttachments(duplicates, parent: lease)
         } catch {
-            try? removePurgedAskAttachments(pending.map(\.relativePath))
+            if commitAttempted.withLock({ $0 }) {
+                askDeleteCleanupPending = true
+            } else {
+                try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
+            }
             throw error
         }
     }
 
     /// One encrypted file per hash the refs name that no stored content has yet. A hash with no draft throws.
     private func writeNewBlobs(refs: [AskAttachmentRef], drafts: [AskDraftAttachment]) async throws
-        -> [AskStore.PendingBlob]
+        -> ([AskStore.PendingBlob], FileHandle?)
     {
         var hashes: [String] = []
         for ref in refs where !hashes.contains(ref.blobHash) { hashes.append(ref.blobHash) }
-        if hashes.isEmpty { return [] }
+        if hashes.isEmpty { return ([], nil) }
         guard let audioKey else { throw StoreError.notOpen }
         let wanted = hashes
         let marks = Array(repeating: "?", count: wanted.count).joined(separator: ",")
@@ -753,11 +762,12 @@ extension LocalStore {
             guard let draft = drafts.first(where: { $0.hash == hash }) else { throw StoreError.invalidAttachment }
             return draft
         }
-        if newDrafts.isEmpty { return [] }
+        if newDrafts.isEmpty { return ([], nil) }
+        let lease = try await AskAttachmentCleanup.publicationLease(at: root)
         var pending: [AskStore.PendingBlob] = []
         do {
             try AskAttachmentCleanup.writeBatch(
-                at: root, completeProtection: Self.canApplyClassAOnDirectory,
+                parent: lease, completeProtection: Self.canApplyClassAOnDirectory,
                 beforeSync: beforeAskAttachmentDirectorySync
             ) { directory in
                 for draft in newDrafts {
@@ -782,17 +792,19 @@ extension LocalStore {
                 }
             }
         } catch {
-            try? removePurgedAskAttachments(pending.map(\.relativePath))
+            try? removePurgedAskAttachments(pending.map(\.relativePath), parent: lease)
+            try? lease.close()
             throw error
         }
-        return pending
+        return (pending, lease)
     }
 
     /// Detach only Ask-owned files in the real directory. Purge callers commit row deletions and truncate the WAL first.
-    func removePurgedAskAttachments(_ paths: [String]) throws {
+    func removePurgedAskAttachments(_ paths: [String], parent: FileHandle? = nil) throws {
         guard !paths.isEmpty else { return }
         let prefix = AskStore.directoryName + "/"
-        _ = try AskAttachmentCleanup.withDirectory(at: root) { directory in
+        let parent = try parent ?? AskAttachmentCleanup.openRoot(at: root)
+        _ = try AskAttachmentCleanup.withDirectory(parent: parent) { directory in
             for path in paths {
                 guard path.hasPrefix(prefix) else { throw StoreError.invalidPath }
                 try AskAttachmentCleanup.remove(String(path.dropFirst(prefix.count)), in: directory)
@@ -800,16 +812,29 @@ extension LocalStore {
         }
     }
 
-    /// The open sweep (D3 rule 4): after WAL truncation, removes only recognizable Ask files with no blob row.
+    /// Capture rowless Ask files before the checkpoint so a later purge cannot turn a live file into a candidate.
     func sweepAttachments() async throws {
+        askDeleteCleanupPending = true
+        guard let lease = try AskAttachmentCleanup.sweepLease(at: root) else { return }
+        defer { try? lease.close() }
         let known = try await read { db in try String.fetchSet(db, sql: "SELECT file_id FROM ask_blob") }
-        let swept =
-            try AskAttachmentCleanup.withDirectory(at: root) { directory in
-                try AskAttachmentCleanup.names(in: directory).reduce(into: 0) { count, name in
-                    if try AskAttachmentCleanup.remove(name, in: directory, keeping: known) { count += 1 }
-                }
-            } ?? 0
-        if swept > 0 { HaloLog.store.notice("\(AskLogLine.attachmentsSwept(swept), privacy: .public)") }
+        let candidates =
+            try AskAttachmentCleanup.withDirectory(parent: lease) { directory in
+                try AskAttachmentCleanup.candidates(in: directory, keeping: known)
+            } ?? []
+        if !candidates.isEmpty {
+            try await requireFullTruncate()
+            let swept =
+                try AskAttachmentCleanup.withDirectory(parent: lease) { directory in
+                    try candidates.reduce(into: 0) { count, candidate in
+                        if try AskAttachmentCleanup.remove(candidate.name, in: directory, matching: candidate) {
+                            count += 1
+                        }
+                    }
+                } ?? 0
+            if swept > 0 { HaloLog.store.notice("\(AskLogLine.attachmentsSwept(swept), privacy: .public)") }
+        }
+        askDeleteCleanupPending = false
     }
 }
 

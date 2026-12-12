@@ -39,6 +39,14 @@ Attachments of an unsent draft SHALL stay in memory and SHALL be written to the 
 - **WHEN** Halo stops after writing an attachment file but before its send committed
 - **THEN** the next open removes that file
 
+#### Scenario: Another store sweeps during a send
+- **WHEN** a send has written a new encrypted attachment and another store opens the same library before the send commits
+- **THEN** cleanup preserves the file through the commit and the attachment opens after the library reopens
+
+#### Scenario: Orphan cleanup waits for a checkpoint
+- **WHEN** cleanup identifies an unreferenced Ask file and a peer reader prevents a full WAL truncate
+- **THEN** the file stays on disk until a retry identifies it as unreferenced, completes the truncate and verifies its identity
+
 ### Requirement: Chats are searchable
 Library search SHALL find chats by title, the owner's words and Halo's words, return the chat as the hit, and open it at the matching message. Ask's own evidence search over chats SHALL match only titles and the owner's words. A reply's words SHALL enter the index when the reply reaches a final state, not on every partial save, and the index SHALL use FTS5 secure-delete.
 
