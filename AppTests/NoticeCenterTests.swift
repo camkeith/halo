@@ -106,6 +106,40 @@ import Testing
     }
 
     @Test(arguments: [false, true])
+    func deletingTheKeptDictationWithdrawsItsRefusal(deleteWhilePresenting: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let helpers = DictationsModelTests()
+        let session = try await helpers.dictate(fixture.store, "kept words", minutesAgo: 5)
+        let other = try await helpers.dictate(fixture.store, "other words", minutesAgo: 1)
+        let id = DictationHistory.key(session)
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        let model = await helpers.makeModel(
+            FailingStore(fixture.store), speech: ScriptedSpeech([]).transcriber,
+            postLibraryOutcome: { rig.notices.post(NoticeCatalog.library($0)) })
+        #expect(await model.delete(id: id) == .failed)
+        #expect(toast.shown == nil)
+
+        let onCommit: DictationDeleteCommit = {
+            AppDelegate.revokeDeletedDictations($0, recent: nil, notices: rig.notices)
+        }
+        rig.notices.dictationEnded(.inserted(.verified), sessionID: other, context: .init())
+        try await fixture.store.deleteDictation(id: DictationHistory.key(other), onCommit: onCommit)
+        let message = "Couldn't delete this dictation The dictation was kept."
+        if !deleteWhilePresenting {
+            rig.update { $0.hide = .shown }
+            #expect(toast.shown?.notice.announce.text == message)
+        }
+        try await fixture.store.deleteDictation(id: id, onCommit: onCommit)
+        rig.update { $0.hide = .shown }
+        #expect(toast.shown == nil)
+        #expect(rig.announcements.texts == (deleteWhilePresenting ? [] : [message]))
+    }
+
+    @Test(arguments: [false, true])
     func pasteToastHasNoDuplicateMenuOrNotchAction(presenting: Bool) throws {
         let log = EffectLog()
         let rig = NotchRig(effects: log.effects, clock: { 10 })
