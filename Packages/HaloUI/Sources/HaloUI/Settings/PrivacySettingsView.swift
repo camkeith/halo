@@ -444,14 +444,13 @@ public struct PrivacySettingsView: View {
         } message: {
             Text(S.deleteMeetingAudioConfirm)
         }
-        .confirmationDialog(
-            S.shortenConfirmTitle, isPresented: shorteningMeetings, titleVisibility: .hidden,
-            presenting: state.meetings.confirmation
-        ) { _ in
-            Button(S.shortenConfirmTitle, role: .destructive) { actions.confirmMeetingChange() }
-            Button("Cancel", role: .cancel) { actions.cancelMeetingChange() }
-        } message: { question in
-            Text(question)
+        .sheet(isPresented: shorteningMeetings) {
+            if let question = state.meetings.confirmation {
+                // Let the model clear its held choice. Dismissing first would send Cancel through the binding.
+                HaloDestructiveConfirmation(
+                    title: question, confirmTitle: S.shortenConfirmTitle,
+                    cancel: actions.cancelMeetingChange, confirm: actions.confirmMeetingChange)
+            }
         }
     }
 
