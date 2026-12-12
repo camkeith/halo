@@ -19,7 +19,7 @@ import Testing
         #expect(open.keyEquivalent == "\r")
         let buttons = mounted.buttons()
         #expect(try #require(buttons.firstIndex(of: copy)) < #require(buttons.firstIndex(of: open)))
-        #expect(copy.performKeyEquivalent(with: try mounted.commandC()))
+        #expect(mounted.host.performKeyEquivalent(with: try mounted.commandC()))
         try #require(await eventually { mounted.router.performed == [.copyDictation("words")] })
         try #require(await eventually { mounted.button(accepted ? "Copied" : "Copy") != nil })
         #expect(copy.accessibilityLabel() == (accepted ? "Copied" : "Copy"))
@@ -51,11 +51,11 @@ import Testing
     @Test func anotherWindowCannotTriggerTheCopyShortcut() async throws {
         let mounted = Mounted()
         defer { mounted.close() }
-        let copy = try await mounted.copyButton()
+        _ = try await mounted.copyButton()
         let other = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
         defer { other.close() }
-        #expect(!copy.performKeyEquivalent(with: try mounted.commandC(in: other)))
+        #expect(!mounted.host.performKeyEquivalent(with: try mounted.commandC(in: other)))
         #expect(mounted.router.performed.isEmpty)
     }
 
