@@ -34,8 +34,12 @@
         static let windows =
             standaloneWindows.map { Entry(name: $0.name, make: $0.make) } + [
                 Entry(
-                    name: "calendar-popover-go-to-date-system", make: CalendarSnapshotFixture.makeWindow,
-                    afterShow: CalendarSnapshotFixture.openGoToDate)
+                    name: "calendar-popover-go-to-date-empty", make: { CalendarSnapshotFixture.makeWindow() },
+                    afterShow: CalendarSnapshotFixture.openGoToDate),
+                Entry(
+                    name: "calendar-popover-go-to-date-typed",
+                    make: { CalendarSnapshotFixture.makeWindow(typed: true) },
+                    afterShow: CalendarSnapshotFixture.openGoToDate),
             ]
 
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
