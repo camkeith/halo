@@ -43,7 +43,14 @@ import Testing
         let window = ToastContentWindow(
             contentRect: .zero, styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        let controller = NSHostingController(rootView: window.contentWithToast(Color.clear))
+        let editor = NSTextField(string: "Current draft")
+        let root = Color.clear.overlay(alignment: .bottomLeading) {
+            HostedEditor(field: editor)
+                .frame(width: 125, height: 28)
+                .padding(.leading, 25)
+                .padding(.bottom, 50)
+        }
+        let controller = NSHostingController(rootView: window.contentWithToast(root))
         window.contentViewController = controller
         controller.sizingOptions = []
         window.isReleasedWhenClosed = false
@@ -51,13 +58,19 @@ import Testing
         defer { window.close() }
         let content = try #require(window.contentView)
         let container = try #require(content.superview)
-        let editor = NSTextField(string: "Current draft")
-        editor.frame = NSRect(x: 25, y: 50, width: 125, height: 28)
-        content.addSubview(editor)
+        try await waitUntil {
+            content.layoutSubtreeIfNeeded()
+            return editor.window === window && !editor.bounds.isEmpty
+        }
         try #require(window.makeFirstResponder(editor))
-        let responder = window.firstResponder
-        let pointOutsideCard = content.convert(NSPoint(x: editor.frame.midX, y: editor.frame.midY), to: container)
+        let responder = try #require(window.firstResponder)
+        try #require(responder === editor || responder === editor.currentEditor())
+        let pointOutsideCard = editor.convert(NSPoint(x: editor.bounds.midX, y: editor.bounds.midY), to: container)
         let hitBeforeToast = try #require(content.hitTest(pointOutsideCard))
+        let fieldEditor = editor.currentEditor()
+        try #require(
+            hitBeforeToast === editor || hitBeforeToast.isDescendant(of: editor)
+                || hitBeforeToast === fieldEditor || fieldEditor.map { hitBeforeToast.isDescendant(of: $0) } == true)
         let host = WindowNotificationToast()
         defer { host.dismiss() }
         let originalViews = container.subviews.map(ObjectIdentifier.init)
@@ -197,6 +210,14 @@ import Testing
 
     private func marker(in view: NSView, id: UUID) -> NSView? {
         allViews(in: view).first { $0.identifier == CardMarker.identifier(for: id) }
+    }
+
+    private struct HostedEditor: NSViewRepresentable {
+        let field: NSTextField
+
+        func makeNSView(context: Context) -> NSTextField { field }
+
+        func updateNSView(_ field: NSTextField, context: Context) {}
     }
 
     private struct CardMarker: NSViewRepresentable {
