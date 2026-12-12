@@ -24,6 +24,7 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
+            meetings: MeetingsSettingsViewState = meetingsState(installed: false),
             language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
         ) -> NSWindow {
             let dictation = DictationSettingsView(
@@ -42,6 +43,11 @@
             let alwaysOn = AlwaysOnSettingsView(
                 state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
                 actions: AlwaysOnSettingsActions())
+            let meetingsPane = MeetingsSettingsView(
+                state: meetings, actions: MeetingsSettingsActions(),
+                recorder: {
+                    AnyView(FixtureRecorder(text: SettingsInputs.shortcutText(.recordMeeting, lookup: shortcuts)))
+                })
             let models = ModelsSettingsView(
                 state: models
                     ?? modelsState(
@@ -57,6 +63,7 @@
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
                 .init(label: "Snippets", symbol: "text.badge.plus", view: AnyView(snippetsView)),
+                .init(label: "Meetings", symbol: "video", view: AnyView(meetingsPane)),
                 .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
@@ -109,18 +116,39 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
-        static func dictionaryWindow() -> NSWindow { paneWindow(2) }
-        static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
-        static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
-            paneWindow(5, language: language, scrollTo: offset)
+        /// Settings › Meetings scrolled to its model ledger, with the silence footnote above it.
+        static func meetingsWindow(installed: Bool) -> NSWindow {
+            let window = SettingsFixtures.window(
+                dictation, startsAtBottom: true, meetings: meetingsState(installed: installed))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 4
+            return window
         }
-        static func privacyWindow() -> NSWindow { paneWindow(6) }
-        static func advancedWindow() -> NSWindow { paneWindow(7) }
-        static func aboutWindow() -> NSWindow { paneWindow(8) }
+
+        static func dictionaryWindow() -> NSWindow { paneWindow(2) }
+        static func alwaysOnWindow() -> NSWindow { paneWindow(5) }
+        static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
+            paneWindow(6, language: language, scrollTo: offset)
+        }
+        static func privacyWindow() -> NSWindow { paneWindow(7) }
+        static func advancedWindow() -> NSWindow { paneWindow(8) }
+        static func aboutWindow() -> NSWindow { paneWindow(9) }
+
+        /// Settings › Meetings on a fresh defaults suite: the three switches on, Meeting audio and Calendar not set
+        /// up, and the two meeting models missing or installed (add-meeting-capture D17).
+        static func meetingsState(installed: Bool) -> MeetingsSettingsViewState {
+            let name = "halo-meetings-fixture"
+            let defaults = UserDefaults(suiteName: name)!
+            defaults.removePersistentDomain(forName: name)
+            let settings = MeetingSettings(defaults: defaults)
+            let models = ModelRegistry.meetings.map { spec in
+                MeetingModelRows.row(spec, readiness: installed ? .ready(URL(filePath: "/")) : .missing)
+            }
+            return MeetingsPaneBuilder.state(settings: settings, calendar: .notDetermined, models: models)
+        }
         /// About scrolled to its end, so the acknowledgements are in frame (add-license D8).
-        static func aboutCreditsWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        static func aboutCreditsWindow() -> NSWindow { paneWindow(9, startsAtBottom: true) }
         /// About scrolled so the License section and both of its buttons are in frame (add-license D8).
-        static func aboutLicenseWindow() -> NSWindow { paneWindow(8, down: 300) }
+        static func aboutLicenseWindow() -> NSWindow { paneWindow(9, down: 300) }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
@@ -128,12 +156,26 @@
             state.history = PrivacySettingsViewState.History(
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
-            return paneWindow(6, privacy: state)
+            return paneWindow(7, privacy: state)
+        }
+
+        /// Privacy scrolled to its Meetings rows with Keep my meeting audio at 7 days; with `shortening`, the question
+        /// that a shorter window asks before it erases audio (add-meeting-capture D17).
+        static func privacyMeetingsWindow(shortening: Bool) -> NSWindow {
+            var state = privacyState
+            state.meetings = PrivacySettingsViewState.Meetings(
+                keepAudio: MeetingAudioRetention.sevenDays.rawValue,
+                confirmation: shortening
+                    ? PrivacySettingsViewState.shortenMeetingAudio(
+                        count: 3, window: MeetingAudioRetention.sevenDays.title) : nil)
+            let window = SettingsFixtures.window(dictation, startsAtBottom: !shortening, privacy: state)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 7
+            return window
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
-            paneWindow(7, advanced: AdvancedSettingsViewState(showFineness: false))
+            paneWindow(8, advanced: AdvancedSettingsViewState(showFineness: false))
         }
 
         private static func paneWindow(
@@ -146,7 +188,8 @@
         ) -> NSWindow {
             let window = SettingsFixtures.window(
                 dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
-                opening: opening, editor: editor, models: models, language: language, scrollTo: offset)
+                opening: opening, editor: editor, models: models, meetings: meetingsState(installed: false),
+                language: language, scrollTo: offset)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
             return window
@@ -178,11 +221,11 @@
         static func modelsBoostingWindow(installed: Bool) -> NSWindow {
             let state = ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
-            return paneWindow(5, models: state, down: installed ? 380 : 300)
+            return paneWindow(6, models: state, down: installed ? 380 : 300)
         }
 
-        static func privacyBottomWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
-        static func aboutBottomWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        static func privacyBottomWindow() -> NSWindow { paneWindow(7, startsAtBottom: true) }
+        static func aboutBottomWindow() -> NSWindow { paneWindow(9, startsAtBottom: true) }
 
         static var modelsState: ModelsSettingsViewState {
             ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
@@ -406,6 +449,7 @@
             .pauseDictation: MenuKeyEquivalent(keyEquivalent: " ", modifierMask: [.control, .shift]),
             .pasteLastTranscript: MenuKeyEquivalent(keyEquivalent: "v", modifierMask: [.control, .command]),
             .copyLastTranscript: MenuKeyEquivalent(keyEquivalent: "c", modifierMask: [.control, .command]),
+            .recordMeeting: MenuKeyEquivalent(keyEquivalent: "r", modifierMask: [.option, .command]),
         ])
 
         /// The defaults with a Teach Halo chord recorded (add-personalization D13).

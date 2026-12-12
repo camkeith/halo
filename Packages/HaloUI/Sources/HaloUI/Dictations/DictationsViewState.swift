@@ -66,6 +66,7 @@ public enum DictationTranscription: Equatable, Sendable {
 public struct DictationRowInput: Equatable, Sendable, Identifiable {
     public var id: String
     public var createdAt: Date
+    public var fieldGroupID: UUID?
     /// At most 200 characters of the shown text; empty when not transcribed.
     public var preview: String
     public var appName: String?
@@ -84,10 +85,11 @@ public struct DictationRowInput: Equatable, Sendable, Identifiable {
         id: String, createdAt: Date, preview: String, appName: String? = nil, audioMilliseconds: Int? = nil,
         status: DictationItemStatus = .done, outcome: DictationItemOutcome? = .inserted, recovered: Bool = false,
         fineness: DictationFineness? = nil, canPlay: Bool = true, retryEngines: [DictationEngineOption] = [],
-        aiEditUndone: Bool? = nil, transcribing: Bool = false
+        aiEditUndone: Bool? = nil, transcribing: Bool = false, fieldGroupID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
+        self.fieldGroupID = fieldGroupID
         self.preview = preview
         self.appName = appName
         self.audioMilliseconds = audioMilliseconds
@@ -304,20 +306,46 @@ public enum DictationMarker: Equatable, Sendable {
 }
 
 /// A ledger row's trailing column (DESIGN.md: the duration and the summary state on the right): a dictation's
-/// length over its marker, or its fineness when no marker applies. One builder for the Dictations list, Home,
-/// folders, tags and search, so the same dictation reads the same everywhere.
+/// length over its marker, or its fineness when no marker applies; a meeting's duration over its phase. One builder
+/// for the Dictations list, Home, folders, tags and search, so the same item reads the same everywhere.
 public struct DictationLedger: Equatable, Sendable {
     /// "0:12".
     public let length: String?
     public let marker: DictationMarker?
     /// "96% your words": only below 1000, only when no marker applies and fineness is shown.
     public let fineness: String?
+    /// A meeting's phase: recording draws the solid gold dot; writing is the Writing motion in the row's slot.
+    public let phase: MeetingPhase?
 
-    /// An empty column, for items that are not dictations.
+    /// An empty column, for notes.
     public init() {
         length = nil
         marker = nil
         fineness = nil
+        phase = nil
+    }
+
+    /// A meeting's column: its duration ("42:10"), over its phase while it records, waits for its final transcript,
+    /// or after that pass stopped.
+    public init(meetingMilliseconds: Int?, phase: MeetingPhase?) {
+        // "42:10" under an hour, "1:02:03" from an hour on.
+        length = meetingMilliseconds.map {
+            $0 < 3_600_000 ? DictationsViewState.duration($0) : TimerFormat.meeting($0 / 1_000)
+        }
+        marker = nil
+        fineness = nil
+        self.phase = phase == .done ? nil : phase
+    }
+
+    /// The phase in words, for the column and VoiceOver.
+    public static func words(for phase: MeetingPhase) -> String? {
+        switch phase {
+        case .recording: "Recording"
+        case .paused: "Paused"
+        case .writing: "Writing transcript"
+        case .failed: "Transcription stopped"
+        case .done: nil
+        }
     }
 
     public init(
@@ -329,12 +357,15 @@ public struct DictationLedger: Equatable, Sendable {
         self.marker = marker
         self.fineness =
             if marker == nil, showFineness, let fineness, fineness.perMille < 1000 { fineness.compactLine } else { nil }
+        phase = nil
     }
 
-    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil }
+    public var isEmpty: Bool { length == nil && marker == nil && fineness == nil && phase == nil }
 
-    /// The column in words, for one-line forms and VoiceOver: the length, then the marker or the fineness.
-    public var words: [String] { [length, marker?.title, fineness].compactMap { $0 } }
+    /// The column in words, for one-line forms and VoiceOver: the length, then the marker, fineness or phase.
+    public var words: [String] {
+        [length, marker?.title, fineness, phase.flatMap(Self.words(for:))].compactMap { $0 }
+    }
 }
 
 /// One row menu entry, built from the same rules as the detail controls.
@@ -364,6 +395,7 @@ public enum DictationMenuItem: Equatable, Sendable {
 
 public struct DictationRowState: Equatable, Sendable, Identifiable {
     public let id: String
+    let fieldGroupID: UUID?
     public let createdAt: Date
     /// One line; newlines folded to spaces. "Audio only" when there is no text yet.
     public let preview: String
@@ -392,6 +424,34 @@ public struct DictationDaySection: Equatable, Sendable, Identifiable {
     /// The short date on the header's trailing edge, set in Martian Mono ("Thu, Dec 3").
     public let date: String
     public let rows: [DictationRowState]
+
+    struct FieldGroupPosition: Equatable {
+        let ordinal: Int
+        let count: Int
+
+        func accessibilityLabel(for row: DictationRowState) -> String {
+            "\(row.accessibilityLabel), same text box, \(ordinal) of \(count)"
+        }
+    }
+
+    /// Count each contiguous run in the visible day once. Singletons keep their original presentation.
+    var fieldGroupPositions: [FieldGroupPosition?] {
+        var positions = [FieldGroupPosition?](repeating: nil, count: rows.count)
+        var start = 0
+        while start < rows.count {
+            var end = start + 1
+            if let group = rows[start].fieldGroupID {
+                while end < rows.count && rows[end].fieldGroupID == group { end += 1 }
+                if end - start > 1 {
+                    for index in start..<end {
+                        positions[index] = FieldGroupPosition(ordinal: index - start + 1, count: end - start)
+                    }
+                }
+            }
+            start = end
+        }
+        return positions
+    }
 }
 
 /// Play or pause, labelled as a verb (D10), with the position in Martian Mono.
@@ -824,7 +884,8 @@ public struct DictationsViewState: Equatable, Sendable {
         if input.status == .done, hasText, !input.transcribing { menu.append(.correct) }
         if !input.transcribing { menu.append(.delete) }
         return DictationRowState(
-            id: input.id, createdAt: input.createdAt, preview: preview, hasText: hasText, time: time,
+            id: input.id, fieldGroupID: input.fieldGroupID, createdAt: input.createdAt, preview: preview,
+            hasText: hasText, time: time,
             app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, ledger: ledger, transcribing: input.transcribing,
             accessibilityLabel: spoken.joined(separator: ", "),
             menu: menu)

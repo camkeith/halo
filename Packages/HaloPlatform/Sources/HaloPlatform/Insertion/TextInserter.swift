@@ -63,6 +63,7 @@ public struct InsertionResult: Sendable, Equatable {
     /// When the read-back found the text.
     public var verifiedAt: Duration?
     public var outcome: DictationOutcome
+    var confirmedField: DictationField?
 
     public init(route: Route, appClass: AppClass, outcome: DictationOutcome) {
         self.route = route
@@ -227,10 +228,10 @@ public final class TextInserter {
             }
             // Unchanged: the write was a silent no-op, so the keyed route runs once. Changed
             // but not matching: never written again, because a second write can duplicate.
-            if verify == .failed {
+            if verify.code == .failed {
                 return await run(fallback, text: text, target: target, snapshot: snapshot, proceed: proceed)
             }
-            settle(verify, &result)
+            settle(verify, before: before, text: text, target: target, result: &result)
         case .paste(let keyCode):
             let terminal = target.appClass == .terminal
             let shaped = terminal ? TerminalText.shape(text) : text
@@ -248,14 +249,14 @@ public final class TextInserter {
             guard posted else { return stoppedAfterPromise(&result, saved: saved, written: written) }
             result.dispatchedAt = clock.now
             let verify = await readBackKeyed(token, before: before, text: shaped, terminal: terminal)
-            if verify == .failed {
+            if verify.code == .failed {
                 // The words are already on the clipboard; they stay there.
                 result.verify = .failed
                 result.restore = .kept
                 result.outcome = .failed(.copiedInstead(.couldNotType, appName: appName))
                 return (result, nil)
             }
-            settle(verify, &result)
+            settle(verify, before: before, text: text, target: target, result: &result)
             return (result, PlannedRestore(allowed: allowed, snapshot: saved, written: written))
         case .typing:
             let token = target.element?.token
@@ -267,11 +268,11 @@ public final class TextInserter {
             guard typed else { return stopped(&result) }
             result.dispatchedAt = clock.now
             let verify = await readBackKeyed(token, before: before, text: text, terminal: false)
-            if verify == .failed {
+            if verify.code == .failed {
                 result.verify = .failed
                 copyInstead(text, reason: .couldNotType, appName: appName, &result)
             } else {
-                settle(verify, &result)
+                settle(verify, before: before, text: text, target: target, result: &result)
             }
         }
         return (result, nil)
@@ -307,19 +308,29 @@ public final class TextInserter {
         result.outcome = .failed(.copiedInstead(reason, appName: appName))
     }
 
-    private func settle(_ verify: VerifyCode, _ result: inout InsertionResult) {
-        let verified = verify == .verified
+    private struct ReadBack {
+        let code: VerifyCode
+        var matched: TextState?
+    }
+
+    private func settle(
+        _ read: ReadBack, before: TextState?, text: String, target: InsertionTarget, result: inout InsertionResult
+    ) {
+        let verified = read.code == .verified
         result.verify = verified ? .verified : .unverified
         result.verifiedAt = verified ? clock.now : nil
         result.outcome = .inserted(verified ? .verified : .unverified)
+        if let before, let after = read.matched {
+            result.confirmedField = DictationField(target: target, before: before, after: after, inserted: text)
+        }
     }
 
     /// The read-back after a chord or typed text, every 10 ms for 150 ms. Without an element
     /// there is nothing to read: unverified.
     private func readBackKeyed(_ token: ElementToken?, before: TextState?, text: String, terminal: Bool) async
-        -> VerifyCode
+        -> ReadBack
     {
-        guard let token else { return .unverified }
+        guard let token else { return ReadBack(code: .unverified) }
         return await readBack(token, before: before, window: Self.readBackWindow, immediate: false) {
             terminal ? Self.terminalLanded($0, text: text) : Self.landedAtCaret($0, text: text)
         }
@@ -331,7 +342,7 @@ public final class TextInserter {
     private func readBack(
         _ token: ElementToken, before: TextState?, window: Duration, immediate: Bool,
         landed: (TextState) -> Bool
-    ) async -> VerifyCode {
+    ) async -> ReadBack {
         let signposter = HaloLog.signposter
         let interval = signposter.beginInterval("readBack", id: signposter.makeSignpostID())
         defer { signposter.endInterval("readBack", interval) }
@@ -345,10 +356,10 @@ public final class TextInserter {
             // A field that already ended with the text, and did not change, is not proof the
             // write or paste landed. Calling it verified restores the clipboard at once, under
             // a Command-V the app has not handled, and it skips the paste fallback.
-            if let last, landed(last), last != before { return .verified }
+            if let last, landed(last), last != before { return ReadBack(code: .verified, matched: last) }
         } while clock.now - start < window
-        guard let last, let before else { return .unverified }
-        return last == before ? .failed : .unverified
+        guard let last, let before else { return ReadBack(code: .unverified) }
+        return ReadBack(code: last == before ? .failed : .unverified)
     }
 
     private func readBefore(_ token: ElementToken?) async -> TextState? {

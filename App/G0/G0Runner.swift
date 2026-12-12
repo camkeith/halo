@@ -85,7 +85,7 @@
             defer { controller.stopListening() }
             var signals = controller.signals().makeAsyncIterator()
 
-            let load = G0Plan.makeLoad(plan.load) ?? IdleLoad()
+            let load = G0Plan.makeLoad(plan.load, speech: speech, fixture: fixtures[0].samples) ?? IdleLoad()
             let idle = IdleLoad()
             for trial in trials {
                 let fixture = fixtures[trial.fixture]

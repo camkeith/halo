@@ -149,4 +149,23 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
+# 14. Process taps stay in one file (add-meeting-capture D3): only the meeting's SystemAudioTap.swift may create a
+#     process tap or an aggregate device. Comments count, so a disabled call cannot hide.
+report tapConfinement "$(
+    find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
+        -o -name '*.swift' -type f ! -path ./Packages/HaloPlatform/Sources/HaloPlatform/Meeting/SystemAudioTap.swift -print0 \
+        | xargs -0 grep -HnE 'AudioHardwareCreate(ProcessTap|AggregateDevice)\(' | sed 's|^\./||'
+)"
+
+# 15. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
+#     HaloML calls a FluidAudio loader that can download (the VAD loads from a verified install only).
+report meetingOffline "$(
+    find Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \
+        \( -path 'Packages/HaloML/Sources/HaloSpeechEngine/*' ! -name 'Meeting*.swift' ! -name VoiceGate.swift \
+        ! -name EchoRemoval.swift \) -prune -o -name '*.swift' -type f -print0 2>/dev/null \
+        | xargs -0 grep -HnE 'URLSession|import[[:space:]]+Network([.[:space:]]|$)|NWConnection|ModelHub'
+    grep -rnE --include='*.swift' --exclude-dir=.build 'VadManager\(config:[^)]*modelDirectory|VadManager\(\)|DownloadUtils' \
+        Packages/HaloML/Sources
+)"
+
 exit $failed

@@ -1,0 +1,175 @@
+#if DEBUG
+    import AppKit
+    import Foundation
+    import HaloCore
+    import HaloUI
+
+    /// Fixed meeting windows for `make snapshots` (add-meeting-capture tasks 11.1 and 11.2): each meeting page comes
+    /// from fixed `MeetingViewInput` values passed through `MeetingViewState.make`, and each first-use state is a fixed
+    /// `MeetingAudioStepState`, with no store, no coordinator and no-op actions. The conversation is invented sample
+    /// prose, never user data.
+    @MainActor enum MeetingFixtures {
+        enum Page {
+            case recording, paused, empty, final, mySideOnly, writing, writingLong, failed, languageNote
+            case echoNote
+        }
+
+        enum Step {
+            case consent, notRequested, waiting, granted, skipped, calendar, models
+        }
+
+        /// The main window on Meetings with the page pushed, as the library opens a meeting (D16).
+        static func window(_ page: Page, dialog: MeetingViewDialog? = nil) -> NSWindow {
+            var state = LibraryFixtures.shipped(.section(.meetings))
+            state.path = [.item(.meeting, input(page).id)]
+            return LibraryFixtures.window(
+                state,
+                ownerView: LibraryOwnerViews.fixed(
+                    DictationsFixtures.state(.list), meeting: MeetingViewState.make(input(page)), dialog: dialog))
+        }
+
+        static func window(_ step: Step) -> NSWindow {
+            MeetingAudioStepWindowController.makeWindow(state: state(step))
+        }
+
+        // MARK: Pages
+
+        static func input(_ page: Page) -> MeetingViewInput {
+            switch page {
+            case .recording:
+                return make(phase: .recording, duration: 754_000, segments: segments(final: false), gaps: [dictation])
+            case .paused:
+                return make(phase: .paused, duration: 754_000, segments: segments(final: false), gaps: [dictation])
+            case .empty:
+                return make(phase: .recording, duration: 4_000, segments: [])
+            case .final:
+                return make(phase: .done, duration: 2_530_000, segments: segments(final: true), gaps: [dictation])
+            case .mySideOnly:
+                var input = make(
+                    phase: .done, duration: 2_530_000,
+                    segments: segments(final: true).filter { $0.speaker == .me }, gaps: [dictation])
+                input.othersCaptured = false
+                return input
+            case .writing:
+                return make(phase: .writing, duration: 2_530_000, segments: segments(final: false), gaps: [paused])
+            case .writingLong:
+                // An hour of conversation: the final pass shows in the header, above rows that run past the window.
+                return make(phase: .writing, duration: 3_600_000, segments: segments(final: false, repeats: 40))
+            case .failed:
+                return make(
+                    phase: .failed(stoppedMilliseconds: 1_122_000), duration: 2_530_000,
+                    segments: segments(final: false))
+            case .languageNote:
+                var input = make(phase: .writing, duration: 1_806_000, segments: [])
+                input.title = "Tokyo office check-in"
+                input.language = japanese
+                input.languageSupport = .afterMeeting
+                return input
+            case .echoNote:
+                var input = make(phase: .done, duration: 2_530_000, segments: segments(final: true))
+                input.echo = .notDownloaded
+                return input
+            }
+        }
+
+        private static func make(
+            phase: MeetingPhase, duration: Int, segments: [MeetingSegmentInput], gaps: [MeetingGapInput] = []
+        ) -> MeetingViewInput {
+            let done = phase == .done
+            return MeetingViewInput(
+                id: "fixture-meeting", title: "Launch review", startedAt: date(hour: 14, minute: 2),
+                endedAt: done ? date(hour: 14, minute: 44) : nil, durationMilliseconds: duration, sourceApp: "Zoom",
+                language: english, languages: [english, french, german, japanese], phase: phase,
+                segments: segments, gaps: gaps, finalEngine: done ? SpeechEngineID.ultra.displayName : nil,
+                finalMilliseconds: done ? 1_400 : nil, timeZone: timeZone)
+        }
+
+        private static let lines: [(MeetingSpeaker, Int, String)] = [
+            (.others, 3, "Thanks for joining. The goal today is to decide whether the export work ships this week."),
+            (.others, 11, "Priya finished the last two fixes on Tuesday, so the build is ready for a final pass."),
+            (.me, 19, "I ran it on the old laptop this morning and the large exports finished without a stall."),
+            (.me, 27, "One thing I noticed is that the progress label still says preparing after it starts."),
+            (.others, 36, "That's a copy change. We can fix it today without touching the export code."),
+            (.me, 44, "Good. Then I'm comfortable shipping Thursday if support has the new help page."),
+            (.others, 58, "Support has a draft. I'll send it to you after this call so you can check the steps."),
+            (.me, 71, "Thanks. Let's keep the rollout to ten percent for the first day and watch the reports."),
+            (.others, 83, "Agreed. I'll write that down as the plan and share it with the team this afternoon."),
+        ]
+
+        /// The sample lines, `repeats` times over, each pass 90 s after the last.
+        private static func segments(final: Bool, repeats: Int = 1) -> [MeetingSegmentInput] {
+            (0..<repeats).flatMap { pass in
+                lines.enumerated().map { index, line in
+                    MeetingSegmentInput(
+                        id: "\(final ? "final" : "live")-\(pass)-\(index)", speaker: line.0,
+                        startMilliseconds: (pass * 90 + line.1) * 1_000, text: line.2, isFinal: final)
+                }
+            }
+        }
+
+        /// The owner dictated into another app for 6 s; the microphone track was muted there.
+        private static let dictation = MeetingGapInput(
+            speaker: .me, startMilliseconds: 50_000, endMilliseconds: 56_000, reason: .dictation)
+        private static let paused = MeetingGapInput(
+            speaker: nil, startMilliseconds: 50_000, endMilliseconds: 57_000, reason: .paused)
+
+        private static let english = MeetingLanguageOption(id: "en", name: "English")
+        private static let french = MeetingLanguageOption(id: "fr", name: "French")
+        private static let german = MeetingLanguageOption(id: "de", name: "German")
+        private static let japanese = MeetingLanguageOption(id: "ja", name: "Japanese")
+
+        /// Monday 7 December 2026 in Los Angeles.
+        private static let timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+
+        private static func date(hour: Int, minute: Int) -> Date {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            let components = DateComponents(year: 2026, month: 12, day: 7, hour: hour, minute: minute)
+            return calendar.date(from: components) ?? Date(timeIntervalSince1970: 0)
+        }
+
+        // MARK: First use
+
+        static func state(_ step: Step) -> MeetingAudioStepState {
+            switch step {
+            case .consent:
+                rows(phase: .consent, audio: .notRequested, calendar: .notRequested)
+            case .notRequested:
+                rows(phase: .rows, audio: .notRequested, calendar: .notRequested)
+            case .waiting:
+                rows(phase: .rows, audio: .waiting(showsSettings: true), calendar: .notRequested)
+            case .granted:
+                rows(phase: .rows, audio: .granted, calendar: .notRequested)
+            case .skipped:
+                rows(phase: .rows, audio: .skipped, calendar: .skipped)
+            case .calendar:
+                rows(phase: .rows, audio: .granted, calendar: .notGranted)
+            case .models:
+                // The tallest page: a first use on a Mac without the meeting models (one downloading, one waiting
+                // for Download) while Meeting audio still waits and Calendar is not set up.
+                MeetingAudioStepState(
+                    mode: .firstUse, phase: .rows, audio: .waiting(showsSettings: true), calendar: .notRequested,
+                    models: [
+                        model(ModelRegistry.sileroVad, phase: .downloading(0.42)),
+                        model(ModelRegistry.localVqe, phase: .missing),
+                    ])
+            }
+        }
+
+        private static func rows(
+            phase: MeetingAudioStepState.Phase, audio: MeetingAudioRowState, calendar: MeetingCalendarRowState
+        ) -> MeetingAudioStepState {
+            let ready = ModelRegistry.meetings.map { spec in
+                model(spec, phase: .ready(hallmark: LedgerRow.hallmark(for: spec)))
+            }
+            return MeetingAudioStepState(
+                mode: .firstUse, phase: phase, audio: audio, calendar: calendar, models: ready)
+        }
+
+        private static func model(_ spec: ModelSpec, phase: MeetingModelPhase) -> MeetingModelRow {
+            var row = MeetingModelRows.row(spec, readiness: .missing)
+            row.phase = phase
+            return row
+        }
+    }
+#endif

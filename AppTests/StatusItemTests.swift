@@ -13,6 +13,7 @@ import Testing
 @Suite @MainActor struct StatusItemTests {
     typealias Content = StatusItemController.Content
     typealias Dictation = StatusItemController.Dictation
+    typealias Meeting = StatusItemController.Meeting
 
     static let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
     static let session = UUID()
@@ -25,14 +26,15 @@ import Testing
 
     /// A menu with every dictation command attached, updated with `dictation`.
     static func menu(
-        _ dictation: Dictation, attention: Bool = false, shortcuts: ShortcutLookup = chords
+        _ dictation: Dictation, meeting: Meeting? = Meeting(), attention: Bool = false,
+        shortcuts: ShortcutLookup = chords
     ) -> StatusItemController.Menu {
         let menu = StatusItemController.Menu()
         menu.actions = StatusItemController.Actions(
             start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
         menu.update(
             layout: .make(attention: attention, onboardingComplete: true), onboardingComplete: true,
-            content: Content.make(dictation, now: now), shortcuts: shortcuts)
+            content: Content.make(dictation, meeting: meeting, now: now), shortcuts: shortcuts)
         menu.menu.update()
         return menu
     }
@@ -50,7 +52,7 @@ import Testing
             Self.titles(menu)
                 == [
                     "Start Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Teach Halo the Selected Word", "Record a meeting", "Choose how Halo listens", "Hide Halo",
+                    "Teach Halo the Selected Word", "Record Meeting", "Choose how Halo listens", "Hide Halo",
                     "Insert now", "Cancel dictation", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(Dictation(), now: Self.now)
@@ -64,7 +66,7 @@ import Testing
             Self.titles(Self.menu(dictation))
                 == [
                     "Stop Dictation", "Pause Dictation", "Paste Last Transcript", "Copy Last Transcript",
-                    "Teach Halo the Selected Word", "Record a meeting", "Choose how Halo listens", "Hide Halo",
+                    "Teach Halo the Selected Word", "Record Meeting", "Choose how Halo listens", "Hide Halo",
                     "Insert now", "Cancel dictation", "Parakeet Ultra · On this Mac",
                 ] + Self.tail)
         let content = Content.make(dictation, now: Self.now)
@@ -362,5 +364,108 @@ import Testing
         // The sidebar's selection binding writes the destination.
         library.state.select(.section(.dictations))
         #expect(!recovery.hasUnseenRecovered)
+    }
+
+    // MARK: Meetings (add-meeting-capture D18)
+
+    static let recordChord = MenuKeyEquivalent(keyEquivalent: "r", modifierMask: [.option, .command])
+    static let meetingChords = ShortcutLookup.fixed(menuKeys: [.recordMeeting: recordChord])
+
+    @Test func meetingHeaderLeadsTheMenuDisabled() {
+        let meeting = Meeting(activity: .recording("m1"), elapsedMilliseconds: 724_400)
+        let menu = Self.menu(Dictation(speech: Self.ultraReady), meeting: meeting, shortcuts: Self.meetingChords)
+        let first = menu.menu.items.first { !$0.isHidden }
+        #expect(first === menu.meetingHeaderItem)
+        #expect(first?.title == "Recording 0:12:04")
+        #expect(first?.attributedTitle?.string == "Recording 0:12:04")
+        #expect(first?.isEnabled == false)
+        #expect(!menu.validateMenuItem(menu.meetingHeaderItem))
+        let timerFont = first?.attributedTitle?.attribute(.font, at: 10, effectiveRange: nil) as? NSFont
+        #expect(timerFont?.familyName == "Martian Mono")
+        let paused = Self.menu(
+            Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .paused("m1"), elapsedMilliseconds: 724_400))
+        #expect(paused.meetingHeaderItem.title == "Paused 0:12:04")
+        #expect(!paused.meetingHeaderItem.isHidden)
+    }
+
+    @Test func recordMeetingCarriesTheShortcut() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady), shortcuts: Self.meetingChords)
+        #expect(menu.meetingHeaderItem.isHidden)
+        #expect(menu.recordItem.title == "Record Meeting")
+        #expect(!menu.recordItem.isHidden)
+        #expect(menu.recordItem.keyEquivalent == "r")
+        #expect(menu.recordItem.keyEquivalentModifierMask == [.option, .command])
+        #expect(menu.meetingPauseItem.isHidden)
+        #expect(menu.openMeetingItem.isHidden)
+        #expect(menu.offerItem.isHidden)
+        // No library, no coordinator: no meeting item to click.
+        #expect(Self.menu(Dictation(speech: Self.ultraReady), meeting: nil).recordItem.isHidden)
+    }
+
+    @Test func stopPauseAndOpenWhileRecording() {
+        let menu = Self.menu(
+            Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .recording("m1"), elapsedMilliseconds: 1_000)
+        )
+        let titles = Self.titles(menu)
+        #expect(titles.first == "Recording 0:00:01")
+        #expect(titles.contains("Stop Recording Meeting"))
+        #expect(menu.recordItem.accessibilityLabel() == "Stop recording meeting")
+        #expect(titles.contains("Pause Meeting"))
+        #expect(titles.contains("Open Meeting"))
+        #expect(!titles.contains("Record Meeting"))
+        let paused = Self.titles(
+            Self.menu(Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .paused("m1"))))
+        #expect(paused.contains("Resume Meeting"))
+        #expect(paused.contains("Stop Recording Meeting"))
+    }
+
+    @Test func meetingItemsSendTheirActions() {
+        var sent: [String] = []
+        let menu = StatusItemController.Menu()
+        menu.actions = StatusItemController.Actions(
+            start: {}, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {},
+            recordMeeting: { sent.append("record") }, toggleMeetingPause: { sent.append("pause") },
+            openMeeting: { sent.append("open") }, recordOffer: { sent.append("offer") })
+        menu.update(
+            layout: .make(attention: false, onboardingComplete: true), onboardingComplete: true,
+            content: Content.make(
+                Dictation(), meeting: Meeting(activity: .recording("m1")), now: Self.now),
+            shortcuts: Self.chords)
+        for item in [menu.recordItem, menu.meetingPauseItem, menu.openMeetingItem, menu.offerItem] {
+            _ = (item.target as? NSObject)?.perform(item.action, with: item)
+        }
+        #expect(sent == ["record", "pause", "open", "offer"])
+    }
+
+    @Test func offerItemWhileACallIsOffered() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady), meeting: Meeting(offerAppName: "Zoom"))
+        #expect(!menu.offerItem.isHidden)
+        #expect(menu.offerItem.title == "Record Zoom call")
+        let recording = Self.menu(
+            Dictation(speech: Self.ultraReady), meeting: Meeting(activity: .recording("m1"), offerAppName: "Zoom"))
+        #expect(recording.offerItem.isHidden)
+    }
+
+    @Test func captureDotWhileRecordingIsNeverGold() throws {
+        let recording = Content.make(Dictation(), meeting: Meeting(activity: .recording("m1")), now: Self.now)
+        #expect(recording.imageName == Content.listeningImage)
+        #expect(recording.accessibilityLabel == "Halo, recording a meeting")
+        let paused = Content.make(Dictation(), meeting: Meeting(activity: .paused("m1")), now: Self.now)
+        #expect(paused.imageName == Content.plainImage)
+        // The dot is in a template image, which macOS draws in the menu bar's own color: every pixel is gray.
+        for name in [Content.listeningImage, Content.listeningImage + "@2x"] {
+            let url = try #require(Bundle.main.url(forResource: name, withExtension: "png"))
+            let rep = try #require(NSBitmapImageRep(data: try Data(contentsOf: url)))
+            var colored = 0
+            for x in 0..<rep.pixelsWide {
+                for y in 0..<rep.pixelsHigh {
+                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), color.alphaComponent > 0
+                    else { continue }
+                    let channels = [color.redComponent, color.greenComponent, color.blueComponent]
+                    if (channels.max() ?? 0) - (channels.min() ?? 0) > 0.02 { colored += 1 }
+                }
+            }
+            #expect(colored == 0)
+        }
     }
 }

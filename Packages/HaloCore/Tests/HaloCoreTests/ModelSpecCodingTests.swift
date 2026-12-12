@@ -3,7 +3,7 @@ import HaloCore
 import Testing
 
 @Suite struct ModelSpecCodingTests {
-    @Test(arguments: ModelRegistry.all + ModelRegistry.languageModels)
+    @Test(arguments: ModelRegistry.all + ModelRegistry.meetings + ModelRegistry.languageModels)
     func specRoundTripsThroughJSON(_ spec: ModelSpec) throws {
         let data = try JSONEncoder().encode(spec)
         let decoded = try JSONDecoder().decode(ModelSpec.self, from: data)

@@ -22,7 +22,7 @@ import Testing
 
     @Test func hiddenKindsDoNotFillHome() {
         let hidden = LibrarySnapshot(meetings: [item("m", "Standup", older)], notes: [item("n", "Shopping", older)])
-        let home = state(.home, hidden, .shipping)
+        let home = state(.home, hidden, LibrarySectionRegistry(shipped: [.home, .dictations]))
         #expect(isEmpty(home))
         #expect(rows(home).isEmpty)
     }
@@ -71,11 +71,15 @@ import Testing
         #expect(item.kind == .note && item.folderID == nil && item.tagIDs.isEmpty && item.preview == nil)
     }
 
-    @Test func shippingSidebarIsHomeAndDictations() {
-        #expect(LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Dictations"])
+    @Test func shippingSidebarIsHomeMeetingsDictationsAndTrash() {
+        #expect(
+            LibrarySectionRegistry.shipping.visibleSections.map(\.title) == ["Home", "Meetings", "Dictations", "Trash"])
         let copies: [(LibrarySection, String, String)] = [
-            (.home, "No dictations yet", "Hold Fn in any app and speak."),
-            (.meetings, "No meetings yet", "Meetings you record on this Mac appear here."),
+            (.home, "Nothing here yet", "Meetings and dictations you make or record on this Mac appear here."),
+            (
+                .meetings, "Your next call lands here",
+                "Halo notices when Zoom, Meet or Teams starts using the mic and asks before it records."
+            ),
             (.notes, "No notes yet", "Notes you keep on this Mac appear here."),
             (.dictations, "No dictations yet", "Hold Fn in any app and speak."),
         ]
@@ -101,7 +105,7 @@ import Testing
         #expect(row.erasedText == "Erased in 16 days")
         #expect(row.trashedText == "Trashed 11/20/2026")
         #expect(row.trashedDate == "11/20/2026")
-        #expect(row.accessibilityLabel == "Q1 planning, Trashed 11/20/2026, Erased in 16 days")
+        #expect(row.accessibilityLabel == "Q1 planning, note, Trashed 11/20/2026, Erased in 16 days")
         let almost = TrashRowState(
             id: "n", title: "Q1 planning", trashedAt: trashedAt,
             eraseAt: LibraryTestSupport.instant("2026-12-05T11:00:00Z"),
@@ -114,11 +118,12 @@ import Testing
         #expect(partial.erasedText == "Erased in 2 days")
     }
 
-    @Test func shippingCopyNamesNoHiddenKind() {
-        var copies = LibrarySectionRegistry.shipping.visibleSections.map {
-            EmptyStateCopy.section($0, registry: .shipping, keyName: "Fn")
+    @Test func copyNamesNoHiddenKind() {
+        let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+        var copies = dictationsOnly.visibleSections.map {
+            EmptyStateCopy.section($0, registry: dictationsOnly, keyName: "Fn")
         }
-        copies.append(.unavailable(registry: .shipping))
+        copies.append(.unavailable(registry: dictationsOnly))
         for copy in copies {
             let text = (copy.title + " " + copy.sentence).lowercased()
             #expect(!text.contains("meeting") && !text.contains("note"), "\(copy)")
@@ -177,10 +182,11 @@ import Testing
 
     @Test func noResultActionsFollowTheScope() {
         let now = LibraryTestSupport.now
-        let shipping = SearchResultsState(
+        let dictationsOnly = SearchResultsState(
             query: "x", groups: [SearchGroupValue(kind: .dictation, hits: [], total: 0)], problems: [],
-            section: .dictations, registry: .shipping, kinds: [.dictation], range: nil, calendar: enUS, now: now)
-        #expect(shipping.noResult == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: nil))
+            section: .dictations, registry: LibrarySectionRegistry(shipped: [.home, .dictations]), kinds: [.dictation],
+            range: nil, calendar: enUS, now: now)
+        #expect(dictationsOnly.noResult == SearchNoResult(sentence: "No matches for 'x' in dictations.", action: nil))
         let fixture = SearchResultsState(
             query: "x", groups: [], problems: [], section: .dictations, registry: LibraryTestSupport.fixtureRegistry,
             kinds: [.dictation], range: nil, calendar: enUS, now: now)

@@ -137,6 +137,19 @@ import Testing
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
     }
 
+    /// Trash's subtitle counts what it holds: meetings, notes, or items for both (add-meeting-capture D16).
+    @Test func trashSubtitleNamesItsKinds() {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let erase = now.addingTimeInterval(86_400 * 30)
+        state.trash = [
+            LibraryTrashItem(id: "a", title: "Vendor call", trashedAt: now, eraseAt: erase, kind: .meeting),
+            LibraryTrashItem(id: "b", title: "Meeting", trashedAt: now, eraseAt: erase, kind: .meeting),
+        ]
+        #expect(state.subtitle == "2 meetings")
+        state.trash.append(LibraryTrashItem(id: "c", title: "Q1 planning", trashedAt: now, eraseAt: erase))
+        #expect(state.subtitle == "3 items")
+    }
+
     @Test func footer() {
         #expect(LibraryFooter(modelName: "Parakeet Ultra").subtitle == "On this Mac")
         #expect(LibraryFooter().title == "Get a speech model")
@@ -188,7 +201,8 @@ import Testing
 
     @Test func subtitleCountsShownItems() {
         var state = state(.shipping)
-        #expect(state.subtitle == "2 dictations")
+        // Home shows meetings and dictations, so it counts items.
+        #expect(state.subtitle == "2 items")
         state.select(.section(.dictations))
         #expect(state.subtitle == "2 dictations")
         #expect(self.state().subtitle == "4 items")
@@ -272,7 +286,7 @@ import Testing
         var state = state(.shipping)
         state.ownedSections = [.dictations]
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
-        #expect(state.subtitle == "1 dictation")
+        #expect(state.subtitle == "1 item")
         state.select(.section(.dictations))
         #expect(state.availableModes == [.timeline, .list])
         #expect(

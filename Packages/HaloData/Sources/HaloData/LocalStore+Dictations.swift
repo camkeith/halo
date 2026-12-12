@@ -13,6 +13,8 @@ struct OpenJournal {
     let handle: FileHandle
     var fileKey: Data
     let noncePrefix: Data
+    /// Float32 for a dictation, 16-bit PCM for a meeting track (add-meeting-capture D6).
+    var format: AudioFile.SampleFormat = .float32
     var frameIndex: UInt32 = 0
     var pending: [Float] = []
     var journaledSamples = 0
@@ -21,7 +23,7 @@ struct OpenJournal {
 }
 
 /// How a journal ended: a finished file in `Audio/`, or no audio to keep.
-private enum JournalEnd {
+enum JournalEnd {
     case audio(recordingID: String, frames: Int, bytes: Int, relativePath: String, samples: Int)
     case noAudio(recordingID: String, relativePath: String)
 }
@@ -88,12 +90,13 @@ extension LocalStore {
     }
 
     /// Stores how the session settled.
-    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws {
+    public func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID? = nil) async throws {
         let key = Self.key(id)
         try await exclusive {
             try await self.write { db in
                 try db.execute(
-                    sql: "UPDATE dictation SET outcome = ? WHERE id = ?", arguments: [outcome.rawValue, key])
+                    sql: "UPDATE dictation SET outcome = ?, field_group_id = ? WHERE id = ?",
+                    arguments: [outcome.rawValue, outcome == .inserted ? fieldGroupID.map(Self.key) : nil, key])
             }
         }
     }
@@ -102,7 +105,10 @@ extension LocalStore {
 
     /// Dictations newest first, `limit` at a time, starting after `before`. A live `recording` row is not listed.
     public func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
-        let cursor = before.map { (StoreTime.string(from: $0.createdAt), $0.id) }
+        let cursor = before.map { summary in
+            let time = StoreTime.dictationStart(summary.createdAt)
+            return (time.second, time.fraction, summary.id)
+        }
         return try await exclusive {
             try await self.read { db in
                 try Self.summaries(db, cursor: cursor, id: nil, limit: limit)
@@ -120,11 +126,11 @@ extension LocalStore {
     }
 
     private static func summaries(
-        _ db: Database, cursor: (String, String)?, id: String?, limit: Int
+        _ db: Database, cursor: (String, TimeInterval, String)?, id: String?, limit: Int
     ) throws -> [DictationSummary] {
         var sql = """
-            SELECT id, created_at, app_name, audio_ms, state, outcome, recovered, language, engine,
-              ai_edit_undone,
+            SELECT id, created_at, created_at_fraction, app_name, audio_ms, state, outcome, recovered, language, engine,
+              ai_edit_undone, field_group_id,
               (corrected_text IS NOT NULL) AS corrected,
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
               substr(
@@ -145,18 +151,17 @@ extension LocalStore {
             """
         var arguments: StatementArguments = []
         if let cursor {
-            sql += " AND (created_at, id) < (?, ?)"
-            arguments += [cursor.0, cursor.1]
+            sql += " AND (created_at, created_at_fraction, id) < (?, ?, ?)"
+            arguments += [cursor.0, cursor.1, cursor.2]
         }
         if let id {
             sql += " AND id = ?"
             arguments += [id]
         }
-        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+        sql += " ORDER BY created_at DESC, created_at_fraction DESC, id DESC LIMIT ?"
         arguments += [limit]
         return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
-            let stamp: String = row["created_at"]
-            guard let createdAt = StoreTime.date(from: stamp) else { throw StoreError.fileSystem }
+            let createdAt = try dictationStartDate(row)
             let state: String = row["state"]
             let outcome: String? = row["outcome"]
             let recovered: Int = row["recovered"]
@@ -171,7 +176,8 @@ extension LocalStore {
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
                 hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
-                corrected: corrected == 1)
+                corrected: corrected == 1,
+                fieldGroupID: (row["field_group_id"] as String?).flatMap(UUID.init(uuidString:)))
         }
     }
 
@@ -568,19 +574,21 @@ extension LocalStore {
         }
         try setMode(0o600, at: staging)
         let wrapped = try wrap(fileKey: fileKey, audioKey: audioKey)
-        let stamp = StoreTime.string(from: createdAt)
+        let start = StoreTime.dictationStart(createdAt)
         let expires = expiresAt.map { StoreTime.string(from: $0) } ?? StoreTime.forever
         let audioExpires = audioExpiresAt.map { StoreTime.string(from: $0) }
         let headerBytes = header.count
         do {
             try await durableWrite { db in
+                let time = try self.dictationStartInsert(in: db, start: start)
                 try db.execute(
-                    sql: """
+                    literal: """
                         INSERT INTO dictation (
-                          id, created_at, expires_at, bundle_id, raw_text, cleaned_text, state, language, mode, app_name
-                        ) VALUES (?, ?, ?, ?, '', NULL, 'recording', ?, ?, ?)
-                        """,
-                    arguments: [id, stamp, expires, bundleID, language, mode, appName])
+                          id, \(time.columns), expires_at, bundle_id, raw_text, cleaned_text, state, language, mode, app_name
+                        ) VALUES (
+                          \(id), \(time.values), \(expires), \(bundleID), '', NULL, 'recording', \(language), \(mode), \(appName)
+                        )
+                        """)
                 try db.execute(
                     sql: """
                         INSERT INTO recording (
@@ -589,7 +597,8 @@ extension LocalStore {
                         ) VALUES (?, 'dictation', ?, ?, ?, ?, 1, 0, ?, ?, ?)
                         """,
                     arguments: [
-                        recordingID, id, stamp, audioExpires, SpeechAudioFormat.sampleRate, headerBytes, relative,
+                        recordingID, id, start.second, audioExpires, SpeechAudioFormat.sampleRate, headerBytes,
+                        relative,
                         wrapped,
                     ])
             }
@@ -614,7 +623,8 @@ extension LocalStore {
         HaloLog.store.notice("history journal open")
     }
 
-    private func appendJournalNow(id: String, samples: [Float]) throws {
+    /// `log` is the line's first word: `history` for dictations, `meeting` for meeting tracks.
+    func appendJournalNow(id: String, samples: [Float], log: String = "history") throws {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { openJournals[id] = journal }
         if journal.failed { return }
@@ -628,7 +638,7 @@ extension LocalStore {
         } catch {
             journal.failed = true
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
+            HaloLog.store.notice("\(log, privacy: .public) journal failed reason=fileSystem")
             throw StoreError.fileSystem
         }
     }
@@ -677,7 +687,7 @@ extension LocalStore {
     }
 
     /// Ends the open journal: seals the pending samples, closes the file, moves it to `Audio/` and wipes the key.
-    private func endJournal(_ id: String) throws -> JournalEnd {
+    func endJournal(_ id: String, log: String = "history") throws -> JournalEnd {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { journal.fileKey.resetBytes(in: 0..<journal.fileKey.count) }
         let noAudio = JournalEnd.noAudio(recordingID: journal.recordingID, relativePath: journal.relativePath)
@@ -702,7 +712,7 @@ extension LocalStore {
                 relativePath: finished, samples: journal.journaledSamples)
         } catch {
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
+            HaloLog.store.notice("\(log, privacy: .public) journal failed reason=fileSystem")
             return noAudio
         }
     }
@@ -715,13 +725,13 @@ extension LocalStore {
     }
 
     /// After a journal with no audio committed: truncate the WAL, then unlink its file.
-    private func settleNoAudio(_ end: JournalEnd) async throws {
+    func settleNoAudio(_ end: JournalEnd) async throws {
         guard case .noAudio(_, let relativePath) = end else { return }
         try await requireFullTruncate()
         try removeRelative(relativePath)
     }
 
-    private static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
+    static func storeEnd(_ db: Database, _ end: JournalEnd) throws {
         switch end {
         case .audio(let recordingID, let frames, let bytes, let relativePath, _):
             try db.execute(
@@ -735,7 +745,7 @@ extension LocalStore {
     private static func writeFrame(_ journal: inout OpenJournal, samples: [Float]) throws {
         let frame = try AudioFile.frame(
             index: journal.frameIndex, samples: samples, recordingID: journal.recordingUUID,
-            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey))
+            noncePrefix: journal.noncePrefix, fileKey: SymmetricKey(data: journal.fileKey), format: journal.format)
         try journal.handle.write(contentsOf: frame)
         journal.bytes += frame.count
         journal.frameIndex += 1
@@ -819,7 +829,8 @@ extension LocalStore {
         do {
             var fileKey = try unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
-            frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
+            frames = try AudioFile.readCompleteFrames(
+                from: url, fileKey: SymmetricKey(data: fileKey), context: .dictation)
         } catch {
             frames = nil
         }
@@ -863,7 +874,7 @@ extension LocalStore {
         return true
     }
 
-    private func truncate(_ url: URL, to length: Int) throws {
+    func truncate(_ url: URL, to length: Int) throws {
         do {
             let size = try fileManager.attributesOfItem(atPath: url.path)[.size] as? NSNumber
             guard size?.intValue != length else { return }
@@ -930,7 +941,7 @@ extension LocalStore {
         return text
     }
 
-    private static func milliseconds(_ samples: Int) -> Int {
+    static func milliseconds(_ samples: Int) -> Int {
         samples * 1000 / SpeechAudioFormat.sampleRate
     }
 
@@ -942,14 +953,17 @@ extension LocalStore {
         ]
     }
 
+    private static func dictationStartDate(_ row: Row) throws -> Date {
+        guard let second = StoreTime.date(from: row["created_at"]) else { throw StoreError.fileSystem }
+        let fraction: TimeInterval? = row["created_at_fraction"]
+        return second.addingTimeInterval(fraction ?? 0)
+    }
+
     private static func record(_ row: Row, recording: RecordingInfo?, replacements: [StoredReplacement]) throws
         -> DictationRecord
     {
-        let created: String = row["created_at"]
-        let expires: String = row["expires_at"]
-        guard let createdAt = StoreTime.date(from: created), let expiresAt = StoreTime.date(from: expires) else {
-            throw StoreError.fileSystem
-        }
+        let createdAt = try dictationStartDate(row)
+        guard let expiresAt = StoreTime.date(from: row["expires_at"]) else { throw StoreError.fileSystem }
         let raw: String = row["raw_text"]
         let cleaned: String? = row["cleaned_text"]
         let stateText: String = row["state"]

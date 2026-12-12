@@ -16,13 +16,16 @@ struct LibraryTimelineView: View {
             }
             ForEach(state.timelineDays) { day in
                 DayHeaderRow(header: day.header, date: day.date)
+                if day.rows.contains(where: \.isRecording) {
+                    NowLineRow()
+                }
                 ForEach(day.rows) { row in
                     let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                        copy: copyAction(row.kind, row.itemID, actions: actions),
+                        transcribing: row.isWriting, copy: copyAction(row.kind, row.itemID, actions: actions),
                         open: open
                     )
                     .ledgerRow(selected: state.selection.contains(row.id), open: open)
@@ -41,6 +44,28 @@ struct LibraryTimelineView: View {
         .onCopyCommand { copySelection(state: state, actions: actions) }
     }
 
+}
+
+/// While a meeting records, a 1 pt gold-ink line labelled "Now" in Martian Mono crosses the ledger at the current
+/// time, above every row that started before it (DESIGN.md "Meeting list"). It is decoration: VoiceOver hears the
+/// recording row's "Recording" instead.
+struct NowLineRow: View {
+    var body: some View {
+        HStack(spacing: HaloTokens.Spacing.sm) {
+            Text("Now")
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .foregroundStyle(HaloTokens.Color.goldInk.color)
+                .frame(minWidth: HaloTokens.Layout.transcriptTimestampGutter, alignment: .leading)
+            Rectangle()
+                .fill(HaloTokens.Color.goldInk.color)
+                .frame(height: 1)
+        }
+        .padding(.vertical, HaloTokens.Spacing.xxs)
+        .listRowInsets(LedgerInsets.row)
+        .listRowSeparator(.hidden)
+        .selectionDisabled()
+        .accessibilityHidden(true)
+    }
 }
 
 /// A day header in the ledger: "Today", "Yesterday" or the weekday, and the short date on the trailing edge.
@@ -304,6 +329,21 @@ struct LedgerColumn: View {
                 HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.xxs) {
                     StatusGlyph(marker.status)
                     Text(marker.title)
+                }
+                .haloTextStyle(HaloTokens.Typography.caption)
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
+            } else if let phase = ledger.phase, phase != .writing, let words = DictationLedger.words(for: phase) {
+                // Writing is the motion in the row's slot; the rest say their phase. The recording dot is the
+                // ledger's only gold and never animates.
+                HStack(alignment: .center, spacing: HaloTokens.Spacing.xxs) {
+                    if phase == .recording {
+                        Circle()
+                            .fill(RowInk(token: HaloTokens.Color.goldInk))
+                            .frame(width: MeetingBarState.dotSize, height: MeetingBarState.dotSize)
+                    } else if case .failed = phase {
+                        StatusGlyph(.attention)
+                    }
+                    Text(words)
                 }
                 .haloTextStyle(HaloTokens.Typography.caption)
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))

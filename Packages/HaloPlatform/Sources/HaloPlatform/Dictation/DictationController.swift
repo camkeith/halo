@@ -415,6 +415,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The last speech-service step; the next session begins after it (add-speech-service K7).
     @ObservationIgnored private var serviceTail: Task<Void, Never>?
     /// The last queued insertion; results insert one at a time in session order (D7).
+    @ObservationIgnored private var fieldGroups = DictationFieldGroups()
     @ObservationIgnored private var insertionTail: Task<Void, Never>?
     @ObservationIgnored private var shownOutcome: DictationState?
     @ObservationIgnored private var outcomeTimer: Task<Void, Never>?
@@ -574,14 +575,23 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.pause)
     }
 
+    /// Record Meeting's shortcut (Option-Cmd-R by default): the app's meeting coordinator starts or stops a meeting
+    /// (add-meeting-capture D18). It fires even while dictation is suspended, because meetings are not dictation.
+    @ObservationIgnored public var onRecordMeeting: (@MainActor () -> Void)?
+
     /// A recorded shortcut fired (KeyboardShortcuts' always-on handlers, `DictationShortcuts.live.install`).
     public func shortcutPressed(_ action: ShortcutAction) {
+        if action == .recordMeeting {
+            onRecordMeeting?()
+            return
+        }
         guard !suspended else { return }
         switch action {
         case .toggleDictation: feed(.toggle)
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        case .recordMeeting: break  // handled above
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         }
     }
@@ -1160,7 +1170,7 @@ public struct InputEnvironment: Sendable, Equatable {
             }
             outcome = .cancelled
         }
-        historySettled(session, outcome)
+        historySettled(session, outcome, field: insertion?.confirmedField)
         if session.landedAt == nil { feed(.settled(session.number, outcome)) }
         logDone(session, outcome: outcome, insertion: insertion)
     }
@@ -1382,10 +1392,11 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// How a transcribed session ended.
-    private func historySettled(_ session: Session, _ outcome: DictationOutcome) {
+    private func historySettled(_ session: Session, _ outcome: DictationOutcome, field: DictationField? = nil) {
         guard session.journal == .transcribed else { return }
         session.journal = .ended
-        history.settled(session.id, outcome)
+        let group = fieldGroups.record(field, session: session.number)
+        history.settledWithFieldGroup(session.id, outcome, group)
     }
 
     /// A session with no words: its journaled audio is kept to transcribe later when `keepingAudio` (a failure),
@@ -1393,6 +1404,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func historyEnded(_ session: Session, keepingAudio: Bool) {
         guard session.journal == .recording else { return }
         session.journal = .ended
+        _ = fieldGroups.record(nil, session: session.number)
         if keepingAudio, session.journaled > 0 {
             history.untranscribed(session.id)
         } else {

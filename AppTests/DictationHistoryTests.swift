@@ -60,9 +60,9 @@ import Testing
             try await store.discardDictation(id: id)
         }
 
-        func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws {
+        func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode, fieldGroupID: UUID?) async throws {
             await enter("outcome")
-            try await store.setDictationOutcome(id: id, outcome)
+            try await store.setDictationOutcome(id: id, outcome, fieldGroupID: fieldGroupID)
         }
 
         func runRetention(at instant: Date) async throws {
@@ -108,6 +108,23 @@ import Testing
     }
 
     private static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    @Test func verifiedSettlementPersistsTheFieldGroup() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(fixture.store)
+        let id = UUID()
+        let group = UUID()
+        let sink = history.sink
+        sink.began(Self.start(id))
+        sink.audio(id, historySamples(16_000))
+        sink.transcribed(id, DictationHistoryText(transcript: historyTranscript("grouped words")))
+        sink.settledWithFieldGroup(id, .inserted(.verified), group)
+        await history.flush()
+        let row = try #require(try await fixture.store.dictationSummary(id: Self.key(id)))
+        #expect(row.fieldGroupID == group && row.outcome == .inserted)
+    }
 
     @Test func aSessionBecomesOneDoneDictation() async throws {
         let fixture = try await TemporaryStore()

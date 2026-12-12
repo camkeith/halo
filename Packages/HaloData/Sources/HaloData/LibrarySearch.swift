@@ -104,14 +104,30 @@ enum LibrarySearch {
         }
         var clauses: [String] = []
         var arguments: [(any DatabaseValueConvertible)?] = []
+        // A meeting matches on its title or on its spoken words (add-meeting-capture D6), so its text test is a set
+        // of meeting ids rather than one FTS table in FROM.
+        let meetings = kind == .meeting
         if let match = plan.match {
-            clauses.append("\(fts) MATCH ?")
-            arguments.append(match)
+            if meetings {
+                let (clause, values) = meetingMatch(match)
+                clauses.append("meeting.id IN (\(clause))")
+                arguments += values
+            } else {
+                clauses.append("\(fts) MATCH ?")
+                arguments.append(match)
+            }
         }
         if kind == .note { clauses.append("note.trashed_at IS NULL") }
+        if meetings { clauses.append("meeting.trashed_at IS NULL") }
         // A dictation still recording has no text yet (add-dictation-history D2).
         if kind == .dictation { clauses.append("dictation.state != 'recording'") }
         for negation in plan.negations {
+            if meetings {
+                let (clause, values) = meetingMatch(negation)
+                clauses.append("meeting.id NOT IN (\(clause))")
+                arguments += values
+                continue
+            }
             clauses.append("\(table).rowid NOT IN (SELECT rowid FROM \(fts) WHERE \(fts) MATCH ?)")
             arguments.append(negation)
         }
@@ -124,19 +140,51 @@ enum LibrarySearch {
             clauses.append("\(table).created_at >= ? AND \(table).created_at < ?")
             arguments += [StoreTime.string(from: range.start), StoreTime.string(from: range.end)]
         }
-        let from =
-            plan.match == nil ? "FROM \(table)" : "FROM \(fts) JOIN \(table) ON \(table).rowid = \(fts).rowid"
+        let ranked = plan.match != nil && !meetings
+        let from = ranked ? "FROM \(fts) JOIN \(table) ON \(table).rowid = \(fts).rowid" : "FROM \(table)"
         let wherePart = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
-        let excerpt = plan.match == nil ? "NULL" : "snippet(\(fts), -1, char(57344), char(57345), '…', 12)"
-        let order = (plan.match == nil ? "" : "bm25(\(fts)), ") + "\(table).created_at DESC, \(table).id DESC"
+        var excerpt = ranked ? "snippet(\(fts), -1, char(57344), char(57345), '…', 12)" : "NULL"
+        var excerptArguments: [(any DatabaseValueConvertible)?] = []
+        if meetings, let match = plan.match, !match.contains("{title}") {
+            // The first spoken match, as notes show their body's.
+            excerpt = """
+                (SELECT snippet(transcript_fts, -1, char(57344), char(57345), '…', 12) FROM transcript_fts \
+                JOIN transcript_segment AS segment ON segment.rowid = transcript_fts.rowid \
+                WHERE transcript_fts MATCH ? AND segment.meeting_id = meeting.id AND \(shownSegment) \
+                ORDER BY segment.start_ms LIMIT 1)
+                """
+            excerptArguments = [match]
+        }
+        let order = (ranked ? "bm25(\(fts)), " : "") + "\(table).created_at DESC, \(table).id DESC"
         let hits = """
             SELECT \(table).id AS id, \(table).created_at AS created_at, \(title) AS title, \(excerpt) AS excerpt \
             \(from)\(wherePart) ORDER BY \(order) LIMIT ?
             """
         return (
-            Statement(sql: hits, arguments: StatementArguments(arguments + [limit])),
+            Statement(sql: hits, arguments: StatementArguments(excerptArguments + arguments + [limit])),
             Statement(sql: "SELECT COUNT(*) \(from)\(wherePart)", arguments: StatementArguments(arguments))
         )
+    }
+
+    /// A segment search reads: the final pass, or live captions while that track has no final pass.
+    private static let shownSegment = """
+        (segment.pass = 'final' OR NOT EXISTS (SELECT 1 FROM transcript_segment AS final \
+        WHERE final.meeting_id = segment.meeting_id AND final.track = segment.track AND final.pass = 'final'))
+        """
+
+    /// The ids of meetings whose title or spoken words match `fts`. A title-only query (`title:`) cannot name the
+    /// transcript's column, so it searches titles alone.
+    private static func meetingMatch(_ fts: String) -> (String, [(any DatabaseValueConvertible)?]) {
+        let titles =
+            "SELECT meeting.id FROM meeting_fts JOIN meeting ON meeting.rowid = meeting_fts.rowid "
+            + "WHERE meeting_fts MATCH ?"
+        guard !fts.contains("{title}") else { return (titles, [fts]) }
+        let spoken = """
+            SELECT segment.meeting_id FROM transcript_fts \
+            JOIN transcript_segment AS segment ON segment.rowid = transcript_fts.rowid \
+            WHERE transcript_fts MATCH ? AND \(shownSegment)
+            """
+        return ("\(titles) UNION \(spoken)", [fts, fts])
     }
 
     private static func filterSQL(_ filter: SearchQuery.Filter, kind: SearchScope, calendar: Calendar)

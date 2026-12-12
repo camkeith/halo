@@ -11,7 +11,12 @@ import Testing
     private let v3Digest = "1efc486a5fd844fdd83f19db0b4c26224776b8a1292dac99e49e1fdf133bcf9d"
     private let v4Digest = "3b19bfa2f59a04d3be8fc1a49c298a18a6a0e2e4f1b1baa82d0d9a3145ac7e65"
     private let v5Digest = "653ba3c3bfcef9f08bd6b731cf669af85d6bffba625b5354eb74682d1962e8da"
-    private let identifiers = ["v1", "v2", "v3", "v4-library-views", "v5-personalization"]
+    private let meetingDigest = "3b8f4e931daf823213c480d962b2d396bb3cdadac96fc24678c3055060a10561"
+    private let migrationOrder = [
+        "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-meeting-capture",
+        "v10-dictation-field-groups", "v11-dictation-start-precision",
+    ]
+    private var identifiers: [String] { migrationOrder.sorted() }
     private let personalizationTables = [
         "dictionary_entry", "dictionary_alias", "vocabulary_tombstone", "learn_candidate", "snippet",
         "dictation_replacement",
@@ -38,6 +43,267 @@ import Testing
         #expect(hash == v3Digest)
     }
 
+    @Test func meetingCaptureTextMatchesThePin() throws {
+        let url = repoRoot().appending(
+            path: "Packages/HaloData/Sources/HaloData/Migrations/v6-meeting-capture.sql")
+        let data = try Data(contentsOf: url)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #expect(hash == meetingDigest)
+    }
+
+    @Test func dictationGroupingAndPrecisionMigrationsMatchTheirPins() throws {
+        let files = [
+            ("v10-dictation-field-groups", "3d0ab8ede23d7459bdb8e48d67e95193dd7cc9bdae29fd5be81e5266074357d9"),
+            ("v11-dictation-start-precision", "8071f0490b3d4add39edad0b34521e9678908762253b29474814822956360116"),
+        ]
+        for (name, pin) in files {
+            let url = repoRoot().appending(path: "Packages/HaloData/Sources/HaloData/Migrations/\(name).sql")
+            let hash = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
+            #expect(hash == pin)
+        }
+    }
+
+    @Test func v10TiesKeepTheirOrderAlongsidePreciseNewStarts() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v10-dictation-field-groups")
+        try await old.open()
+        let second = floor(Date().timeIntervalSinceReferenceDate)
+        let base = Date(timeIntervalSinceReferenceDate: second)
+        var oldIDs: [String] = []
+        for offset in [0.2, 0.8] {
+            let id = try await old.insertDictation(
+                rawText: "original", cleanedText: nil, bundleID: nil, createdAt: base.addingTimeInterval(offset))
+            oldIDs.append(id)
+        }
+        let group = UUID()
+        for id in oldIDs {
+            try await old.setDictationOutcome(id: try #require(UUID(uuidString: id)), .inserted, fieldGroupID: group)
+        }
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        let exact = try await store.insertDictation(rawText: "exact", cleanedText: nil, bundleID: nil, createdAt: base)
+        // The largest representable instant in this second must still use its original whole-second bucket.
+        let lastInstant = Date(timeIntervalSinceReferenceDate: (second + 1).nextDown)
+        let newest = try await store.insertDictation(
+            rawText: "precise", cleanedText: nil, bundleID: nil, createdAt: lastInstant)
+        let stamp = try await store.withDatabase { db in
+            try String.fetchOne(db, sql: "SELECT created_at FROM dictation WHERE id = ?", arguments: [newest])
+        }
+        #expect(stamp == StoreTime.string(from: base))
+        await store.close()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let rows = try await store.dictationSummaries(before: nil, limit: 10)
+        let expectedIDs = [newest] + (oldIDs + [exact]).sorted(by: >)
+        #expect(rows.map(\.id) == expectedIDs)
+        #expect(rows.map(\.createdAt) == [lastInstant, base, base, base])
+        #expect(try await store.dictation(id: newest)?.createdAt == lastInstant)
+        #expect(rows.filter { oldIDs.contains($0.id) }.allSatisfy { $0.fieldGroupID == group })
+        for (index, row) in rows.enumerated() {
+            let next = try await store.dictationSummaries(before: row, limit: 1)
+            #expect(next == Array(rows.dropFirst(index + 1).prefix(1)))
+        }
+    }
+
+    @Test func aV3StoreWithDictationsMigratesOnce() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v3")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == ["v1", "v2", "v3"])
+        let id = try await old.insertDictation(
+            rawText: "kept as it was", cleanedText: "Kept as it was.", bundleID: "com.apple.Notes", createdAt: Date())
+        let meeting = try await old.insertMeeting(title: "Before meetings", createdAt: Date())
+        let before = try await old.withDatabase { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
+                .map { row in row.databaseValues.map(\.description) }
+        }
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let after = try await store.withDatabase { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM dictation WHERE id = ?", arguments: [id])
+                .map { row in row.databaseValues.map(\.description) }
+        }
+        // Later migrations append two nullable fields and a zero timestamp fraction.
+        let v3Row = try #require(before)
+        let migratedRow = try #require(after)
+        #expect(Array(migratedRow.prefix(v3Row.count)) == v3Row)
+        #expect(Array(migratedRow.dropFirst(v3Row.count)) == ["NULL", "NULL", "0.0"])
+        let record = try #require(try await store.meeting(id: meeting))
+        #expect(record.state == .done)
+        #expect(record.title == "Before meetings")
+        #expect(record.othersCaptured == .unknown)
+        #expect(!record.inPerson)
+        await store.close()
+
+        let again = fixture.store()
+        try await again.open()
+        #expect(try await again.migrationIdentifiers() == identifiers)
+        let count = try await again.withDatabase { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")
+        }
+        #expect(count == 1)
+    }
+
+    @Test func meetingTablesAndTriggerExist() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let names = try await store.withDatabase { db in
+            try String.fetchSet(db, sql: "SELECT name FROM sqlite_master")
+        }
+        for name in ["meeting_span", "transcript_segment", "transcript_fts", "meeting_journal_ad"] {
+            #expect(names.contains(name))
+        }
+        let columns = try await store.withDatabase { db in
+            try Row.fetchAll(db, sql: "PRAGMA table_info(meeting)").map { row -> String in row["name"] }
+        }
+        for column in [
+            "state", "source_app", "in_person", "calendar_series_key", "occurrence_date", "others_captured",
+            "auto_stop_reason", "trashed_at", "language", "duration_ms", "final_engine", "final_ms",
+            "final_stopped_ms", "speaker_others",
+        ] {
+            #expect(columns.contains(column))
+        }
+        let recording = try await store.withDatabase { db in
+            try Row.fetchAll(db, sql: "PRAGMA table_info(recording)").map { row -> String in row["name"] }
+        }
+        #expect(recording.contains("track"))
+        #expect(recording.contains("start_offset_ms"))
+    }
+
+    /// Spec "Secure delete": a deleted segment's text is gone from the FTS shadow tables.
+    @Test func aDeletedSegmentLeavesNoTextInTheShadowTables() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let token = "halosegment\(UUID().uuidString.prefix(8).lowercased())"
+        let meeting = try await store.insertMeeting(title: nil, createdAt: Date())
+        try await store.insertLiveSegments(
+            meetingID: meeting, track: .others,
+            segments: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "said \(token) once")], onSpeakers: false)
+        #expect(try await store.search(.meeting, query: token) == [meeting])
+        try await store.withWrite { db in
+            try db.execute(sql: "DELETE FROM transcript_segment WHERE meeting_id = ?", arguments: [meeting])
+        }
+        _ = try await store.walTruncateCounts()
+        let shadow = try await store.withDatabase { db -> [Data] in
+            let tables = try String.fetchAll(
+                db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'transcript_fts_%'")
+            var blobs: [Data] = []
+            for table in tables {
+                for row in try Row.fetchAll(db, sql: "SELECT * FROM \"\(table)\"") {
+                    for index in 0..<row.count {
+                        let value: DatabaseValue = row[index]
+                        switch value.storage {
+                        case .blob(let data): blobs.append(data)
+                        case .string(let text): blobs.append(Data(text.utf8))
+                        default: break
+                        }
+                    }
+                }
+            }
+            return blobs
+        }
+        #expect(!shadow.isEmpty)
+        #expect(!contains(Data(token.utf8), in: shadow))
+        #expect(!contains(Data(token.utf8), in: try await decryptedPages(store)))
+    }
+
+    /// A Debug library migrated by this change before it took the name `v6-meeting-capture` (as
+    /// `v4-meeting-capture`, without `v4-library-views`) opens: the library and personalization tables are added,
+    /// the meeting migration is not run again, and its former name is replaced.
+    @Test func aLibraryWithTheFormerMeetingMigrationNameOpens() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v3")
+        try await old.open()
+        let sql = try String(
+            contentsOf: repoRoot().appending(
+                path: "Packages/HaloData/Sources/HaloData/Migrations/v6-meeting-capture.sql"),
+            encoding: .utf8)
+        try await old.withWrite { db in
+            try db.execute(sql: sql)
+            try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v4-meeting-capture')")
+        }
+        let meeting = try await old.insertMeeting(title: "Before the merge", createdAt: Date())
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let names = try await store.withDatabase { db in
+            try String.fetchSet(db, sql: "SELECT identifier FROM grdb_migrations")
+        }
+        #expect(!names.contains("v4-meeting-capture"))
+        #expect(try await store.meeting(id: meeting)?.title == "Before the merge")
+        let tables = try await store.withDatabase { db in
+            try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        #expect(tables.isSuperset(of: ["folder", "tag", "note_tag", "transcript_segment", "meeting_span"]))
+        #expect(tables.isSuperset(of: personalizationTables))
+        await store.close()
+    }
+
+    /// A Debug library migrated by this change as `v5-meeting-capture` (after `v4-library-views`, before
+    /// add-personalization took v5) opens: the personalization tables are added, the meeting migration is not run
+    /// again, and its former name is replaced.
+    @Test func aLibraryWithTheV5MeetingMigrationNameOpens() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
+        try await old.open()
+        let sql = try String(
+            contentsOf: repoRoot().appending(
+                path: "Packages/HaloData/Sources/HaloData/Migrations/v6-meeting-capture.sql"),
+            encoding: .utf8)
+        try await old.withWrite { db in
+            try db.execute(sql: sql)
+            try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v5-meeting-capture')")
+        }
+        let meeting = try await old.insertMeeting(title: "Before personalization", createdAt: Date())
+        await old.close()
+
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let names = try await store.withDatabase { db in
+            try String.fetchSet(db, sql: "SELECT identifier FROM grdb_migrations")
+        }
+        #expect(!names.contains("v5-meeting-capture"))
+        #expect(try await store.meeting(id: meeting)?.title == "Before personalization")
+        let tables = try await store.withDatabase { db in
+            try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        #expect(tables.isSuperset(of: personalizationTables))
+        #expect(tables.isSuperset(of: ["transcript_segment", "meeting_span"]))
+        await store.close()
+    }
+
+    /// A library migrated by develop (through `v4-library-views`) gains the personalization and meeting tables.
+    @Test func aLibraryViewsStoreGainsTheMeetingTables() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(4)))
+        await old.close()
+        let store = fixture.store()
+        try await store.open()
+        #expect(try await store.migrationIdentifiers() == identifiers)
+        let meeting = try await store.insertMeeting(title: "After", createdAt: Date())
+        #expect(try await store.meeting(id: meeting)?.state == .done)
+        await store.close()
+    }
+
     @Test func v4TextMatchesThePin() throws {
         let url = repoRoot().appending(
             path: "Packages/HaloData/Sources/HaloData/Migrations/v4-library-views.sql")
@@ -61,7 +327,7 @@ import Testing
         defer { fixture.remove() }
         let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
         try await old.open()
-        #expect(try await old.migrationIdentifiers() == Array(identifiers.dropLast()))
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(4)))
         let id = try await old.insertDictation(
             rawText: "before personalization", cleanedText: "Before personalization.", bundleID: nil,
             createdAt: Date())
@@ -80,6 +346,75 @@ import Testing
         #expect(counts == Array(repeating: 0, count: tables.count))
         // The rebuilt index still finds text stored before the migration.
         #expect(try await store.search(.dictation, query: "personalization") == [id])
+    }
+
+    @Test func aPopulatedV5StoreMigratesToMeetingCaptureWithoutReplayingRows() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v5-personalization")
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(migrationOrder.prefix(5)))
+        let dictationID = try await old.insertDictation(
+            rawText: "a rough transcript", cleanedText: "A cleaned transcript.", bundleID: "com.apple.Notes",
+            createdAt: Date())
+        try await old.setCorrectedText(id: dictationID, text: "The synthetic blueshift dictation.")
+        _ = try await old.addWord(term: "Halocline", aliases: ["halo cline"], starred: true)
+        _ = try await old.addSnippet(trigger: "fixture signoff", expansion: "Thanks from the migration fixture.")
+        let meetingID = try await old.insertMeeting(title: "Planning session", createdAt: Date())
+        let dictation = try #require(try await old.dictation(id: dictationID))
+        let dictionary = try await old.dictionaryEntries()
+        let aliases = try await old.aliases()
+        let snippets = try await old.snippets()
+        try #require(dictionary.count == 1)
+        try #require(aliases.count == 1)
+        try #require(snippets.count == 1)
+        #expect(try await old.search(.dictation, query: "blueshift") == [dictationID])
+        await old.close()
+
+        let header = try Data(contentsOf: fixture.databaseURL).prefix(16)
+        #expect(header.count == 16)
+        #expect(header != Data("SQLite format 3\u{0}".utf8))
+
+        let upgraded = fixture.store()
+        try await upgraded.open()
+        #expect(try await upgraded.migrationIdentifiers() == identifiers)
+        let appliedOrder = try await upgraded.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(appliedOrder == migrationOrder)
+        #expect(try await upgraded.search(.meeting, query: "planning") == [meetingID])
+        let meeting = try #require(try await upgraded.meeting(id: meetingID))
+        #expect(meeting.title == "Planning session")
+        #expect(meeting.state == .done)
+        try await upgraded.insertLiveSegments(
+            meetingID: meetingID, track: .others,
+            segments: [MeetingSegmentDraft(startMs: 0, endMs: 900, text: "Discuss the periscope.")], onSpeakers: false)
+        #expect(try await upgraded.search(.meeting, query: "periscope") == [meetingID])
+        let segments = try await upgraded.meetingSegments(id: meetingID)
+        try #require(segments.count == 1)
+        await upgraded.close()
+
+        let reopened = fixture.store()
+        try await reopened.open()
+        #expect(try await reopened.migrationIdentifiers() == identifiers)
+        #expect(try await reopened.dictation(id: dictationID) == dictation)
+        #expect(try await reopened.search(.dictation, query: "blueshift") == [dictationID])
+        #expect(try await reopened.dictionaryEntries() == dictionary)
+        #expect(try await reopened.aliases() == aliases)
+        #expect(try await reopened.snippets() == snippets)
+        #expect(try await reopened.meeting(id: meetingID) == meeting)
+        #expect(try await reopened.search(.meeting, query: "planning") == [meetingID])
+        #expect(try await reopened.search(.meeting, query: "periscope") == [meetingID])
+        #expect(try await reopened.meetingSegments(id: meetingID) == segments)
+        let counts = try await reopened.withDatabase { db in
+            try [
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation"),
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM meeting"),
+                Int.fetchOne(db, sql: "SELECT COUNT(*) FROM transcript_segment"),
+            ]
+        }
+        #expect(counts == [1, 1, 1])
+        await reopened.close()
     }
 
     @Test func anEmptyKeyFailsItsCheck() async throws {
@@ -149,6 +484,10 @@ import Testing
         let second = fixture.store()
         try await second.open()
         #expect(try await second.migrationIdentifiers() == identifiers)
+        let appliedOrder = try await second.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(appliedOrder == migrationOrder)
         #expect(try await second.dictationRawText(id: id) == "once")
         let count = try await second.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation")

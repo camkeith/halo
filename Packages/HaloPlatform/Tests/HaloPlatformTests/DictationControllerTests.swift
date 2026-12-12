@@ -46,6 +46,16 @@ struct DictationControllerTests {
 
     // MARK: Signals and states
 
+    @Test func recordMeetingShortcutGoesToTheMeetingHandlerEvenWhenSuspended() {
+        var presses = 0
+        controller.onRecordMeeting = { presses += 1 }
+        controller.shortcutPressed(.recordMeeting)
+        controller.suspended = true
+        controller.shortcutPressed(.recordMeeting)
+        #expect(presses == 2)
+        #expect(controller.state == .idle)
+    }
+
     @Test func cancelFromMenuEndsTheSession() async {
         controller.startListening()
         rig.fnDown()
