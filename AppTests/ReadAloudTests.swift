@@ -49,7 +49,7 @@ import Testing
         let store = fixture.store
         try await store.createConversation(id: chat.id, firstVersion: version, attachments: [], at: now)
         let id = try await store.beginReply(versionID: version.id, at: now)
-        let body = "There are **24** trees[7] and 12 birds.\n\n3. Keep `[7]` in code."
+        let body = "There are **24 trees[7]** and 12 birds.\n\n3. Keep `[7]` in code."
         final class Voices { var languages = ["en": "fixture.en"] }
         let voices = Voices()
         var spoken: [String] = []

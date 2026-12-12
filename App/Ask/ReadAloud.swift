@@ -29,9 +29,19 @@ import Observation
         self.start = start
     }
 
+    private static var installedVoices: [AVSpeechSynthesisVoice]?
+    private static let voiceChanges = NotificationCenter.default.addObserver(
+        forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+        Task { @MainActor in installedVoices = nil }
+    }
+
     private static func installedVoice(for language: String) -> String? {
+        _ = voiceChanges
+        let inventory = installedVoices ?? AVSpeechSynthesisVoice.speechVoices()
+        installedVoices = inventory
         let primary = Locale.Language(identifier: language).languageCode
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter {
+        let voices = inventory.filter {
             Locale.Language(identifier: $0.language).languageCode == primary
         }
         guard !voices.isEmpty else { return nil }
@@ -45,11 +55,12 @@ import Observation
 
     func reply(versionID: String, blocks: [AskBlockInput]) -> Reply? {
         func prose(_ runs: [AskRunInput]) -> String {
-            let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-            return runs.compactMap { run -> String? in
+            let text = runs.compactMap { run -> String? in
                 guard case .text(let value) = run else { return nil }
-                return (try? AttributedString(markdown: value, options: options)).map { String($0.characters) } ?? value
+                return value
             }.joined()
+            let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            return (try? AttributedString(markdown: text, options: options)).map { String($0.characters) } ?? text
         }
         let text = blocks.map { block in
             switch block {
