@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Presents Calendar details and overflow at their originating control.
 @MainActor final class CalendarPopoverController: NSObject, NSPopoverDelegate {
-    private let popover = NSPopover()
+    private let popover: NSPopover
     private var monitor: Any?
     private var onClose: (() -> Void)?
     private var afterClose: (() -> Void)?
@@ -16,6 +16,11 @@ import SwiftUI
     private final class KeyboardRoot<Content: View>: NSHostingView<Content> {
         override var acceptsFirstResponder: Bool { true }
         override func becomeFirstResponder() -> Bool { true }
+    }
+
+    init(popover: NSPopover = NSPopover()) {
+        self.popover = popover
+        super.init()
     }
 
     isolated deinit { stopMonitoring() }
@@ -187,7 +192,7 @@ import SwiftUI
 
 /// Serializes Calendar popovers without waiting for a SwiftUI update to dismiss them.
 @MainActor final class CalendarPopoverCoordinator {
-    private let presenter = CalendarPopoverController()
+    private let presenter: CalendarPopoverController
     private let datePicker: (any CalendarDatePickerProvider)?
     private let router: (any CalendarLinkRouter)?
     private weak var eventAnchor: NSView?
@@ -217,11 +222,13 @@ import SwiftUI
 
     init(
         datePicker: (any CalendarDatePickerProvider)? = nil, router: (any CalendarLinkRouter)? = nil,
-        keyboardNavigation: @escaping () -> Bool = { NSApp.isFullKeyboardAccessEnabled }
+        keyboardNavigation: @escaping () -> Bool = { NSApp.isFullKeyboardAccessEnabled },
+        popover: NSPopover = NSPopover()
     ) {
         self.keyboardNavigation = keyboardNavigation
         self.datePicker = datePicker
         self.router = router
+        presenter = CalendarPopoverController(popover: popover)
     }
 
     func blockActions(for key: OccurrenceKey, in model: CalendarModel) -> [CalendarEventActions.Item] {
