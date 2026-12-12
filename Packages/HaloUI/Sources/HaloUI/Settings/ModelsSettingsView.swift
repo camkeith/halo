@@ -69,6 +69,9 @@ public struct ModelsSettingsView: View {
             }
             if let title = state.downloadTitle {
                 Section {
+                    if let notice = state.downloadNotice {
+                        SettingsLine(text: notice)
+                    }
                     Button(title) { actions.downloadSelected() }
                         .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                         .disabled(!state.downloadEnabled)

@@ -1,0 +1,89 @@
+diff --git a/mlx/backend/metal/allocator.cpp b/mlx/backend/metal/allocator.cpp
+index c15bf3bdf..dc8638820 100644
+--- a/mlx/backend/metal/allocator.cpp
++++ b/mlx/backend/metal/allocator.cpp
+@@ -91,6 +91,7 @@ size_t MetalAllocator::set_memory_limit(size_t limit) {
+ };
+ 
+ size_t MetalAllocator::get_memory_limit() {
++  std::unique_lock lk(mutex_);
+   return block_limit_;
+ }
+ 
+@@ -126,7 +127,7 @@ Buffer MetalAllocator::malloc(size_t size) {
+   std::unique_lock lk(mutex_);
+   MTL::Buffer* buf = buffer_cache_.reuse_from_cache(size);
+   if (!buf) {
+-    size_t mem_required = get_active_memory() + get_cache_memory() + size;
++    size_t mem_required = active_memory_ + buffer_cache_.cache_size() + size;
+ 
+     auto pool = metal::new_scoped_memory_pool();
+ 
+@@ -166,10 +167,10 @@ Buffer MetalAllocator::malloc(size_t size) {
+   peak_memory_ = std::max(peak_memory_, active_memory_);
+ 
+   // Maintain the cache below the requested limit
+-  if (get_cache_memory() > max_pool_size_) {
++  if (buffer_cache_.cache_size() > max_pool_size_) {
+     auto pool = metal::new_scoped_memory_pool();
+     num_resources_ -= buffer_cache_.release_cached_buffers(
+-        get_cache_memory() - max_pool_size_);
++        buffer_cache_.cache_size() - max_pool_size_);
+   }
+ 
+   return Buffer{static_cast<void*>(buf)};
+@@ -188,7 +189,7 @@ void MetalAllocator::free(Buffer buffer) {
+   }
+   std::unique_lock lk(mutex_);
+   active_memory_ -= buf->length();
+-  if (get_cache_memory() < max_pool_size_) {
++  if (buffer_cache_.cache_size() < max_pool_size_) {
+     buffer_cache_.recycle_to_cache(buf);
+   } else {
+     num_resources_--;
+diff --git a/mlx/backend/metal/allocator.h b/mlx/backend/metal/allocator.h
+index 5e177b3d3..01126901e 100644
+--- a/mlx/backend/metal/allocator.h
++++ b/mlx/backend/metal/allocator.h
+@@ -25,9 +25,11 @@ class MetalAllocator : public allocator::Allocator {
+   virtual void release(Buffer buffer) override;
+ 
+   size_t get_active_memory() {
++    std::unique_lock lk(mutex_);
+     return active_memory_;
+   };
+   size_t get_peak_memory() {
++    std::unique_lock lk(mutex_);
+     return peak_memory_;
+   };
+   void reset_peak_memory() {
+@@ -35,6 +37,7 @@ class MetalAllocator : public allocator::Allocator {
+     peak_memory_ = 0;
+   };
+   size_t get_cache_memory() {
++    std::unique_lock lk(mutex_);
+     return buffer_cache_.cache_size();
+   };
+   size_t set_cache_limit(size_t limit);
+diff --git a/mlx/scheduler.h b/mlx/scheduler.h
+index c94044a79..bad311c73 100644
+--- a/mlx/scheduler.h
++++ b/mlx/scheduler.h
+@@ -124,7 +124,7 @@ class Scheduler {
+   }
+ 
+   int n_active_tasks() const {
+-    return n_active_tasks_;
++    return n_active_tasks_.load();
+   }
+ 
+   void wait_for_one() {
+@@ -153,7 +153,7 @@ class Scheduler {
+   }
+ 
+  private:
+-  int n_active_tasks_;
++  std::atomic<int> n_active_tasks_;
+   std::vector<StreamThread*> threads_;
+   std::vector<Stream> streams_;
+   std::unordered_map<Device::DeviceType, Stream> default_streams_;
