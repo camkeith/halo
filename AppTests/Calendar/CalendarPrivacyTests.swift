@@ -204,17 +204,32 @@ import Testing
         try #require(await eventually { section.searchSnapshot == nil })
         #expect(model.presentedEventDetail == nil)
 
-        let log = try OSLogStore(scope: .currentProcessIdentifier)
         let predicate = NSPredicate(format: "subsystem == %@", HaloLog.subsystem)
         var messages: [OSLogEntryLog] = []
+        var sawAccess = false
+        var sawFetch = false
+        var readError: String?
+        let logDeadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            do {
+                // An OSLogStore covers a fixed range. Reopen it to see entries that reached the store later.
+                let log = try OSLogStore(scope: .currentProcessIdentifier)
+                let entries = try log.getEntries(at: log.position(date: loggedAfter), matching: predicate)
+                messages = entries.compactMap { $0 as? OSLogEntryLog }.filter { $0.date >= loggedAfter }
+                sawAccess = messages.contains { $0.composedMessage == "calendar access state=fullAccess" }
+                sawFetch = messages.contains { $0.composedMessage.hasPrefix("calendar fetch events=2 ") }
+                readError = nil
+                if sawAccess && sawFetch { break }
+            } catch {
+                let failure = error as NSError
+                readError = "\(failure.domain) (\(failure.code))"
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < logDeadline
         try #require(
-            await eventually {
-                messages =
-                    ((try? log.getEntries(at: log.position(date: loggedAfter), matching: predicate))
-                    ?? AnySequence([])).compactMap { $0 as? OSLogEntryLog }.filter { $0.date >= loggedAfter }
-                return messages.contains { $0.composedMessage.hasPrefix("calendar fetch events=2 ") }
-                    && messages.contains { $0.composedMessage == "calendar access state=fullAccess" }
-            }, "The unified log must contain this fixture's Calendar activity.")
+            sawAccess && sawFetch,
+            "The unified log must contain this fixture's Calendar activity. Access \(sawAccess), fetch \(sawFetch), read error \(readError ?? "none")."
+        )
         #expect(!messages.contains { $0.composedMessage.contains(marker) })
         let calendarLines = messages.filter { $0.category == "calendar" }.map(\.composedMessage)
         let forms = try [
