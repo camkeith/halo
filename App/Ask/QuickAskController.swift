@@ -24,7 +24,7 @@ import SwiftUI
     private(set) var isPresented = false
     private var summons = 0
     var onboardingPlaceholder: String? {
-        summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil
+        chatID == nil && summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil
     }
     private var display: Display?
     private(set) var composerHeight: CGFloat = 0
