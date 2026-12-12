@@ -160,20 +160,10 @@ BENCH_LIMIT ?=
 BENCH_CLEANUP ?= 1
 BENCH_RUN := $(or $(BENCH_RUN),$(shell date -u +%Y%m%dT%H%M%SZ))
 bench:
-	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	@mkdir -p build/bench
-	$(PYTHON) -I -c 'import json, sys; a = sys.argv; json.dump({"sets": a[1].split(), "engine": a[2], "variant": a[3], \
-		"limit": int(a[4]) if a[4] else None, "run": a[5], "commit": a[6], "cleanup": a[7] != "0"}, \
-		open("build/bench/plan.json", "w"))' "$(BENCH_SETS)" "$(BENCH_ENGINE)" "$(BENCH_VARIANT)" "$(BENCH_LIMIT)" \
-		"$(BENCH_RUN)" "$$(git rev-parse HEAD)" "$(BENCH_CLEANUP)"
-	@identity=$$(Scripts/dev-signing.sh identity $(CONFIG)) || exit 1; \
-	echo "signing: $${identity:-ad hoc}"; \
-	if [ "$$(cat $(SIGNER_STAMP) 2>/dev/null)" != "$${identity:-adhoc}" ]; then rm -rf $(APP)/Contents/XPCServices; fi; \
-	set -x; rm -rf build/Bench.xcresult; \
-	TEST_RUNNER_HALO_BENCH=1 nice -n 10 xcodebuild test $(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O \
-		-only-testing:HaloSpeechEngineTests/AsrBenchTests -resultBundlePath build/Bench.xcresult \
-		$${identity:+CODE_SIGN_IDENTITY=$$identity CODE_SIGN_STYLE=Manual} && echo "$${identity:-adhoc}" > $(SIGNER_STAMP)
-	$(PYTHON) -I Evals/asr-bench/bench.py score build/bench/runs/$(BENCH_RUN)
+	@echo "Benchmark output: build/bench/runs/$(BENCH_RUN)"
+	TEST_RUNNER_HALO_BENCH=1 nice -n 10 $(PYTHON) -I Scripts/prepare-mlx-build.py bench "$(CONFIG)" "$(DERIVED)" \
+		"$(BENCH_SETS)" "$(BENCH_ENGINE)" "$(BENCH_VARIANT)" "$(BENCH_LIMIT)" "$(BENCH_RUN)" "$(BENCH_CLEANUP)" \
+		$(XCODEBUILD_FLAGS) SWIFT_OPTIMIZATION_LEVEL=-O -only-testing:HaloSpeechEngineTests/AsrBenchTests
 
 # The scorer's offline selftest: normalizer and aligner parity, scoring, comparison and publish refusals on committed
 # fixtures; standard library only, no network, models or datasets (D13). CI runs it.
