@@ -206,6 +206,7 @@ import SwiftUI
     private var dictationPositioning: NSView?
     private var singletonDictationID: String?
     private var singletonDictationPeriod: CalendarPeriod?
+    private var singletonDictationAnchor: CalendarAnchor?
     private var dictationAnchors: [String: CalendarAnchor] = [:]
     private var dictationCluster: CalendarDictationCluster?
     private let keyboardNavigation: () -> Bool
@@ -272,10 +273,14 @@ import SwiftUI
 
     func unregisterDictationAnchor(_ anchor: CalendarAnchor, for id: String, in model: CalendarModel) {
         if dictationAnchors[id] === anchor { dictationAnchors[id] = nil }
-        if singletonDictationID == id, singletonDictationPeriod == model.period,
-            model.openPopover == .halo(.dictation, id), dictation(id, in: model) == nil,
-            dictationPositioning?.window != nil
-        {
+        if singletonDictationID == id, singletonDictationAnchor === anchor {
+            if singletonDictationPeriod == model.period,
+                model.openPopover == .halo(.dictation, id), dictation(id, in: model) == nil,
+                dictationPositioning?.window != nil
+            {
+                return
+            }
+            presenter.close(immediately: true)
             return
         }
         dismissDictation(at: anchor.view)
@@ -472,7 +477,7 @@ import SwiftUI
 
     func followWeekViewport(in clip: NSClipView, model: CalendarModel, calendar: Calendar) {
         if let id = singletonDictationID, let anchor = dictationAnchor, anchor.isDescendant(of: clip) {
-            followDictation(id, in: model, at: anchor)
+            followDictation(id, in: model, at: anchor, clip: clip)
             return
         }
         guard model.period.view == .week, model.service.access == .fullAccess,
@@ -582,6 +587,7 @@ import SwiftUI
                 dictationPositioning = nil
                 singletonDictationID = nil
                 singletonDictationPeriod = nil
+                singletonDictationAnchor = nil
                 dictationAnchor = nil
                 if model?.openPopover == target { model?.openPopover = nil }
             })
@@ -590,21 +596,37 @@ import SwiftUI
             dictationPositioning = positioning
             singletonDictationID = item.id
             singletonDictationPeriod = period
+            singletonDictationAnchor = dictationAnchors[item.id].flatMap { $0.view === anchor ? $0 : nil }
             model.openPopover = target
         } else {
             positioning.removeFromSuperview()
         }
     }
 
-    func followDictation(_ id: String, in model: CalendarModel, at anchor: NSView) {
-        let visible = anchor.bounds.intersection(anchor.visibleRect)
+    func followDictation(_ id: String, in model: CalendarModel, at anchor: NSView, clip: NSClipView? = nil) {
         guard singletonDictationID == id, singletonDictationPeriod == model.period,
             model.openPopover == .halo(.dictation, id), dictation(id, in: model) != nil,
             let positioning = dictationPositioning, let root = positioning.superview,
-            anchor.window != nil, anchor.window === root.window, !visible.isEmpty
+            let window = root.window, anchor.window === window
         else { return }
+        let frame: CGRect
+        if let clip = clip ?? anchor.enclosingScrollView?.contentView {
+            let viewport = clip.convert(clip.visibleRect, to: root)
+            guard viewport.width > TimeGutterView.width, !viewport.isEmpty else { return }
+            frame =
+                PopoverPlacement(
+                    anchor: .gridItem(anchor.convert(anchor.bounds, to: root)), visibleRect: viewport,
+                    leadingInset: TimeGutterView.width, topInset: 0, isFlipped: root.isFlipped,
+                    viewOnScreen: window.convertToScreen(root.convert(root.bounds, to: nil)),
+                    screens: NSScreen.screens.map(\.visibleFrame), popoverWidth: 320
+                ).rect
+        } else {
+            let visible = anchor.bounds.intersection(anchor.visibleRect)
+            guard !visible.isEmpty else { return }
+            frame = anchor.convert(visible, to: root)
+        }
         dictationAnchor = anchor
-        let frame = anchor.convert(visible, to: root)
+        if let registered = dictationAnchors[id], registered.view === anchor { singletonDictationAnchor = registered }
         if positioning.frame != frame {
             positioning.frame = frame
             presenter.reposition(beside: positioning, kind: .gridItem)
@@ -647,7 +669,7 @@ import SwiftUI
     }
 
     func dismissDictation(at anchor: NSView?) {
-        guard let anchor, dictationAnchor === anchor else { return }
+        guard let anchor, dictationAnchor === anchor || singletonDictationAnchor?.view === anchor else { return }
         presenter.close(immediately: true)
     }
 
