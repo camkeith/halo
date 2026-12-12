@@ -187,6 +187,12 @@ import Testing
             }
         }
         let focusGrid = DayStripScrollView(frame: .zero)
+        // The mounted grid accepts focus when its selection action is available.
+        focusGrid.openSelection = { [weak model, weak popovers] in
+            guard let model, let popovers else { return false }
+            if model.period.view == .day { return popovers.focusDayLedger(in: model) }
+            return popovers.openSelectedWeekEvent(in: model, calendar: calendar, beforeOpen: {})
+        }
         root.addSubview(focusGrid)
         popovers.weekGrid = focusGrid
         let originalSubviews = root.subviews
