@@ -83,6 +83,7 @@ public enum LibraryShortcuts {
     public static let searchLibrary = KeyChord("f", [.shift, .command])
     public static let back = KeyChord("[", .command)
     public static let askAboutThis = KeyChord("j", .command)
+    public static let copyAnswer = KeyChord("c", [.shift, .command])
     public static let newAskChat = KeyChord("n", [.option, .command])
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
@@ -143,7 +144,7 @@ public enum LibraryShortcuts {
         add(KeyChord("m", [.shift, .command]), "Choose Model", askOwner, .reserved)
         add(KeyChord("a", [.shift, .command]), "Attach Files", askOwner, .reserved)
         add(KeyChord(".", .command), "Stop Reply", askOwner, .reserved)
-        add(KeyChord("c", [.shift, .command]), "Copy Answer", askOwner, .reserved)
+        add(copyAnswer, "Copy Answer", askOwner, ask)
         add(KeyChord(KeyChord.returnKey, .command), "Send Now", askOwner, .reserved)
         add(KeyChord(KeyChord.downArrow, .command), "Jump to Latest", askOwner, ask, .view)
 

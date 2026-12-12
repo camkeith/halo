@@ -140,6 +140,131 @@ import Testing
         #expect(attempts.count == 6 && board.changeCount == afterCopy && announcements.count == 3)
     }
 
+    @Test(arguments: [false, true]) func copyAnswerShortcutUsesOnlyTheKeyHostsFocusedOrVisibleReply(quick: Bool)
+        async throws
+    {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let chatID = UUID().uuidString
+        let answers = ["# Older **answer**", "Later answer", ""]
+        var previous: String?
+        for (index, answer) in answers.enumerated() {
+            // Separate the two eligible replies by more than one viewport.
+            let question = index == 1 ? String(repeating: "Line of the second question.\n", count: 80) : "Question"
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: question, sentAt: .now, lookIn: .init(shipped: [.chats]))
+            if let previous {
+                try await store.appendTurn(
+                    conversationID: chatID, parentVersionID: previous, version: version, attachments: [])
+            } else {
+                try await store.createConversation(
+                    id: chatID, firstVersion: version, attachments: [], at: version.sentAt)
+            }
+            let replyID = try await store.beginReply(versionID: version.id, at: version.sentAt)
+            try await store.finishReply(
+                id: replyID, state: .done, text: answer, modelID: HardwareModelTiers.qwen4B, durationMs: 1, sources: [],
+                at: .now)
+            previous = version.id
+        }
+
+        let board = NSPasteboard(name: .init("halo-ask-shortcut-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        var attempts: [String] = []
+        var accepts = false
+        var announcements: [String] = []
+        weak var keyed: NSWindow?
+        let session = AskSession(
+            store: store, runner: AskRunner(store: store, service: NoGeneration(), tier: .essentials),
+            writeToPasteboard: { text in
+                attempts.append(text)
+                guard accepts else { return false }
+                board.clearContents()
+                return board.setString(text, forType: .string)
+            }, isKeyWindow: { $0 === keyed }, announceCopy: { announcements.append($0) })
+        session.draft = "Selected draft"
+        let host = try await mount(session, store: store, chatID: chatID, quick: quick)
+        defer { host.close() }
+        let window = host.window
+        let content = try #require(window.contentView)
+        func moreButtons() -> [NSButton] {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSButton }.filter {
+                $0.identifier?.rawValue == "More"
+            }.sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }
+        }
+        try await waitUntil { moreButtons().count == answers.count }
+        let more = moreButtons()
+        let firstCopy = try #require(
+            more[0].superview?.subviews.compactMap { $0 as? NSButton }.first {
+                $0.identifier?.rawValue == "Copy"
+            })
+        let originalGlyph = try glyph(firstCopy)
+        let pane = try #require(allViews(in: content).compactMap { $0 as? AskThreadView }.first)
+        let composer = try #require(allViews(in: content).compactMap { $0 as? AskComposerTextView }.first)
+        let menu = withAppMenusKept { MainMenu.make(registry: .shipping) }
+        let ask = try #require(menu.item(withTitle: "Ask")?.submenu)
+        let item = try #require(ask.item(withTitle: "Copy Answer"))
+        #expect(item.target == nil)
+        #expect(item.keyEquivalent == "c" && item.keyEquivalentModifierMask == [.shift, .command])
+        let ordinary = try #require(menu.item(withTitle: "Edit")?.submenu?.item(withTitle: "Copy"))
+        #expect(ordinary.action == #selector(NSText.copy(_:)) && ordinary.keyEquivalentModifierMask == .command)
+        let panel = window as? QuickAskPanel
+        let target: any NSMenuItemValidation
+        if let panel { target = panel } else { target = try #require(window.delegate as? MainWindowController) }
+        let selector = try #require(item.action)
+        let event = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.shift, .command], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "C", charactersIgnoringModifiers: "C",
+                isARepeat: false, keyCode: 8))
+        func dispatch() -> Bool {
+            if let panel { return panel.performKeyEquivalent(with: event) }
+            // The inactive test host cannot receive the system menu's key-equivalent dispatch.
+            guard target.validateMenuItem(item) else { return false }
+            return NSApp.sendAction(selector, to: target, from: item)
+        }
+        try #require(window.makeFirstResponder(more[0]))
+        #expect(!target.validateMenuItem(item))
+        keyed = window
+        try #require(target.validateMenuItem(item))
+        let beforeRefusal = board.changeCount
+        try #require(dispatch())
+        #expect(attempts == [answers[0]] && announcements.isEmpty && board.changeCount == beforeRefusal)
+        #expect(try glyph(firstCopy) == originalGlyph)
+        accepts = true
+        try #require(dispatch())
+        content.layoutSubtreeIfNeeded()
+        #expect(board.string(forType: .string) == answers[0] && announcements == ["Copied"])
+        #expect(try glyph(firstCopy) != originalGlyph)
+
+        try #require(window.makeFirstResponder(composer))
+        let selection = NSRange(location: 0, length: 8)
+        composer.setSelectedRange(selection)
+        pane.contentView.scroll(to: .zero)
+        try #require(dispatch())
+        #expect(attempts.last == answers[0])
+        let later = more[1].convert(more[1].bounds, to: pane.documentView)
+        pane.contentView.scroll(to: NSPoint(x: 0, y: later.minY - 20))
+        try #require(dispatch())
+        #expect(board.string(forType: .string) == answers[1])
+        #expect(composer.selectedRange() == selection && composer.string == "Selected draft")
+        try #require(window.makeFirstResponder(more[2]))
+        #expect(!target.validateMenuItem(item))
+        #expect(NSApp.sendAction(selector, to: target, from: item))
+        try #require(window.makeFirstResponder(composer))
+        let unrelated = NSWindow()
+        keyed = unrelated
+        #expect(!target.validateMenuItem(item))
+        #expect(NSApp.sendAction(selector, to: target, from: item))
+        keyed = window
+        host.leaveChat()
+        #expect(!target.validateMenuItem(item))
+        #expect(NSApp.sendAction(selector, to: target, from: item))
+        #expect(attempts == [answers[0], answers[0], answers[0], answers[1]])
+        #expect(announcements == ["Copied", "Copied", "Copied"])
+    }
+
     @Test(arguments: [false, true]) func selectedOwnerMessageCopiesExactlyAndConfirmsOnlyOnSuccess(quick: Bool)
         async throws
     {

@@ -5,6 +5,7 @@ final class QuickAskPanel: NSPanel {
     var onOpenInHalo: () -> Void = {}
     var onHide: () -> Void = {}
     var onNewChat: () -> Void = {}
+    var copyAnswerAction: () -> (() -> Void)? = { nil }
 
     init() {
         super.init(
@@ -24,8 +25,22 @@ final class QuickAskPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    @objc func copyAskAnswer(_ sender: Any?) { copyAnswerAction()?() }
+
+    override func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(copyAskAnswer(_:)) { return copyAnswerAction() != nil }
+        return super.validateMenuItem(menuItem)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if modifiers == [.shift, .command],
+            event.charactersIgnoringModifiers?.lowercased() == LibraryShortcuts.copyAnswer.key
+        {
+            guard let copy = copyAnswerAction() else { return false }
+            copy()
+            return true
+        }
         if modifiers == [.option, .command],
             event.charactersIgnoringModifiers?.lowercased() == LibraryShortcuts.newAskChat.key
         {

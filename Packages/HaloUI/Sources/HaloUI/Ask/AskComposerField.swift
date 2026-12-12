@@ -55,8 +55,14 @@ public struct AskComposerFieldActions {
 /// at its start after Up and at its end after Down (R2.5).
 @MainActor public final class AskComposerFieldHandle {
     weak var textView: AskComposerTextView?
+    weak var thread: AskThreadView?
 
     public init() {}
+
+    public func copyAnswerAction(in window: NSWindow) -> (() -> Void)? {
+        guard let thread, thread.window === window, !thread.isHiddenOrHasHiddenAncestor else { return nil }
+        return thread.copyAnswerAction(firstResponder: window.firstResponder)
+    }
 
     public var isFocused: Bool { textView?.isFocused ?? false }
     public var window: NSWindow? { textView?.window }

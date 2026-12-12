@@ -70,6 +70,10 @@ import SwiftUI
         panel.onOpenInHalo = { [weak self] in self?.openInHalo() }
         panel.onHide = { [weak self] in self?.hide() }
         panel.onNewChat = { [weak self] in self?.newChat() }
+        panel.copyAnswerAction = { [weak self] in
+            guard let self, self.isPresented, let chatID = self.chatID else { return nil }
+            return self.session.copyAnswerAction(in: self.panel, field: self.field, chatID: chatID)
+        }
         let hosting = NSHostingView(rootView: QuickAskContent(controller: self, session: session))
         hosting.sizingOptions = []
         panel.contentView = hosting

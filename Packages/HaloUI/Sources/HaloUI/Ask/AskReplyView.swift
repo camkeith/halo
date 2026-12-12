@@ -275,7 +275,8 @@ private struct VersionReplyView: View {
                 HStack(spacing: 4) {
                     AskRowActionStrip(
                         items: actionItems, revealed: reply.last || hover || focused || copyFeedback.deadline != nil,
-                        appearance: appearance, invoke: invokeNamed
+                        appearance: appearance, copyAnswer: reply.copyAvailable ? { invoke(.copy) } : nil,
+                        invoke: invokeNamed
                     )
                     .background(AskMenuAnchorView(anchor: moreAnchor))
                     AskVersions(ordinal: reply.ordinal, count: reply.count, step: selectVersion)

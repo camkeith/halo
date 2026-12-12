@@ -353,10 +353,12 @@ struct AskRowActionStrip: NSViewRepresentable {
     let items: [Item]
     let revealed: Bool
     let appearance: AskAppearance
+    var copyAnswer: (() -> Void)?
     let invoke: (String) -> Void
 
     func makeNSView(context: Context) -> AskRowActionGroup { AskRowActionGroup() }
     func updateNSView(_ group: AskRowActionGroup, context: Context) {
+        group.copyAnswer = copyAnswer
         group.update(items: items, revealed: revealed, appearance: appearance, invoke: invoke)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: AskRowActionGroup, context: Context) -> CGSize? {
@@ -365,6 +367,7 @@ struct AskRowActionStrip: NSViewRepresentable {
 }
 
 @MainActor final class AskRowActionGroup: NSView {
+    var copyAnswer: (() -> Void)?
     private var items: [AskRowActionStrip.Item] = []
     private var buttons: [ActionButton] = []
     private var revealed = false

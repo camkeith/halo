@@ -26,6 +26,7 @@ import Observation
     @ObservationIgnored let openSpeechModels: @MainActor () -> Void
     @ObservationIgnored private let chooseFiles: (NSWindow) async -> [URL]
     @ObservationIgnored private let writeToPasteboard: (String) -> Bool
+    @ObservationIgnored private let isKeyWindow: (NSWindow) -> Bool
     @ObservationIgnored private let announceCopy: (String) -> Void
     let readAloud: ReadAloud
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
@@ -86,6 +87,7 @@ import Observation
         checkSpeechStatus: (@MainActor () async -> SpeechServiceStatus?)? = nil,
         openSpeechModels: @escaping @MainActor () -> Void = {},
         writeToPasteboard: ((String) -> Bool)? = nil,
+        isKeyWindow: @escaping (NSWindow) -> Bool = { $0.isKeyWindow },
         announceCopy: @escaping (String) -> Void = { announcement in
             NSAccessibility.post(
                 element: NSApplication.shared, notification: .announcementRequested,
@@ -105,6 +107,7 @@ import Observation
         self.checkSpeechStatus = checkSpeechStatus
         self.openSpeechModels = openSpeechModels
         self.writeToPasteboard = writeToPasteboard ?? Self.writeToGeneralPasteboard
+        self.isKeyWindow = isKeyWindow
         self.announceCopy = announceCopy
         self.readAloud = readAloud
         self.presentReplyMenu = presentReplyMenu
@@ -114,6 +117,14 @@ import Observation
         let board = NSPasteboard.general
         board.clearContents()
         return board.setString(text, forType: .string)
+    }
+
+    func copyAnswerAction(
+        in window: NSWindow, field: AskComposerFieldHandle, chatID: String, revealing versionID: String? = nil
+    ) -> (() -> Void)? {
+        guard isKeyWindow(window), window.attachedSheet == nil, transcript(in: chatID, revealing: versionID) != nil
+        else { return nil }
+        return field.copyAnswerAction(in: window)
     }
 
     func copyText(_ text: String) -> Bool {

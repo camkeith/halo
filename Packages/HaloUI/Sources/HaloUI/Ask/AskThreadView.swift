@@ -161,7 +161,9 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
 
     /// Main window: composer height plus 40 pt. Passing nil detaches a previous host's field.
     public func setComposerInset(_ inset: CGFloat, field handle: AskComposerFieldHandle?) {
+        if fieldHandle !== handle, fieldHandle?.thread === self { fieldHandle?.thread = nil }
         fieldHandle = handle
+        if window != nil { handle?.thread = self }
         syncField()
         guard composerInset != max(0, inset) else { return }
         composerInset = max(0, inset)
@@ -277,8 +279,14 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
         revealFrom.removeAll()
     }
 
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { fieldHandle?.thread = self }
+    }
+
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
+            if fieldHandle?.thread === self { fieldHandle?.thread = nil }
             stopReveal()
             removeFieldAction()
             field = nil
@@ -347,6 +355,34 @@ private final class ThreadRowHost: NSHostingView<ThreadRowBody> {
         anchoredEnd = nil
         scrollTo(endY)
         updateJump()
+    }
+
+    func copyAnswerAction(firstResponder: NSResponder?) -> (() -> Void)? {
+        let replies = rows.reversed().filter { $0.id.side == .reply }
+        if let focused = firstResponder as? NSView,
+            let row = replies.first(where: { row in hosts[row.id].map { focused.isDescendant(of: $0) } == true }),
+            let host = hosts[row.id]
+        {
+            return copyAction(in: host)
+        }
+
+        var visible = contentView.bounds
+        visible.size.height = max(0, visible.height - composerInset)
+        for row in replies {
+            guard let host = hosts[row.id], visible.intersects(host.convert(host.bounds, to: contentView)),
+                let action = copyAction(in: host)
+            else { continue }
+            return action
+        }
+        return nil
+    }
+
+    private func copyAction(in view: NSView) -> (() -> Void)? {
+        if let group = view as? AskRowActionGroup { return group.copyAnswer }
+        for child in view.subviews {
+            if let action = copyAction(in: child) { return action }
+        }
+        return nil
     }
 
     private func syncField() {

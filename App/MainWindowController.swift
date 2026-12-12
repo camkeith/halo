@@ -101,6 +101,16 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         canAskAboutThis && ask?.canMoveDraft == true && window.attachedSheet == nil
     }
 
+    private var copyAnswerAction: (() -> Void)? {
+        guard canAskAboutThis, model.state.section == .ask, model.state.overlay == nil,
+            case .item(.chat, let id)? = model.state.path.last, let ask
+        else { return nil }
+        return ask.copyAnswerAction(
+            in: window, field: ask.composerField, chatID: id, revealing: model.state.askSearchVersionID)
+    }
+
+    @objc func copyAskAnswer(_ sender: Any?) { copyAnswerAction?() }
+
     @objc func showLibraryMode(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let mode = LibraryViewMode(rawValue: raw) else { return }
         showAndPerform(.mode(mode))
@@ -179,6 +189,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(askAboutThis(_:)) { return canAskAboutThis }
         if menuItem.action == #selector(newAskChat(_:)) { return canNewAskChat }
+        if menuItem.action == #selector(copyAskAnswer(_:)) { return copyAnswerAction != nil }
         if menuItem.action == #selector(deleteChatImmediately(_:)) { return chatForImmediateDeletion != nil }
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
