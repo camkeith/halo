@@ -115,6 +115,26 @@ final class Recording: Sendable {
     }
 }
 
+/// A timed recording's chunks, collected until its stream ends.
+final class TimedRecording: Sendable {
+    private let collected = Locked<[TimedChunk]>([])
+    private let task: Task<Void, Never>
+
+    init(_ stream: AsyncStream<TimedChunk>) {
+        task = Task { [collected] in
+            for await chunk in stream { collected.append(chunk) }
+        }
+    }
+
+    var chunks: [TimedChunk] { collected.value }
+
+    /// Every chunk, once the stream has ended.
+    func all() async -> [TimedChunk] {
+        await task.value
+        return collected.value
+    }
+}
+
 /// Root mean square in dBFS of `samples`.
 func dbfs(_ samples: ArraySlice<Float>) -> Double {
     MicrophoneCapture.dBFS(rms: MicrophoneCapture.rms(samples))

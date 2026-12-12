@@ -11,6 +11,8 @@ public struct LibraryActions {
     public var openModelSettings: @MainActor () -> Void
     /// The empty states' "Dictation Settings…": Settings › Dictation.
     public var openDictationSettings: @MainActor () -> Void
+    /// The Meetings empty state's Record Now: starts a meeting (add-meeting-capture D16).
+    public var recordMeeting: @MainActor () -> Void
     /// A palette command only the App can carry out.
     public var command: @MainActor (LibraryAppCommand) -> Void
     /// Organization, Notes only (D6, D12).
@@ -23,7 +25,7 @@ public struct LibraryActions {
     public var deleteFolder: @MainActor (_ id: String) -> Void
     public var renameTag: @MainActor (_ id: String, _ path: String) -> Void
     public var deleteTag: @MainActor (_ id: String) -> Void
-    /// Trash (D13).
+    /// Restore and Delete Now take the kind-prefixed IDs of the displayed Trash rows (D13).
     public var restore: @MainActor ([String]) -> Void
     public var deleteNow: @MainActor (String) -> Void
     public var emptyTrash: @MainActor () -> Void
@@ -33,6 +35,7 @@ public struct LibraryActions {
         tryAgain: @escaping @MainActor () -> Void = {},
         openModelSettings: @escaping @MainActor () -> Void = {},
         openDictationSettings: @escaping @MainActor () -> Void = {},
+        recordMeeting: @escaping @MainActor () -> Void = {},
         command: @escaping @MainActor (LibraryAppCommand) -> Void = { _ in },
         moveToTrash: @escaping @MainActor ([String]) -> Void = { _ in },
         fileNotes: @escaping @MainActor ([String], String?) -> Void = { _, _ in },
@@ -51,6 +54,7 @@ public struct LibraryActions {
         self.tryAgain = tryAgain
         self.openModelSettings = openModelSettings
         self.openDictationSettings = openDictationSettings
+        self.recordMeeting = recordMeeting
         self.command = command
         self.moveToTrash = moveToTrash
         self.fileNotes = fileNotes

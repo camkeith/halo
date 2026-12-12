@@ -3,7 +3,8 @@
 
     /// What one `make g0` run does (add-dictation-cleanup design.md D13), read from the absolute path after `-HaloG0`.
     /// `fixtures` are absolute paths of 16 kHz mono WAV files, used in turn by pair; `load` names the load condition
-    /// (`spin`, or `idle` for an idle-against-idle control run); `output` is the absolute JSON lines path.
+    /// (`spin`, `meeting` for a meeting recording with live captions (add-meeting-capture D20), or `idle` for an
+    /// idle-against-idle control run); `output` is the absolute JSON lines path.
     struct G0Plan: Codable, Equatable {
         var fixtures: [String]
         var pairs: Int
@@ -13,17 +14,22 @@
 
         static func read(_ data: Data) throws -> G0Plan {
             let plan = try JSONDecoder().decode(G0Plan.self, from: data)
-            guard !plan.fixtures.isEmpty, plan.pairs > 0, plan.gapMilliseconds >= 0,
-                G0Plan.makeLoad(plan.load) != nil
+            guard !plan.fixtures.isEmpty, plan.pairs > 0, plan.gapMilliseconds >= 0, loads.contains(plan.load)
             else { throw G0PlanError.invalid }
             return plan
         }
 
-        /// The load for a plan's `load` name; nil for an unknown name.
-        static func makeLoad(_ name: String) -> (any G0Load)? {
+        static let loads: Set<String> = ["spin", "idle", "meeting"]
+
+        /// The load for a plan's `load` name; nil for an unknown name, or `meeting` without a service. `meeting`
+        /// records over `speech` with `fixture` on both tracks.
+        static func makeLoad(
+            _ name: String, speech: (any MeetingSpeech)? = nil, fixture: [Float] = []
+        ) -> (any G0Load)? {
             switch name {
             case "spin": SpinLoad()
             case "idle": IdleLoad(name: "control")
+            case "meeting": speech.map { MeetingLoad(speech: $0, fixture: fixture) }
             default: nil
             }
         }

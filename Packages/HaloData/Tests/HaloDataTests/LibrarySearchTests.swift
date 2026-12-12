@@ -31,6 +31,38 @@ import Testing
         Set(results.groups.flatMap(\.hits).map(\.id))
     }
 
+    /// Meetings match by title or by what was said, a `file:` query by title alone, and a trashed meeting never
+    /// (add-meeting-capture task 10.6).
+    @Test func meetingsMatchTheirSpokenWords() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let spoken = try await store.createMeeting(
+            createdAt: december(2), title: "Weekly sync", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.insertLiveSegments(
+            meetingID: spoken, track: .others,
+            segments: [MeetingSegmentDraft(startMs: 0, endMs: 1_800, text: "the quarterly invoice is late")],
+            onSpeakers: false)
+        try await store.setMeetingState(id: spoken, .done, endedAt: december(2), durationMs: 60_000)
+        let titled = try await store.createMeeting(
+            createdAt: december(3), title: "Invoice review", sourceApp: nil, inPerson: false, language: "en",
+            calendarSeriesKey: nil, occurrenceDate: nil)
+        try await store.setMeetingState(id: titled, .done, endedAt: december(3), durationMs: 60_000)
+
+        #expect(ids(try await search(store, "invoice", kinds: [.meeting])) == [spoken, titled])
+        let hit = try #require(
+            try await search(store, "quarterly", kinds: [.meeting]).groups.flatMap(\.hits).first)
+        #expect(hit.id == spoken)
+        #expect(hit.excerpt?.contains("quarterly") == true)
+        #expect(ids(try await search(store, "file:invoice", kinds: [.meeting])) == [titled])
+
+        try await store.trashMeeting(id: spoken, at: december(4))
+        #expect(ids(try await search(store, "invoice", kinds: [.meeting])) == [titled])
+        #expect(try await store.libraryRows(.meeting).map(\.id) == [titled])
+    }
+
     @Test func plainWords() async throws {
         let (fixture, store) = try await seededStore()
         defer { fixture.remove() }

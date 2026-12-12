@@ -170,7 +170,42 @@ import Testing
         harness.session.keyDown()
         harness.clock.advance(by: .milliseconds(300))
         harness.session.keyUp()
-        #expect(await eventually { harness.speech.finished == 1 })
+        #expect(harness.session.phase == .writing)
+        let finished = await eventually { harness.speech.finished == 1 }
+        #expect(
+            finished,
+            "phase=\(harness.session.phase), begins=\(harness.speech.requests.count), chunks=\(harness.speech.appended), finishes=\(harness.speech.finished)"
+        )
+    }
+
+    @Test(.timeLimit(.minutes(1))) func longKeyHoldReleasedWhileSpeechBeginsSendsBufferedAudio() async throws {
+        let harness = Harness()
+        let began = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        harness.speech.waitToBegin = {
+            began.continuation.yield(())
+            var release = gate.stream.makeAsyncIterator()
+            _ = await release.next()
+        }
+        defer { gate.continuation.finish() }
+        let finished = AsyncStream<Void>.makeStream()
+        harness.speech.onFinish = { finished.continuation.yield(()) }
+
+        harness.session.keyDown()
+        var start = began.stream.makeAsyncIterator()
+        try #require(await start.next() != nil)
+        harness.clock.advance(by: .milliseconds(300))
+        harness.session.keyUp()
+        #expect(harness.session.phase == .writing)
+        #expect(harness.speech.appended == 0)
+        #expect(harness.speech.finished == 0)
+
+        gate.continuation.finish()
+        var completion = finished.stream.makeAsyncIterator()
+        let observed: Void? = await completion.next()
+        #expect(observed != nil)
+        #expect(harness.speech.appended == 10)
+        #expect(harness.speech.finished == 1)
     }
 
     @Test func toggleTwiceTranscribesOnce() async {

@@ -6,6 +6,8 @@ import SwiftUI
 /// A Halo action the user can record a shortcut for (add-dictation D4).
 public enum ShortcutAction: String, Sendable, CaseIterable {
     case toggleDictation, pauseDictation, pasteLastTranscript, copyLastTranscript
+    /// Starts or stops a meeting from anywhere (add-meeting-capture D18).
+    case recordMeeting
     /// Adds the selected word to the dictionary (add-personalization D13).
     case teachHalo
 
@@ -16,6 +18,7 @@ public enum ShortcutAction: String, Sendable, CaseIterable {
         case .pauseDictation: "Pause or resume"
         case .pasteLastTranscript: "Paste last transcript"
         case .copyLastTranscript: "Copy last transcript"
+        case .recordMeeting: "Record meeting"
         case .teachHalo: "Teach Halo the selected word"
         }
     }
@@ -57,6 +60,12 @@ public struct ShortcutLookup: Sendable {
 }
 
 public enum DictationShortcuts {
+    /// Record Meeting's default chord, Option-Command-R (synthesis 2.8 and 5.5, add-meeting-capture D18). As a global
+    /// chord it takes Option-Command-R from apps that bind it in-app (Safari's Reload Page From Origin); the
+    /// shortcut is configurable for owners who need the app's chord.
+    public static let recordMeetingDefault = SessionHotkey(
+        keyCode: UInt32(kVK_ANSI_R), carbonModifiers: UInt32(optionKey | cmdKey))
+
     /// The default chords, from the same values as the `KeyboardShortcuts.Name` initials, so the
     /// library's shortcut table can check its global rows against them (add-library-views D14).
     /// Toggle has no default.
@@ -98,11 +107,13 @@ public enum DictationShortcuts {
 public final class LiveShortcuts {
     fileprivate init() {}
 
-    /// Installs the always-on handlers for Toggle Dictation, Paste Last and Copy Last, and
+    /// Installs the always-on handlers for Toggle Dictation, Paste Last, Copy Last, Record Meeting and Teach Halo, and
     /// keeps the pause name disabled: Halo registers the pause chord itself, only during a
     /// locked session, through `SessionKeyRegistrar`.
     public func install(onPress: @escaping @MainActor (ShortcutAction) -> Void) {
-        for action in [ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .teachHalo] {
+        for action in [
+            ShortcutAction.toggleDictation, .pasteLastTranscript, .copyLastTranscript, .recordMeeting, .teachHalo,
+        ] {
             KeyboardShortcuts.onKeyDown(for: action.name) { onPress(action) }
         }
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
@@ -180,6 +191,7 @@ extension ShortcutAction {
         case .pauseDictation: .pauseDictation
         case .pasteLastTranscript: .pasteLastTranscript
         case .copyLastTranscript: .copyLastTranscript
+        case .recordMeeting: .recordMeeting
         case .teachHalo: .teachHalo
         }
     }
@@ -194,6 +206,10 @@ extension ShortcutAction {
         case .pauseDictation: .init(.space, modifiers: [.control, .shift])
         case .pasteLastTranscript: .init(.v, modifiers: [.control, .command])
         case .copyLastTranscript: .init(.c, modifiers: [.control, .command])
+        case .recordMeeting:
+            .init(
+                carbonKeyCode: Int(DictationShortcuts.recordMeetingDefault.keyCode),
+                carbonModifiers: Int(DictationShortcuts.recordMeetingDefault.carbonModifiers))
         }
     }
 }
@@ -206,5 +222,7 @@ extension KeyboardShortcuts.Name {
         "pasteLastTranscript", initial: ShortcutAction.pasteLastTranscript.defaultShortcut)
     fileprivate static let copyLastTranscript = Self(
         "copyLastTranscript", initial: ShortcutAction.copyLastTranscript.defaultShortcut)
+    fileprivate static let recordMeeting = Self(
+        "recordMeeting", initial: ShortcutAction.recordMeeting.defaultShortcut)
     fileprivate static let teachHalo = Self("teachHalo")
 }

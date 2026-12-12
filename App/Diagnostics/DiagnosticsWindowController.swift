@@ -162,6 +162,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         case .inputMonitoring: report.hotkeyReady
         case .keyboard: report.globe == .doNothing
         case .sound: report.inputDevice != nil
+        // Diagnostics never opens the meeting panes; Settings › Meetings shows their state (add-meeting-capture D17).
+        case .systemAudio, .calendars: false
         }
     }
 

@@ -13,10 +13,15 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let title: String
     /// The second line: the kind, a note's folder, a dictation's app. Empty when there is nothing to say.
     public let caption: String
-    /// The trailing column: a dictation's length ("0:12") over its marker or fineness.
+    /// The trailing column: a dictation's length ("0:12") over its marker or fineness, a meeting's over its phase.
     public let ledger: DictationLedger
     /// "03:42 PM, Send the pricing deck, dictation" (D21).
     public let accessibilityLabel: String
+
+    /// A meeting waits for its final transcript: the Writing motion in the row's trailing slot.
+    public var isWriting: Bool { ledger.phase == .writing }
+    /// A meeting records now: the row shows the solid gold dot and the ledger the now line.
+    public var isRecording: Bool { ledger.phase == .recording }
 
     /// Every fact in words ("Mail · 0:12 · Recovered"); empty when there is nothing to say.
     public var detail: String {
@@ -189,28 +194,48 @@ extension LibraryViewState {
         let time = LibraryFormat.time(item.createdAt, calendar: calendar)
         var parts = showsKind ? [item.kind.title] : []
         if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }
-        if item.kind == .dictation, let app = item.appName, !app.isEmpty { parts.append(app) }
+        if let source = Self.source(item) { parts.append(source) }
+        let ledger = Self.dictationLedger(item, showFineness: showFineness)
+        let label = Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind)
         return TimelineRow(
             id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, kind: item.kind, createdAt: item.createdAt,
-            time: time, title: item.displayTitle, caption: parts.joined(separator: " · "),
-            ledger: Self.dictationLedger(item, showFineness: showFineness),
-            accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))
+            time: time, title: item.displayTitle, caption: parts.joined(separator: " · "), ledger: ledger,
+            accessibilityLabel: item.kind == .meeting
+                ? ([label] + [Self.source(item)].compactMap { $0 } + ledger.words).joined(separator: ", ") : label)
+    }
+
+    /// The second line's source: a dictation's app; a meeting's call app, or In person.
+    static func source(_ item: LibraryItem) -> String? {
+        switch item.kind {
+        case .dictation:
+            return item.appName.flatMap { $0.isEmpty ? nil : $0 }
+        case .meeting:
+            if item.inPerson { return "In person" }
+            return item.appName.flatMap { $0.isEmpty ? nil : $0 }
+        case .note:
+            return nil
+        }
     }
 
     /// A dictation's app, then its length and its marker or fineness, worded as the Dictations list words them
-    /// (add-dictation-history D10).
+    /// (add-dictation-history D10); a meeting's source, duration and phase.
     static func dictationFacts(_ item: LibraryItem, showFineness: Bool) -> [String] {
-        guard item.kind == .dictation else { return [] }
-        let app = item.appName.flatMap { $0.isEmpty ? nil : $0 }
-        return [app].compactMap { $0 } + dictationLedger(item, showFineness: showFineness).words
+        guard item.kind != .note else { return [] }
+        return [source(item)].compactMap { $0 } + dictationLedger(item, showFineness: showFineness).words
     }
 
-    /// A dictation's trailing column; empty for other kinds.
+    /// A dictation's or a meeting's trailing column; empty for notes.
     static func dictationLedger(_ item: LibraryItem, showFineness: Bool) -> DictationLedger {
-        guard item.kind == .dictation else { return DictationLedger() }
-        return DictationLedger(
-            milliseconds: item.audioMilliseconds, status: item.status, outcome: item.outcome,
-            recovered: item.recovered, fineness: item.fineness, showFineness: showFineness)
+        switch item.kind {
+        case .dictation:
+            DictationLedger(
+                milliseconds: item.audioMilliseconds, status: item.status, outcome: item.outcome,
+                recovered: item.recovered, fineness: item.fineness, showFineness: showFineness)
+        case .meeting:
+            DictationLedger(meetingMilliseconds: item.audioMilliseconds, phase: item.meetingPhase)
+        case .note:
+            DictationLedger()
+        }
     }
 
     private var tagPaths: [String: String] {

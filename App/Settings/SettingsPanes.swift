@@ -137,8 +137,10 @@ enum ModelsPaneBuilder {
 }
 
 enum PrivacyPaneBuilder {
+    /// With no library (`meetings` nil) the meeting section shows the default window and no Delete All.
     static func state(
-        _ report: HealthReport, history: PrivacySettingsViewState.History = .defaults
+        _ report: HealthReport, history: PrivacySettingsViewState.History = .defaults,
+        meetings: PrivacySettingsViewState.Meetings? = nil
     ) -> PrivacySettingsViewState {
         PrivacySettingsViewState.make(
             PrivacySettingsInput(
@@ -151,7 +153,8 @@ enum PrivacyPaneBuilder {
                 inputMonitoringStatus: report.inputMonitoring ? .ready : .attention,
                 hotkeyLine: !report.inputMonitoring && report.hotkeyReady
                     ? "Halo can still notice the Fn key through typing permission." : nil
-            ), history: history)
+            ), history: history,
+            meetings: meetings ?? PrivacySettingsViewState.Meetings(keepAudio: "thirtyDays", canDeleteAll: false))
     }
 
     private static func microphoneWords(_ access: MicrophoneAccess) -> String {
@@ -193,7 +196,7 @@ enum AboutPaneBuilder {
     static func state(version: String, build: String, languageModels: [ModelSpec] = []) -> AboutSettingsViewState {
         AboutSettingsViewState(
             version: version, build: build,
-            models: (ModelRegistry.all + languageModels).map {
+            models: (ModelRegistry.all + ModelRegistry.meetings + languageModels).map {
                 AboutSettingsViewState.Credit(
                     id: $0.id, name: $0.displayName, detail: "\($0.license). \($0.attribution)")
             })
@@ -204,5 +207,67 @@ enum AboutPaneBuilder {
         let version = info?["CFBundleShortVersionString"] as? String ?? ""
         let build = info?["CFBundleVersion"] as? String ?? ""
         return state(version: version, build: build, languageModels: languageModels)
+    }
+}
+
+/// The meeting models' ledger rows (add-meeting-capture D14, D17), shared by the first-use window and Settings ›
+/// Meetings: name and role, size, what waits for the model, and its state from the coordinator. A nil coordinator
+/// reads both as not downloaded.
+enum MeetingModelRows {
+    static func make(coordinator: ResourceCoordinator?) -> [MeetingModelRow] {
+        ModelRegistry.meetings.map { row($0, readiness: coordinator?.readiness[$0.id]) }
+    }
+
+    static func row(_ spec: ModelSpec, readiness: ModelReadiness?) -> MeetingModelRow {
+        let isVoice = spec.id == ModelRegistry.sileroVad.id
+        let phase: MeetingModelPhase =
+            switch readiness {
+            case .ready: .ready(hallmark: LedgerRow.hallmark(for: spec))
+            case .downloading(let completed, let total):
+                .downloading(total > 0 ? Double(completed) / Double(total) : nil)
+            case .verifying: .downloading(1)
+            case .queued: .downloading(nil)
+            case .failed(let failure): .failed(failure.sentence)
+            // A paused queue entry keeps its staged bytes; Download (`install`) continues from them (add-llm-service
+            // D12). The meeting ledger has no paused state of its own.
+            case .paused, .missing, nil: .missing
+            }
+        return MeetingModelRow(
+            id: spec.id, name: spec.displayName,
+            role: isVoice ? "Finds speech for auto-stop" : "Removes echo on speakers",
+            size: "\(Int((Double(spec.totalBytes) / 1_000_000).rounded())) MB",
+            waitsFor: isVoice ? "Stop after silence waits for it." : "Echo removal waits for it.", phase: phase)
+    }
+
+    /// The echo remover's state for a meeting page's note (D10).
+    static func echo(coordinator: ResourceCoordinator?) -> MeetingEchoState {
+        switch coordinator?.readiness[ModelRegistry.localVqe.id] {
+        case .ready: .downloaded
+        case .queued, .downloading, .verifying: .downloading
+        case .paused, .missing, .failed, nil: .notDownloaded
+        }
+    }
+}
+
+/// Settings › Meetings from the stored meeting settings, the calendar's authorization and the models' rows.
+enum MeetingsPaneBuilder {
+    static func state(
+        settings: MeetingSettings, calendar: CalendarAccess, models: [MeetingModelRow]
+    ) -> MeetingsSettingsViewState {
+        let audio: MeetingsSettingsViewState.Permission =
+            switch settings.lastProbe {
+            case .granted: .init(words: "Allowed", status: .ready, action: nil)
+            case .notGranted: .init(words: "Not allowed", status: .attention, action: .openSettings)
+            case nil: .init(words: "Not set up", status: .info, action: .turnOn)
+            }
+        let calendarRow: MeetingsSettingsViewState.Permission =
+            switch calendar {
+            case .granted: .init(words: "Allowed", status: .ready, action: nil)
+            case .denied: .init(words: "Not allowed", status: .attention, action: .openSettings)
+            case .notDetermined: .init(words: "Not set up", status: .info, action: .allow)
+            }
+        return MeetingsSettingsViewState(
+            askWhenCallStarts: settings.askWhenCallStarts, autoStopSilence: settings.autoStopSilence,
+            consentReminder: settings.consentReminder, meetingAudio: audio, calendar: calendarRow, models: models)
     }
 }

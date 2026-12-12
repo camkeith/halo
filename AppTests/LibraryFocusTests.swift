@@ -28,11 +28,11 @@ import Testing
         let list = try #require(collectionTable(in: window), "no collection table")
         #expect(window.makeFirstResponder(list))
 
-        // Down, Down and Return run the third row: Go to Home, Go to Notes, Go to Dictations.
+        // Down three times and Return run the fourth row: Go to Home, Go to Notes, Go to Meetings, Go to Dictations.
         controller.showCommandPalette(nil)
         try await waitUntil { overlayFieldIsEditing(window) }
         try await Task.sleep(for: .milliseconds(300))
-        for key in [Key.down, Key.down, Key.returnKey] {
+        for key in [Key.down, Key.down, Key.down, Key.returnKey] {
             window.sendEvent(key.event(in: window))
             try await Task.sleep(for: .milliseconds(150))
         }

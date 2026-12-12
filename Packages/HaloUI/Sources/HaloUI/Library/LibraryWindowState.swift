@@ -81,12 +81,15 @@ public struct LibraryTrashItem: Equatable, Sendable, Identifiable {
     public var title: String
     public var trashedAt: Date
     public var eraseAt: Date
+    /// A note or a meeting (add-meeting-capture D16).
+    public var kind: ItemKind
 
-    public init(id: String, title: String, trashedAt: Date, eraseAt: Date) {
+    public init(id: String, title: String, trashedAt: Date, eraseAt: Date, kind: ItemKind = .note) {
         self.id = id
         self.title = title
         self.trashedAt = trashedAt
         self.eraseAt = eraseAt
+        self.kind = kind
     }
 }
 
@@ -105,7 +108,7 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
-    case deleteNow(id: String)
+    case deleteNow(rowID: String)
     case emptyTrash
     /// The store's reason the change can no longer be undone ("This change is too old to undo.").
     case undoUnavailable(String)
@@ -140,6 +143,8 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    /// Record Meeting or Stop Recording Meeting, as Option-Cmd-R does (add-meeting-capture D18).
+    case toggleMeeting
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -177,6 +182,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var copied: Set<String>
     public var hasLastTranscript: Bool
     public var copyLastTranscriptHint: String?
+    /// The recorded Record Meeting chord as text ("⌥⌘R"), or nil when none is recorded.
+    public var recordMeetingHint: String? = nil
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
@@ -385,7 +392,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             .map {
                 TrashRowState(
                     id: $0.id, title: $0.title, trashedAt: $0.trashedAt, eraseAt: $0.eraseAt, now: now,
-                    calendar: calendar)
+                    calendar: calendar, kind: $0.kind)
             }
     }
 
@@ -421,7 +428,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             count = viewState.filtered(lens: effectiveLens, kinds: kinds).count
         }
         guard count > 0 else { return "" }
-        if case .section(.trash) = destination { return ItemKind.note.count(count) }
+        if case .section(.trash) = destination { return Self.trashCount(trash) }
         if kinds.count == 1, let kind = kinds.first { return kind.count(count) }
         return "\(count) \(count == 1 ? "item" : "items")"
     }
@@ -460,6 +467,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             guard case .item(.dictation, let id) = route else { return nil }
             return id
         }
+    }
+
+    /// "3 notes", "1 meeting", or "4 items" when Trash holds both kinds.
+    static func trashCount(_ trash: [LibraryTrashItem]) -> String {
+        let kinds = Set(trash.map(\.kind))
+        if kinds.count == 1, let kind = kinds.first { return kind.count(trash.count) }
+        return "\(trash.count) \(trash.count == 1 ? "item" : "items")"
+    }
+
+    /// Kind-prefixed identifiers of selected Trash rows in display order.
+    public var selectedTrashIDs: [String] {
+        trashRows.filter { selection.contains($0.id) }.map(\.id)
     }
 
     /// Selected note ids in row order (the organization actions, Notes only).
@@ -526,7 +545,13 @@ public struct LibraryWindowState: Equatable, Sendable {
         PaletteContext(
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
-            copyLastTranscriptHint: copyLastTranscriptHint)
+            copyLastTranscriptHint: copyLastTranscriptHint, meetingOpen: meetingOpen,
+            recordMeetingHint: recordMeetingHint)
+    }
+
+    /// A meeting records or is paused: Record reads Stop Recording.
+    public var meetingOpen: Bool {
+        snapshot.meetings.contains { $0.meetingPhase == .recording || $0.meetingPhase == .paused }
     }
 
     /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
@@ -547,6 +572,7 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
+            case .recordMeeting, .stopRecording: return .toggleMeeting
             }
         case .item(let kind, let id):
             open(.item(kind, id))
@@ -579,13 +605,13 @@ public struct LibraryWindowState: Equatable, Sendable {
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
         case .deleteNow(let id):
-            let title = trash.first { $0.id == id }?.title ?? ""
+            let title = trashRows.first { $0.id == id }?.title ?? ""
             return LibraryAlertCopy(
                 title: "Delete '\(title)' now?", message: "This can't be undone.", confirm: "Delete Now",
                 isDestructive: true)
         case .emptyTrash:
             return LibraryAlertCopy(
-                title: "Erase \(ItemKind.note.count(trash.count)) now?", message: "This can't be undone.",
+                title: "Erase \(Self.trashCount(trash)) now?", message: "This can't be undone.",
                 confirm: "Empty Trash", isDestructive: true)
         case .undoUnavailable(let reason):
             return LibraryAlertCopy(

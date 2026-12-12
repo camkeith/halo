@@ -102,8 +102,21 @@ public final class CaptureHub: Sendable {
         var resume: CheckedContinuation<Void, Never>
     }
 
+    /// Where a reader's chunks go: plain sample arrays, or timed chunks (add-meeting-capture D2).
+    private enum Sink {
+        case plain(AsyncStream<[Float]>.Continuation)
+        case timed(AsyncStream<TimedChunk>.Continuation)
+
+        func finish() {
+            switch self {
+            case .plain(let continuation): continuation.finish()
+            case .timed(let continuation): continuation.finish()
+            }
+        }
+    }
+
     private struct Reader {
-        var continuation: AsyncStream<[Float]>.Continuation
+        var sink: Sink
         /// The instant to place the first sample at, until anchors exist to place it (D6).
         var placement: UInt64?
         /// History index of the next sample to deliver.
@@ -112,6 +125,8 @@ public final class CaptureHub: Sendable {
         /// Paused: drops audio, keeps the stream.
         var suspended = false
         var finish: Finish?
+        /// Timed readers: the next chunk follows a rebuild, stop or overrun.
+        var discontinuity = false
     }
 
     private struct Client {
@@ -223,7 +238,7 @@ public final class CaptureHub: Sendable {
         input.tearDown()
         state.withLock { state in
             for client in state.clients.values {
-                client.reader?.continuation.finish()
+                client.reader?.sink.finish()
                 client.events.finish()
             }
             state.clients = [:]
@@ -301,7 +316,7 @@ public final class CaptureHub: Sendable {
         var effects = Effects()
         state.withLock { state in
             guard let client = state.clients.removeValue(forKey: id) else { return }
-            if var reader = client.reader { end(&reader) }
+            if var reader = client.reader { end(&reader, history: state.history) }
             client.events.finish()
             applyPendingSelection(&state, effects: &effects)
         }
@@ -376,20 +391,31 @@ public final class CaptureHub: Sendable {
 
     func beginRecording(_ id: Int) -> AsyncStream<[Float]> {
         let (stream, continuation) = AsyncStream.makeStream(of: [Float].self)
+        open(id, sink: .plain(continuation))
+        return stream
+    }
+
+    /// A recording whose chunks carry the host time of their first sample (add-meeting-capture D2).
+    func beginTimedRecording(_ id: Int) -> AsyncStream<TimedChunk> {
+        let (stream, continuation) = AsyncStream.makeStream(of: TimedChunk.self)
+        open(id, sink: .timed(continuation))
+        return stream
+    }
+
+    private func open(_ id: Int, sink: Sink) {
         state.withLock { state in
             guard var client = state.clients[id] else {
-                continuation.finish()
+                sink.finish()
                 return
             }
-            if var old = client.reader { end(&old) }
+            if var old = client.reader { end(&old, history: state.history) }
             // At the start instant only for the first recording since that start; otherwise at this call, so no
             // reader ever receives audio from before it asked for it (D6, no pre-roll).
             let placement = client.demanding && !client.startClaimed ? client.startInstant : mach_absolute_time()
             client.startClaimed = true
-            client.reader = Reader(continuation: continuation, placement: placement, suspended: !client.demanding)
+            client.reader = Reader(sink: sink, placement: placement, suspended: !client.demanding)
             state.clients[id] = client
         }
-        return stream
     }
 
     func endRecording(_ id: Int) {
@@ -618,6 +644,8 @@ public final class CaptureHub: Sendable {
     private func countOverruns(_ ring: StagingRing, in state: inout State, effects: inout Effects) {
         let total = ring.overruns
         guard total > state.overrunsSeen || state.overrunsUnlogged > 0 else { return }
+        // Cycles were dropped before this pass's samples: what readers hold so far ends a timed chunk.
+        if total > state.overrunsSeen { breakTimedReaders(&state) }
         state.overrunsUnlogged += total - state.overrunsSeen
         state.overrunsSeen = total
         let now = mach_absolute_time()
@@ -657,11 +685,14 @@ public final class CaptureHub: Sendable {
         let history = state.history
         // Placed once a drained cycle covers the instant, so a gap before the next cycle cannot shift it.
         if let placement = reader.placement, history.anchorCount > 0, state.lastCycleEnd > placement {
-            reader.nextIndex = history.index(at: placement, timebase: timebase)
+            let index = history.index(at: placement, timebase: timebase)
+            // A timed chunk never spans a jump in the timeline.
+            if index != reader.nextIndex { flushTimed(&reader, history: history) }
+            reader.nextIndex = index
             reader.placement = nil
         }
         guard !reader.suspended, reader.placement == nil else {
-            if final { end(&reader) }
+            if final { end(&reader, history: history) }
             return final
         }
         var limit = history.endIndex
@@ -680,26 +711,57 @@ public final class CaptureHub: Sendable {
             reader.nextIndex = limit
         }
         while reader.pending.count >= MicrophoneCapture.chunkSize {
-            reader.continuation.yield(Array(reader.pending.prefix(MicrophoneCapture.chunkSize)))
-            reader.pending.removeFirst(MicrophoneCapture.chunkSize)
+            yieldChunk(&reader, count: MicrophoneCapture.chunkSize, history: history)
         }
         guard complete, reader.finish != nil else { return false }
-        end(&reader)
+        end(&reader, history: history)
         return true
     }
 
+    /// Yields the first `count` pending samples. A timed chunk takes the host time of its first sample, whose
+    /// history index is `nextIndex - pending.count`.
+    private func yieldChunk(_ reader: inout Reader, count: Int, history: CaptureHistory) {
+        let samples = Array(reader.pending.prefix(count))
+        switch reader.sink {
+        case .plain(let continuation):
+            continuation.yield(samples)
+        case .timed(let continuation):
+            let first = reader.nextIndex - reader.pending.count
+            let hostTime = history.hostTime(at: first, timebase: timebase) ?? 0
+            continuation.yield(TimedChunk(samples: samples, hostTime: hostTime, discontinuity: reader.discontinuity))
+            reader.discontinuity = false
+        }
+        reader.pending.removeFirst(count)
+    }
+
+    /// A timed reader's partial chunk goes out now, while the history still places it.
+    private func flushTimed(_ reader: inout Reader, history: CaptureHistory) {
+        guard case .timed = reader.sink, !reader.pending.isEmpty else { return }
+        yieldChunk(&reader, count: reader.pending.count, history: history)
+    }
+
+    /// The timeline breaks (a rebuild, a stop or dropped cycles): every timed reader yields its partial chunk
+    /// and marks its next chunk as a discontinuity.
+    private func breakTimedReaders(_ state: inout State) {
+        for id in state.clients.keys {
+            guard var reader = state.clients[id]?.reader, case .timed = reader.sink else { continue }
+            flushTimed(&reader, history: state.history)
+            reader.discontinuity = true
+            state.clients[id]?.reader = reader
+        }
+    }
+
     /// Yields the reader's partial chunk, ends its stream and resumes a waiting finish.
-    private func end(_ reader: inout Reader) {
-        if !reader.pending.isEmpty { reader.continuation.yield(reader.pending) }
-        reader.pending = []
-        reader.continuation.finish()
+    private func end(_ reader: inout Reader, history: CaptureHistory) {
+        if !reader.pending.isEmpty { yieldChunk(&reader, count: reader.pending.count, history: history) }
+        reader.sink.finish()
         reader.finish?.resume.resume()
         reader.finish = nil
     }
 
     private func endReader(_ id: Int, in state: inout State, effects: inout Effects) {
         guard var reader = state.clients[id]?.reader else { return }
-        end(&reader)
+        end(&reader, history: state.history)
         state.clients[id]?.reader = nil
         applyPendingSelection(&state, effects: &effects)
     }
@@ -808,6 +870,7 @@ public final class CaptureHub: Sendable {
     /// and zeroes every buffer (D5). The input stays built (Prepared) unless `tearDown` is set.
     private func stopInput(_ state: inout State, tearDown: Bool, effects: inout Effects) {
         halt(&state, final: true, effects: &effects)
+        breakTimedReaders(&state)
         state.lastStallRebuild = nil
         if tearDown {
             discardLive(&state)
@@ -878,6 +941,7 @@ public final class CaptureHub: Sendable {
         let wasRunning = state.running
         let oldFormat = state.live?.format
         if wasRunning { halt(&state, final: false, effects: &effects) }
+        breakTimedReaders(&state)
         discardLive(&state)
         let newFormat: CaptureFormat?
         do {

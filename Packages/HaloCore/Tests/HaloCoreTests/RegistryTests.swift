@@ -6,7 +6,8 @@ import Testing
         value.count == hexLength && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
     }
 
-    @Test(arguments: ModelRegistry.all + ModelRegistry.languageModels) func entryIsFullyPinned(_ spec: ModelSpec) {
+    @Test(arguments: ModelRegistry.all + ModelRegistry.meetings + ModelRegistry.languageModels)
+    func entryIsFullyPinned(_ spec: ModelSpec) {
         #expect(Self.matches(spec.revision, hexLength: 40))
         #expect(!spec.license.isEmpty)
         #expect(!spec.attribution.isEmpty)
@@ -20,7 +21,29 @@ import Testing
     }
 
     @Test func idsAreUnique() {
-        #expect(Set(ModelRegistry.all.map(\.id)).count == ModelRegistry.all.count)
+        let every = ModelRegistry.all + ModelRegistry.meetings
+        #expect(Set(every.map(\.id)).count == every.count)
+    }
+
+    /// Spec "Registry" (add-meeting-capture, meeting-transcription).
+    @Test func meetingModelsArePinnedOutsideOnboarding() {
+        #expect(ModelRegistry.meetings.map(\.id) == ["silero-vad-coreml", "localvqe-coreml"])
+        let pins = ModelRegistry.meetings.map { [$0.repo, $0.revision, $0.license] }
+        #expect(
+            pins == [
+                ["FluidInference/silero-vad-coreml", "b419383c55c110e2c9271fa6ee0ea83d03c70d96", "MIT"],
+                ["FluidInference/localvqe-coreml", "4205430781c240397073d6f7bf676fb4c732fc12", "Apache-2.0"],
+            ])
+        #expect(ModelRegistry.meetings.map(\.totalBytes) == [1_063_425, 19_635_331])
+        #expect(ModelRegistry.meetings.map(\.files.count) == [5, 4])
+        for spec in ModelRegistry.meetings {
+            #expect(!ModelRegistry.all.contains { $0.id == spec.id })
+            #expect(!ModelRegistry.onboarding.contains { $0.id == spec.id })
+        }
+        #expect(ModelRegistry.sileroVad.attribution.contains("Silero Team"))
+        #expect(ModelRegistry.localVqe.attribution.contains("LocalAI"))
+        let weights = ModelRegistry.localVqe.files.first { $0.path.hasSuffix("weights/weight.bin") }
+        #expect(weights?.sha256 == "fc5f290cbfb497718d9d9568ee965c352bfe4663bab49b30a10e91f8fcfff826")
     }
 
     @Test func parakeetUltraTotals() {
@@ -135,7 +158,7 @@ import Testing
         #expect(ModelRegistry.onboarding.map(\.id) == ["parakeet-ultra-coreml", "s1-mini-q4km"])
         let allIDs = Set(ModelRegistry.all.map(\.id))
         #expect(ModelRegistry.languageModels.allSatisfy { !allIDs.contains($0.id) })
-        let ids = (ModelRegistry.all + ModelRegistry.languageModels).map(\.id)
+        let ids = (ModelRegistry.all + ModelRegistry.meetings + ModelRegistry.languageModels).map(\.id)
         #expect(Set(ids).count == ids.count)
     }
 

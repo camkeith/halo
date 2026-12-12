@@ -144,7 +144,8 @@ import Testing
         #expect(selection.kinds(in: .notes, registry: registry) == [.note])
         #expect(selection.kinds(in: .home, registry: registry) == [.dictation])
         #expect(selection.option(in: .home, registry: registry) == .kind(.dictation))
-        #expect(KindSelection.options(registry: .shipping).isEmpty)
+        #expect(KindSelection.options(registry: .shipping) == [.all, .kind(.meeting), .kind(.dictation)])
+        #expect(KindSelection.options(registry: LibrarySectionRegistry(shipped: [.home, .dictations])).isEmpty)
     }
 
     @Test func filteredEmptyNamesTheRange() {
