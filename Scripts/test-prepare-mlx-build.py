@@ -1,0 +1,428 @@
+"""Exercise the Make entry points offline with real gitlinks and a recording xcodebuild."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ["mlx/scheduler.h", "mlx/backend/metal/allocator.h", "mlx/backend/metal/allocator.cpp"]
+FAKE_XCODE = r'''#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+def arg(key):
+    return args[args.index(key) + 1]
+if args == ["-version"]:
+    print(os.environ.get("FAKE_XCODE_VERSION", "Xcode 26.0.1\nBuild version 17A400"))
+    sys.exit()
+packages = Path(arg("-clonedSourcePackagesDirPath"))
+if packages == Path(".spm"):
+    assert args[0] == "-resolvePackageDependencies" and "-onlyUsePackageVersionsFromResolvedFile" not in args
+    assert not Path("active").exists()
+    Path("maintained").touch()
+    sys.exit()
+assert args.count("-clonedSourcePackagesDirPath") == 1 and "-onlyUsePackageVersionsFromResolvedFile" in args
+if args[0] == "-resolvePackageDependencies":
+    with open("resolve.log", "a") as log:
+        print(packages, file=log)
+    packages.mkdir(exist_ok=True)
+    if Path("interrupt").exists():
+        sys.exit(17)
+    for name in ["mlx-swift", "mlx-swift-lm"]:
+        checkout = packages / "checkouts" / name
+        if not checkout.exists():
+            subprocess.run(["git", "-c", "protocol.file.allow=always", "clone", "-q", "--recurse-submodules",
+                            str(Path("upstream", name).resolve()), checkout], check=True)
+        if Path("interrupt-with-state").exists():
+            (packages / "workspace-state.json").write_text("{}")
+            sys.exit(17)
+    wrapper = packages / "checkouts/mlx-swift"
+    if Path("interrupt-before-core").exists():
+        subprocess.run(["git", "-C", wrapper, "submodule", "deinit", "-q", "--", "Source/Cmlx/mlx"], check=True)
+        (packages / "workspace-state.json").write_text("{}")
+        sys.exit(17)
+    (packages / "workspace-state.json").write_text("{}")
+else:
+    if {"-showBuildSettings", "-showBuildSettingsForIndex", "-showdestinations", "-dry-run", "-n"}.intersection(args):
+        sys.exit(0)  # Like Xcode settings and dry-run invocations, leave warm compiler objects untouched.
+    # Concurrent users of the same output would collide here.
+    with open("active", "x"):
+        try:
+            deadline = time.monotonic() + 8
+            while Path("hold").exists():
+                if time.monotonic() > deadline:
+                    sys.exit(18)
+                time.sleep(0.01)
+            time.sleep(0.08)
+            with open("calls", "a") as log:
+                print(json.dumps(args), file=log)
+            if "-resultBundlePath" in args:
+                Path(arg("-resultBundlePath")).mkdir()
+            core = packages / "checkouts/mlx-swift/Source/Cmlx/mlx"
+            dd = Path(arg("-derivedDataPath"))
+            architecture = os.environ.get("ARCHS", "arm64")
+            for i, option in enumerate(args):
+                if option == "-destination":
+                    architecture = dict(pair.split("=", 1) for pair in args[i + 1].split(",")).get("arch", "arm64")
+                elif option == "-arch":
+                    architecture = args[i + 1]
+                elif option.startswith("ARCHS="):
+                    architecture = option.split("=", 1)[1]
+            excluded = next((option.split("=", 1)[1] for option in args if option.startswith("EXCLUDED_ARCHS=")),
+                            os.environ.get("EXCLUDED_ARCHS", ""))
+            valid = next((option.split("=", 1)[1] for option in args if option.startswith("VALID_ARCHS=")),
+                         os.environ.get("VALID_ARCHS", "arm64 x86_64"))
+            if architecture in excluded.split() or architecture not in valid.split():
+                sys.exit(0)  # Xcode can succeed with no architecture to compile, leaving old objects intact.
+            variant = "Objects-normal-tsan" if "-enableThreadSanitizer" in args else "Objects-normal"
+            root = next((Path(arg.split("=", 1)[1]) for arg in args if arg.startswith("OBJROOT=")),
+                        dd / "Build/Intermediates.noindex")
+            version = os.environ.get("FAKE_XCODE_VERSION", "Xcode 26.0.1")
+            target = "Cmlx-t.build" if version.startswith("Xcode 27.") else "Cmlx.build"
+            objects = root / "mlx-swift.build" / arg("-configuration") / target / variant / architecture
+            objects.mkdir(parents=True, exist_ok=True)
+            for stem in ["allocator", "scheduler"]:
+                sources = [str(p).replace(" ", "\\ ") for p in (core / "mlx").rglob(stem + ".*") if p.is_file()]
+                if not Path("warm").exists():
+                    (objects / (stem + ".d")).write_text("dependencies: " + " ".join(sources))
+                    (objects / (stem + ".o")).write_bytes(stem.encode())
+            if Path("reset-in-build").exists():
+                subprocess.run(["git", "-C", core, "restore", "."], check=True)
+        finally:
+            Path("active").unlink()
+'''
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+
+def write_file(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def repository(path):
+    path.mkdir(parents=True)
+    git(path, "init", "-q")
+    git(path, "config", "user.email", "test@example.invalid")
+    git(path, "config", "user.name", "Fixture")
+
+
+def commit(path):
+    git(path, "add", ".")
+    git(path, "commit", "-qm", "fixture")
+    return git(path, "rev-parse", "HEAD")
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class GuardedBuild(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="halo mlx fixture ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.env = dict(os.environ, PATH=str(self.root) + ":" + os.environ["PATH"])
+        shutil.copy(ROOT / "Makefile", self.root)
+        scripts = self.root / "Scripts"
+        scripts.mkdir()
+        shutil.copy(ROOT / "Scripts/prepare-mlx-build.py", scripts)
+        signer = scripts / "dev-signing.sh"
+        write_file(signer, '#!/bin/sh\necho "${FIXTURE_SIGNER:-fixture-signer}"\n')
+        signer.chmod(0o755)
+        xcode = self.root / "xcodebuild"
+        write_file(xcode, FAKE_XCODE)
+        xcode.chmod(0o755)
+        self.lock = self.root / "Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        self.ordinary = self.root / ".spm/sentinel"
+        write_file(self.ordinary, "ordinary cache")
+        core = self.root / "upstream/core"
+        repository(core)
+        for name in FILES:
+            write_file(core / name, "before\n")
+        core_head = commit(core)
+        before = {name: sha(core / name) for name in FILES}
+        for name in FILES:
+            (core / name).write_text("after\n")
+        after = {name: sha(core / name) for name in FILES}
+        folder = scripts / "patches/mlx-0.31.4"
+        patch = folder / "paired.patch"
+        write_file(patch, git(core, "diff") + "\n")
+        git(core, "restore", ".")
+        pins = {}
+        for name in ["mlx-swift", "mlx-swift-lm"]:
+            repo = self.root / "upstream" / name
+            repository(repo)
+            write_file(repo / "Package.swift", "// fixture")
+            if name == "mlx-swift":
+                git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(core), "Source/Cmlx/mlx")
+            pins[name] = commit(repo)
+        write_file(self.lock, json.dumps({"pins": [{"identity": k, "state": {"revision": v}} for k, v in pins.items()]}))
+        write_file(folder / "provenance.json", json.dumps(
+            {"pins": pins, "core": core_head, "patch": sha(patch), "before": before, "after": after}))
+        self.original_lock = sha(self.lock)
+
+    def command(self, *args, success=True, env=None):
+        result = subprocess.run(["make", *args], cwd=self.root, env=env or self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(result.returncode == 0, success, result.stdout)
+        self.assertEqual(sha(self.lock), self.original_lock)
+        self.assertEqual(self.ordinary.read_text(), "ordinary cache")
+        return result.stdout
+
+    def test_lifecycle(self):
+        (self.root / "interrupt").touch()
+        self.command("build", success=False)
+        (self.root / "interrupt").unlink()
+        self.command("build")
+        derived = self.root / "build/DerivedData"
+        info = json.loads((derived / "mlx-Debug-build.json").read_text())
+        stage = Path(info["source"])
+        core = stage / "checkouts/mlx-swift/Source/Cmlx/mlx"
+        self.assertEqual((core / FILES[0]).read_text(), "after\n")
+        self.assertEqual((derived / "signer-Debug").read_text(), "fixture-signer\n")
+        services = derived / "Build/Products/Debug/Halo.app/Contents/XPCServices"
+        write_file(services / "marker", "previous service")
+        (self.root / "warm").touch()
+        self.command("test", "BUILD_SETTINGS=-only-testing:HaloLLMEngineTests SWIFT_OPTIMIZATION_LEVEL=-O")
+        self.assertEqual(len((self.root / "resolve.log").read_text().splitlines()), 2)
+        self.assertEqual(json.loads((derived / "mlx-Debug-test.json").read_text())["compiler"], info["compiler"])
+        command = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        for arg in ["-only-testing:HaloLLMEngineTests", "SWIFT_OPTIMIZATION_LEVEL=-O", "CODE_SIGN_IDENTITY=fixture-signer"]:
+            self.assertIn(arg, command)
+        self.assertTrue((self.root / "build/Test.xcresult").exists())
+        self.assertTrue((services / "marker").exists())
+        self.command("build", env=dict(self.env, FIXTURE_SIGNER="changed-signer"))
+        self.assertFalse(services.exists())
+        self.command("test-tsan", success=False)  # Only ordinary objects exist in the warm build.
+        (self.root / "warm").unlink()
+        self.command("test-tsan")
+        (self.root / "warm").touch()
+        self.command("test-tsan")
+        self.assertTrue((self.root / "build/TestTSan.xcresult").exists())
+        (core / FILES[0]).write_text("before\n")
+        self.command("build", success=False)
+        (core / FILES[0]).write_text("after\n")
+        (core / "extra-file").touch()
+        self.command("build", success=False)
+        (core / "extra-file").unlink()
+        self.command("build", "BUILD_SETTINGS=-clonedSourcePackagesDirPath .spm", success=False)
+        self.command("build", "XCODEBUILD_FLAGS=-clonedSourcePackagesDirPath .spm", success=False)
+        self.command("build", "BUILD_SETTINGS=-skipPackageUpdates=NO", success=False)
+        (self.root / "reset-in-build").touch()
+        self.command("build", success=False)
+
+    def test_interrupted_checkout_resumes_without_resetting_modified_sources(self):
+        interrupt = self.root / "interrupt-with-state"
+        interrupt.touch()
+        self.command("build", success=False)
+        interrupt.unlink()
+        log = self.root / "resolve.log"
+        packages = Path(log.read_text().strip())
+        wrapper = packages / "checkouts/mlx-swift"
+        core = wrapper / "Source/Cmlx/mlx"
+        self.assertTrue((packages / "workspace-state.json").exists())
+        self.assertFalse((packages / "checkouts/mlx-swift-lm").exists())
+        git(wrapper, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+            "commit", "-qm", "wrong pin", "--allow-empty")
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        git(wrapper, "reset", "--hard", "HEAD~1")
+        target = core / FILES[0]
+        target.write_text("after\n")
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        target.write_text("before\n")
+        self.command("build")
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+        shutil.rmtree(packages / "checkouts/mlx-swift-lm")
+        self.command("build", success=False)
+        # Simulate interruption after git apply but before publishing the verification marker.
+        (packages.parent / "prepared").rename(packages.parent / "patching")
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+
+    def test_interrupted_resolution_with_all_root_checkouts_recovers_core(self):
+        interrupt = self.root / "interrupt-before-core"
+        interrupt.touch()
+        self.command("build", success=False)
+        interrupt.unlink()
+        log = self.root / "resolve.log"
+        packages = Path(log.read_text().strip())
+        wrapper = packages / "checkouts/mlx-swift"
+        core = wrapper / "Source/Cmlx/mlx"
+        self.assertTrue((packages / "workspace-state.json").is_file())
+        self.assertTrue((packages / "checkouts/mlx-swift-lm").is_dir())
+        self.assertEqual(git(wrapper, "status", "--porcelain", "--ignore-submodules=none"), "")
+        self.assertFalse((core / ".git").exists())
+        unrelated = core / "keep"
+        unrelated.touch()
+        self.command("build", success=False)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        self.assertTrue(unrelated.exists())
+        unrelated.unlink()
+        self.command("build")
+        self.assertEqual(len(log.read_text().splitlines()), 2)
+        self.assertTrue((core / ".git").is_file())
+
+    def test_informational_xcode_commands_leave_warm_products_unchanged(self):
+        self.command("build")
+        (self.root / "warm").touch()
+        derived = self.root / "build/DerivedData"
+        service = derived / "Build/Products/Debug/Halo.app/Contents/XPCServices/Keep.xpc/sentinel"
+        write_file(service, "keep the embedded service")
+        protected = [service, derived / "signer-Debug", derived / "mlx-Debug-build.json",
+                     self.root / "resolve.log", self.root / "calls"]
+        before = {path: path.read_bytes() for path in protected}
+        for option in ("-showBuildSettings", "-showBuildSettingsForIndex", "-showdestinations", "-dry-run", "-n",
+                       "test-without-building"):
+            with self.subTest(option=option):
+                self.command("build", "BUILD_SETTINGS=" + option, success=False,
+                             env=dict(self.env, FIXTURE_SIGNER="another-signer"))
+                self.assertEqual({path: path.read_bytes() for path in protected}, before)
+
+    def test_output_overrides_cannot_certify_stale_compiler_records(self):
+        self.command("build", "BUILD_SETTINGS=OBJROOT=other-intermediates", success=False)
+        self.assertFalse((self.root / "build").exists())
+        self.assertFalse((self.root / "resolve.log").exists())
+        self.command("build")
+        calls = self.root / "calls"
+        previous = calls.read_bytes()
+        derived = self.root / "build/DerivedData"
+        receipt = derived / "mlx-Debug-build.json"
+        previous_receipt = receipt.read_bytes()
+        config = self.root / "other.xcconfig"
+        write_file(config, "OBJROOT = /different-intermediates\n")
+        for setting in ("OBJROOT=other-intermediates", "SYMROOT=other-products", "-xcconfig other.xcconfig",
+                        "OBJECT_FILE_DIR_normal=other-objects", "BUILD_VARIANTS=other", "-enableThreadSanitizer YES",
+                        "OBJROOT[sdk=macosx*]=other-intermediates"):
+            with self.subTest(setting=setting):
+                self.command("build", "BUILD_SETTINGS=" + setting, success=False)
+        self.command("build", env=dict(self.env, XCODE_XCCONFIG_FILE=str(config)), success=False)
+        self.assertEqual(calls.read_bytes(), previous)
+        self.assertEqual(receipt.read_bytes(), previous_receipt)
+        self.assertFalse((self.root / "other-intermediates").exists())
+        other = self.root / "supported derived"
+        self.command("build", f"DERIVED={other}", "BUILD_SETTINGS=-jobs 2 SWIFT_OPTIMIZATION_LEVEL=-O")
+        self.assertTrue((other / "mlx-Debug-build.json").is_file())
+
+    def test_architecture_overrides_cannot_certify_stale_arm64_records(self):
+        self.command("build", "BUILD_SETTINGS=ARCHS=x86_64", success=False)
+        self.assertFalse((self.root / "build").exists())
+        self.assertFalse((self.root / "resolve.log").exists())
+        self.command("build")
+        calls = self.root / "calls"
+        resolve = self.root / "resolve.log"
+        receipt = self.root / "build/DerivedData/mlx-Debug-build.json"
+        previous = {path: path.read_bytes() for path in (calls, resolve, receipt)}
+        for setting in ("ARCHS=x86_64", "ARCHS=wrong=arm64", "ARCHS=", "'ARCHS=arm64 x86_64'", "ARCHS='$$(ARCHS_STANDARD)'",
+                        "ARCHS[sdk=macosx*]=x86_64", "EXCLUDED_ARCHS=arm64",
+                        "EXCLUDED_ARCHS[sdk=macosx*]=arm64", "EXCLUDED_ARCHS='$$(ARCHS)'",
+                        "VALID_ARCHS=x86_64", "VALID_ARCHS=", "VALID_ARCHS[sdk=macosx*]=x86_64",
+                        "-arch x86_64", "-arch arm64", "-arch=x86_64", "-sdk iphonesimulator", "-sdk=macosx",
+                        "SDKROOT=iphoneos", "PLATFORM_NAME=iphoneos", "SUPPORTED_PLATFORMS=iphoneos",
+                        "SDK_VARIANT=macCatalyst", "EFFECTIVE_PLATFORM_NAME=-maccatalyst",
+                        "-destination platform=macOS,arch=x86_64", "-destination platform=macOS,arch=arm64",
+                        "-destination=platform=macOS,arch=x86_64"):
+            with self.subTest(setting=setting):
+                self.command("build", "BUILD_SETTINGS=" + setting, success=False)
+        required = '-project Halo.xcodeproj -scheme Halo -configuration Debug -derivedDataPath "build/DerivedData"'
+        for destination in ("", "-destination platform=macOS,arch=x86_64", "-destination generic/platform=macOS",
+                            "-destination platform=iOS,arch=arm64"):
+            with self.subTest(destination=destination):
+                self.command("build", "XCODEBUILD_FLAGS=" + required + " " + destination, success=False)
+        for name, value in (("ARCHS", "x86_64"), ("ARCHS", ""), ("EXCLUDED_ARCHS", "arm64"),
+                            ("EXCLUDED_ARCHS", "$(ARCHS)"), ("VALID_ARCHS", "x86_64"), ("VALID_ARCHS", ""),
+                            ("SDKROOT", "iphoneos"), ("PLATFORM_NAME", "iphoneos")):
+            with self.subTest(environment=name, value=value):
+                self.command("build", env=dict(self.env, **{name: value}), success=False)
+        for path, contents in previous.items():
+            self.assertEqual(path.read_bytes(), contents)
+
+    def test_supported_options_keep_the_arm64_destination(self):
+        sdk = self.env.get("SDKROOT", "/SDKs/MacOSX.sdk")
+        supported = ["-jobs", "2", "-parallelizeTargets", "-only-testing:HaloLLMEngineTests",
+                     "SWIFT_OPTIMIZATION_LEVEL=-O", "GCC_OPTIMIZATION_LEVEL=s", "COMPILER_INDEX_STORE_ENABLE=NO",
+                     "CODE_SIGNING_ALLOWED=NO", "ONLY_ACTIVE_ARCH=NO", "ARCHS=arm64", "ARCHS[sdk=macosx*]=arm64",
+                     "VALID_ARCHS=arm64 x86_64", "EXCLUDED_ARCHS=x86_64 arm64e", "SDKROOT=macosx",
+                     "SDKROOT=" + sdk,
+                     "PLATFORM_NAME=macosx", "SUPPORTED_PLATFORMS=macosx"]
+        other = self.root / "supported derived"
+        self.command("test", f"DERIVED={other}", "BUILD_SETTINGS=" + shlex.join(supported),
+                     env=dict(self.env, ARCHS="arm64", VALID_ARCHS="arm64 x86_64", EXCLUDED_ARCHS="x86_64"))
+        command = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        self.assertEqual(command.count("-destination"), 1)
+        self.assertEqual(command[command.index("-destination") + 1], "platform=macOS,arch=arm64")
+        start = command.index("-derivedDataPath") + 2
+        self.assertEqual(command[start:command.index("-clonedSourcePackagesDirPath")], supported)
+        self.assertIn("CODE_SIGN_IDENTITY=fixture-signer", command)
+        self.assertTrue((other / "mlx-Debug-test.json").is_file())
+        self.assertTrue((self.root / "build/Test.xcresult").is_dir())
+
+    def test_output_lock_and_toolchain(self):
+        procs = [subprocess.Popen(["make", "test"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  env=dict(self.env, FAKE_XCODE_VERSION=version), text=True)
+                 for version in ["Xcode 26.0.1 Build 17A400", "Xcode 27.2 Build 27B52"]]
+        for proc in procs:
+            out, _ = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0, out)
+        self.assertEqual(len(set((self.root / "resolve.log").read_text().splitlines())), 2)
+        self.assertEqual(sha(self.lock), self.original_lock)
+
+    def test_xcode_27_uses_its_own_target_evidence(self):
+        self.command("build")
+        derived = self.root / "build/DerivedData"
+        receipt = derived / "mlx-Debug-build.json"
+        ordinary_source = json.loads(receipt.read_text())["source"]
+
+        xcode27 = dict(self.env, FAKE_XCODE_VERSION="Xcode 27.2\nBuild version 27B52")
+        self.command("build", env=xcode27)
+        updated = json.loads(receipt.read_text())
+        self.assertNotEqual(updated["source"], ordinary_source)
+        (self.root / "warm").touch()
+        self.command("build", env=xcode27)
+        self.assertEqual(json.loads(receipt.read_text()), updated)
+
+        objects = derived / "Build/Intermediates.noindex/mlx-swift.build/Debug"
+        (objects / "Cmlx-t.build/Objects-normal/arm64/allocator.d").unlink()
+        self.assertTrue((objects / "Cmlx.build/Objects-normal/arm64/allocator.d").is_file())
+        message = self.command("build", env=xcode27, success=False)
+        self.assertIn("missing Cmlx compiler evidence for allocator", message)
+        self.assertFalse(receipt.exists())
+
+    def test_maintenance_waits_for_build(self):
+        self.command("build")
+        for action in ("resolve", "clean"):
+            (self.root / "hold").touch()
+            building = subprocess.Popen(["make", "test"], cwd=self.root, env=self.env,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + 5
+            while not (self.root / "active").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue((self.root / "active").exists())
+            maintenance = subprocess.Popen(["make", action], cwd=self.root, env=self.env,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                time.sleep(0.2)
+                self.assertIsNone(maintenance.poll())
+            finally:
+                (self.root / "hold").unlink()
+            for proc in (building, maintenance):
+                out, _ = proc.communicate(timeout=20)
+                self.assertEqual(proc.returncode, 0, out)
+        self.assertTrue((self.root / "maintained").exists())
+        self.assertFalse((self.root / "build").exists())
+        self.command("build")
+
+
+if __name__ == "__main__":
+    unittest.main()

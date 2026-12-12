@@ -618,7 +618,7 @@ private struct ModelsHost: View {
         ModelsSettingsView(
             state: ModelsPaneBuilder.state(
                 settings: sources.settings, speech: live.speech, coordinator: sources.coordinator,
-                choice: sources.downloadChoice),
+                choice: sources.downloadChoice, modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 download: { id in
