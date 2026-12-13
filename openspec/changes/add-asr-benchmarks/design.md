@@ -199,6 +199,17 @@ README.md (a Benchmarks paragraph: what is measured, the targets, the opt-in, th
 - `feature/update-legal-terms`: touches `docs/legal/`; no overlap (this change adds no data flow, so the Privacy Policy is unchanged).
 - Lint guard numbering: this change adds guard 14 (`benchData`); the lead renumbers if another branch lands a guard 14 first.
 - Archive order: the website and build-system deltas MODIFY requirements that add-website adds, so add-website (and the earlier build-system changes) must be archived before this change, as with add-dev-signing; `openspec validate --strict` reports this as information only.
+- `private/release-owner-storage`: also edits `Scripts/prepare-mlx-build.py`. This change adds only the `bench` entry point (`TEST_RESULTS`, `check_bench_artifacts`, `write_bench_plan`) and leaves the build and test paths as they are, so the lead keeps both sides at that merge.
+- `add-eval-suite`: when it lands second, `make evals-ci` calls `make bench-check` and its S01 adapter reads `build/bench/runs/<run>/`; its lint guard is numbered after guard 14.
+
+### D16. Wave 1 finish (2026-12-13)
+
+Owner questions are not asked; each default is the lead default or the most protective option.
+
+- The native timing tasks 6.2, 6.3 and 6.3a are owner acceptance. The change merges with them open, as add-dictation did with its owner checks. Rationale: they need a GUI login, the installed speech models and an idle Mac on AC power, and the published results already say timing is pending (`timingDeferred`, no RTFx or latency on the site).
+- The latency fixtures stay generated with `say` at run time and are deleted with `build/`; they are never committed or published. Their millisecond aggregates are published (task 6.3a) only after the owner approves the public Benchmarks page. Rationale: the lead's speech test data rule keeps synthetic speech out of published claims and macOS voices are licensed for personal use; the owner may instead ask for an open-licensed recording before publishing latency. RTFx comes from the public sets and is not affected.
+- Earnings-22 stays exempt from the per-clip cleanup regression list, as the spec delta says. Rationale: the pinned data has whole-call references only, so per-clip pairs cannot be formed honestly.
+- The public Benchmarks page and the leaderboard comparison wait for the owner's approval and the lead's `make site-deploy`; no agent deploys the site.
 
 ## Dependency pins
 

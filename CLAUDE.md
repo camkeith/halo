@@ -87,7 +87,7 @@ Design/                   brand assets and Design/System/tokens.json (source of 
 Scripts/                  install-xcodegen, gen-design.py, lint-guards, smoke-check, docs-check, dev-signing, site-check.py, site-deploy.sh, install-terraform.sh, vendor-llama.sh, catalog-lint.py [exists]
 openspec/                 OpenSpec changes and specs                                                           [exists]
 Evals/                    asr-bench, cleanup cases (`Evals/cleanup/`), the `make g0` report and gate (`Evals/dictation-load/`), the language model gate fixtures (`Evals/llm-gate/`: Ask tasks, tools, mock world, notes meetings, gateVersion 1; in no bundle) and the opt-in term-recall harness (`Evals/personalization/`: `prep.py` and its README) [exists]
-Evals/asr-bench/           dataset pins, preparation and scoring scripts, parity fixtures and operator guide         [exists]
+Evals/asr-bench/          dataset pins, preparation and scoring scripts, parity fixtures and operator guide         [exists]
 docs/benchmarks/          published aggregate results and measurement methodology                               [exists]
 docs/research/            research reports and the synthesis                                                   [exists]
 docs/legal/               Privacy Policy and Terms of Service, canonical Markdown (the site renders it; the app bundles it) [exists]
