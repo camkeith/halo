@@ -7,26 +7,48 @@ public actor SpeechServiceClient {
     /// Begins a latency interval and returns the closure that ends it; tests inject a recorder.
     typealias LatencyInterval = @Sendable (StaticString) -> @Sendable () -> Void
 
-    private let endpoint: NSXPCListenerEndpoint?
+    private let destination: XPCConnection.Destination
+    private let peerSigning: PeerSigningPolicy.Configuration
     private let latencyInterval: LatencyInterval
-    private var connection: NSXPCConnection?
+    private var transport: XPCConnection.Transport?
+    private var connection: NSXPCConnection? { transport?.connection }
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
 
     /// The speech service embedded in the running app.
-    public static func embedded() -> SpeechServiceClient {
-        SpeechServiceClient(endpoint: nil)
+    public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> SpeechServiceClient {
+        SpeechServiceClient(destination: .embedded, latencyInterval: Self.signpostInterval, peerSigning: peerSigning)
     }
 
-    /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
-    public init(endpoint: NSXPCListenerEndpoint?) {
-        self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval)
-    }
+    #if !HALO_DISTRIBUTION
+        public static func embedded() -> SpeechServiceClient { embedded(peerSigning: nil) }
 
-    init(endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval) {
-        self.endpoint = endpoint
+        /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
+        public init(endpoint: NSXPCListenerEndpoint?) {
+            self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval)
+        }
+
+        init(endpoint: NSXPCListenerEndpoint, peerSigning: PeerSigningPolicy?) {
+            self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval, peerSigning: peerSigning)
+        }
+
+        init(
+            endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval,
+            peerSigning: PeerSigningPolicy? = nil
+        ) {
+            self.init(
+                destination: .init(testEndpoint: endpoint), latencyInterval: latencyInterval, peerSigning: peerSigning)
+        }
+    #endif
+
+    private init(
+        destination: XPCConnection.Destination, latencyInterval: @escaping LatencyInterval,
+        peerSigning: PeerSigningPolicy.Configuration
+    ) {
+        self.destination = destination
         self.latencyInterval = latencyInterval
+        self.peerSigning = peerSigning
     }
 
     /// The `latency` signposter's interval, the production `LatencyInterval`.
@@ -129,44 +151,62 @@ public actor SpeechServiceClient {
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 
+    private func connectionInterrupted(_ id: UUID) {
+        guard transport?.id == id else { return }
+        connectionInterrupted()
+    }
+
     /// Whether the held connection has an interruption handler; tests read it.
     var hasInterruptionHandler: Bool { connection?.interruptionHandler != nil }
 
     private func request<Reply: SpeechJSONMessage & Sendable>(
         _ send: (any HaloSpeechServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Reply {
-        try await XPCConnection.call(on: activeConnection(), as: (any HaloSpeechServiceXPC).self) { service, finish in
-            send(service) { @Sendable data in
-                do {
-                    finish(.success(try Reply(jsonData: data)))
-                } catch {
-                    finish(.failure(.badReply(description: String(describing: error))))
+        let active = activeTransport()
+        do {
+            return try await XPCConnection.call(
+                on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
+                as: (any HaloSpeechServiceXPC).self
+            ) { service, finish in
+                send(service) { @Sendable data in
+                    do {
+                        finish(.success(try Reply(jsonData: data)))
+                    } catch {
+                        finish(.failure(.badReply(description: String(describing: error))))
+                    }
                 }
             }
+        } catch let error as ServiceClientError {
+            if case .connectionFailed = error {
+                // A rejected peer can fail the call without promptly delivering invalidation.
+                connectionInvalidated(active.id)
+                active.connection.invalidate()
+            }
+            throw error
         }
     }
 
     /// A proxy for one-way messages; their failures surface through the connection's handlers.
     private func proxy() -> (any HaloSpeechServiceXPC)? {
-        activeConnection().remoteObjectProxy as? any HaloSpeechServiceXPC
+        activeTransport().connection.remoteObjectProxy as? any HaloSpeechServiceXPC
     }
 
-    private func activeConnection() -> NSXPCConnection {
-        if let connection { return connection }
-        let connection = XPCConnection.open(
-            kind: .speech, endpoint: endpoint, interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+    private func activeTransport() -> XPCConnection.Transport {
+        if let transport { return transport }
+        let active = XPCConnection.open(
+            kind: .speech, destination: destination, peerSigning: peerSigning,
+            interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
+            interruptionHandler: { @Sendable [weak self] id in Task { await self?.connectionInterrupted(id) } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
-        self.connection = connection
-        return connection
+        transport = active
+        return active
     }
 
     /// Drops the invalidated connection so the next call reconnects.
-    private func connectionInvalidated(_ id: ObjectIdentifier) {
-        if let connection, ObjectIdentifier(connection) == id {
-            self.connection = nil
-        }
+    private func connectionInvalidated(_ id: UUID) {
+        guard transport?.id == id else { return }
+        transport = nil
     }
 }

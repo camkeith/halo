@@ -33,6 +33,7 @@ jobs:
           path: .spm
           key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
       - run: make bootstrap
+      - run: make release-fixtures-ci
       - run: make docs-check
       - run: make lint
       - run: make test-core

@@ -124,6 +124,75 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
     }
 }
 
+@Suite(.timeLimit(.minutes(1))) struct LLMPeerAdmissionTests {
+    @Test(arguments: [true, false])
+    func refusesUntrustedLLMPeerOnReconnect(checkOnClient: Bool) async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: checkOnClient ? nil : policy,
+            makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        if checkOnClient {
+            #expect(try await LLMServiceClient(endpoint: listener.endpoint).status() == RecordingLLMResponder.status)
+        }
+        let client = LLMServiceClient(
+            endpoint: listener.endpoint, sleep: { try await Task.sleep(for: $0) },
+            peerSigning: checkOnClient ? policy : nil)
+        for _ in 0..<2 {
+            if checkOnClient {
+                await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+                    try await client.status()
+                }
+            } else {
+                await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+            }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while await client.hasLiveConnection, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let hasConnection = await client.hasLiveConnection
+            try #require(!hasConnection)
+        }
+        if !checkOnClient { #expect(responder.events.withLock { $0.isEmpty }) }
+    }
+
+    @Test func delayedInterruptionLeavesReplacementAndItsGuardIntact() async throws {
+        let delegate = RecordingLLMDelegate()
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint)
+        await client.setGuard(held: true)
+        _ = try await client.status()
+        let retiredID = try #require(await client.connectionIdentity)
+
+        delegate.invalidateOnStatus.withLock { $0 = true }
+        await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+        try #require(await eventually { await !client.hasLiveConnection })
+        #expect(delegate.accepted == 1)
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        try #require(delegate.accepted == 2)
+        let replacementID = try #require(await client.connectionIdentity)
+        try #require(replacementID != retiredID)
+        #expect(delegate.events(1) == [.guardState(held: true, sequence: 1), .status])
+
+        // Deliver the retired transport's interruption at the actor after the retry has answered.
+        await client.connectionInterrupted(retiredID)
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        #expect(await client.connectionIdentity == replacementID)
+        #expect(delegate.accepted == 2)
+        #expect(delegate.events(1) == [.guardState(held: true, sequence: 1), .status, .status])
+
+        await client.connectionInterrupted(replacementID)
+        #expect(await !client.hasLiveConnection)
+        #expect(delegate.accepted == 2)
+    }
+}
+
 /// A clock the test advances by hand: each `sleep` waits until `advance()`.
 private actor ManualSleeper {
     private(set) var requested: [Duration] = []

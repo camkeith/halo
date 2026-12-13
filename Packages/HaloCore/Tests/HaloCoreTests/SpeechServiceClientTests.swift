@@ -87,6 +87,39 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         return (delegate, startListener(delegate))
     }
 
+    @Test(arguments: [true, false])
+    func refusesUntrustedSpeechPeerOnEachConnection(checkOnClient: Bool) async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingSpeechResponder()
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: checkOnClient ? nil : policy,
+            makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        if checkOnClient {
+            #expect(
+                try await SpeechServiceClient(endpoint: listener.endpoint).prepare() == RecordingSpeechResponder.status)
+        }
+        let client = SpeechServiceClient(endpoint: listener.endpoint, peerSigning: checkOnClient ? policy : nil)
+        for _ in 0..<2 {
+            let error = await #expect(throws: ServiceClientError.self) {
+                try await client.prepare()
+            }
+            guard case .connectionFailed(let description) = error else {
+                Issue.record("expected connectionFailed")
+                return
+            }
+            #expect((description == "xpc_transport") == checkOnClient)
+            let stillHoldsConnection = await client.hasInterruptionHandler
+            try #require(!stillHoldsConnection, "retry must not reuse the rejected connection")
+        }
+        // The outbound requirement authenticates replies; the inbound one must also stop delivery.
+        if !checkOnClient { #expect(responder.record.withLock { $0.prepares } == 0) }
+    }
+
     @Test func repliesDecodeToTheirTypes() async throws {
         let responder = RecordingSpeechResponder()
         let (delegate, listener) = Self.serve(responder)

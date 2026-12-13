@@ -205,4 +205,17 @@ enum AboutPaneBuilder {
         let build = info?["CFBundleVersion"] as? String ?? ""
         return state(version: version, build: build, languageModels: languageModels)
     }
+
+    static func sparkleNoticeAction(
+        in bundle: Bundle = .main,
+        show: @escaping @MainActor @Sendable (String) -> Void
+    ) -> (@MainActor @Sendable () -> Void)? {
+        guard let url = bundle.url(forResource: "Sparkle-LICENSE", withExtension: "txt") else { return nil }
+        return {
+            let notice =
+                (try? String(contentsOf: url, encoding: .utf8))
+                ?? "The Sparkle license and notices couldn't be read from this copy of Halo."
+            show(notice)
+        }
+    }
 }

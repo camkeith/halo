@@ -57,6 +57,7 @@ public struct AboutSettingsActions: Sendable {
     public var openIssues: @MainActor @Sendable () -> Void
     public var openLicense: @MainActor @Sendable () -> Void
     public var openLicensing: @MainActor @Sendable () -> Void
+    public var openSparkleNotice: (@MainActor @Sendable () -> Void)?
 
     public init(
         openPolicy: @escaping @MainActor @Sendable () -> Void = {},
@@ -64,7 +65,8 @@ public struct AboutSettingsActions: Sendable {
         openSource: @escaping @MainActor @Sendable () -> Void = {},
         openIssues: @escaping @MainActor @Sendable () -> Void = {},
         openLicense: @escaping @MainActor @Sendable () -> Void = {},
-        openLicensing: @escaping @MainActor @Sendable () -> Void = {}
+        openLicensing: @escaping @MainActor @Sendable () -> Void = {},
+        openSparkleNotice: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.openPolicy = openPolicy
         self.openTerms = openTerms
@@ -72,6 +74,7 @@ public struct AboutSettingsActions: Sendable {
         self.openIssues = openIssues
         self.openLicense = openLicense
         self.openLicensing = openLicensing
+        self.openSparkleNotice = openSparkleNotice
     }
 }
 
@@ -84,6 +87,7 @@ public struct AboutSettingsView: View {
     public static let issuesTitle = "Open Halo issues"
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
+    public static let sparkleNoticeTitle = "Sparkle License and Notices"
     public static let copyrightLine = "Copyright 2026 CSK Venture Holdings, Inc."
     public static let licenseLine =
         "Halo is licensed by CSK Venture Holdings, Inc. under the PolyForm Small Business License 1.0.0. It is free for organizations with "
@@ -138,6 +142,9 @@ public struct AboutSettingsView: View {
                             .foregroundStyle(HaloTokens.Color.ink.color)
                         SettingsLine(text: credit.detail)
                     }
+                }
+                if let openNotice = actions.openSparkleNotice {
+                    Button(Self.sparkleNoticeTitle, action: openNotice)
                 }
             } header: {
                 Text("Acknowledgements")

@@ -687,7 +687,10 @@ struct AboutHost: View {
             openSource: { sources.openBrowser(Self.source) },
             openIssues: { sources.openBrowser(Self.issues) },
             openLicense: { sources.openBrowser(Self.license) },
-            openLicensing: { sources.openBrowser(Self.licensing) })
+            openLicensing: { sources.openBrowser(Self.licensing) },
+            openSparkleNotice: AboutPaneBuilder.sparkleNoticeAction { notice in
+                LegalWindowController.shared.showSparkleNotice(notice)
+            })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!
