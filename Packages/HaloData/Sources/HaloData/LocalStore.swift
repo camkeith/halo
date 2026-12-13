@@ -334,6 +334,11 @@ public actor LocalStore {
         }
     }
 
+    /// Purges a note from Trash. A confirmation for a restored or already purged note does nothing.
+    public func deleteTrashedNoteNow(id: String) async throws {
+        try await deleteTrashedItem(id: id, kind: .note)
+    }
+
     /// Trashed notes and meetings, newest trash first. An empty title is Note or Meeting. The body and the
     /// transcript are not read.
     public func trashRows() async throws -> [TrashRow] {

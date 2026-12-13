@@ -181,7 +181,7 @@ public struct MainWindowView: View {
         case .emptyTrash:
             state.selection = []
             actions.emptyTrash()
-        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade:
+        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade:
             break
         }
     }

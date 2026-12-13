@@ -39,13 +39,13 @@ struct TrashView: View {
                 Button("Empty Trash…") { state.alert = .emptyTrash }
             }
             .onKeyPress(phases: .down) { press in
-                // AppKit's table sends backward Delete as DEL instead of SwiftUI's Backspace equivalent.
-                let isDelete = press.key == .delete || press.key == .deleteForward || press.characters == "\u{7f}"
+                // AppKit's table can send backward Delete as DEL.
+                let isDelete = press.key == .delete || press.key == .deleteForward || press.characters == "\u{7F}"
                 let plain = press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty
-                guard isDelete, plain, state.alert == nil else { return .ignored }
-                let trashed = state.selectedTrashIDs
-                guard trashed.count == 1, let id = trashed.first else { return .ignored }
-                state.alert = .deleteNow(rowID: id)
+                guard isDelete, plain, state.alert == nil, state.selection.count == 1,
+                    let rowID = state.selectedTrashIDs.first
+                else { return .ignored }
+                state.alert = .deleteNow(rowID: rowID)
                 return .handled
             }
         }
