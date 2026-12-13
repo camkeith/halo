@@ -96,7 +96,9 @@ import Testing
         defer { rig.library.remove() }
         let plist = try PropertyListSerialization.data(
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
-        rig.model.importData(plist)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
+        rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
         #expect(summary.title == "Import 1 snippet.")
         #expect(try await rig.snippets().isEmpty)
@@ -108,6 +110,20 @@ import Testing
         #expect(snippets.map(\.expansion) == ["On my way!"])
         await rig.undoLast()
         #expect(try await rig.snippets().isEmpty)
+    }
+
+    @Test func anOversizedFileSaysWhyAndWritesNothing() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let url = rig.library.support.appending(path: "snippets.txt")
+        try Data(count: VocabularyImport.maximumBytes + 1).write(to: url)
+
+        rig.model.importFile(at: url)
+        #expect(rig.model.state.importRefusal == "Halo imports files up to 3 MB.")
+        #expect(rig.model.state.pendingImport == nil)
+        await rig.model.confirmImport()
+        #expect(try await rig.snippets().isEmpty)
+        #expect(!rig.undo.canUndo)
     }
 
     @Test func thePreviewFillsTheDateAndNamesTheClipboard() async throws {
