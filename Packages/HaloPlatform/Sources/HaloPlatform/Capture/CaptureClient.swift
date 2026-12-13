@@ -1,6 +1,19 @@
 import Darwin
 import HaloCore
 
+/// The level and device of a client receiving audio from one start of the hub input.
+public struct CaptureInputSample: Equatable, Sendable {
+    public let deviceUID: String
+    public let generation: UInt64
+    public let level: Double
+
+    public init(deviceUID: String, generation: UInt64, level: Double) {
+        self.deviceUID = deviceUID
+        self.generation = generation
+        self.level = level
+    }
+}
+
 /// One consumer's view of the `CaptureHub` (add-capture-hub D1): a `MicrophoneCapturing`, so the dictation
 /// controller, onboarding, Try it and the Settings meter keep their seams. Get one with `hub.client(role:)`.
 ///
@@ -22,6 +35,8 @@ import HaloCore
     deinit { hub.unregister(id) }
 
     public var level: Double { hub.level(for: id) }
+
+    public var inputSample: CaptureInputSample? { hub.inputSample(for: id) }
 
     public var meterReading: CaptureMeterReading { hub.meterReading(for: id) }
 

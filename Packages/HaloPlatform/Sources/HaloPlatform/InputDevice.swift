@@ -84,12 +84,16 @@ public struct InputDevice: Sendable, Equatable, Codable {
     }
 
     private static func device(_ deviceID: AudioObjectID) -> InputDevice? {
-        guard let uid = string(kAudioDevicePropertyDeviceUID, of: deviceID) else { return nil }
+        guard let uid = Self.uid(of: deviceID) else { return nil }
         var transportType: UInt32 = 0
         _ = read(kAudioDevicePropertyTransportType, of: deviceID, into: &transportType)
         return InputDevice(
             name: string(kAudioObjectPropertyName, of: deviceID) ?? "", uid: uid,
             transport: transport(for: transportType))
+    }
+
+    static func uid(of deviceID: AudioObjectID) -> String? {
+        string(kAudioDevicePropertyDeviceUID, of: deviceID)
     }
 
     private static func hasInput(_ deviceID: AudioObjectID) -> Bool {
