@@ -958,6 +958,38 @@ import Testing
         }
     }
 
+    @Test func microphoneProofKeepsTheInputThatProducedItAcrossHealthPolls() async throws {
+        let clock = TestClock()
+        let harness = Harness(
+            step: .microphone, testClock: clock, reportPollInterval: .seconds(60),
+            configureDictation: { dictation, _ in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.builtIn, devices: [Self.builtIn, Self.shure], lidClosed: false)
+            })
+        defer { harness.cleanUp() }
+        harness.capture.level = MicrophoneCapture.floor
+        #expect(harness.capture.selected == [Self.builtIn.uid])
+
+        harness.system.device = Self.shure
+        harness.dictation.environment = InputEnvironment(
+            defaultInput: Self.shure, devices: [Self.builtIn, Self.shure], lidClosed: false)
+        harness.monitor.refresh()
+        try #require(await eventually { harness.model.inputs.environment?.defaultInput == Self.shure })
+
+        // The poll updates the picker before the original capture hears anything.
+        harness.capture.level = -30
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        try #require(await eventually { clock.sleepers >= 2 })
+        harness.capture.level = MicrophoneCapture.floor
+        clock.advance(by: .seconds(1))
+        try #require(await eventually { harness.capture.stops >= 1 })
+        #expect(harness.model.state.currentStep == .microphone)
+        #expect(harness.model.state.proofLine != "Heard you")
+        #expect(harness.capture.selected.last == Self.shure.uid)
+        harness.capture.level = -30
+        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+    }
+
     /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.
     @Test func noSoundAfterFiveSecondsThenDeviceChangeRestartsTheCheck() async {
         let clock = TestClock()

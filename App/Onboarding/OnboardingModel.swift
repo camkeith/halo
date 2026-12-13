@@ -79,6 +79,7 @@ import Observation
     /// The typing prompt runs once per process (D5).
     @ObservationIgnored private var typingRequested = false
     @ObservationIgnored private var capture: (any MicrophoneCapturing)?
+    @ObservationIgnored private var captureDeviceUID: String?
     @ObservationIgnored private var check = MicrophoneCheck()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -555,11 +556,10 @@ import Observation
     private func scheduleAdvance() {
         advanceTask?.cancel()
         let from = step
-        let provenDevice = from == .microphone ? resolvedDevice(in: environment) : nil
         advanceTask = Task { [weak self, clock, advanceDelay] in
             try? await clock.sleep(for: advanceDelay)
             guard !Task.isCancelled, let self, step == from else { return }
-            if from == .microphone, !microphoneProofIsCurrent(for: provenDevice) { return }
+            if from == .microphone, !microphoneProofIsCurrent() { return }
             advance()
         }
     }
@@ -780,7 +780,8 @@ import Observation
     private func startCapture() {
         stopCapture()
         let capture = makeCapture()
-        capture.select(deviceUID: resolvedDevice(in: environment))
+        let device = resolvedDevice(in: environment)
+        capture.select(deviceUID: device)
         do {
             try capture.start()
         } catch {
@@ -792,9 +793,13 @@ import Observation
         captureHasNoDevice = false
         captureFailed = false
         self.capture = capture
+        captureDeviceUID = device
         let events = capture.events
         eventsTask = Task { [weak self] in
-            for await event in events { self?.captureEvent(event) }
+            for await event in events {
+                guard !Task.isCancelled else { return }
+                self?.captureEvent(event)
+            }
         }
         guard step == .microphone else { return }
         meterTask = Task { [weak self, clock, meterInterval] in
@@ -814,6 +819,7 @@ import Observation
         eventsTask = nil
         capture?.stop()
         capture = nil
+        captureDeviceUID = nil
         level = MicrophoneCapture.floor
         resetMicrophoneProof()
     }
@@ -845,7 +851,11 @@ import Observation
         case .deviceChanged:
             guard step == .microphone else { return }
             environment = dictation.environment()
-            resetMicrophoneProof()
+            if resolvedDevice(in: environment) != captureDeviceUID {
+                startCapture()
+            } else {
+                resetMicrophoneProof()
+            }
         case .noInputDevice:
             stopCapture()
             captureHasNoDevice = true
@@ -862,14 +872,15 @@ import Observation
     }
 
     /// Recheck the effective input and grant, which may change between health polls.
-    private func microphoneProofIsCurrent(for device: String?) -> Bool {
+    private func microphoneProofIsCurrent() -> Bool {
         monitor.refresh()
         guard isGranted(.microphone) else {
             stopCapture()
             return false
         }
         let devices = dictation.environment()
-        guard resolvedDevice(in: devices) == device else {
+        // A health poll can update the picker before the capture switches to the new input.
+        guard resolvedDevice(in: devices) == captureDeviceUID else {
             environment = devices
             startCapture()
             return false
