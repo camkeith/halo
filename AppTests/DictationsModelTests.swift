@@ -47,8 +47,8 @@ import Testing
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
-        cleanup: DictationRetryCleanup? = nil, chord: @escaping @MainActor () -> String = { "Fn" },
-        copyPasteboard: (any PasteboardStore)? = nil, copyClock: any Clock<Duration> = ContinuousClock()
+        cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
+        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -517,8 +517,8 @@ import Testing
         #expect(await model.deleteAll() == false)
     }
 
-    @Test(arguments: [false, true])
-    func emptyStateNamesTheInstructedKeyWithAnActingGlobe(_ fallback: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesTheInstructedKeyWithAnActingGlobe(fallback: Bool, voiceOverRunning: Bool) async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let name = "DictationsModelTests.\(UUID().uuidString)"
@@ -530,9 +530,13 @@ import Testing
 
         let model = await makeModel(
             fixture.store, speech: ScriptedSpeech([]).transcriber,
-            chord: { DictationsModel.chordName(settings: settings) })
-        let expected = fallback ? "Control and Option" : "Fn"
-        let sentence = try #require(model.state.emptyKind.sentence)
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: settings.key, globeFree: false, controlOption: settings.controlOption,
+                    voiceOverRunning: voiceOverRunning)
+            })
+        let expected = fallback && !voiceOverRunning ? "Control and Option" : "Fn"
+        let sentence = try #require(model.state(voiceOverRunning: voiceOverRunning).emptyKind.sentence)
         #expect(sentence.hasPrefix("Hold \(expected) in any app and speak."))
     }
 
@@ -880,16 +884,37 @@ import Testing
         #expect(model.state.detail?.markers.isEmpty == true)
     }
 
-    @Test func chordFollowsTheGlobeKey() throws {
-        let name = "DictationsModelTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let free = DictationSettings(defaults: defaults, globe: { .doNothing })
-        let acting = DictationSettings(defaults: defaults, globe: { .emojiAndSymbols })
-        #expect(DictationsModel.chordName(settings: free) == "Fn")
-        #expect(DictationsModel.chordName(settings: acting) == "Control and Option")
-        free.key = .rightOption
-        #expect(DictationsModel.chordName(settings: free) == "Right Option")
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+            DictationsModel.chordName(
+                key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
+        }
+
+        #expect(hint(.fn, globeFree: true) == "Fn")
+        let occupiedGlobeHint = controlOption && !voiceOverRunning ? "Control and Option" : "Fn"
+        #expect(hint(.fn, globeFree: false) == occupiedGlobeHint)
+        for globeFree in [false, true] {
+            #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
+            #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+            #expect(hint(.controlOption, globeFree: globeFree) == "Control and Option")
+        }
+    }
+
+    @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .fn, globeFree: false, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let fallback = DictationsEmptyKind.empty(chord: "Control and Option", windowWords: "30 days")
+        #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
+        #expect(model.state(voiceOverRunning: true).emptyKind == .empty(chord: "Fn", windowWords: "30 days"))
+        #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
     }
 }
 

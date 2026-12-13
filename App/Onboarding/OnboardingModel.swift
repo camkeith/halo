@@ -6,6 +6,12 @@ import HaloUI
 import Observation
 import SwiftUI
 
+@MainActor protocol OnboardingMicrophoneCapture: MicrophoneCapturing {
+    var inputSample: CaptureInputSample? { get }
+}
+
+extension CaptureClient: OnboardingMicrophoneCapture {}
+
 /// The onboarding flow's live state (design.md D5, D8, D10, D12): which step shows, the permission requests, live
 /// grant detection with the injected delays, the microphone proof, the model downloads and the ledger, Parakeet
 /// Ultra's engine readiness, Try it, skips and progress. Everything that touches the system is injected, so tests
@@ -64,7 +70,7 @@ import SwiftUI
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let effects: OnboardingEffects
     @ObservationIgnored private let guide: GuidePresenter
-    @ObservationIgnored private let makeCapture: () -> any MicrophoneCapturing
+    @ObservationIgnored private let makeCapture: () -> any OnboardingMicrophoneCapture
     @ObservationIgnored private let installs: OnboardingInstalls
     @ObservationIgnored private let choice: DownloadChoice
     /// Bumped when a check changes so the plate re-reads the selection.
@@ -97,7 +103,8 @@ import SwiftUI
     @ObservationIgnored private var awaitingReturn = false
     /// The typing prompt runs once per process (D5).
     @ObservationIgnored private var typingRequested = false
-    @ObservationIgnored private var capture: (any MicrophoneCapturing)?
+    @ObservationIgnored private var capture: (any OnboardingMicrophoneCapture)?
+    @ObservationIgnored private var proofGeneration: UInt64?
     @ObservationIgnored private var check = MicrophoneCheck()
     @ObservationIgnored private var tracker = MicrophoneLevelTracker()
     /// True while Too loud holds the Microphone step's automatic advance after "Heard you" (onboarding-live-mark D6).
@@ -126,7 +133,7 @@ import SwiftUI
         monitor: HealthMonitor,
         effects: OnboardingEffects,
         guide: GuidePresenter,
-        makeCapture: @escaping () -> any MicrophoneCapturing,
+        makeCapture: @escaping () -> any OnboardingMicrophoneCapture,
         installs: OnboardingInstalls,
         prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
         transcriber: DictationTranscriber,
@@ -632,6 +639,7 @@ import SwiftUI
         advanceTask = Task { [weak self, clock, advanceDelay] in
             try? await clock.sleep(for: advanceDelay)
             guard !Task.isCancelled, let self, step == from else { return }
+            if from == .microphone, !microphoneProofIsCurrent() { return }
             advance()
         }
     }
@@ -1027,7 +1035,7 @@ import SwiftUI
     private func startCapture() {
         stopCapture()
         let capture = makeCapture()
-        capture.select(deviceUID: resolvedDevice)
+        capture.select(deviceUID: resolvedDevice(in: environment))
         do {
             try capture.start()
         } catch {
@@ -1039,14 +1047,12 @@ import SwiftUI
         captureHasNoDevice = false
         captureFailed = false
         self.capture = capture
-        check = MicrophoneCheck()
-        tracker.reset()
-        levelVerdict = nil
-        advanceHeld = false
-        microphoneCheck = .listening
         let events = capture.events
         eventsTask = Task { [weak self] in
-            for await event in events { self?.captureEvent(event) }
+            for await event in events {
+                guard !Task.isCancelled else { return }
+                self?.captureEvent(event)
+            }
         }
         guard step == .microphone else { return }
         meterTask = Task { [weak self, clock, meterInterval] in
@@ -1067,13 +1073,11 @@ import SwiftUI
         capture?.stop()
         capture = nil
         level = MicrophoneCapture.floor
-        tracker.reset()
-        levelVerdict = nil
-        advanceHeld = false
+        resetMicrophoneProof()
     }
 
     /// The device the microphone setting resolves to now (add-dictation D6), nil to follow the system default.
-    private var resolvedDevice: String? {
+    private func resolvedDevice(in environment: InputEnvironment) -> String? {
         let settings = dictation.settings
         return settings.microphone.resolve(
             defaultInput: environment.defaultInput, devices: environment.devices, lidClosed: environment.lidClosed,
@@ -1097,23 +1101,62 @@ import SwiftUI
     private func captureEvent(_ event: MicrophoneCaptureEvent) {
         switch event {
         case .deviceChanged:
-            // A new device starts a fresh verdict, also after "Heard you" (onboarding-live-mark D6).
-            tracker.reset()
-            setLevelVerdict(nil)
-            // During a loud hold, the old device's proof must not release the advance for the new device.
-            guard microphoneCheck != .heard || advanceHeld else { return }
-            advanceHeld = false
-            check = MicrophoneCheck()
-            microphoneCheck = .listening
+            guard step == .microphone else { return }
+            environment = dictation.environment()
+            resetMicrophoneProof()
         case .noInputDevice:
             stopCapture()
             captureHasNoDevice = true
         }
     }
 
+    /// Input changes invalidate both the verdict and the advance it scheduled.
+    private func resetMicrophoneProof() {
+        tracker.reset()
+        levelVerdict = nil
+        advanceHeld = false
+        guard step == .microphone else { return }
+        advanceTask?.cancel()
+        advanceTask = nil
+        proofGeneration = nil
+        check = MicrophoneCheck()
+        microphoneCheck = .listening
+    }
+
+    /// Recheck the grant and the running input, which may change before their notifications arrive.
+    private func microphoneProofIsCurrent() -> Bool {
+        monitor.refresh()
+        guard isGranted(.microphone) else {
+            stopCapture()
+            return false
+        }
+        environment = dictation.environment()
+        guard let sample = microphoneSample(), sample.generation == proofGeneration else {
+            resetMicrophoneProof()
+            return false
+        }
+        return true
+    }
+
+    private func microphoneSample() -> CaptureInputSample? {
+        // Dictation owns the shared input. A selected device can differ from the one delivering samples.
+        guard let expectedUID = resolvedDevice(in: environment), let sample = capture?.inputSample,
+            sample.deviceUID == expectedUID
+        else { return nil }
+        return sample
+    }
+
     private func sampleLevel() {
-        guard let capture else { return }
-        let now = capture.level
+        guard let sample = microphoneSample() else {
+            level = MicrophoneCapture.floor
+            if proofGeneration != nil { resetMicrophoneProof() }
+            return
+        }
+        if sample.generation != proofGeneration {
+            resetMicrophoneProof()
+            proofGeneration = sample.generation
+        }
+        let now = sample.level
         if abs(now - level) >= 0.1 { level = now }
         let at = instant()
         setLevelVerdict(tracker.update(level: now, at: at).map(Self.levelVerdict))
