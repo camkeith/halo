@@ -43,6 +43,7 @@ struct OnboardingInputs: Equatable {
     var ledger: [LedgerRow] = []
     /// The engine dictation uses in place of a failed speech model, by model id (add-model-self-test D8, D9).
     var routedAround: [String: String] = [:]
+    var modelDownloadsOffline = false
     /// Tier defaults among the models the registry can download. Empty hides the recommendation line.
     var recommendedIDs: Set<String> = []
     /// False when `hw.memsize` could not be read.
@@ -80,6 +81,7 @@ extension OnboardingModel {
             dictationKey: inputs.dictationKey.displayName,
             microphoneChoice: microphoneChoice(inputs, resolution: resolution),
             ledger: inputs.ledger,
+            modelDownloadsOffline: inputs.modelDownloadsOffline,
             recommendedIDs: inputs.recommendedIDs,
             memoryKnown: inputs.memoryKnown,
             completion: completion(inputs),

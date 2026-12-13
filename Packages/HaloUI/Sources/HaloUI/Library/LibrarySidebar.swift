@@ -199,6 +199,7 @@ enum NoteDrag {
 private struct SidebarFooter: View {
     let footer: LibraryFooter
     let open: @MainActor () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Group {
@@ -216,7 +217,15 @@ private struct SidebarFooter: View {
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        if hovering {
+                            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                                .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .contentShape(Rectangle())
+                    .onHover { hovering = $0 }
                 }
                 .buttonStyle(.plain)
             } else {

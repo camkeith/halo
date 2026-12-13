@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Settings window's Snippets pane (add-personalization D16): the same header, table and footer layout as the
-/// Dictionary pane. Add, a double-click or ↩ open the edit sheet attached to the Settings window; ⌫ removes the
+/// Dictionary pane. Add, a click or ↩ open the edit sheet attached to the Settings window; ⌫ removes the
 /// selection. Nothing here is gold.
 public struct SnippetsSettingsView: View {
     private typealias S = SnippetsSettingsViewState
@@ -54,18 +54,18 @@ public struct SnippetsSettingsView: View {
         }
         .alert(state.pendingImport?.title ?? "", isPresented: importing, presenting: state.pendingImport) { summary in
             if summary.canImport {
-                Button(ImportSummary.importTitle) { actions.confirmImport() }
-                Button("Cancel", role: .cancel) { actions.cancelImport() }
+                Button(ImportSummary.importTitle) { actions.confirmImport(summary.confirmationID) }
+                Button("Cancel", role: .cancel) { actions.cancelImport(summary.confirmationID) }
             } else {
-                Button("OK", role: .cancel) { actions.cancelImport() }
+                Button("OK", role: .cancel) { actions.cancelImport(summary.confirmationID) }
             }
         } message: { summary in
             Text(summary.message)
         }
-        .alert(ImportSummary.refusedTitle, isPresented: refused, presenting: state.importRefusal) { _ in
-            Button("OK", role: .cancel) { actions.cancelImport() }
-        } message: { message in
-            Text(message)
+        .alert(ImportSummary.refusedTitle, isPresented: refused, presenting: state.importRefusal) { refusal in
+            Button("OK", role: .cancel) { actions.dismissImportRefusal(refusal.id) }
+        } message: { refusal in
+            Text(refusal.message)
         }
         .alert(state.failure ?? "", isPresented: failed) {
             Button("OK", role: .cancel) { actions.dismissFailure() }
@@ -131,6 +131,7 @@ public struct SnippetsSettingsView: View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn(S.triggerTitle, value: \.trigger) { row in
                 Text(row.trigger)
+                    .settingsRowAction { open(row.id) }
                     .haloTextStyle(HaloTokens.Typography.body)
                     .foregroundStyle(HaloTokens.Color.ink.color)
             }
@@ -171,6 +172,7 @@ public struct SnippetsSettingsView: View {
     }
 
     private func open(_ id: String?) {
+        guard editor == nil else { return }
         editor = actions.editor(id)
     }
 
@@ -192,20 +194,22 @@ public struct SnippetsSettingsView: View {
     }
 
     private var importing: Binding<Bool> {
+        let id = state.pendingImport?.confirmationID
         let cancel = actions.cancelImport
         return Binding(
-            get: { state.pendingImport != nil },
+            get: { id != nil },
             set: { presented in
-                if !presented { Task { @MainActor in cancel() } }
+                if !presented, let id { Task { @MainActor in cancel(id) } }
             })
     }
 
     private var refused: Binding<Bool> {
-        let cancel = actions.cancelImport
+        let id = state.importRefusal?.id
+        let dismiss = actions.dismissImportRefusal
         return Binding(
-            get: { state.importRefusal != nil },
+            get: { id != nil },
             set: { presented in
-                if !presented { Task { @MainActor in cancel() } }
+                if !presented, let id { Task { @MainActor in dismiss(id) } }
             })
     }
 

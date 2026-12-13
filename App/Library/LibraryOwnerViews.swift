@@ -69,7 +69,10 @@ enum LibraryOwnerViews {
     /// detail.
     private static func actions(library: LibraryWindowModel, dictations: DictationsModel) -> DictationsActions {
         var actions = dictations.actions
-        actions.open = { [weak library] id in library?.state.open(.item(.dictation, id)) }
+        actions.open = { [weak library] id in
+            guard let library, library.state.path.isEmpty else { return }
+            library.state.open(.item(.dictation, id))
+        }
         actions.requestCorrect = { [weak library, weak dictations] id in
             guard let library, let dictations else { return }
             requestCorrect(id, library: library, dictations: dictations)
@@ -89,12 +92,14 @@ enum LibraryOwnerViews {
 /// The Dictations section root over the live model. The window's toolbar field searches the library, and its
 /// results replace this root while a query is active (D3, D9); ⌘F in the list focuses that field.
 private struct DictationsSectionRoot: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
     let model: DictationsModel
     let actions: DictationsActions
     let focusSearch: @MainActor () -> Void
 
     var body: some View {
-        DictationListView(state: model.state, actions: actions, focusSearch: focusSearch)
+        DictationListView(
+            state: model.state(voiceOverRunning: voiceOverRunning), actions: actions, focusSearch: focusSearch)
     }
 }
 

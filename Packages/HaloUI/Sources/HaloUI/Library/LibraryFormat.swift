@@ -71,7 +71,7 @@ public enum LibraryFormat {
         let today = calendar.startOfDay(for: now)
         let start = calendar.startOfDay(for: day)
         if start == today { return "Today" }
-        if start == calendar.date(byAdding: .day, value: -1, to: today) { return "Yesterday" }
+        if calendar.dateInterval(of: .day, for: start)?.end == today { return "Yesterday" }
         return english(start, "EEEE", calendar: calendar)
     }
 

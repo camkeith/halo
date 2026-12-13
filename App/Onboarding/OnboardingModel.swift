@@ -5,6 +5,12 @@ import HaloPlatform
 import HaloUI
 import Observation
 
+@MainActor protocol OnboardingMicrophoneCapture: MicrophoneCapturing {
+    var inputSample: CaptureInputSample? { get }
+}
+
+extension CaptureClient: OnboardingMicrophoneCapture {}
+
 /// The onboarding flow's live state (design.md D5, D8, D10, D12): which step shows, the permission requests, live
 /// grant detection with the injected delays, the microphone proof, the model downloads and the ledger with each
 /// model's check on this Mac (add-model-self-test D1, D8), Try it, skips and progress. Everything that touches the
@@ -39,7 +45,7 @@ import Observation
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let effects: OnboardingEffects
     @ObservationIgnored private let guide: GuidePresenter
-    @ObservationIgnored private let makeCapture: () -> any MicrophoneCapturing
+    @ObservationIgnored private let makeCapture: () -> any OnboardingMicrophoneCapture
     @ObservationIgnored private let installs: OnboardingInstalls
     @ObservationIgnored private let choice: DownloadChoice
     /// Bumped when a check changes so the plate re-reads the selection.
@@ -75,7 +81,8 @@ import Observation
     @ObservationIgnored private var awaitingReturn = false
     /// The typing prompt runs once per process (D5).
     @ObservationIgnored private var typingRequested = false
-    @ObservationIgnored private var capture: (any MicrophoneCapturing)?
+    @ObservationIgnored private var capture: (any OnboardingMicrophoneCapture)?
+    @ObservationIgnored private var proofGeneration: UInt64?
     @ObservationIgnored private var check = MicrophoneCheck()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -98,7 +105,7 @@ import Observation
         monitor: HealthMonitor,
         effects: OnboardingEffects,
         guide: GuidePresenter,
-        makeCapture: @escaping () -> any MicrophoneCapturing,
+        makeCapture: @escaping () -> any OnboardingMicrophoneCapture,
         installs: OnboardingInstalls,
         selfTests: ModelSelfTests,
         transcriber: DictationTranscriber,
@@ -195,6 +202,7 @@ import Observation
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
             microphoneName: dictation.settings.microphoneName, ledger: ledger, routedAround: routedAround,
+            modelDownloadsOffline: installs.isOffline,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
     }
 
@@ -357,11 +365,9 @@ import Observation
     /// and installs the checked models. A removed model that is still checked comes back (D8).
     func downloadModels() {
         let ids = choice.installOrder
-        guard !ids.isEmpty else { return }
+        guard installs.download(ids) else { return }
         consent = true
-        progress.downloadConsent = true
         removedModels.subtract(ids)
-        installs.download(ids)
     }
 
     private func toggleModel(_ id: String) {
@@ -379,15 +385,13 @@ import Observation
 
     /// Consent for `id`, unless the user removed it and has not asked for it again.
     private func consented(_ id: ModelSpec.ID) -> Bool {
-        consent && !removedModels.contains(id)
+        consent && !installs.isPaused && !removedModels.contains(id)
     }
 
     /// Try Again on a ledger row after a store failure: the install again (D8). A failed check has Check Again.
     private func retryModel(_ id: ModelSpec.ID) {
-        guard case .failed = installer.readiness[id] else { return }
+        guard case .failed = installer.readiness[id], installs.retry(id) else { return }
         removedModels.remove(id)
-        installs.unskip(id)
-        installer.install(id)
     }
 
     /// Try it's Try Again and Check Again: checks the routed engine again when it failed its check, installs it
@@ -613,6 +617,7 @@ import Observation
         advanceTask = Task { [weak self, clock, advanceDelay] in
             try? await clock.sleep(for: advanceDelay)
             guard !Task.isCancelled, let self, step == from else { return }
+            if from == .microphone, !microphoneProofIsCurrent() { return }
             advance()
         }
     }
@@ -833,7 +838,7 @@ import Observation
     private func startCapture() {
         stopCapture()
         let capture = makeCapture()
-        capture.select(deviceUID: resolvedDevice)
+        capture.select(deviceUID: resolvedDevice(in: environment))
         do {
             try capture.start()
         } catch {
@@ -845,11 +850,12 @@ import Observation
         captureHasNoDevice = false
         captureFailed = false
         self.capture = capture
-        check = MicrophoneCheck()
-        microphoneCheck = .listening
         let events = capture.events
         eventsTask = Task { [weak self] in
-            for await event in events { self?.captureEvent(event) }
+            for await event in events {
+                guard !Task.isCancelled else { return }
+                self?.captureEvent(event)
+            }
         }
         guard step == .microphone else { return }
         meterTask = Task { [weak self, clock, meterInterval] in
@@ -870,10 +876,11 @@ import Observation
         capture?.stop()
         capture = nil
         level = MicrophoneCapture.floor
+        resetMicrophoneProof()
     }
 
     /// The device the microphone setting resolves to now (add-dictation D6), nil to follow the system default.
-    private var resolvedDevice: String? {
+    private func resolvedDevice(in environment: InputEnvironment) -> String? {
         let settings = dictation.settings
         return settings.microphone.resolve(
             defaultInput: environment.defaultInput, devices: environment.devices, lidClosed: environment.lidClosed,
@@ -897,18 +904,59 @@ import Observation
     private func captureEvent(_ event: MicrophoneCaptureEvent) {
         switch event {
         case .deviceChanged:
-            guard microphoneCheck != .heard else { return }
-            check = MicrophoneCheck()
-            microphoneCheck = .listening
+            guard step == .microphone else { return }
+            environment = dictation.environment()
+            resetMicrophoneProof()
         case .noInputDevice:
             stopCapture()
             captureHasNoDevice = true
         }
     }
 
+    /// Input changes invalidate both the verdict and the advance it scheduled.
+    private func resetMicrophoneProof() {
+        guard step == .microphone else { return }
+        advanceTask?.cancel()
+        advanceTask = nil
+        proofGeneration = nil
+        check = MicrophoneCheck()
+        microphoneCheck = .listening
+    }
+
+    /// Recheck the grant and the running input, which may change before their notifications arrive.
+    private func microphoneProofIsCurrent() -> Bool {
+        monitor.refresh()
+        guard isGranted(.microphone) else {
+            stopCapture()
+            return false
+        }
+        environment = dictation.environment()
+        guard let sample = microphoneSample(), sample.generation == proofGeneration else {
+            resetMicrophoneProof()
+            return false
+        }
+        return true
+    }
+
+    private func microphoneSample() -> CaptureInputSample? {
+        // Dictation owns the shared input. A selected device can differ from the one delivering samples.
+        guard let expectedUID = resolvedDevice(in: environment), let sample = capture?.inputSample,
+            sample.deviceUID == expectedUID
+        else { return nil }
+        return sample
+    }
+
     private func sampleLevel() {
-        guard let capture else { return }
-        let now = capture.level
+        guard let sample = microphoneSample() else {
+            level = MicrophoneCapture.floor
+            if proofGeneration != nil { resetMicrophoneProof() }
+            return
+        }
+        if sample.generation != proofGeneration {
+            resetMicrophoneProof()
+            proofGeneration = sample.generation
+        }
+        let now = sample.level
         if abs(now - level) >= 0.1 { level = now }
         let result = check.update(level: now, at: instant())
         guard result != microphoneCheck else { return }

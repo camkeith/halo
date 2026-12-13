@@ -85,6 +85,7 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     /// The one button under the list. Nil when every model is already installed.
     public var downloadTitle: String?
     public var downloadEnabled: Bool
+    public var downloadNotice: String?
 
     public static let speechTitle = "Speech"
     public static let cleanupTitle = "Cleanup"
@@ -96,7 +97,7 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     public init(
         macLine: String, speechChoice: SpeechChoice, speechLine: String, appleLine: String, speechRows: [Row],
         cleanupRows: [Row], storageLine: String, storageItems: [StorageItem], recommendationLine: String?,
-        downloadTitle: String?, downloadEnabled: Bool
+        downloadTitle: String?, downloadEnabled: Bool, downloadNotice: String? = nil
     ) {
         self.macLine = macLine
         self.speechChoice = speechChoice
@@ -109,6 +110,7 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         self.recommendationLine = recommendationLine
         self.downloadTitle = downloadTitle
         self.downloadEnabled = downloadEnabled
+        self.downloadNotice = downloadNotice
     }
 }
 
@@ -192,11 +194,13 @@ public struct ModelsSettingsInput: Sendable, Equatable {
     public var models: [Model]
     /// False when `hw.memsize` could not be read.
     public var memoryKnown: Bool
+    public var modelDownloadsOffline: Bool
 
     public init(
         chip: String, memoryBytes: UInt64, freeBytes: Int64, choice: ModelsSettingsViewState.SpeechChoice,
         pinApplied: Bool, languageName: String, languageIsEnglish: Bool, routedName: String?,
-        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true, routedAroundName: String? = nil
+        appleLanguageNames: [String], models: [Model], memoryKnown: Bool = true, modelDownloadsOffline: Bool = false,
+        routedAroundName: String? = nil
     ) {
         self.chip = chip
         self.memoryBytes = memoryBytes
@@ -209,6 +213,7 @@ public struct ModelsSettingsInput: Sendable, Equatable {
         self.appleLanguageNames = appleLanguageNames
         self.models = models
         self.memoryKnown = memoryKnown
+        self.modelDownloadsOffline = modelDownloadsOffline
         self.routedAroundName = routedAroundName
     }
 }
@@ -238,7 +243,8 @@ extension ModelsSettingsViewState {
                 ? (input.memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine) : nil,
             downloadTitle: boxes.isEmpty
                 ? nil : ModelDownloadCopy.title(count: chosen.count, bytes: chosenBytes(chosen, in: input)),
-            downloadEnabled: !chosen.isEmpty
+            downloadEnabled: !input.modelDownloadsOffline && !chosen.isEmpty,
+            downloadNotice: input.modelDownloadsOffline && !boxes.isEmpty ? ModelDownloadCopy.offlineLine : nil
         )
     }
 

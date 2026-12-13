@@ -58,7 +58,7 @@ enum ModelsPaneBuilder {
         selfTests: ModelSelfTests? = nil,
         locale: Locale = .current, chip: String = MacFacts.chipName(),
         memoryBytes: UInt64 = MacFacts.memoryBytes, freeBytes: Int64 = MacFacts.freeBytes(),
-        choice: DownloadChoice
+        choice: DownloadChoice, modelDownloadsOffline: Bool = false
     ) -> ModelsSettingsViewState {
         let pin = settings.speechPin
         // Automatic routes around a speech model that failed its check (add-model-self-test D9).
@@ -86,7 +86,7 @@ enum ModelsPaneBuilder {
                     $0, routed: routed, coordinator: coordinator, choice: choice,
                     check: check($0, selfTests: selfTests, pin: pin))
             },
-            memoryKnown: choice.memoryKnown,
+            memoryKnown: choice.memoryKnown, modelDownloadsOffline: modelDownloadsOffline,
             routedAroundName: around
         )
         return ModelsSettingsViewState.make(input)

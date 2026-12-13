@@ -88,11 +88,14 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         speechTask = nil
     }
 
-    private func makeLiveWindow() -> NSWindow {
-        let actions = DiagnosticsActions(
+    var actions: DiagnosticsActions {
+        DiagnosticsActions(
             fix: { [weak self] id in self?.perform(id) },
             copyReport: { [weak self] in self?.copyReport() }
         )
+    }
+
+    private func makeLiveWindow() -> NSWindow {
         let window = Self.makeWindow(rootView: DiagnosticsHost(live: live, actions: actions))
         window.delegate = self
         window.center()

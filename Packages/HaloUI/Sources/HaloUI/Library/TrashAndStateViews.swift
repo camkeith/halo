@@ -7,6 +7,7 @@ import SwiftUI
 struct TrashView: View {
     @Binding var state: LibraryWindowState
     let actions: LibraryActions
+    @State private var hoveredNoteID: String?
 
     var body: some View {
         let rows = state.trashRows
@@ -18,11 +19,15 @@ struct TrashView: View {
                 ForEach(rows) { row in
                     let id = LibraryWindowState.rowID(.note, row.id)
                     TrashRow(row: row)
+                        .contentShape(Rectangle())
+                        .onHover { inside in
+                            if inside { hoveredNoteID = row.id } else if hoveredNoteID == row.id { hoveredNoteID = nil }
+                        }
                         .ledgerRow(selected: state.selection.contains(id))
                         .tag(id)
                 }
             }
-            .libraryListChrome()
+            .libraryListChrome(hoveredRow: rows.firstIndex { $0.id == hoveredNoteID })
             .contextMenu(forSelectionType: String.self) { ids in
                 let notes = NoteDrag.noteIDs(Array(ids))
                 Button("Restore") { restore(notes) }
@@ -32,9 +37,17 @@ struct TrashView: View {
                 Divider()
                 Button("Empty Trash…") { state.alert = .emptyTrash }
             }
-            .onDeleteCommand {
-                let notes = NoteDrag.noteIDs(Array(state.selection))
-                if notes.count == 1, let id = notes.first { state.alert = .deleteNow(id: id) }
+            .onKeyPress(phases: .down) { press in
+                // AppKit's table can send backward Delete as DEL.
+                let isDelete = press.key == .delete || press.key == .deleteForward || press.characters == "\u{7F}"
+                let plain = press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty
+                guard isDelete, plain, state.alert == nil, state.selection.count == 1,
+                    let rowID = state.selection.first,
+                    case .item(.note, let id) = LibraryWindowState.route(rowID: rowID),
+                    state.trashRows.contains(where: { $0.id == id })
+                else { return .ignored }
+                state.alert = .deleteNow(id: id)
+                return .handled
             }
         }
     }

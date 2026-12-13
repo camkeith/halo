@@ -1,11 +1,11 @@
 import SwiftUI
 
 /// Touchstone buttons (DESIGN.md "Controls"): rectangular with the md radius, never a pill and never gold.
-/// Primary is graphite with an on-graphite label, secondary is surface with a border, plain is the ink label only.
+/// Primary is graphite with an on-graphite label, secondary is surface with a border, destructive uses that surface with an error label, and plain is the ink label only.
 /// Focus uses the system ring, which takes the graphite accent color.
 public struct HaloButtonStyle: ButtonStyle {
     public enum Role: Sendable {
-        case primary, secondary, plain
+        case primary, secondary, destructive, plain
     }
 
     /// Heights 22, 28 and 36 points; large is for onboarding (DESIGN.md "Persuade").
@@ -55,7 +55,7 @@ private struct HaloButtonBody<Label: View>: View {
             .frame(minWidth: minWidth, minHeight: height, maxHeight: height)
             .background(background.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(.clear), in: shape)
             .overlay {
-                if role == .secondary, isEnabled {
+                if isEnabled, role == .secondary || role == .destructive {
                     shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1)
                 }
             }
@@ -83,7 +83,11 @@ private struct HaloButtonBody<Label: View>: View {
 
     private var foreground: ColorToken {
         guard isEnabled else { return HaloTokens.Color.ink3 }
-        return role == .primary ? HaloTokens.Color.onGraphite : HaloTokens.Color.ink
+        switch role {
+        case .primary: return HaloTokens.Color.onGraphite
+        case .destructive: return HaloTokens.Color.error
+        case .secondary, .plain: return HaloTokens.Color.ink
+        }
     }
 
     private var background: ColorToken? {
@@ -93,7 +97,7 @@ private struct HaloButtonBody<Label: View>: View {
             return pressed
                 ? HaloTokens.Color.graphitePressed
                 : hovering ? HaloTokens.Color.graphiteHover : HaloTokens.Color.graphite
-        case .secondary:
+        case .secondary, .destructive:
             return pressed
                 ? HaloTokens.Color.controlPressed : hovering ? HaloTokens.Color.sunken : HaloTokens.Color.surface
         case .plain:

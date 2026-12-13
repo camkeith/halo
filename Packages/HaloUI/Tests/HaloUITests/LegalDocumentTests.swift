@@ -73,7 +73,7 @@ import Testing
             #expect(text.contains("30 days unless you change it"))
             #expect(text.contains("dictation history"))
             #expect(text.contains("no recovery-key screen"))
-            #expect(text.contains("no Offline switch"))
+            #expect(text.contains("Offline in Settings › Privacy pauses managed model downloads"))
             #expect(!text.contains("not written into that library"))
             #expect(!text.contains("does not keep the dictation audio"))
             #expect(!text.contains("does not keep that audio"))
@@ -97,6 +97,27 @@ import Testing
         #expect(!privacy.contains("**Dictation history** would be kept"))
         #expect(!privacy.contains("**Dictation audio** would be kept"))
         #expect(terms.contains("[Keeping and deleting data](privacy.md#keeping-and-deleting-data)"))
+    }
+
+    @Test func legalScopeRequirementDescribesTheCurrentBuild() throws {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let delta = root.appending(path: "openspec/changes/add-license/specs/legal-pages/spec.md")
+        let archived = root.appending(path: "openspec/specs/legal-pages/spec.md")
+        let specURL = FileManager.default.fileExists(atPath: delta.path) ? delta : archived
+        let spec = try String(contentsOf: specURL, encoding: .utf8)
+        let heading = try #require(spec.range(of: "### Requirement: Publisher, contact and no placeholders\n"))
+        let requirement = try #require(spec[heading.upperBound...].split(separator: "\n").first)
+        #expect(requirement.contains("the current build of Halo and the website"))
+        #expect(!requirement.contains("not yet available"))
+
+        for name in ["privacy", "terms"] {
+            let text = try String(contentsOf: root.appending(path: "docs/legal/\(name).md"), encoding: .utf8)
+            let opening = try #require(text.components(separatedBy: "\n\n").dropFirst().first)
+            #expect(opening.contains("this build of Halo"), "\(name) opening")
+            #expect(opening.contains("this website"), "\(name) opening")
+            #expect(!opening.contains("not yet available"), "\(name) opening")
+        }
     }
 
     @MainActor @Test func browserLineNamesTheArrow() {
