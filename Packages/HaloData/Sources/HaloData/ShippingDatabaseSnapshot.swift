@@ -11,35 +11,52 @@ enum ShippingDatabaseSnapshot {
         defer { withExtendedLifetime(source) {} }
         // mkdir with no intermediate creation also refuses an existing stage or symlink.
         guard mkdir(directory.path, 0o700) == 0 else { throw StoreError.fileSystem }
-        let snapshot = directory.appending(path: "halo.db")
         do {
-            try copyFile(from: source.openRootFile("halo.db"), to: snapshot)
-            for name in ["halo.db-wal", "recovery.bin"] where source.files.contains(name) {
-                try copyFile(from: source.openRootFile(name), to: directory.appending(path: name))
+            let folders = try prepareAudioDirectories(from: source, in: directory) { folder in
+                guard mkdir(folder.path, 0o700) == 0 else { throw StoreError.fileSystem }
             }
-            var audioDirectories: [URL] = []
-            for folder in ShippingRelocationSource.audioFolders {
-                let files = source.audioFiles(in: folder)
-                if files.isEmpty { continue }
-                let destination = directory.appending(path: folder, directoryHint: .isDirectory)
-                guard mkdir(destination.path, 0o700) == 0 else { throw StoreError.fileSystem }
-                try LocalStore.excludeFromBackup(destination)
-                try verifyBackupExclusion(destination)
-                audioDirectories.append(destination)
-                for name in files {
-                    try copyFile(from: source.openAudioFile(name, in: folder), to: destination.appending(path: name))
-                }
-            }
-            // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
-            try afterCopy()
-            try verifyAndConsolidate(snapshot, key: key)
-            try source.validateSnapshotInputs()
-            for directory in audioDirectories { try verifyBackupExclusion(directory) }
-            return snapshot
+            return try populate(from: source, in: directory, audioDirectories: folders, key: key, afterCopy: afterCopy)
         } catch {
             try FileManager.default.removeItem(at: directory)
             throw error
         }
+    }
+
+    static func prepareAudioDirectories(
+        from source: ShippingRelocationSource, in directory: URL, create: (URL) throws -> Void
+    ) throws -> [URL] {
+        var directories: [URL] = []
+        for folder in ShippingRelocationSource.audioFolders where !source.audioFiles(in: folder).isEmpty {
+            let destination = directory.appending(path: folder, directoryHint: .isDirectory)
+            try create(destination)
+            try LocalStore.excludeFromBackup(destination)
+            try verifyBackupExclusion(destination)
+            directories.append(destination)
+        }
+        return directories
+    }
+
+    static func populate(
+        from source: ShippingRelocationSource, in directory: URL, audioDirectories: [URL], key: Data,
+        afterCopy: () throws -> Void
+    ) throws -> URL {
+        let snapshot = directory.appending(path: "halo.db")
+        try copyFile(from: source.openRootFile("halo.db"), to: snapshot)
+        for name in ["halo.db-wal", "recovery.bin"] where source.files.contains(name) {
+            try copyFile(from: source.openRootFile(name), to: directory.appending(path: name))
+        }
+        for destination in audioDirectories {
+            let folder = destination.lastPathComponent
+            for name in source.audioFiles(in: folder) {
+                try copyFile(from: source.openAudioFile(name, in: folder), to: destination.appending(path: name))
+            }
+        }
+        // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
+        try afterCopy()
+        try verifyAndConsolidate(snapshot, key: key)
+        try source.validateSnapshotInputs()
+        for directory in audioDirectories { try verifyBackupExclusion(directory) }
+        return snapshot
     }
 
     private static func verifyBackupExclusion(_ directory: URL) throws {

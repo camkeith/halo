@@ -6,7 +6,7 @@ private import GRDBSQLite
 final class ShippingLibraryLease: Sendable {
     let library: FileHandle
 
-    fileprivate init(_ library: FileHandle) throws {
+    init(_ library: FileHandle) throws {
         guard flock(library.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
             if errno == EWOULDBLOCK { throw POSIXError(.EWOULDBLOCK) }
             throw StoreError.fileSystem
@@ -50,7 +50,7 @@ final class ShippingLibraryLease: Sendable {
         return lease
     }
 
-    fileprivate static func openDirectory(_ name: String, in parent: Int32) throws -> FileHandle? {
+    static func openDirectory(_ name: String, in parent: Int32) throws -> FileHandle? {
         var expected = stat()
         if fstatat(parent, name, &expected, AT_SYMLINK_NOFOLLOW) != 0 {
             if errno == ENOENT { return nil }
@@ -132,9 +132,7 @@ struct ShippingRelocationSource {
                 }
                 var entries: [String: FileGeneration] = [:]
                 for audio in try names(in: child.fileDescriptor) {
-                    let suffix = ".haloaudio"
-                    let id = String(audio.dropLast(suffix.count))
-                    guard audio.hasSuffix(suffix), UUID(uuidString: id)?.uuidString.lowercased() == id else {
+                    guard isAudioFile(audio) else {
                         throw StoreError.invalidPath
                     }
                     guard let generation = try fileGeneration(of: audio, in: child.fileDescriptor) else {
@@ -157,6 +155,14 @@ struct ShippingRelocationSource {
         return Self(
             lease: lease, snapshotInputs: snapshotInputs, audioDirectories: audioDirectories, files: files.sorted())
     }
+
+    static func isAudioFile(_ name: String) -> Bool {
+        let suffix = ".haloaudio"
+        let id = String(name.dropLast(suffix.count))
+        return name.hasSuffix(suffix) && UUID(uuidString: id)?.uuidString.lowercased() == id
+    }
+
+    var libraryDirectory: FileHandle { lease.library }
 
     func openRootFile(_ name: String) throws -> FileHandle {
         guard let expected = snapshotInputs[name] else { throw StoreError.invalidPath }
@@ -224,7 +230,7 @@ struct ShippingRelocationSource {
         return generation
     }
 
-    private static func names(in directory: Int32) throws -> [String] {
+    static func names(in directory: Int32) throws -> [String] {
         guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name) else { throw StoreError.fileSystem }
         // A new file description starts at the first entry on each enumeration.
         let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

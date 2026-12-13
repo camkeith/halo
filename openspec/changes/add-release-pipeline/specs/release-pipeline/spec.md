@@ -40,6 +40,11 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** it sets and verifies that directory's backup exclusion before copying any recording into it
 - **AND** it verifies the exclusions before returning the snapshot, discards a failed stage, and keeps the database and recovery envelope eligible for backup.
 
+#### Scenario: Restart an interrupted private staging process
+- **WHEN** a process exits during an encrypted copy and a retry holds both the source lease and its private workspace lease
+- **THEN** it rebuilds only a recognized incomplete stage bound to that source and workspace, verifies the new snapshot and publishes the completed stage without replacing an existing destination
+- **AND** an unrecognized directory, unsafe entry, changed identity or held lease stops the operation without retiring the source, a completed stage or an active library.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried

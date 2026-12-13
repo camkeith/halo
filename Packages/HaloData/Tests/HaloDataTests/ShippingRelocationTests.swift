@@ -351,6 +351,283 @@ import Testing
         #expect(try sourceState(original) == before)
     }
 
+    @Test func retriesAPrivateStageAfterTheCopyingProcessDies() async throws {
+        if ProcessInfo.processInfo.environment["HALO_TEST_STAGING_CHILD"] == "1" {
+            let input = try JSONDecoder().decode(
+                StagingChildInput.self, from: FileHandle.standardInput.readDataToEndOfFile())
+            let prefix = "halo-data-"
+            let name = input.support.lastPathComponent
+            guard input.parent == getppid(), input.child == getpid(), name.hasPrefix(prefix),
+                UUID(uuidString: String(name.dropFirst(prefix.count))) != nil,
+                input.support.deletingLastPathComponent().standardizedFileURL
+                    == FileManager.default.temporaryDirectory.standardizedFileURL
+            else { throw StoreError.fileSystem }
+            let source = try #require(try ShippingRelocationSource.open(in: input.support))
+            _ = try ShippingStagingWorkspace.stage(
+                from: source, in: input.support.appending(path: "relocation-workspace"), key: input.key
+            ) { step in
+                guard step == .copied else { return }
+                try Data(String(getpid()).utf8).write(
+                    to: input.support.appending(path: "staging-child-at-after-copy"), options: .withoutOverwriting)
+                guard kill(getpid(), SIGKILL) == 0 else { throw StoreError.fileSystem }
+            }
+            return
+        }
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        _ = try await store.walTruncateCounts()
+        let id = UUID()
+        let samples = sineSamples(AudioFile.samplesPerFrame)
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: samples)
+        try await store.finishDictationJournal(id: id, text: textFields("process death marker"))
+        let recording = try #require(try await store.dictation(id: LocalStore.key(id))?.recordingID)
+        let key = try #require(await fixture.keys.databaseKey())
+        // The nonparticipating fixture writer stays idle, keeping its committed WAL available for both copies.
+        try #require(fileSize(fixture.root.appending(path: "halo.db-wal")) > 32)
+        let original = try sourceState(fixture.root)
+        let support = fixture.support
+        let workspace = support.appending(path: "relocation-workspace")
+        try FileManager.default.createDirectory(
+            at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let parent = getpid()
+        let checkpoint = support.appending(path: "staging-child-at-after-copy")
+        let arguments = ProcessInfo.processInfo.arguments
+        let bundleFlag = try #require(arguments.firstIndex(of: "--test-bundle-path"))
+        let bundle = arguments[bundleFlag + 1]
+        let process = Process()
+        process.executableURL = URL(filePath: arguments[0])
+        process.arguments = [
+            "--test-bundle-path", bundle, "--filter", "retriesAPrivateStageAfterTheCopyingProcessDies",
+            bundle, "--testing-library", "swift-testing",
+        ]
+        var environment = ProcessInfo.processInfo.environment
+        environment["HALO_TEST_STAGING_CHILD"] = "1"
+        process.environment = environment
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        let context = StagingChildInput(support: support, key: key, parent: parent, child: process.processIdentifier)
+        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(context))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        try #require(process.terminationReason == .uncaughtSignal && process.terminationStatus == SIGKILL)
+        let child = try #require(Int32(try String(contentsOf: checkpoint, encoding: .utf8)))
+        try #require(child == process.processIdentifier && child != parent)
+        let partial = workspace.appending(path: "pending/payload")
+        for name in ["halo.db", "halo.db-wal", "recovery.bin", "Audio/\(recording).haloaudio"] {
+            #expect(try Data(contentsOf: partial.appending(path: name)) == original[name]?.bytes)
+        }
+        #expect(!FileManager.default.fileExists(atPath: workspace.appending(path: "ready").path))
+        let source = try relocationSource(fixture)
+        let result = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+        #expect(!FileManager.default.fileExists(atPath: workspace.appending(path: "pending").path))
+        #expect(result == workspace.appending(path: "ready/halo.db"))
+        let staged = LocalStore(root: result.deletingLastPathComponent(), keys: fixture.keys)
+        try await staged.open()
+        #expect(try await staged.dictation(id: LocalStore.key(id))?.shownText == "process death marker")
+        #expect(try await staged.readSamples(recordingID: recording) == samples)
+        await staged.close()
+        let ready = try sourceState(result.deletingLastPathComponent())
+        #expect(throws: (any Error).self) {
+            try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+        }
+        #expect(try sourceState(result.deletingLastPathComponent()) == ready)
+        #expect(try sourceState(fixture.root) == original)
+        await store.close()
+    }
+
+    @Test func rejectsForeignBusyAndActivePrivateDestinations() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let source = try relocationSource(fixture)
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            let manager = FileManager.default
+            try privateDirectory(workspace)
+            let holder = try ChildLease(root: workspace)
+            try #require(holder.status == "held")
+            #expect(throws: POSIXError(.EWOULDBLOCK)) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            }
+            try holder.finish()
+            #expect(try manager.contentsOfDirectory(atPath: workspace.path).isEmpty)
+
+            for name in ["ready", "storage-layout-v1", "unrelated", "pending"] {
+                let foreign = workspace.appending(path: name)
+                try privateDirectory(foreign)
+                let sentinel = foreign.appending(path: "preserve")
+                try Data([0x73]).write(to: sentinel)
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+                }
+                #expect(try Data(contentsOf: sentinel) == Data([0x73]))
+                try manager.removeItem(at: foreign)
+            }
+
+            let inside = fixture.root.appending(path: "relocation-workspace")
+            try privateDirectory(inside)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: inside, key: key)
+            }
+            #expect(try manager.contentsOfDirectory(atPath: inside.path).isEmpty)
+            try manager.removeItem(at: inside)
+            let other = fixture.support.appending(path: "other-library")
+            try privateDirectory(other)
+            let active = other.appending(path: "relocation-workspace")
+            try privateDirectory(active)
+            let database = other.appending(path: "halo.db")
+            try Data([0x17]).write(to: database)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: active, key: key)
+            }
+            #expect(try Data(contentsOf: database) == Data([0x17]))
+
+            let app = fixture.root.deletingLastPathComponent()
+            try manager.moveItem(at: app, to: workspace.appending(path: app.lastPathComponent))
+            defer { try? manager.moveItem(at: workspace.appending(path: app.lastPathComponent), to: app) }
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            }
+            #expect(try manager.contentsOfDirectory(atPath: workspace.path) == [app.lastPathComponent])
+        }
+    }
+
+    @Test func preservesAnAmbiguousInterruptedPrivateStage() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let manager = FileManager.default
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            let leaf = UUID().uuidString.lowercased() + ".haloaudio"
+            try Data([0x48]).write(to: fixture.root.appending(path: "Audio/" + leaf))
+            let original = try sourceState(fixture.root)
+            let source = try relocationSource(fixture)
+            let pending = workspace.appending(path: "pending")
+            let payload = pending.appending(path: "payload")
+            let database = payload.appending(path: "halo.db")
+            let foreign = payload.appending(path: "unrecognized")
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key) { step in
+                    guard step == .copied else { return }
+                    try Data([0x50]).write(to: foreign)
+                }
+            }
+            func expectPreserved() throws {
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+                }
+                #expect(try Data(contentsOf: database) == original["halo.db"]?.bytes)
+            }
+            try expectPreserved()
+            #expect(try Data(contentsOf: foreign) == Data([0x50]))
+            try manager.removeItem(at: foreign)
+            let wrong = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { wrong.remove() }
+            try makeInventoryFixture(wrong)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: relocationSource(wrong), in: workspace, key: key)
+            }
+            let holder = try ChildLease(root: payload)
+            try #require(holder.status == "held")
+            #expect(throws: POSIXError(.EWOULDBLOCK)) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            }
+            try holder.finish()
+            let sidecar = payload.appending(path: "halo.db-journal")
+            try manager.createSymbolicLink(at: sidecar, withDestinationURL: fixture.databaseURL)
+            try expectPreserved()
+            try manager.removeItem(at: sidecar)
+            try manager.linkItem(at: fixture.databaseURL, to: sidecar)
+            try expectPreserved()
+            try manager.removeItem(at: sidecar)
+
+            // Replacements have the same names, modes and bytes, including a copied xattr on the wrapper.
+            for item in [payload.appending(path: "Audio"), payload, pending] {
+                let saved = fixture.support.appending(path: "saved")
+                try manager.moveItem(at: item, to: saved)
+                try manager.copyItem(at: saved, to: item)
+                try expectPreserved()
+                try manager.removeItem(at: item)
+                try manager.moveItem(at: saved, to: item)
+            }
+            let invalid = Data("unknown-claim".utf8)
+            let set = invalid.withUnsafeBytes {
+                setxattr(
+                    pending.path, "io.github.camkeith.halo.private-stage-v1", $0.baseAddress, $0.count, 0, XATTR_REPLACE
+                )
+            }
+            guard set == 0 else { throw StoreError.fileSystem }
+            try expectPreserved()
+            #expect(try sourceState(fixture.root) == original)
+        }
+    }
+
+    @Test func refusesToSweepAReplacedCopiedDatabaseOnRetry() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let source = try relocationSource(fixture)
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            let database = workspace.appending(path: "pending/payload/halo.db")
+            let foreign = Data("other database".utf8)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key) { step in
+                    guard step == .copied else { return }
+                    try foreign.write(to: database, options: .atomic)
+                    guard chmod(database.path, 0o600) == 0 else { throw StoreError.fileSystem }
+                }
+            }
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            }
+            #expect(try Data(contentsOf: database) == foreign)
+        }
+    }
+
+    @Test func privatePublicationPreservesAReadyDestinationCreatedDuringCopy() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let audio = fixture.root.appending(path: "Audio/" + UUID().uuidString.lowercased() + ".haloaudio")
+            try Data([0x48]).write(to: audio)
+            let source = try relocationSource(fixture)
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            let abandoned = workspace.appending(path: ".prepare-" + UUID().uuidString.lowercased())
+            try privateDirectory(abandoned)
+            let skeleton = abandoned.appending(path: "payload")
+            try privateDirectory(skeleton)
+            try privateDirectory(skeleton.appending(path: "Staging"))
+            // Collide at claim publication after the whole preparation has been recorded.
+            let collision = workspace.appending(path: "pending")
+            let marker = Data([0x64])
+            #expect(throws: StoreError.fileSystem) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key) { step in
+                    guard step == .prepared else { return }
+                    try marker.write(to: collision, options: .withoutOverwriting)
+                }
+            }
+            #expect(try Data(contentsOf: collision) == marker)
+            #expect(
+                Set(try FileManager.default.contentsOfDirectory(atPath: workspace.path)) == [
+                    abandoned.lastPathComponent, "pending",
+                ])
+            try FileManager.default.removeItem(at: collision)
+            let ready = workspace.appending(path: "ready")
+            let sentinel = ready.appending(path: "preserve")
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key) { step in
+                    guard step == .copied else { return }
+                    try privateDirectory(ready)
+                    try Data([0x53]).write(to: sentinel)
+                }
+            }
+            #expect(try Data(contentsOf: sentinel) == Data([0x53]))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: skeleton.path) == ["Staging"])
+        }
+    }
+
+    private func privateDirectory(_ url: URL) throws {
+        guard mkdir(url.path, 0o700) == 0 else { throw StoreError.fileSystem }
+    }
+
     @Test func verifiesRecordingBackupExclusionsOnThePrivateStage() async throws {
         try await withCommittedWAL { fixture, key, _, stage in
             for folder in ["Audio", "Staging"] {
@@ -901,6 +1178,13 @@ import Testing
         }
         return try DatabaseQueue(path: url.path, configuration: configuration)
     }
+}
+
+private struct StagingChildInput: Codable {
+    let support: URL
+    let key: Data
+    let parent: pid_t
+    let child: pid_t
 }
 
 /// Opens its own descriptor in a distinct process. Closing stdin acknowledges teardown after the lock probe.
