@@ -128,20 +128,15 @@ extension LocalStore {
     private static func summaries(
         _ db: Database, cursor: (String, TimeInterval, String)?, id: String?, limit: Int
     ) throws -> [DictationSummary] {
+        let shown = LibrarySearch.copyTextSQL("dictation")
         var sql = """
             SELECT id, created_at, created_at_fraction, app_name, audio_ms, state, outcome, recovered, language, engine,
               ai_edit_undone, field_group_id,
               (corrected_text IS NOT NULL) AS corrected,
-              (cleaned_text IS NOT NULL AND cleaned_text != raw_text) AS cleaned_differs,
-              substr(
-                COALESCE(
-                  corrected_text,
-                  CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END),
-                1, 200) AS preview,
-              (COALESCE(
-                corrected_text,
-                CASE WHEN ai_edit_undone = 1 OR cleaned_text IS NULL THEN raw_text ELSE cleaned_text END
-              ) = raw_text) AS shown_equals_raw,
+              (cleaned_text IS NOT NULL AND cleaned_text != raw_text
+                AND trim(cleaned_text, \(LibrarySearch.spacesAndLines)) != '') AS cleaned_differs,
+              substr(\(shown), 1, 200) AS preview,
+              (\(shown) = raw_text) AS shown_equals_raw,
               EXISTS (
                 SELECT 1 FROM recording
                 WHERE subject_kind = 'dictation' AND subject_id = dictation.id AND frame_count > 0

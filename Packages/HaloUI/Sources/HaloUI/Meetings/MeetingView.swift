@@ -150,11 +150,15 @@ public struct MeetingView: View {
                 if let label { actions.renameCallAudio(label) }
             }
         }
-        .confirmationDialog(S.deleteQuestion, isPresented: presented(.delete), titleVisibility: .visible) {
-            Button(S.deleteButton, role: .destructive) { actions.delete() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(S.deleteMessage)
+        .sheet(isPresented: presented(.delete)) {
+            HaloDestructiveConfirmation(
+                title: S.deleteQuestion, message: S.deleteMessage, confirmTitle: S.deleteButton,
+                cancel: { dialog = nil },
+                confirm: {
+                    guard dialog == .delete else { return }
+                    dialog = nil
+                    actions.delete()
+                })
         }
     }
 

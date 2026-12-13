@@ -5,6 +5,43 @@ import Testing
 @testable import HaloData
 
 @Suite struct DictationRecordTests {
+    @Test func storedTextMatchesCopyAndHistoryPreviews() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let words = "  cafe\u{301}\r\n"
+        let cases: [(raw: String, cleaned: String?, corrected: String?, undone: Bool, expected: String)] = [
+            (words, "\t", nil, false, words),
+            ("raw", words, nil, false, words),
+            ("raw", words, "", false, ""),
+            ("raw", words, " \r\n\t", true, ""),
+            ("raw", "clean", words, true, words),
+            (words, "clean", nil, true, words),
+            ("\t", "clean", nil, true, ""),
+            (" \r\n", nil, nil, false, ""),
+            ("raw", "\u{a0}", nil, false, "\u{a0}"),
+        ]
+        for entry in cases {
+            let id = try await store.insertDictation(
+                rawText: entry.raw, cleanedText: entry.cleaned, bundleID: nil, createdAt: .now)
+            try await store.setCorrectedText(id: id, text: entry.corrected)
+            try await store.setAIEditUndone(id: id, entry.undone)
+            let record = try #require(try await store.dictation(id: id))
+            let summary = try #require(try await store.dictationSummary(id: id))
+            let payload = try #require(try await store.dictationTexts(ids: [id])[id])
+            let library = try #require(try await store.dictationPreviewRows(ids: [id])[id])
+            #expect(Array(record.shownText.utf8) == Array(entry.expected.utf8))
+            #expect(Array(summary.preview.utf8) == Array(entry.expected.utf8))
+            #expect(Array(payload.utf8) == Array(entry.expected.utf8))
+            #expect(library.hasCopyText == !entry.expected.isEmpty)
+            #expect(summary.shownEqualsRaw == (entry.expected == entry.raw))
+            #expect(record.rawText == entry.raw && record.cleanedText == (entry.cleaned ?? entry.raw))
+            #expect(record.correctedText == entry.corrected)
+            if entry.cleaned == "\t" { #expect(!summary.cleanedDiffers) }
+        }
+    }
+
     @Test func summariesPageNewestFirst() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }

@@ -73,7 +73,7 @@ public struct DictationListView: View {
                     }
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.preview), caption: row.app.map { .text($0) },
-                        ledger: row.ledger, copied: false,
+                        ledger: row.ledger, copied: state.copiedIDs.contains(row.id) || state.copiedID == row.id,
                         label: position?.accessibilityLabel(for: row) ?? row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
                         transcribing: row.transcribing,

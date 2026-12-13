@@ -77,6 +77,57 @@ import Testing
         await stopAndSettle(rig, id)
     }
 
+    enum DictationTiming: CaseIterable { case beforeStart, duringStoreCreate, overlapping }
+
+    @Test(arguments: DictationTiming.allCases)
+    func startingDuringDictationMutesOnlyMeUntilTheLastSessionSettles(timing: DictationTiming) async throws {
+        let rig = try await MeetingRig(gateFinishes: timing == .duringStoreCreate)
+        defer { rig.remove() }
+        let first = UUID()
+        let last = timing == .overlapping ? UUID() : first
+        let start = rig.host.value
+        let down = DictationSignal.keyDown(
+            sessionID: first, uptimeNanoseconds: MeetingRig.timebase.nanoseconds(start - 1_000))
+        if let store = rig.gated {
+            store.onCreate = { [weak coordinator = rig.coordinator] in coordinator?.dictationSignal(down) }
+        } else {
+            rig.coordinator.dictationSignal(down)
+        }
+        let id = try await startCall(rig)
+        let mic = try #require(rig.mics.first)
+        let system = try #require(rig.systems.first)
+        // Queue three seconds before advancing the fake clock. The levels confirm both inputs arrived.
+        mic.yield(TimedChunk(samples: Array(repeating: 0.25, count: 48_000), hostTime: start))
+        try #require(await rig.until { rig.coordinator.level > MicrophoneCapture.floor })
+        let micLevel = rig.coordinator.level
+        system.yield(TimedChunk(samples: Array(repeating: 0.5, count: 48_000), hostTime: start))
+        try #require(await rig.until { rig.coordinator.level > micLevel })
+        await rig.tick()
+        if timing == .overlapping {
+            rig.coordinator.dictationSignal(
+                .keyDown(sessionID: last, uptimeNanoseconds: MeetingRig.timebase.nanoseconds(rig.host.value)))
+            rig.coordinator.dictationSignal(
+                .settled(sessionID: first, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        }
+        await rig.tick()
+        rig.coordinator.dictationSignal(
+            .settled(sessionID: last, outcome: .cancelled, endToInsertMilliseconds: nil, engine: nil))
+        await rig.tick()
+        await stopAndSettle(rig, id)
+
+        let record = try #require(try await rig.meeting(id))
+        let meID = try #require(record.recordings.first { $0.track == .me }?.id)
+        let othersID = try #require(record.recordings.first { $0.track == .others }?.id)
+        let me = try await rig.store.readSamples(recordingID: meID)
+        let others = try await rig.store.readSamples(recordingID: othersID)
+        try #require(me.count == 48_000 && others.count == 48_000)
+        #expect(me.prefix(32_000).allSatisfy { $0 == 0 })
+        #expect(me.suffix(16_000).allSatisfy { abs($0 - 0.25) < 0.0001 })
+        #expect(others.allSatisfy { abs($0 - 0.5) < 0.0001 })
+        let gaps = record.spans.filter { $0.reason == .dictation }
+        #expect(gaps == [MeetingSpan(track: .me, startMs: 0, endMs: 2_000, reason: .dictation)])
+    }
+
     @Test func skippedMeetingAudioRecordsMyTrackOnly() async throws {
         let rig = try await MeetingRig(probe: .notGranted)
         defer { rig.remove() }

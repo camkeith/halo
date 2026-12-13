@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloData
 import HaloModels
+import HaloPlatform
 import HaloUI
 import Observation
 
@@ -42,9 +43,6 @@ final class LibraryWindowModel {
         var recordMeeting: @MainActor () -> Void = {}
     }
 
-    /// How long a copied row's time shows the checkmark before it fades back (each fade takes `quick`, D3).
-    static let copiedHold: Duration = .seconds(1)
-
     var state: LibraryWindowState {
         didSet { stateChanged(from: oldValue) }
     }
@@ -61,12 +59,13 @@ final class LibraryWindowModel {
     @ObservationIgnored private let store: LocalStore?
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
-    @ObservationIgnored private let pasteboard: NSPasteboard
+    @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private var storeIsOpen = false
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var copiedTask: Task<Void, Never>?
+    @ObservationIgnored private let copyClock: any Clock<Duration>
+    @ObservationIgnored private var copiedTasks: [String: Task<Void, Never>] = [:]
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
     @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
 
@@ -74,8 +73,10 @@ final class LibraryWindowModel {
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
-        defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current
+        defaults: UserDefaults = .standard, pasteboard: any PasteboardStore = NSPasteboard.general,
+        calendar: Calendar = .current, copyClock: any Clock<Duration> = ContinuousClock()
     ) {
+        self.copyClock = copyClock
         self.store = store
         self.search =
             search ?? { query, kinds, range, calendar in
@@ -84,11 +85,15 @@ final class LibraryWindowModel {
             }
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
-        self.pasteboard = pasteboard
+        self.pasteboard = PasteboardWriter(pasteboard: pasteboard, sourceBundleID: Bundle.main.bundleIdentifier ?? "")
         let modes = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, memory.mode(for: $0)) })
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
             searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar)
+    }
+
+    isolated deinit {
+        for task in copiedTasks.values { task.cancel() }
     }
 
     // MARK: Loading (D20)
@@ -143,9 +148,11 @@ final class LibraryWindowModel {
                 }
             }
             var dictations = try await rows(.dictation)
-            let previews = try await store.dictationPreviews(ids: dictations.map(\.id))
+            let previews = try await store.dictationPreviewRows(ids: dictations.map(\.id))
             for index in dictations.indices {
-                dictations[index].preview = previews[dictations[index].id]
+                let preview = previews[dictations[index].id]
+                dictations[index].preview = preview?.text
+                dictations[index].hasCopyText = preview?.hasCopyText == true
                 dictations[index].fineness = dictationFineness[dictations[index].id]
             }
             let notes = try await rows(.note)
@@ -340,21 +347,25 @@ final class LibraryWindowModel {
             HaloLog.store.notice("dictation copy failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
-        let joined = ids.compactMap { texts[$0] }.joined(separator: "\n\n")
-        guard !joined.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(joined, forType: .string)
-        showCopied(ids.map { LibraryWindowState.rowID(.dictation, $0) })
-        announce(ids.count == 1 ? "Copied" : "Copied \(ids.count) dictations")
+        let copied = ids.compactMap { id -> (id: String, text: String)? in
+            guard let text = texts[id], !text.isEmpty else { return nil }
+            return (id, text)
+        }
+        guard !copied.isEmpty, pasteboard.copyPlain(copied.map(\.text).joined(separator: "\n\n")) else { return }
+        showCopied(copied.map { LibraryWindowState.rowID(.dictation, $0.id) })
+        announce(copied.count == 1 ? DictationsCopy.copied : "Copied \(copied.count) dictations")
     }
 
     private func showCopied(_ rowIDs: [String]) {
-        copiedTask?.cancel()
-        state.copied = Set(rowIDs)
-        copiedTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.copiedHold)
-            guard !Task.isCancelled else { return }
-            self?.state.copied = []
+        state.copied.formUnion(rowIDs)
+        for id in Set(rowIDs) {
+            copiedTasks[id]?.cancel()
+            copiedTasks[id] = Task { [weak self, copyClock] in
+                try? await copyClock.sleep(for: DictationsCopy.confirmationDuration)
+                guard !Task.isCancelled, let self else { return }
+                self.state.copied.remove(id)
+                self.copiedTasks[id] = nil
+            }
         }
     }
 
@@ -414,25 +425,29 @@ final class LibraryWindowModel {
         }
     }
 
-    func restore(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        let items = ids.map { id in (id, trashKind(id)) }
-        state.selection.subtract(items.map { LibraryWindowState.rowID($0.1, $0.0) })
-        write("Restore") { store, now in
+    func restore(_ rowIDs: [String]) {
+        let rows = state.trashRows.filter { rowIDs.contains($0.id) }
+        guard !rows.isEmpty, let store else { return }
+        Task {
             var sets: [String] = []
-            for (id, kind) in items {
-                switch kind {
-                case .meeting: sets.append(try await store.restoreMeeting(id: id, at: now))
-                default: sets.append(try await store.restoreNote(id: id, at: now))
+            let now = Date()
+            do {
+                for row in rows {
+                    let set: String
+                    switch row.kind {
+                    case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
+                    case .note: set = try await store.restoreNote(id: row.itemID, at: now)
+                    case .dictation: continue
+                    }
+                    sets.append(set)
+                    state.selection.remove(row.id)
                 }
+            } catch {
+                state.alert = .changeNotMade(Self.refusal(error))
             }
-            return sets
+            if !sets.isEmpty { registerUndo(name: "Restore") { [sets] in sets } }
+            await reload()
         }
-    }
-
-    /// A Trash row's kind; a note when the row is not loaded.
-    private func trashKind(_ id: String) -> ItemKind {
-        state.trash.first { $0.id == id }?.kind ?? .note
     }
 
     /// The App's actions for the window's views.
@@ -493,16 +508,19 @@ final class LibraryWindowModel {
                 self?.write("Delete Tag") { store, now in [try await store.deleteTag(id: id, at: now)] }
             },
             restore: { [weak self] ids in self?.restore(ids) },
-            deleteNow: { [weak self] id in
-                guard let self else { return }
-                let kind = trashKind(id)
+            deleteNow: { [weak self] rowID in
+                guard let self, let row = state.trashRows.first(where: { $0.id == rowID }) else { return }
                 // Not undoable; the confirmation says so (D13).
-                write(nil) { store, _ in
-                    switch kind {
-                    case .meeting: try await store.deleteMeetingNow(id: id)
-                    default: try await store.deleteNoteNow(id: id)
+                guard let store else { return }
+                Task {
+                    do {
+                        if try await store.deleteTrashedItem(id: row.itemID, kind: Self.scope(row.kind)) {
+                            state.selection.remove(rowID)
+                        }
+                    } catch {
+                        state.alert = .changeNotMade(Self.refusal(error))
                     }
-                    return []
+                    await reload()
                 }
             },
             emptyTrash: { [weak self] in

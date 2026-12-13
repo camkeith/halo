@@ -187,14 +187,19 @@ import Testing
             self.latency = latency
         }
 
-        private func begin(_ request: SpeechSessionRequest) -> SpeechEngineID {
+        var waitToBegin: (() async -> Void)?
+        var onFinish: (() -> Void)?
+
+        private func begin(_ request: SpeechSessionRequest) async -> SpeechEngineID {
             requests.append(request)
+            await waitToBegin?()
             return transcript.engine
         }
 
         private func finish() -> Transcript {
             finished += 1
             clock?.advance(by: latency)
+            onFinish?()
             return transcript
         }
 

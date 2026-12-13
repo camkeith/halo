@@ -50,6 +50,12 @@ public enum SubjectKind: String, Sendable {
     case meeting
 }
 
+/// A bounded display preview and whether the underlying dictation has text available for Copy.
+public struct DictationPreview: Equatable, Sendable {
+    public let text: String
+    public let hasCopyText: Bool
+}
+
 /// One library list row. The title is display text: Dictation, the meeting or note title, or Meeting or Note when
 /// that title is empty. It never carries transcript text. `folderID` and `tagIDs` (sorted) are filled for notes only.
 /// A meeting carries its source app in `appName`, its duration in `audioMilliseconds`, its state and in-person flag.
@@ -300,6 +306,36 @@ public actor LocalStore {
         }
     }
 
+    /// Confirms one Library Trash row against current storage inside the purge transaction.
+    @discardableResult
+    public func deleteTrashedItem(id: String, kind: SearchScope) async throws -> Bool {
+        let handlers = derivedHandlers
+        return try await exclusive {
+            let paths = try await self.write { db -> [String]? in
+                switch kind {
+                case .note:
+                    guard
+                        try String.fetchOne(db, sql: "SELECT trashed_at FROM note WHERE id = ?", arguments: [id])
+                            != nil
+                    else { return nil }
+                    try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+                    return []
+                case .meeting:
+                    guard
+                        try String.fetchOne(db, sql: "SELECT trashed_at FROM meeting WHERE id = ?", arguments: [id])
+                            != nil
+                    else { return nil }
+                    return try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
+                case .dictation: return nil
+                }
+            }
+            guard let paths else { return false }
+            try await self.requireFullTruncate()
+            for path in paths { try self.removeRelative(path) }
+            return true
+        }
+    }
+
     /// Trashed notes and meetings, newest trash first. An empty title is Note or Meeting. The body and the
     /// transcript are not read.
     public func trashRows() async throws -> [TrashRow] {
@@ -411,19 +447,28 @@ public actor LocalStore {
         }
     }
 
-    /// The first line of each dictation's cleaned text, else its raw text, trimmed and cut to 120 characters in SQL.
+    /// The first line of each displayed transcript, trimmed and cut to 120 characters in SQL.
     public func dictationPreviews(ids: [String]) async throws -> [String: String] {
+        try await dictationPreviewRows(ids: ids).mapValues(\.text)
+    }
+
+    /// Read each bounded preview and its underlying Copy availability in the same batch.
+    public func dictationPreviewRows(ids: [String]) async throws -> [String: DictationPreview] {
         try await exclusive {
-            try await self.dictationColumn(LibrarySearch.previewSQL("dictation"), ids: ids)
+            let preview = LibrarySearch.previewSQL("dictation")
+            let text = LibrarySearch.copyTextSQL("dictation")
+            return try await self.dictationColumns("\(preview) AS preview, (\(text)) != '' AS has_text", ids: ids) {
+                DictationPreview(text: $0["preview"], hasCopyText: $0["has_text"])
+            }
         }
     }
 
-    /// Each dictation's cleaned text, else its raw text.
+    /// Each dictation's displayed transcript, preserving its original bytes when nonblank.
     public func dictationTexts(ids: [String]) async throws -> [String: String] {
         try await exclusive {
-            try await self.dictationColumn(
-                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END",
-                ids: ids)
+            try await self.dictationColumns("\(LibrarySearch.copyTextSQL("dictation")) AS value", ids: ids) {
+                $0["value"] as String
+            }
         }
     }
 
@@ -928,17 +973,19 @@ public actor LocalStore {
         return SearchResults(groups: groups, problems: query.problems)
     }
 
-    private func dictationColumn(_ expression: String, ids: [String]) async throws -> [String: String] {
-        var values: [String: String] = [:]
+    private func dictationColumns<Value: Sendable>(
+        _ columns: String, ids: [String], decode: @escaping @Sendable (Row) -> Value
+    ) async throws -> [String: Value] {
+        var values: [String: Value] = [:]
         var start = 0
         while start < ids.count {
             let chunk = Array(ids[start..<min(start + 500, ids.count)])
             start += chunk.count
             let marks = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
-            let sql = "SELECT id, \(expression) AS value FROM dictation WHERE id IN (\(marks))"
+            let sql = "SELECT id, \(columns) FROM dictation WHERE id IN (\(marks))"
             let pairs = try await read { db in
-                try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk)).map { row -> (String, String) in
-                    (row["id"], row["value"])
+                try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk)).map { row -> (String, Value) in
+                    (row["id"], decode(row))
                 }
             }
             for (id, value) in pairs { values[id] = value }

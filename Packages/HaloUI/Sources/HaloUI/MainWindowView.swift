@@ -177,8 +177,6 @@ public struct MainWindowView: View {
             }
             actions.deleteTag(id)
         case .deleteNow(let id):
-            let kind = state.trash.first { $0.id == id }?.kind ?? .note
-            state.selection.remove(LibraryWindowState.rowID(kind, id))
             actions.deleteNow(id)
         case .emptyTrash:
             state.selection = []

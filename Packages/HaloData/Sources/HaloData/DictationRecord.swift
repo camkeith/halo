@@ -103,8 +103,10 @@ public struct DictationRecord: Equatable, Sendable {
     /// What personalization changed, in ordinal order, undone ones included.
     public var replacements: [StoredReplacement]
 
-    /// The text the user sees: the corrected text, else the cleaned text unless the AI edit was undone.
-    public var shownText: String { correctedText ?? (aiEditUndone ? rawText : cleanedText) }
+    public var shownText: String {
+        DictationShownText.select(
+            raw: rawText, cleaned: cleanedText, corrected: correctedText, aiEditUndone: aiEditUndone)
+    }
 
     public init(
         id: String, createdAt: Date, expiresAt: Date, bundleID: String?, rawText: String, cleanedText: String,

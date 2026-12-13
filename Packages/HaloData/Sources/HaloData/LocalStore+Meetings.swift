@@ -318,16 +318,21 @@ extension LocalStore {
         let handlers = derivedHandlers
         try await exclusive {
             let paths = try await self.write { db -> [String] in
-                let state = try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
-                guard let state, state != MeetingState.recording.rawValue, state != MeetingState.paused.rawValue
-                else { throw StoreError.invalidJournal }
-                return try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
+                try Self.purgeInactiveMeeting(db, id: id, handlers: handlers)
             }
             try await self.requireFullTruncate()
             for path in paths {
                 try self.removeRelative(path)
             }
         }
+    }
+
+    static func purgeInactiveMeeting(_ db: Database, id: String, handlers: [any DerivedDataHandler]) throws -> [String]
+    {
+        let state = try String.fetchOne(db, sql: "SELECT state FROM meeting WHERE id = ?", arguments: [id])
+        guard let state, state != MeetingState.recording.rawValue, state != MeetingState.paused.rawValue
+        else { throw StoreError.invalidJournal }
+        return try MeetingJournal.purge(db, meetingID: id, handlers: handlers)
     }
 
     // MARK: Retention

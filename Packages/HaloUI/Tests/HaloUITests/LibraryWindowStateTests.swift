@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import struct SwiftUI.Binding
+
 @testable import HaloUI
 
 /// The window state the views draw and change (design.md D2 to D7, D10, D13).
@@ -22,8 +24,12 @@ import Testing
                 LibraryItem(id: "n2", title: "Draft", createdAt: now.addingTimeInterval(-120), tagIDs: ["t2"]),
             ],
             dictations: [
-                LibraryItem(id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it"),
-                LibraryItem(id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana"),
+                LibraryItem(
+                    id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it",
+                    hasCopyText: true),
+                LibraryItem(
+                    id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana",
+                    hasCopyText: true),
             ],
             folders: [
                 LibraryFolder(id: "f0", name: "Work", noteCount: 0),
@@ -83,13 +89,40 @@ import Testing
         #expect(state.title == "#project")
     }
 
-    @Test func copyFollowsRowOrder() {
+    @Test @MainActor func copyFollowsRowOrder() throws {
         var state = state(.shipping)
-        state.selection = ["dictation:d2", "dictation:d1"]
+        let binding = Binding(get: { state }, set: { state = $0 })
+        state.snapshot.dictations.append(LibraryItem(id: "audio", title: "Dictation", createdAt: now))
+        var copied: [String] = []
+        let actions = LibraryActions(copyDictations: { copied = $0 })
+        let timeline = state.timelineDays.flatMap(\.rows)
+        let audio = try #require(timeline.first { $0.itemID == "audio" })
+        #expect(copyAction(audio.hasCopyText, id: audio.itemID, actions: actions) == nil)
+        let row = try #require(state.listRows.first { $0.itemID == "d1" })
+        let standalone = try #require(copyAction(row.hasCopyText, id: row.itemID, actions: actions))
+        standalone()
+        #expect(copied == ["d1"])
+        #expect(state.selection.isEmpty)
+
+        state.selection = ["dictation:audio"]
+        #expect(copySelectionCommand(state: binding, actions: actions) == nil)
+        #expect(state.copyableDictationIDs(in: state.orderedSelection).isEmpty)
+        state.selection = ["dictation:d2", "dictation:audio", "dictation:d1"]
         #expect(state.selectedDictationIDs == ["d1", "d2"])
         state.listSort = ListSort(key: .created, ascending: true)
         state.setMode(.list)
         #expect(state.selectedDictationIDs == ["d2", "d1"])
+        let command = try #require(copySelectionCommand(state: binding, actions: actions))
+        _ = command()
+        #expect(copied == ["d2", "d1"])
+        #expect(state.copyableDictationIDs(in: state.orderedSelection) == ["d2", "d1"])
+        state.selection = ["dictation:d1"]
+        _ = command()
+        #expect(copied == ["d1"])
+        copied.removeAll()
+        state.selection = ["dictation:audio"]
+        _ = command()
+        #expect(copied.isEmpty)
     }
 
     @Test func paletteTargets() {
@@ -132,9 +165,28 @@ import Testing
         #expect(folder.message == "Its notes move to 'Work'.")
         #expect(!folder.isDestructive)
         #expect(state.copy(for: .deleteFolder(id: "f0")).message == "Its notes move to the top level.")
-        #expect(state.copy(for: .deleteNow(id: "x")).title == "Delete 'Q1 planning' now?")
-        #expect(state.copy(for: .deleteNow(id: "x")).isDestructive)
+        #expect(state.copy(for: .deleteNow(rowID: "note:x")).title == "Delete 'Q1 planning' now?")
+        #expect(state.copy(for: .deleteNow(rowID: "note:x")).isDestructive)
         #expect(state.copy(for: .emptyTrash).title == "Erase 1 note now?")
+    }
+
+    @Test func trashActionsDistinguishKindsWithTheSameIdentifier() {
+        var state = LibraryWindowState(registry: .shipping, destination: .section(.trash))
+        let id = "same:id"
+        let note = LibraryWindowState.rowID(.note, id)
+        let meeting = LibraryWindowState.rowID(.meeting, id)
+        state.trash = [
+            LibraryTrashItem(id: id, title: "Call", trashedAt: now, eraseAt: now, kind: .meeting),
+            LibraryTrashItem(id: id, title: "Notes", trashedAt: now.addingTimeInterval(-1), eraseAt: now),
+        ]
+        #expect(state.trashRows.map(\.id) == [meeting, note])
+        state.selection = [note, meeting]
+        #expect(state.selectedTrashIDs == [meeting, note])
+        #expect(state.copy(for: .deleteNow(rowID: meeting)).title == "Delete 'Call' now?")
+        #expect(state.copy(for: .deleteNow(rowID: note)).title == "Delete 'Notes' now?")
+        state.trash.removeFirst()
+        state.selection = [meeting, id]
+        #expect(state.selectedTrashIDs.isEmpty)
     }
 
     /// Trash's subtitle counts what it holds: meetings, notes, or items for both (add-meeting-capture D16).

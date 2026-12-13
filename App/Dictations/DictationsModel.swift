@@ -44,6 +44,7 @@ extension LocalStore: DictationsStore {}
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
+        var copyClock: any Clock<Duration> = ContinuousClock()
         /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
@@ -65,16 +66,14 @@ extension LocalStore: DictationsStore {}
         let pairs: [LearnedPair]
     }
 
-    /// How long Copy reads "Copied".
-    static let copiedSeconds = Duration.seconds(1)
-
     static let pageSize = 200
 
     private(set) var summaries: [DictationSummary] = []
     private(set) var selection: String?
     private(set) var record: DictationRecord?
-    /// The dictation whose Copy reads "Copied" for a moment.
+    /// The latest successful Copy, retained for callers that show a single confirmation.
     private(set) var copiedID: String?
+    private(set) var copiedIDs: Set<String> = []
     /// The dictation whose last delete failed.
     private(set) var deleteFailedID: String?
     /// Retries and transcriptions running or failed, by dictation id.
@@ -103,18 +102,19 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private let retry: DictationRetry
     @ObservationIgnored private let player: DictationPlayer
     @ObservationIgnored private let history: DictationHistory?
-    @ObservationIgnored private let pasteboard: any PasteboardWriting
+    @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let environment: Environment
     /// Cleans a retry's words (add-dictation-cleanup D11); nil keeps them as transcribed.
     @ObservationIgnored private let cleanup: DictationRetryCleanup?
     @ObservationIgnored private var changes: Task<Void, Never>?
+    @ObservationIgnored private var copiedTasks: [String: Task<Void, Never>] = [:]
     /// Bumped by each load, so an older load that ends late does not overwrite a newer one.
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var reloadsInFlight = 0
 
     init(
-        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: any PasteboardWriting,
+        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: PasteboardWriter,
         settings: DictationHistorySettings, environment: Environment = Environment(),
         cleanup: DictationRetryCleanup? = nil
     ) {
@@ -129,6 +129,7 @@ extension LocalStore: DictationsStore {}
 
     isolated deinit {
         changes?.cancel()
+        for task in copiedTasks.values { task.cancel() }
     }
 
     // MARK: Store and changes
@@ -287,7 +288,7 @@ extension LocalStore: DictationsStore {}
             rows: rows, selection: selection, detail: record.map(detailInput), availability: availability,
             chord: environment.chord(),
             keepWindow: settings.keep.seconds == nil ? nil : settings.keep.title,
-            showFineness: settings.showFineness, clock: clock)
+            showFineness: settings.showFineness, clock: clock, copiedID: copiedID, copiedIDs: copiedIDs)
     }
 
     /// The actions the views send, each running its async work in a task.
@@ -334,7 +335,8 @@ extension LocalStore: DictationsStore {}
         let engine = record.engine.flatMap(SpeechEngineID.init)
         let playing = player.loadedID == record.id
         return DictationDetailInput(
-            id: record.id, createdAt: record.createdAt, rawText: record.rawText, cleanedText: record.cleanedText,
+            id: record.id, createdAt: record.createdAt, rawText: DictationShownText.nonblank(record.rawText) ?? "",
+            cleanedText: DictationShownText.nonblank(record.cleanedText),
             aiEditUndone: record.aiEditUndone, status: done ? .done : .untranscribed,
             outcome: record.outcome.map(Self.outcome), recovered: record.recovered, appName: record.appName,
             audioMilliseconds: record.audioMilliseconds, language: languageName(record.language),
@@ -347,8 +349,9 @@ extension LocalStore: DictationsStore {}
             isLastTranscript: environment.lastTranscriptID().map(DictationHistory.key) == record.id,
             isPlaying: playing && player.isPlaying, playbackPosition: playing ? player.position : 0,
             transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle,
-            copied: copiedID == record.id, deleteFailed: deleteFailedID == record.id,
-            correctedText: record.correctedText, replacements: record.replacements.map(replacementInput),
+            copied: copiedIDs.contains(record.id), deleteFailed: deleteFailedID == record.id,
+            correctedText: record.correctedText.map { DictationShownText.nonblank($0) ?? "" },
+            replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
                 .map { DictationLearnedPair(wrong: $0.wrong, right: $0.right) } ?? [],
             confirmingRetry: pendingRetry?.id == record.id, opensCorrect: pendingCorrect == record.id)
@@ -455,13 +458,17 @@ extension LocalStore: DictationsStore {}
         } else {
             text = try? await store?.dictation(id: id)?.shownText
         }
-        guard let text, !text.isEmpty else { return }
-        _ = pasteboard.writePlain(text, markers: false)
+        guard let text, !text.isEmpty, pasteboard.copyPlain(text) else { return }
+        copiedTasks[id]?.cancel()
         copiedID = id
+        copiedIDs.insert(id)
         environment.announce(DictationsCopy.copied)
-        Task { [weak self] in
-            try? await Task.sleep(for: Self.copiedSeconds)
-            if self?.copiedID == id { self?.copiedID = nil }
+        copiedTasks[id] = Task { [weak self, clock = environment.copyClock] in
+            try? await clock.sleep(for: DictationsCopy.confirmationDuration)
+            guard !Task.isCancelled, let self else { return }
+            self.copiedIDs.remove(id)
+            self.copiedTasks[id] = nil
+            if self.copiedID == id { self.copiedID = nil }
         }
     }
 
@@ -507,8 +514,8 @@ extension LocalStore: DictationsStore {}
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.
     func toggleAIEdit(id: String) async {
-        guard let store, let found = try? await store.dictation(id: id), found.cleanedText != found.rawText,
-            found.correctedText == nil
+        guard let store, let found = try? await store.dictation(id: id), found.correctedText == nil,
+            let cleaned = DictationShownText.nonblank(found.cleanedText), cleaned != found.rawText
         else {
             return
         }
@@ -520,7 +527,8 @@ extension LocalStore: DictationsStore {}
             return
         }
         if let session = UUID(uuidString: id), environment.lastTranscriptID() == session {
-            environment.replaceLastTranscript(session, undone ? found.rawText : found.cleanedText)
+            let text = undone ? (DictationShownText.nonblank(found.rawText) ?? "") : cleaned
+            environment.replaceLastTranscript(session, text)
         }
         await history?.post(.changed(id: id))
         await refresh(id: id)

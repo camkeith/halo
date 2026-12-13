@@ -108,7 +108,7 @@ public enum LibrarySheet: Hashable, Sendable, Identifiable {
 public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case deleteFolder(id: String)
     case deleteTag(id: String)
-    case deleteNow(id: String)
+    case deleteNow(rowID: String)
     case emptyTrash
     /// The store's reason the change can no longer be undone ("This change is too old to undo.").
     case undoUnavailable(String)
@@ -463,8 +463,13 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// Selected dictation ids in row order (Copy, D3).
     public var selectedDictationIDs: [String] {
-        orderedSelection.compactMap { route in
-            guard case .item(.dictation, let id) = route else { return nil }
+        copyableDictationIDs(in: orderedSelection)
+    }
+
+    func copyableDictationIDs(in routes: [LibraryRoute]) -> [String] {
+        let available = Set(snapshot.dictations.lazy.filter(\.hasCopyText).map(\.id))
+        return routes.compactMap { route in
+            guard case .item(.dictation, let id) = route, available.contains(id) else { return nil }
             return id
         }
     }
@@ -476,11 +481,9 @@ public struct LibraryWindowState: Equatable, Sendable {
         return "\(trash.count) \(trash.count == 1 ? "item" : "items")"
     }
 
-    /// The Trash rows the selection holds, newest trash first, whatever their kind.
+    /// Kind-prefixed identifiers of selected Trash rows in display order.
     public var selectedTrashIDs: [String] {
-        trash.sorted { $0.trashedAt > $1.trashedAt }
-            .filter { selection.contains(Self.rowID($0.kind, $0.id)) }
-            .map(\.id)
+        trashRows.filter { selection.contains($0.id) }.map(\.id)
     }
 
     /// Selected note ids in row order (the organization actions, Notes only).
@@ -607,7 +610,7 @@ public struct LibraryWindowState: Equatable, Sendable {
                 title: "Remove the tag '\(tag?.path ?? "")' from \(ItemKind.note.count(count))?", message: nil,
                 confirm: "Remove", isDestructive: false)
         case .deleteNow(let id):
-            let title = trash.first { $0.id == id }?.title ?? ""
+            let title = trashRows.first { $0.id == id }?.title ?? ""
             return LibraryAlertCopy(
                 title: "Delete '\(title)' now?", message: "This can't be undone.", confirm: "Delete Now",
                 isDestructive: true)

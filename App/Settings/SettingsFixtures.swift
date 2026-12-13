@@ -20,7 +20,8 @@
         static func window(
             _ inputs: SettingsInputs, shortcuts: ShortcutLookup = defaultShortcuts, startsAtBottom: Bool = false,
             scrollsTo: String? = nil, loginItem: GeneralSettingsViewState.LoginItem = .enabled,
-            privacy: PrivacySettingsViewState? = nil, advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
+            privacy: PrivacySettingsViewState? = nil, scrollPrivacyToMeetings: Bool = false,
+            advanced: AdvancedSettingsViewState = AdvancedSettingsViewState(),
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
@@ -55,7 +56,8 @@
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
                 actions: ModelsSettingsActions(), languageModels: language?.input)
             let privacy = PrivacySettingsView(
-                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
+                state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false),
+                scrollToMeetings: scrollPrivacyToMeetings)
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
             let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
             let window = SettingsWindowController.makeWindow(tabs: [
@@ -159,16 +161,18 @@
             return paneWindow(7, privacy: state)
         }
 
-        /// Privacy scrolled to its Meetings rows with Keep my meeting audio at 7 days; with `shortening`, the question
-        /// that a shorter window asks before it erases audio (add-meeting-capture D17).
+        /// Privacy's Meetings rows at their default retention windows, or the separate Shorten confirmation.
         static func privacyMeetingsWindow(shortening: Bool) -> NSWindow {
             var state = privacyState
-            state.meetings = PrivacySettingsViewState.Meetings(
-                keepAudio: MeetingAudioRetention.sevenDays.rawValue,
-                confirmation: shortening
-                    ? PrivacySettingsViewState.shortenMeetingAudio(
-                        count: 3, window: MeetingAudioRetention.sevenDays.title) : nil)
-            let window = SettingsFixtures.window(dictation, startsAtBottom: !shortening, privacy: state)
+            if shortening {
+                state.meetings = PrivacySettingsViewState.Meetings(
+                    keepAudio: MeetingAudioRetention.sevenDays.rawValue,
+                    confirmation: PrivacySettingsViewState.shortenMeetingAudio(
+                        count: 3, window: MeetingAudioRetention.sevenDays.title))
+            } else {
+                state.meetings = .defaults
+            }
+            let window = SettingsFixtures.window(dictation, privacy: state, scrollPrivacyToMeetings: !shortening)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 7
             return window
         }

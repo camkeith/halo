@@ -139,7 +139,11 @@ public struct MeetingAudioStepState: Equatable, Sendable {
     }
 
     public var paragraph: String {
-        mode == .firstUse && phase == .rows ? Self.rowsParagraph : Self.consent
+        guard mode == .firstUse, phase == .rows else { return Self.consent }
+        if audio == .granted {
+            return "Meeting audio is allowed. You can review the remaining options or click Done."
+        }
+        return Self.rowsParagraph
     }
 
     /// The rows show after Continue, and at once from Settings.

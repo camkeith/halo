@@ -287,11 +287,20 @@ import Testing
     @Test func dictationTitleIsThePreview() async throws {
         let (fixture, store) = try await seededStore()
         defer { fixture.remove() }
-        _ = try await store.insertDictation(
-            rawText: "raw words", cleanedText: "Send the pricing deck\nsecond line", bundleID: nil,
+        let id = try await store.insertDictation(
+            rawText: "Spoken pricing notes", cleanedText: "Send the pricing deck\nsecond line", bundleID: nil,
             createdAt: december(1))
-        let results = try await search(store, "pricing")
-        #expect(results.groups.first?.hits.first?.title == "Send the pricing deck")
+        func title() async throws -> String? {
+            let results = try await search(store, "pricing", kinds: [.dictation])
+            return results.groups.flatMap(\.hits).first { $0.id == id }?.title
+        }
+        #expect(try await title() == "Send the pricing deck")
+        try await store.setAIEditUndone(id: id, true)
+        #expect(try await title() == "Spoken pricing notes")
+        try await store.setCorrectedText(id: id, text: "\n  Updated deck\r\nSecond line")
+        #expect(try await title() == "Updated deck")
+        try await store.setCorrectedText(id: id, text: "\t\n")
+        #expect(try await title() == "Dictation")
     }
 
     @Test func trashedNote() async throws {

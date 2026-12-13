@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var retry: DictationRetry?
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
+    private var showedDictationsBeforeRecovery = false
     private var historyChanges: Task<Void, Never>?
     /// Lets the launch's recovered notice show once (D4).
     private var recoveredNotice = OnceGate()
@@ -246,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard meetings == nil, let dictation, let speechClient else { return }
         let hub = dictation.hub
         let controller = dictation.controller
+        let dictationSignals = controller.signals(replayingUnsettled: true)
         let dictationSettings = dictation.settings
         let calendar = meetingCalendar
         let route = OutputRouteObserver { [weak self] route in
@@ -297,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 for await activity in detector.activities { coordinator.callActivityChanged(activity) }
             },
             Task {
-                for await signal in controller.signals() { coordinator.dictationSignal(signal) }
+                for await signal in dictationSignals { coordinator.dictationSignal(signal) }
             },
             Task { [weak self] in
                 await recovery.run()
@@ -435,8 +437,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
-        // Showing Dictations by any path clears the recovered flag (D4).
-        libraryModel.host.dictationsShown = { [weak self] in self?.recovery?.markSeen() }
         statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
     }
 
@@ -552,8 +552,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     glossary: vocabulary?.glossary ?? .empty, snippets: vocabulary?.snippets ?? .empty,
                     commonWords: { commonWords?.answers(for: $0, language: $1) ?? CommonWords() })
             })
-        self.recovery = recovery
+        attachDictationRecovery(recovery)
         Task { await recovery.run() }
+    }
+
+    func attachDictationRecovery(_ recovery: DictationRecovery) {
+        self.recovery = recovery
+        if showedDictationsBeforeRecovery { recovery.markSeen() }
     }
 
     private func makeLibraryModel() -> LibraryWindowModel {
@@ -564,6 +569,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             showDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
             copyLastTranscript: { [weak self] in self?.dictation?.controller.copyLast() },
+            dictationsShown: { [weak self] in
+                guard let self else { return }
+                if let recovery { recovery.markSeen() } else { showedDictationsBeforeRecovery = true }
+            },
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
                 Task { await self.storeDidOpen(store) }
