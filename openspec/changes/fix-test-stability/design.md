@@ -149,6 +149,15 @@ None added or changed. `withKnownIssue(_:isIntermittent:_:when:)` and `Issue.rec
 - R5. `-test-iterations` may not repeat Swift Testing tests in this Xcode. Mitigation: D7's per-case pass count in the saved log and its fallback loop.
 - R6. Four `AneSchedulerTests` still depend on low-QoS threads and never await their job: `jobsRunAtThePriorityOfTheirKind`, `alwaysOnLiveRunsAtUtility` and `historyPassRunsAtUtility` submit from `Task.detached(priority: .low)` (`.utility`) and wait with `eventually`'s 5 s guard, and `finalRunsNextAndSecondBackgroundIsDropped` waits on a `submitBackground` job at `.utility`. Each checks a priority, so `minimumJobPriority` cannot apply. At extreme load they stay exposed to utility-QoS starvation. Mitigation: `halo-slot.sh` bounds machine-wide load; none was reported flaky, so they stay unchanged.
 
+### Proof (2026-12-07)
+
+Machine load came from sibling worktrees (load average about 320 falling to 60 over the runs); every run held its `halo-slot.sh` slot.
+
+- 7.1: the first two loops each failed one run on a capture finish bound (`aFinishWithNoFurtherCyclesEndsAtTheDeadline` 1.149 s and 1.805 s, `finishWaitsTheOldTailThenEndsWithEverySample` 1,023 ms, against 1 s). A probe over 12 runs showed the hub ending the stream 100.4 to 106.3 ms after the finish began every time, while the clock read back on the main actor gave 114 to 257 ms: the about 150 `@MainActor` tests of the filtered run share that queue, so the bound measured it rather than the capture. Fix, test only (commit `test: time capture finishes where the stream ends, off main`): `Recording` in `HubRig.swift` keeps `endedAt`, the instant its own task saw the stream end, and both tests measure to it with the same strict budgets. The legacy model still ends its stream on the main actor after its 100 ms tail, as the old path did. After the fix: `platform 20 of 20 passed` (load average 110 to 94). CI slack: `✔ Test run with 15 tests in 2 suites passed after 0.125 seconds.`
+- 7.2: `✔ Test run with 147 tests in 7 suites passed after 3.704 seconds.` with 12 `yes` processes; none left afterwards.
+- 7.3: `-test-iterations 20` repeats Swift Testing suites: "Test run with 160 tests in 20 suites passed after 433.112 seconds" (`AneSchedulerTests`) and "Test run with 220 tests in 20 suites passed after 6.532 seconds" (`DictationRetryTests`); `✔ Test twoFinalsNeverOverlap() passed` 20 times (Swift Testing does not print XCTest's `Test case '...' passed`); summary Passed, 19 unique, failed 0.
+- 7.4: `** TEST SUCCEEDED **` under stress; 8 and 11 tests passed; summary Passed, failed 0, expected failures 0.
+
 ## Open questions
 
 - Q1 (for add-meeting-capture and add-always-on): `run` keeps the slot until the job returns, so a `.background` job starved by load delays a queued dictation final by as long as the starvation lasts. Should the scheduler escalate the running job (Swift 6.2 `Task.escalatePriority(_:to:)`, SE-0462) when a final queues, or keep `.alwaysOnPost` at `.utility` like `meetingRepass`? Not changed here: no production caller on `develop`.
