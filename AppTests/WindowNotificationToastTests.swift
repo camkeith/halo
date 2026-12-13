@@ -531,3 +531,83 @@ import Testing
         return (labels, containsPrivateText)
     }
 }
+
+#if DEBUG
+    extension WindowNotificationToastTests {
+        /// Opt-in native check on this Mac's notched display (task 2.3; harvested from 50f090bb): a passive toast
+        /// beside a live pinned dial keeps the dial's focus and keys, cues the live hull once, and changes no hull
+        /// path. Run with `TEST_RUNNER_HALO_NATIVE_TOAST_DIAL_QA=1` in the gui slot; never in CI.
+        @Test(.enabled(if: ProcessInfo.processInfo.environment["HALO_NATIVE_TOAST_DIAL_QA"] == "1"))
+        func passiveToastPreservesLivePinnedDialCommandsAndCuesTheHull() throws {
+            let metrics = try #require(IslandLiveLink.deviceFixtureMetrics())
+            try #require(metrics.allowsIsland)
+            let suite = "halo.tests.toast-dial.\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            var noticeDeps = NoticeCenter.Dependencies()
+            noticeDeps.defaults = defaults
+            noticeDeps.announce = { _ in }
+            noticeDeps.idleSeconds = { 0 }
+            let center = NoticeCenter(noticeDeps)
+            let toasts = AppNotificationToasts(keyWindow: { nil })
+            center.toast = toasts
+            defer { toasts.setNotice(nil, center: center) }
+
+            let pointer = NotchTestPointer()
+            var actions: [DialAction] = []
+            var deps = IslandHost.Dependencies(
+                makeCanvas: { metrics, actions in
+                    LiveNotchCanvas(metrics: metrics, level: { -100 }, actions: actions, sensor: { _ in })
+                }, notices: center)
+            deps.pointer = pointer.provider
+            deps.monitors = pointer.monitors
+            deps.popUpMenuOnScreen = { false }
+            deps.haptic = {}
+            deps.perform = {
+                actions.append($0)
+                return true
+            }
+            let host = IslandHost(deps)
+            var snapshot = IslandHost.Snapshot()
+            snapshot.metrics = metrics
+            snapshot.surface = .island
+            snapshot.reduceMotion = true
+            host.update(snapshot)
+            defer { host.update(IslandHost.Snapshot()) }
+            host.showControls()
+            let canvas = try #require(host.canvas as? LiveNotchCanvas)
+            try #require(canvas.panel.isVisible && host.pinned)
+            try #require(host.committedContent?.focus == .slot(0))
+            let hull = canvas.panel.content.hull
+            let hullPath = hull.hull.path
+            #expect(hull.cue.animation(forKey: NotchHullLayer.cueAnimationKey) == nil)
+
+            let previous = Set(NSApp.windows.map(ObjectIdentifier.init))
+            center.postPersonal(.init(.teachHaloConfirm(text: "Synthetic dial fixture")))
+            let presentation = try #require(center.queue.visible?.presentationID)
+            let newPanels = NSApp.windows.compactMap { $0 as? NSPanel }.filter {
+                $0.isVisible && !previous.contains(ObjectIdentifier($0))
+            }
+            try #require(newPanels.count == 1)
+            let toastPanel = newPanels[0]
+            let toastContent = try #require(toastPanel.contentView)
+            #expect(hull.cue.animation(forKey: NotchHullLayer.cueAnimationKey) != nil)
+            #expect(hull.hull.path == hullPath)
+
+            func requireCoexistence() throws {
+                try #require(canvas.panel.isVisible && host.pinned)
+                try #require(toastPanel.isVisible && !toastPanel.isKeyWindow && !toastPanel.canBecomeKey)
+                try #require(toastPanel.contentView === toastContent)
+                try #require(center.queue.visible?.presentationID == presentation)
+            }
+            try requireCoexistence()
+            try #require(host.committedContent?.focus == .slot(0))
+            host.dialKey(.right)
+            try #require(host.committedContent?.focus == .slot(4))
+            try requireCoexistence()
+            host.dialKey(.activate)
+            #expect(actions == [.openDictations])
+            try requireCoexistence()
+        }
+    }
+#endif
