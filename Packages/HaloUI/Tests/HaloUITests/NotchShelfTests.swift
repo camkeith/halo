@@ -8,10 +8,12 @@ import Testing
     /// 7 pt per character, so widths are exact.
     private static func measure(_ text: String) -> CGFloat { CGFloat(text.count) * 7 }
 
-    private static func row(_ id: String, _ outcome: DictationItemOutcome?, preview: String = "Ship notes")
-        -> NotchShelfRow
-    {
-        NotchShelfRow(id: id, time: "13:41", app: "Slack", duration: 12, preview: preview, outcome: outcome)
+    private static func row(
+        _ id: String, _ outcome: DictationItemOutcome?, preview: String = "Ship notes", hasCopyText: Bool = true
+    ) -> NotchShelfRow {
+        NotchShelfRow(
+            id: id, time: "13:41", app: "Slack", duration: 12, preview: preview, outcome: outcome,
+            hasCopyText: hasCopyText)
     }
 
     private static func items(
@@ -61,6 +63,19 @@ import Testing
         #expect(item.style == .meta)
         #expect(item.accessibilityLabel == "Dictation from 13:41 in Slack")
         #expect(item.accessibilityActions == ["Copy"])
+    }
+
+    @Test(arguments: [true, false]) func copyAvailabilityIsIndependentOfThePreview(showWords: Bool) {
+        let rows = [
+            Self.row("blank-correction", .inserted, preview: "", hasCopyText: false),
+            Self.row("words-beyond-preview", .inserted, preview: String(repeating: " ", count: 200)),
+        ]
+        let items = Self.items(
+            rows, showWords: showWords, hovered: "blank-correction", focused: "words-beyond-preview")
+        #expect(items.map(\.id) == rows.map(\.id))
+        #expect(items.map(\.style) == (showWords ? [.words, .words] : [.meta, .meta]))
+        #expect(items.map(\.showsCopy) == [false, true])
+        #expect(items.map(\.accessibilityActions) == [[], ["Copy"]])
     }
 
     @Test func previewsAreCutAtAWordBoundary() {

@@ -11,10 +11,11 @@ public struct NotchShelfRow: Sendable, Equatable, Identifiable {
     /// The dictation's shown text.
     public var preview: String
     public var outcome: DictationItemOutcome?
+    public var hasCopyText: Bool
 
     public init(
         id: String, time: String, app: String?, duration: TimeInterval, preview: String,
-        outcome: DictationItemOutcome?
+        outcome: DictationItemOutcome?, hasCopyText: Bool = true
     ) {
         self.id = id
         self.time = time
@@ -22,6 +23,7 @@ public struct NotchShelfRow: Sendable, Equatable, Identifiable {
         self.duration = duration
         self.preview = preview
         self.outcome = outcome
+        self.hasCopyText = hasCopyText
     }
 }
 
@@ -76,17 +78,19 @@ public enum NotchShelf {
             }
             let length = TimerFormat.dictation(Int(row.duration.rounded())).trimmingLeadingZero
             let label = "Dictation from \(row.time)\(place)"
-            let lit = row.id == hovered || row.id == focused
+            let showsCopy = row.hasCopyText && (row.id == hovered || row.id == focused)
+            let accessibilityActions = row.hasCopyText ? ["Copy"] : []
             if showWords {
                 return Item(
                     id: row.id, time: row.time,
                     text: WordCut.cut(row.preview, lines: 1, width: previewWidth, measure: measure), style: .words,
-                    showsCopy: lit, accessibilityLabel: "\(label): \(row.preview)", accessibilityActions: ["Copy"])
+                    showsCopy: showsCopy, accessibilityLabel: "\(label): \(row.preview)",
+                    accessibilityActions: accessibilityActions)
             }
             return Item(
                 id: row.id, time: row.time,
                 text: [row.app, length].compactMap { $0 }.joined(separator: " \u{00B7} "), style: .meta,
-                showsCopy: lit, accessibilityLabel: label, accessibilityActions: ["Copy"])
+                showsCopy: showsCopy, accessibilityLabel: label, accessibilityActions: accessibilityActions)
         }
     }
 

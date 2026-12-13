@@ -131,15 +131,20 @@ When "Show recent dictations in the notch" is on (default off) and history has i
 - **THEN** slot 5 is Dictations and no hub can open
 
 ### Requirement: Shelf rows
-Each shelf row SHALL show its time and a one-line preview cut at a word boundary, and a Copy button while the row is hovered or has keyboard focus, and SHALL expose Copy as an accessibility action; a click on the row SHALL open that dictation in Dictations. A row whose stored outcome is not inserted, inserted unverified, copied or cancelled SHALL show "Not inserted" with its time, no preview and no buttons. Pasting from the shelf SHALL NOT be offered.
+A shelf row SHALL open its dictation when clicked and show its time and a one-line preview cut at a word boundary. In both preview and metadata modes, a row SHALL show Copy on hover or focus and offer a Copy accessibility action only if its full saved text is nonblank and its outcome is inserted, inserted unverified, copied or cancelled. Other outcomes SHALL show "Not inserted" with its time and without preview or buttons. The shelf SHALL NOT offer Paste.
 
 #### Scenario: Password-field words stay off the shelf
 - **WHEN** a dictation refused by a password field is stored with the held outcome, the user makes one more dictation, quits and reopens Halo, and opens the hub
 - **THEN** that row reads "Not inserted · <time>" with no preview and no Copy
 
 #### Scenario: Copy without hover
-- **WHEN** the hub is pinned and the user moves the focus ring onto a row with the arrows
+- **WHEN** the hub is pinned and the user moves the focus ring onto a row with copyable saved text
 - **THEN** that row shows its Copy button, and VoiceOver offers "Copy" as an action on it
+
+#### Scenario: Copy availability follows the full saved text
+- **WHEN** a row with an eligible outcome has a blank saved correction
+- **THEN** the row still opens in Dictations and offers neither the Copy button nor the accessibility action
+- **AND** another eligible row with words beyond its preview still offers Copy
 
 ### Requirement: Show Halo Controls
 "Show Halo Controls" SHALL be a status menu item and a bound global shortcut that opens the dial pinned; pressed again it SHALL open the hub when the shelf is on, and otherwise close. A pinned dial SHALL stay open until the shortcut, a click outside, Esc or another key, and SHALL NOT close when the pointer leaves.

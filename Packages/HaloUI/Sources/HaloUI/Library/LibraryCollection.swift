@@ -7,6 +7,7 @@ import Foundation
 public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let itemID: String
+    public let hasCopyText: Bool
     public let kind: ItemKind
     public let createdAt: Date
     public let time: String
@@ -38,6 +39,7 @@ public struct TimelineDay: Equatable, Sendable, Identifiable {
 public struct ListRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let itemID: String
+    public let hasCopyText: Bool
     public let kind: ItemKind
     public let title: String
     public let kindTitle: String
@@ -146,7 +148,8 @@ extension LibraryViewState {
         return items.map { item in
             let time = LibraryFormat.time(item.createdAt, calendar: calendar)
             return ListRow(
-                id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, kind: item.kind, title: item.displayTitle,
+                id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, hasCopyText: item.hasCopyText, kind: item.kind,
+                title: item.displayTitle,
                 kindTitle: item.kind.title, createdAt: item.createdAt,
                 created: LibraryFormat.numericDate(item.createdAt, calendar: calendar) + " " + time,
                 folder: item.folderID.flatMap { folders[$0] } ?? "",
@@ -191,7 +194,8 @@ extension LibraryViewState {
         if let folder = item.folderID.flatMap({ folderNames[$0] }) { parts.append(folder) }
         if item.kind == .dictation, let app = item.appName, !app.isEmpty { parts.append(app) }
         return TimelineRow(
-            id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, kind: item.kind, createdAt: item.createdAt,
+            id: "\(item.kind.rawValue):\(item.id)", itemID: item.id, hasCopyText: item.hasCopyText, kind: item.kind,
+            createdAt: item.createdAt,
             time: time, title: item.displayTitle, caption: parts.joined(separator: " · "),
             ledger: Self.dictationLedger(item, showFineness: showFineness),
             accessibilityLabel: Self.rowLabel(time: time, title: item.displayTitle, kind: item.kind))

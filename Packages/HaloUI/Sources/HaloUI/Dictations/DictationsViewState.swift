@@ -185,7 +185,7 @@ public struct DictationDetailInput: Equatable, Sendable {
     /// Seconds played so far.
     public var playbackPosition: Double
     public var transcription: DictationTranscription
-    /// True for about a second after Copy put this text on the clipboard.
+    /// True while Copy shows its confirmation after a successful write.
     public var copied: Bool
     /// The text saved by Correct… or a replacement's Undo; it wins over the cleaned and raw text (D23).
     public var correctedText: String?
@@ -457,7 +457,7 @@ public struct DictationDetailState: Equatable, Sendable {
     /// "Transcribe" for an untranscribed item with readable audio.
     public let transcribe: String?
     public let copy: Bool
-    /// "Copy", or "Copied" for about a second after a copy.
+    /// The accessible name of the copy control.
     public let copyTitle: String
     /// False while a transcription runs: Retry, Transcribe, Restore and Delete stay in place, dimmed, so focus
     /// does not jump.
@@ -692,6 +692,8 @@ public struct DictationsViewState: Equatable, Sendable {
     public var detail: DictationDetailState?
     public var emptyKind: DictationsEmptyKind
     public var showFineness: Bool
+    public var copiedID: String?
+    public var copiedIDs: Set<String>
 
     /// Row ids in display order, for the keyboard.
     public var orderedIDs: [String] { sections.flatMap { $0.rows.map(\.id) } }
@@ -718,13 +720,16 @@ public struct DictationsViewState: Equatable, Sendable {
 
     public init(
         sections: [DictationDaySection] = [], selection: String? = nil,
-        detail: DictationDetailState? = nil, emptyKind: DictationsEmptyKind = .none, showFineness: Bool = true
+        detail: DictationDetailState? = nil, emptyKind: DictationsEmptyKind = .none, showFineness: Bool = true,
+        copiedID: String? = nil, copiedIDs: Set<String> = []
     ) {
         self.sections = sections
         self.selection = selection
         self.detail = detail
         self.emptyKind = emptyKind
         self.showFineness = showFineness
+        self.copiedID = copiedID
+        self.copiedIDs = copiedIDs
     }
 
     /// Builds the section from plain inputs. `chord` and `keepWindow` word the empty state. Search is the library's,
@@ -732,7 +737,7 @@ public struct DictationsViewState: Equatable, Sendable {
     public static func build(
         rows: [DictationRowInput], selection: String?, detail: DictationDetailInput?,
         availability: DictationsAvailability = .ready, chord: String = "Fn", keepWindow: String? = "30 days",
-        showFineness: Bool = true, clock: DictationsClock
+        showFineness: Bool = true, clock: DictationsClock, copiedID: String? = nil, copiedIDs: Set<String> = []
     ) -> DictationsViewState {
         let emptyKind: DictationsEmptyKind
         switch availability {
@@ -750,7 +755,7 @@ public struct DictationsViewState: Equatable, Sendable {
             ? detail.flatMap { $0.id == shown ? Self.detail($0, showFineness: showFineness, clock: clock) : nil } : nil
         return DictationsViewState(
             sections: sections, selection: shown, detail: detailState, emptyKind: emptyKind,
-            showFineness: showFineness)
+            showFineness: showFineness, copiedID: copiedID, copiedIDs: copiedIDs)
     }
 
     /// The id after (or before) the selection in display order; the first row when nothing is selected.

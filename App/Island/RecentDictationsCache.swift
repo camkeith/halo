@@ -100,7 +100,8 @@ extension LocalStore: RecentDictationsStore {}
         NotchShelfRow(
             id: summary.id, time: summary.createdAt.formatted(date: .omitted, time: .shortened),
             app: summary.appName, duration: Double(summary.audioMilliseconds ?? 0) / 1_000,
-            preview: summary.preview, outcome: summary.state == .done ? outcome(summary.outcome) : nil)
+            preview: summary.preview, outcome: summary.state == .done ? outcome(summary.outcome) : nil,
+            hasCopyText: summary.hasCopyText)
     }
 
     /// Every stored outcome code, one to one; nil stays nil.
