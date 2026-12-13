@@ -21,6 +21,10 @@ public final class NotchHullLayer {
     public let keyline = CAShapeLayer()
     /// Aware's (and the compact hover acknowledgement's) 1 pt `border` lower edge when T = H (D10).
     public let lowerEdge = CAShapeLayer()
+    /// The toast cue (add-app-notification-toasts D9): a neutral ink-3 stroke along the outline below the housing,
+    /// shown once when a toast posts while the notch draws a shape. It follows the hull's path and never changes
+    /// the path, the content mask or the hit area; one Core Animation pass clears it, with no timer.
+    public let cue = CAShapeLayer()
 
     public private(set) var metrics: NotchMetrics
     public private(set) var panelSize: CGSize
@@ -31,6 +35,14 @@ public final class NotchHullLayer {
     private var highStroke = NSColor.black.cgColor
     private var plainStroke = NSColor.black.cgColor
     private let edgeClip = CAShapeLayer()
+    private let cueClip = CAShapeLayer()
+    private var cueStroke = NSColor.black.cgColor
+    private var cueHighStroke = NSColor.black.cgColor
+
+    /// The cue's hold between its fade in (`quick`) and fade out (`unfold`).
+    public static let cueHold: TimeInterval = 0.6
+    public static var cueDuration: TimeInterval { HaloTokens.Motion.quick + cueHold + HaloTokens.Motion.unfold }
+    public static let cueAnimationKey = "toastCue"
 
     public init(metrics: NotchMetrics, panelSize: CGSize? = nil, at time: TimeInterval = CACurrentMediaTime()) {
         self.metrics = metrics
@@ -136,9 +148,42 @@ public final class NotchHullLayer {
         CATransaction.commit()
     }
 
+    /// Plays the toast cue once: the stroke fades in over `quick`, holds, and fades out over `unfold`. Only opacity
+    /// changes, so Reduce Motion keeps it. A new cue restarts from zero. The model opacity stays 0, so the cue is
+    /// gone when the animation ends or is removed.
+    public func playCue(highContrast: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cue.removeAnimation(forKey: Self.cueAnimationKey)
+        cue.strokeColor = highContrast ? cueHighStroke : cueStroke
+        cue.opacity = 0
+        let total = Self.cueDuration
+        let fadeIn = HaloTokens.Motion.quick / total
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = [0, 1, 1, 0]
+        animation.keyTimes = [0, fadeIn, fadeIn + Self.cueHold / total, 1].map { NSNumber(value: $0) }
+        animation.timingFunctions = [
+            CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(name: .easeIn),
+        ]
+        animation.duration = total
+        cue.add(animation, forKey: Self.cueAnimationKey)
+        CATransaction.commit()
+    }
+
+    /// Snapshot fixtures: the cue's held frame, without animation.
+    public func showCueStill(highContrast: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cue.removeAnimation(forKey: Self.cueAnimationKey)
+        cue.strokeColor = highContrast ? cueHighStroke : cueStroke
+        cue.opacity = 1
+        CATransaction.commit()
+    }
+
     // MARK: Building
 
-    private var shapedLayers: [CAShapeLayer] { [hull, mask, keyline, lowerEdge] }
+    private var shapedLayers: [CAShapeLayer] { [hull, mask, keyline, lowerEdge, cue] }
 
     private func build() {
         root.masksToBounds = false
@@ -162,21 +207,35 @@ public final class NotchHullLayer {
         lowerEdge.isHidden = true
         lowerEdge.mask = edgeClip
         edgeClip.fillColor = NSColor.black.cgColor
+        // 2 pt centred on the outline: 1 pt on the hull's edge and 1 pt outside it, below the housing only.
+        cue.fillColor = nil
+        cue.lineWidth = 2
+        cue.opacity = 0
+        cue.mask = cueClip
+        cueClip.fillColor = NSColor.black.cgColor
         applyStrokeColors()
         root.addSublayer(shadow)
         root.addSublayer(hull)
         root.addSublayer(keyline)
         root.addSublayer(lowerEdge)
+        root.addSublayer(cue)
     }
 
     private func applyStrokeColors() {
         let dark = NSAppearance(named: .darkAqua)
         var high = NSColor.black.cgColor
         var plain = NSColor.black.cgColor
+        var cuePlain = NSColor.black.cgColor
+        var cueHigh = NSColor.black.cgColor
         dark?.performAsCurrentDrawingAppearance {
             high = HaloTokens.Color.border.highContrast.nsColor.cgColor
             plain = HaloTokens.Color.border.nsColor.cgColor
+            cuePlain = HaloTokens.Color.ink3.nsColor.cgColor
+            cueHigh = HaloTokens.Color.ink2.nsColor.cgColor
         }
+        cueStroke = cuePlain
+        cueHighStroke = cueHigh
+        cue.strokeColor = cuePlain
         highStroke = high
         plainStroke = plain
         keyline.strokeColor = high
@@ -187,7 +246,7 @@ public final class NotchHullLayer {
         let bounds = CGRect(origin: .zero, size: panelSize)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for layer in [root, shadow, hull, mask, keyline, lowerEdge, keylineClip, edgeClip] {
+        for layer in [root, shadow, hull, mask, keyline, lowerEdge, cue, keylineClip, edgeClip, cueClip] {
             layer.bounds = bounds
             layer.anchorPoint = .zero
             layer.position = .zero
@@ -198,6 +257,7 @@ public final class NotchHullLayer {
             rect: CGRect(x: 0, y: metrics.t, width: panelSize.width, height: panelSize.height), transform: nil)
         edgeClip.path = CGPath(
             rect: CGRect(x: 0, y: metrics.h, width: panelSize.width, height: panelSize.height), transform: nil)
+        cueClip.path = edgeClip.path
         CATransaction.commit()
     }
 

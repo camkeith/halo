@@ -135,6 +135,50 @@ import Testing
         #expect(abs(incoming - outgoing) <= 0.01 * incoming)
     }
 
+    @Test func toastCueFadesOnceWithoutChangingTheShapeOrMask() throws {
+        let layer = NotchHullLayer(metrics: metrics, at: 0)
+        let target = NotchLayout.target(.compactCapture(hovered: false), metrics: metrics)
+        layer.apply(target, spring: nil)
+        let hullPath = layer.hull.path
+        let maskPath = layer.mask.path
+        #expect(layer.cue.opacity == 0)
+        #expect(layer.cue.path == hullPath)
+
+        layer.playCue()
+        let animation = try #require(
+            layer.cue.animation(forKey: NotchHullLayer.cueAnimationKey) as? CAKeyframeAnimation)
+        #expect(animation.keyPath == "opacity")
+        #expect((animation.values as? [NSNumber])?.map(\.doubleValue) == [0, 1, 1, 0])
+        #expect(animation.isRemovedOnCompletion)
+        #expect(abs(animation.duration - NotchHullLayer.cueDuration) < 1e-9)
+        #expect(NotchHullLayer.cueDuration < 1.5)
+        // The model value stays clear, so the cue is gone once the one pass ends; no shape or mask change.
+        #expect(layer.cue.opacity == 0)
+        #expect(layer.hull.path == hullPath)
+        #expect(layer.mask.path == maskPath)
+        #expect(layer.hull.animation(forKey: "path") == nil)
+        // A neutral stroke, never gold, and drawn only below the housing.
+        let stroke = try #require(layer.cue.strokeColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) })
+        let channels = [stroke.redComponent, stroke.greenComponent, stroke.blueComponent]
+        #expect(try #require(channels.max()) - #require(channels.min()) < 0.05)
+        let clip = try #require((layer.cue.mask as? CAShapeLayer)?.path?.boundingBoxOfPath)
+        #expect(clip.minY == metrics.h)
+
+        layer.playCue(highContrast: true)
+        #expect(layer.cue.animationKeys() == [NotchHullLayer.cueAnimationKey])
+    }
+
+    @Test func toastCueFollowsTheHullWhileItMoves() throws {
+        let layer = NotchHullLayer(metrics: metrics, at: 0)
+        layer.apply(NotchLayout.target(.compactCapture(hovered: false), metrics: metrics), spring: nil, at: 0)
+        layer.playCue()
+        layer.apply(NotchLayout.target(.dial(withText: true), metrics: metrics), spring: .unfold, at: 0)
+        let hull = try #require(layer.hull.animation(forKey: "path") as? CAKeyframeAnimation)
+        let cue = try #require(layer.cue.animation(forKey: "path") as? CAKeyframeAnimation)
+        #expect((cue.values as? [CGPath]) == (hull.values as? [CGPath]))
+        #expect(layer.cue.path == layer.hull.path)
+    }
+
     @Test func settleAddsTheShadowOnlyBelowT() {
         let layer = NotchHullLayer(metrics: metrics, at: 0)
         layer.apply(NotchLayout.target(.compactCapture(hovered: false), metrics: metrics), spring: nil)

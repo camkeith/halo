@@ -38,6 +38,7 @@ import Testing
         }
 
         func settle() {}
+        func playToastCue(highContrast: Bool) { content.hull.playCue(highContrast: highContrast) }
         func orderOut() {
             isShown = false
             content.clearContent()

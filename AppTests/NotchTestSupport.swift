@@ -38,6 +38,9 @@ import Testing
 
     func settle() { settles += 1 }
 
+    var toastCues: [Bool] = []
+    func playToastCue(highContrast: Bool) { toastCues.append(highContrast) }
+
     func orderOut() {
         orderOuts += 1
         isShown = false

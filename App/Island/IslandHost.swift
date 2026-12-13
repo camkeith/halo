@@ -27,6 +27,8 @@ import os
     var sensorActive: Bool { get set }
     /// `BodyClickGate`'s answer for the SwiftUI content.
     var acceptsBodyClicks: Bool { get set }
+    /// One pass of the toast cue on the drawn shape (add-app-notification-toasts D9); no shape, mask or hit change.
+    func playToastCue(highContrast: Bool)
 }
 
 extension NotchCanvas {
@@ -229,6 +231,8 @@ struct NotchEnvironment: Equatable {
     private var hapticAt: TimeInterval?
     /// This dial open shows the one-time presenting hint (D8) until it closes.
     private var presentingHintOpen = false
+    /// The toast presentation the cue last answered, so a toast cues the notch once (D9).
+    private var cuedPresentationID: UUID?
 
     init(_ deps: Dependencies) {
         self.deps = deps
@@ -1118,6 +1122,7 @@ struct NotchEnvironment: Equatable {
         defer {
             syncCopyExpiry()
             scheduleHover(at: now)
+            syncToastCue()
         }
         if hover.phase == .hub {
             let inputs = dialInputs(now: deps.date().timeIntervalSinceReferenceDate)
@@ -1223,6 +1228,19 @@ struct NotchEnvironment: Equatable {
         }
         recheckNoticeHover()
         canvas.acceptsBodyClicks = clickGate.accepts(at: now, reveal: reveal(content))
+    }
+
+    /// A new toast while the notch draws a shape plays the cue once (add-app-notification-toasts D9). At rest the
+    /// notch draws nothing beside the housing, so a toast then has no cue; a toast that only moves between windows
+    /// keeps its presentation and does not cue again.
+    private func syncToastCue() {
+        guard deps.notices.usesToasts else { return }
+        let id = queue.visible?.presentationID
+        guard id != cuedPresentationID else { return }
+        cuedPresentationID = id
+        guard id != nil, let canvas, canvas.isShown, let committed, committed != .rest, environment.notchDraws
+        else { return }
+        canvas.playToastCue(highContrast: snapshot.increaseContrast)
     }
 
     /// The first dial ever opened shows "Presenting? <chord> hides Halo" as its meta row until it closes, once
@@ -2053,6 +2071,7 @@ struct NotchEnvironment: Equatable {
     }
 
     func settle() { panel.content.hull.settle() }
+    func playToastCue(highContrast: Bool) { panel.content.hull.playCue(highContrast: highContrast) }
     func orderOut() {
         stopHullFrames()
         panel.orderOut(nil)

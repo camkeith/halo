@@ -25,6 +25,7 @@
                 canvas.commit(
                     state, target: NotchLayout.target(state.shape, metrics: state.metrics), spring: nil,
                     at: CACurrentMediaTime())
+                if showsCue(name) { canvas.panel.content.hull.showCueStill(highContrast: state.increaseContrast) }
                 deviceCanvas = canvas
             }
             HaloLog.ui.notice("\(receipt, privacy: .public)")
@@ -53,8 +54,12 @@
             "dial-capturing-toggle", "dial-capturing-ptt", "dial-writing", "dial-figure-download", "dial-figure-p2",
             "dial-figure-unseen-p1", "dial-pinned-focus", "dial-presenting-hint", "dial-undone",
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
-            "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware",
+            "hub-text-off", "hub-held-rows", "badges-9", "badges-11", "full-screen-aware", "capture-ready-cue",
+            "dial-cue",
         ]
+
+        /// The `-cue` states hold the toast cue's held frame over their base state (add-app-notification-toasts D9).
+        static func showsCue(_ name: String) -> Bool { name.hasSuffix("-cue") }
 
         /// The input level a held capture shows (dBFS).
         static func level(_ name: String) -> Double {
@@ -118,7 +123,8 @@
             let m0 = name.hasSuffix("-m0") || name == "full-screen-aware"
             let metrics = m0 ? withoutMenuBar(metrics) : metrics
             let reduced = name.hasSuffix("-reduced")
-            guard var state = content(name, metrics: metrics) else { return nil }
+            let base = showsCue(name) ? String(name.dropLast("-cue".count)) : name
+            guard var state = content(base, metrics: metrics) else { return nil }
             state.reduceMotion = reduced
             state.lowerEdge = IslandHost.lowerEdge(
                 state.shape, metrics: metrics, increaseContrast: false, reduceMotion: reduced)
@@ -342,7 +348,8 @@
             panel.hasShadow = false
             let root = FlippedView(frame: frame)
             for (index, state) in states.enumerated() {
-                let scene = NotchFixtureScene(state: state, height: sceneHeight, level: level(name))
+                let scene = NotchFixtureScene(
+                    state: state, height: sceneHeight, level: level(name), cue: showsCue(name))
                 scene.frame.origin.y = sceneHeight * CGFloat(index)
                 root.addSubview(scene)
             }
@@ -362,7 +369,7 @@
     private final class NotchFixtureScene: NSView {
         private let metrics: NotchMetrics
 
-        init(state: NotchContentState, height: CGFloat, level: Double) {
+        init(state: NotchContentState, height: CGFloat, level: Double, cue: Bool = false) {
             metrics = state.metrics
             let size = IslandPanelSpec.panelSize(metrics: metrics)
             super.init(frame: CGRect(x: 0, y: 0, width: size.width, height: height))
@@ -375,6 +382,7 @@
             content.show(
                 state, target: NotchLayout.target(state.shape, metrics: metrics), spring: nil,
                 at: CACurrentMediaTime())
+            if cue { content.hull.showCueStill(highContrast: state.increaseContrast) }
             CATransaction.commit()
         }
 
