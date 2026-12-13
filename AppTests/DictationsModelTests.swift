@@ -49,7 +49,7 @@ import Testing
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         postLibraryOutcome: @escaping @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in },
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
-        copyClock: any Clock<Duration> = ContinuousClock()
+        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -61,6 +61,7 @@ import Testing
                 pasteboard: copyPasteboard ?? pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
+                chord: chord,
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
                 isCapturing: isCapturing, clock: { Self.clock }, postLibraryOutcome: postLibraryOutcome,
                 copyClock: copyClock,
@@ -934,10 +935,36 @@ import Testing
         #expect(model.state.detail?.markers.isEmpty == true)
     }
 
-    @Test func chordFollowsTheGlobeKey() {
-        #expect(DictationsModel.chordName(key: .fn, globeFree: true) == "Fn")
-        #expect(DictationsModel.chordName(key: .fn, globeFree: false) == "Control and Option")
-        #expect(DictationsModel.chordName(key: .rightOption, globeFree: true) == "Right Option")
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+            DictationsModel.chordName(
+                key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
+        }
+
+        #expect(hint(.fn, globeFree: true) == "Fn")
+        let occupiedGlobeHint = controlOption && !voiceOverRunning ? "Control and Option" : "Fn"
+        #expect(hint(.fn, globeFree: false) == occupiedGlobeHint)
+        for globeFree in [false, true] {
+            #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
+            #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+        }
+    }
+
+    @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .fn, globeFree: false, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let fallback = DictationsEmptyKind.empty(chord: "Control and Option", windowWords: "30 days")
+        #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
+        #expect(model.state(voiceOverRunning: true).emptyKind == .empty(chord: "Fn", windowWords: "30 days"))
+        #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
     }
 }
 

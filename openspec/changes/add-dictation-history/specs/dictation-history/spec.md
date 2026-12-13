@@ -188,6 +188,15 @@ The Dictations section SHALL show a real state for every condition, with no plac
 - **WHEN** the library holds no dictations and history is on
 - **THEN** the section shows "No dictations yet", one sentence naming the active dictation hotkey and the retention window, and "Open Privacy Settings", with no other control
 
+#### Scenario: Name the available dictation key
+- **WHEN** the empty state names the hotkey for a user who selected Fn
+- **THEN** it names Control and Option only while Globe has another action, the fallback chord is enabled and VoiceOver is off, and otherwise names Fn
+- **AND** selecting Right Option or Right Command always shows the selected key's name.
+
+#### Scenario: VoiceOver changes while Dictations is open
+- **WHEN** VoiceOver is turned on or off while the empty Dictations section is open
+- **THEN** the hint updates in place using the new VoiceOver state.
+
 #### Scenario: History off
 - **WHEN** "Keep dictations" is "Don't keep" and no recovered or untranscribed dictation is kept
 - **THEN** the section shows "History is off" and "Open Privacy Settings"
