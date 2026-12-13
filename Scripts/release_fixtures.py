@@ -116,6 +116,7 @@ SUITES = {
         "HaloDataTests.ShippingRelocationTests/refusesReplacementAfterSourceInventory()",
         "HaloDataTests.ShippingRelocationTests/stagesCompletedAndInterruptedAudioAndRecoversTheStagedCopy()",
         "HaloDataTests.ShippingRelocationTests/refusesAudioReplacementBeforeCopyAndInventoryChangesAfterCopy()",
+        "HaloDataTests.ShippingRelocationTests/verifiesRecordingBackupExclusionsOnThePrivateStage()",
         "HaloDataTests.ShippingRelocationTests/refusesAudioFolderReplacementAndNewFolderAfterCopy()",
         "HaloDataTests.ShippingRelocationTests/preservesAbsentAudioAndRefusesUnsafeRecordingPaths()",
         "HaloDataTests.ShippingRelocationTests/refusesWALAdvanceAfterCopy()",

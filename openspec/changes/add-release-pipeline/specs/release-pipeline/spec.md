@@ -35,6 +35,11 @@ Distribution Halo SHALL use profile-authorized storage without an interim fallba
 ### Requirement: Recoverable one-time relocation
 Distribution Halo SHALL stage and verify eligible interim data before durable activation and before enabling affected writers, preserve committed writes and recoverable staged recordings, and neither follow unowned links nor overwrite an existing destination. It SHALL separately verify models without trusting old stamps. The source SHALL NOT be retired without an owner-approved policy. Recommended pending OD3: require explicit authority after verified reopen to retire source data or key items.
 
+#### Scenario: Preserve recording backup exclusions during staging
+- **WHEN** the private stage creates an Audio or Staging directory for inventoried recordings
+- **THEN** it sets and verifies that directory's backup exclusion before copying any recording into it
+- **AND** it verifies the exclusions before returning the snapshot, discards a failed stage, and keeps the database and recovery envelope eligible for backup.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried

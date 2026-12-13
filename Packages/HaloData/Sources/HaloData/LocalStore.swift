@@ -1531,17 +1531,19 @@ public actor LocalStore {
     /// True when a Class A directory still accepts a new file. A stuck class returns EPERM on create.
     static let canApplyClassAOnDirectory = ClassAProbe.directory
 
-    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
-        if excludeBackup {
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            var mutable = url
-            do {
-                try mutable.setResourceValues(values)
-            } catch {
-                throw StoreError.fileSystem
-            }
+    static func excludeFromBackup(_ url: URL) throws {
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var mutable = url
+        do {
+            try mutable.setResourceValues(values)
+        } catch {
+            throw StoreError.fileSystem
         }
+    }
+
+    func protect(_ url: URL, complete: Bool, excludeBackup: Bool) throws {
+        if excludeBackup { try Self.excludeFromBackup(url) }
         if complete {
             do {
                 try (url as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)

@@ -351,6 +351,39 @@ import Testing
         #expect(try sourceState(original) == before)
     }
 
+    @Test func verifiesRecordingBackupExclusionsOnThePrivateStage() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            for folder in ["Audio", "Staging"] {
+                let name = "\(folder)/\(LocalStore.key(UUID())).haloaudio"
+                try Data([0x48]).write(to: fixture.root.appending(path: name))
+            }
+            let original = try sourceState(fixture.root)
+            let source = try relocationSource(fixture)
+            let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+            for folder in ["Audio", "Staging"] {
+                let values = try stage.appending(path: folder).resourceValues(forKeys: [.isExcludedFromBackupKey])
+                #expect(values.isExcludedFromBackup == true)
+            }
+            for included in [stage, snapshot, stage.appending(path: "recovery.bin")] {
+                #expect(try included.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true)
+            }
+            try FileManager.default.removeItem(at: stage)
+
+            for folder in ["Audio", "Staging"] {
+                #expect(throws: StoreError.fileSystem) {
+                    try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                        var directory = stage.appending(path: folder)
+                        var values = URLResourceValues()
+                        values.isExcludedFromBackup = false
+                        try directory.setResourceValues(values)
+                    }
+                }
+                try #require(!FileManager.default.fileExists(atPath: stage.path))
+            }
+            #expect(try sourceState(fixture.root) == original)
+        }
+    }
+
     @Test func refusesAudioFolderReplacementAndNewFolderAfterCopy() async throws {
         for existsAtInventory in [true, false] {
             try await withCommittedWAL { fixture, key, _, stage in

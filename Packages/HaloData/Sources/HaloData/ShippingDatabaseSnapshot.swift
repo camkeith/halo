@@ -17,11 +17,15 @@ enum ShippingDatabaseSnapshot {
             for name in ["halo.db-wal", "recovery.bin"] where source.files.contains(name) {
                 try copyFile(from: source.openRootFile(name), to: directory.appending(path: name))
             }
+            var audioDirectories: [URL] = []
             for folder in ShippingRelocationSource.audioFolders {
                 let files = source.audioFiles(in: folder)
                 if files.isEmpty { continue }
                 let destination = directory.appending(path: folder, directoryHint: .isDirectory)
                 guard mkdir(destination.path, 0o700) == 0 else { throw StoreError.fileSystem }
+                try LocalStore.excludeFromBackup(destination)
+                try verifyBackupExclusion(destination)
+                audioDirectories.append(destination)
                 for name in files {
                     try copyFile(from: source.openAudioFile(name, in: folder), to: destination.appending(path: name))
                 }
@@ -30,10 +34,19 @@ enum ShippingDatabaseSnapshot {
             try afterCopy()
             try verifyAndConsolidate(snapshot, key: key)
             try source.validateSnapshotInputs()
+            for directory in audioDirectories { try verifyBackupExclusion(directory) }
             return snapshot
         } catch {
             try FileManager.default.removeItem(at: directory)
             throw error
+        }
+    }
+
+    private static func verifyBackupExclusion(_ directory: URL) throws {
+        var url = directory
+        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+        guard (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true else {
+            throw StoreError.fileSystem
         }
     }
 
