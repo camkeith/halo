@@ -21,6 +21,7 @@
             window.displayIfNeeded()
             try await Task.sleep(for: .seconds(1.5))
 
+            try #require(window.isVisible && !window.isKeyWindow)
             let image = try await WindowSnapshot.capture(window)
             let bitmap = NSBitmapImageRep(cgImage: image)
             let scale = window.backingScaleFactor
