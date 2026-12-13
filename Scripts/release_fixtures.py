@@ -117,6 +117,17 @@ SUITES = {
         "test_release_fixtures.LocationConfinementTests.test_xcodegen_product_alias_is_retained_for_lint",
     ),
     "location": tuple(f"HaloAppTests.{case}" for case in HOSTED_LOCATION_CASES),
+    "models": (
+        "HaloModelsTests.ShippingModelRelocationTests/copiesPinnedModelWithFreshStampAndPreservesLegacyCache()",
+        "HaloModelsTests.ShippingModelRelocationTests/rejectsCorruptBytesEvenWithMatchingLegacyStamp()",
+        "HaloModelsTests.ShippingModelRelocationTests/preservesPartialStagingAndRefusesIncompleteInstall()",
+        "HaloModelsTests.ShippingModelRelocationTests/interruptionBeforePublicationCleansScratchAndCanRetry()",
+        "HaloModelsTests.ShippingModelRelocationTests/interruptedStampPublicationRetriesVerifiedExistingBytes()",
+        "HaloModelsTests.ShippingModelRelocationTests/competingInstallIsNeverReplacedAndRemainsUnchangedOnRetry()",
+        "HaloModelsTests.ShippingModelRelocationTests/refusesLinkedLegacyLeafWithoutTouchingTarget()",
+        "HaloModelsTests.ShippingModelRelocationTests/refusesAnExistingHardlinkedDestinationWithoutRefreshingItsStamp()",
+        "HaloModelsTests.ShippingModelRelocationTests/refusesIdenticalAndNestedRootsIncludingFilesystemAliases()",
+    ),
     "relocation": (
         "HaloDataTests.ShippingRelocationTests/sharedLeaseBlocksInventoryAndCannotBeTakenDuringStaging()",
         "HaloDataTests.ShippingRelocationTests/participatingOpenAndUnlockRefuseAnIndependentExclusiveHolder()",
@@ -386,6 +397,11 @@ def run_relocation():
     return package_statuses(records, SUITES["relocation"], lambda _: set())
 
 
+def run_model_relocation():
+    records = run_package_tests("HaloModels", "ShippingModelRelocationTests")
+    return package_statuses(records, SUITES["models"], lambda _: set())
+
+
 def run_package_tests(package, selected):
     with tempfile.TemporaryDirectory(prefix="halo-release-tests-") as folder:
         stream = Path(folder).resolve() / "results.jsonl"
@@ -496,9 +512,10 @@ def main(suite):
             print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())
-    elif suite in ("location", "relocation"):
+    elif suite in ("location", "relocation", "models"):
+        runners = {"location": run_location, "relocation": run_relocation, "models": run_model_relocation}
         try:
-            statuses = run_location() if suite == "location" else run_relocation()
+            statuses = runners[suite]()
         except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
             print(f"release-fixtures: {suite} suite failed: {error}", file=sys.stderr)
             return 1

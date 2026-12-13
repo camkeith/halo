@@ -38,6 +38,10 @@ After an install, empty `.staging/` and `.hub/` folders are removed with `rmdir`
 
 The root is created by the first install (never at launch) and marked `isExcludedFromBackup`. Before any request, `install` needs the bytes not yet verified in staging plus 1 GiB of `volumeAvailableCapacityForImportantUsage`.
 
+`make release-fixtures SUITE=models` exercises the Distribution relocation worker with explicit test roots and a pinned fixture manifest. Checkpoint errors verify cleanup before rename and full re-verification of a published install before regenerating its stamp. A hard termination before rename can leave a private `.relocation-<UUID>` directory. Retry uses a fresh stage. The live migration owner must track and retire its own abandoned stages before wiring startup.
+
+The fixtures also check canonical root separation, including case and Unicode aliases on volumes where those spellings resolve to the same directory. A refused destination keeps any existing stamp untouched. The live startup owner must gate use of preexisting destination stamps on successful admission.
+
 ## Rules
 
 - Only `Halo.app` links `HaloModels` (`project.yml`); the services do not, and `HaloAppTests` imports it without linking it (`link: false`).
