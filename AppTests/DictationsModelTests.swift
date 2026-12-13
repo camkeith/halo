@@ -48,7 +48,8 @@ import Testing
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
-        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
+        copyClock: any Clock<Duration> = ContinuousClock(),
+        chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -886,7 +887,7 @@ import Testing
 
     @Test(arguments: [false, true], [false, true])
     func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
-        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String? {
             DictationsModel.chordName(
                 key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
         }
@@ -897,8 +898,30 @@ import Testing
         for globeFree in [false, true] {
             #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
             #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
-            #expect(hint(.controlOption, globeFree: globeFree) == "Control and Option")
+            #expect(hint(.controlOption, globeFree: globeFree) == (voiceOverRunning ? nil : "Control and Option"))
         }
+    }
+
+    @Test func emptyHintOffersDictationSettingsWhenVoiceOverUsesTheSelectedChord() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .controlOption, globeFree: true, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let ready = model.state(voiceOverRunning: false).emptyKind
+        #expect(ready.sentence?.hasPrefix("Hold Control and Option in any app and speak.") == true)
+        #expect(ready.action == .openPrivacySettings)
+        let conflict = model.state(voiceOverRunning: true).emptyKind
+        #expect(
+            conflict.sentence
+                == "VoiceOver uses Control and Option. Choose another dictation key in Settings. Each dictation is kept here, encrypted, for 30 days."
+        )
+        #expect(conflict.action == .openDictationSettings)
+        #expect(model.state(voiceOverRunning: false).emptyKind == ready)
     }
 
     @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {

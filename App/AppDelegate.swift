@@ -237,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""),
             settings: historySettings,
             environment: DictationsModel.Environment(
-                chord: { [weak monitor] voiceOverRunning in
+                chord: { [weak monitor = healthMonitor] voiceOverRunning in
                     DictationsModel.chordName(
                         key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
@@ -245,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
+                openDictationSettings: { [weak self] in self?.showSettings(tab: "Dictation") },
                 openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
                 isCapturing: {
                     switch controller.state {
