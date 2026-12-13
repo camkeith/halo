@@ -8,18 +8,77 @@ struct ShippingActivationReceipt {
         case temporaryCreated, syncTemporary, temporarySynced, willPublish, published, syncParent, syncDevice
     }
 
+    struct Mount {
+        let device: dev_t
+        let volume: UUID?
+
+        static func observe(_ parent: FileHandle) throws -> Self {
+            let device = try ShippingStagingWorkspace.status(parent).st_dev
+            return Self(device: device, volume: volumeUUID(for: parent, device: device))
+        }
+
+        // Darwin only returns volume attributes for a volume root. Verify the mountpoint's opened descriptor
+        // against the pinned parent before using its UUID. A missing identity can still verify a legacy receipt.
+        private static func volumeUUID(for parent: FileHandle, device: dev_t) -> UUID? {
+            var mounted = statfs()
+            guard fstatfs(parent.fileDescriptor, &mounted) == 0,
+                withUnsafeBytes(of: mounted.f_fstypename, { $0.starts(with: "apfs\0".utf8) })
+            else { return nil }
+            let root = withUnsafePointer(to: &mounted.f_mntonname) {
+                open(
+                    UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self),
+                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            guard root >= 0 else { return nil }
+            defer { close(root) }
+            var rootInfo = stat()
+            var rootMount = statfs()
+            guard fstat(root, &rootInfo) == 0, rootInfo.st_dev == device, fstatfs(root, &rootMount) == 0,
+                rootMount.f_fsid.val.0 == mounted.f_fsid.val.0, rootMount.f_fsid.val.1 == mounted.f_fsid.val.1
+            else { return nil }
+
+            var request = attrlist()
+            request.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+            request.commonattr = UInt32(ATTR_CMN_RETURNED_ATTRS)
+            let wanted = UInt32(ATTR_VOL_CAPABILITIES) | UInt32(ATTR_VOL_UUID)
+            request.volattr = UInt32(ATTR_VOL_INFO) | wanted
+            // getattrlist packs these fields at 4-byte boundaries in attribute order.
+            let maskOffset = MemoryLayout<UInt32>.size
+            let capabilitiesOffset = maskOffset + MemoryLayout<attribute_set_t>.size
+            let uuidOffset = capabilitiesOffset + MemoryLayout<vol_capabilities_attr_t>.size
+            var reply = [UInt8](repeating: 0, count: uuidOffset + MemoryLayout<uuid_t>.size)
+            return reply.withUnsafeMutableBytes { bytes -> UUID? in
+                guard fgetattrlist(root, &request, bytes.baseAddress, bytes.count, 0) == 0,
+                    Int(bytes.loadUnaligned(as: UInt32.self)) == bytes.count
+                else { return nil }
+                let returned = bytes.loadUnaligned(fromByteOffset: maskOffset, as: attribute_set_t.self)
+                let caps = bytes.loadUnaligned(fromByteOffset: capabilitiesOffset, as: vol_capabilities_attr_t.self)
+                let persistent = UInt32(VOL_CAP_FMT_PERSISTENTOBJECTIDS)
+                guard returned.volattr & wanted == wanted, caps.valid.0 & caps.capabilities.0 & persistent != 0 else {
+                    return nil
+                }
+                let uuid = bytes.loadUnaligned(fromByteOffset: uuidOffset, as: uuid_t.self)
+                guard !withUnsafeBytes(of: uuid, { $0.allSatisfy { $0 == 0 } }) else { return nil }
+                return UUID(uuid: uuid)
+            }
+        }
+    }
+
     private typealias FS = ShippingStagingWorkspace
     private typealias Identity = ShippingLibraryLease.Identity
     static let name = "storage-layout-v1"
     private static let prefix = ".storage-layout-temporary-"
-    private static let header = Data("HALO_LAYOUT_V1\n".utf8)
+    private static let legacyHeader = Data("HALO_LAYOUT_V1\n".utf8)
+    private static let header = Data("HALO_LAYOUT_V2\n".utf8)
     private static let length = header.count + SHA256.byteCount
     private let parent: FileHandle
     private let destination: URL
     private let parentID: Identity
+    private let mount: Mount
     private let key: SymmetricKey
 
-    init(parent: FileHandle, destination: URL, database: Data, audio: Data) throws {
+    init(parent: FileHandle, destination: URL, database: Data, audio: Data, mount: Mount) throws {
+        self.mount = mount
         self.parent = parent
         self.destination = destination
         parentID = Identity(try FS.status(parent))
@@ -44,16 +103,29 @@ struct ShippingActivationReceipt {
         step == .syncParent ? fsync(fd) : fcntl(fd, F_FULLFSYNC)
     }
 
-    private struct Binding: Encodable {
-        let version = 1
-        let parent: Identity
-        let library: Identity
-        let database: Identity
-        let receipt: Identity
+    private struct ObjectID: Encodable {
+        let inode: ino_t
+        let born: Int
+        let nanoseconds: Int
+
+        init(_ info: stat) {
+            inode = info.st_ino
+            born = info.st_birthtimespec.tv_sec
+            nanoseconds = info.st_birthtimespec.tv_nsec
+        }
+    }
+
+    private struct Binding<Object: Encodable>: Encodable {
+        let version: Int
+        let volume: UUID?
+        let parent: Object
+        let library: Object
+        let database: Object
+        let receipt: Object
     }
 
     // Active databases may be written. Authenticate their identity and the originally verified pair.
-    private func message(library: FileHandle, receipt: FileHandle) throws -> Data {
+    private func message(library: FileHandle, receipt: FileHandle, legacy: Bool = false) throws -> Data {
         let libraryInfo = try FS.status(library)
         try FS.checkPrivate(libraryInfo, directory: true, device: parentID.device)
         guard let namedRoot = try FS.named(destination.path, in: parent), Identity(namedRoot) == parentID,
@@ -66,26 +138,47 @@ struct ShippingActivationReceipt {
         try FS.checkPrivate(receiptInfo, directory: false, device: parentID.device)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        return try encoder.encode(
-            Binding(
-                parent: parentID, library: Identity(libraryInfo),
-                database: Identity(try FS.status(database)), receipt: Identity(receiptInfo)))
+        let parentInfo = try FS.status(parent)
+        let databaseInfo = try FS.status(database)
+        if legacy {
+            func observed(_ value: stat) -> Identity {
+                var info = value
+                info.st_dev = mount.device
+                return Identity(info)
+            }
+            // A nil volume is omitted, preserving the exact original sorted JSON.
+            return try encoder.encode(
+                Binding(
+                    version: 1, volume: nil, parent: observed(parentInfo), library: observed(libraryInfo),
+                    database: observed(databaseInfo), receipt: observed(receiptInfo)))
+        }
+        guard let volume = mount.volume else { throw StoreError.invalidPath }
+        return try Self.header
+            + encoder.encode(
+                Binding(
+                    version: 2, volume: volume, parent: ObjectID(parentInfo), library: ObjectID(libraryInfo),
+                    database: ObjectID(databaseInfo), receipt: ObjectID(receiptInfo)))
     }
 
-    private func matches(_ file: FileHandle, library: FileHandle) throws -> Bool {
+    private func matches(_ file: FileHandle, library: FileHandle, allowLegacy: Bool = false) throws -> Bool {
         let info = try FS.status(file)
         guard info.st_size == Self.length else { return false }
         var bytes = Data(count: Self.length)
         let read = bytes.withUnsafeMutableBytes { pread(file.fileDescriptor, $0.baseAddress, $0.count, 0) }
         guard read == Self.length else { throw StoreError.fileSystem }
-        return try bytes.starts(with: Self.header)
-            && HMAC<SHA256>.isValidAuthenticationCode(
-                bytes.dropFirst(Self.header.count), authenticating: message(library: library, receipt: file), using: key
-            )
+        let legacy = allowLegacy && bytes.starts(with: Self.legacyHeader)
+        guard legacy || bytes.starts(with: Self.header) else { return false }
+        return try HMAC<SHA256>.isValidAuthenticationCode(
+            bytes.dropFirst(Self.header.count),
+            authenticating: message(library: library, receipt: file, legacy: legacy),
+            using: key)
     }
 
     func committed(sync: (Int32, Step) -> Int32, checkpoint: (Step) throws -> Void) throws -> URL? {
-        guard try FS.named(Self.name, in: parent) != nil else { return nil }
+        guard try FS.named(Self.name, in: parent) != nil else {
+            guard mount.volume != nil else { throw StoreError.invalidPath }
+            return nil
+        }
         guard let library = try ShippingLibraryLease.openDirectory(FS.finalName, in: parent.fileDescriptor) else {
             throw StoreError.invalidPath
         }
@@ -151,7 +244,7 @@ struct ShippingActivationReceipt {
             let names = Set(try FS.names(parent))
             guard names.contains(Self.name), names.contains(FS.finalName),
                 try FS.named(Self.name, in: parent).map(Identity.init) == Identity(try FS.status(receipt)),
-                try matches(receipt, library: library)
+                try matches(receipt, library: library, allowLegacy: true)
             else { throw StoreError.invalidPath }
         }
         try verify()

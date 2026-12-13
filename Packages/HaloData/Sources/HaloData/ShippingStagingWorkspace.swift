@@ -716,6 +716,7 @@ extension ShippingStagingWorkspace {
     static func activate(
         in destination: URL, access: ShippingKeyPairAuthority.Access, recoverySecret: () async throws -> Data?,
         source: () throws -> ShippingRelocationSource,
+        mount: (FileHandle) throws -> ShippingActivationReceipt.Mount = ShippingActivationReceipt.Mount.observe,
         sync: (Int32, ActivationStep) -> Int32 = ShippingActivationReceipt.sync,
         checkpoint: (ActivationStep) throws -> Void = { _ in }
     ) async throws -> URL {
@@ -723,7 +724,8 @@ extension ShippingStagingWorkspace {
         defer { withExtendedLifetime(lease) {} }
         return try await access.withPair { installed in
             let receipt = try ShippingActivationReceipt(
-                parent: lease.library, destination: destination, database: installed.database, audio: installed.audio)
+                parent: lease.library, destination: destination, database: installed.database, audio: installed.audio,
+                mount: mount(lease.library))
             if let selected = try receipt.committed(sync: sync, checkpoint: checkpoint) { return selected }
             let original = try source()
             let pair = Pair(installed, secret: try await recoverySecret())

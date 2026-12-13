@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import GRDB
@@ -1074,6 +1075,88 @@ import Testing
             #expect(db.path == destination.appending(path: "HaloData.noindex/halo.db").path)
             #expect(recovered == [.syncParent, .syncDevice])
             #expect(try Data(contentsOf: marker) == unchanged)
+        }
+    }
+
+    // Independent wire-format oracle using stat and Foundation JSON, including the original private receipt.
+    private func fixtureReceipt(
+        in destination: URL, device: dev_t, volume: UUID?, database: Data, audio: Data
+    ) throws -> Data {
+        let version = volume == nil ? 1 : 2
+        let header = Data("HALO_LAYOUT_V\(version)\n".utf8)
+        var binding: [String: Any] = ["version": version]
+        if let volume { binding["volume"] = volume.uuidString }
+        let library = destination.appending(path: "HaloData.noindex")
+        for (role, file) in [
+            ("parent", destination), ("library", library), ("database", library.appending(path: "halo.db")),
+            ("receipt", destination.appending(path: "storage-layout-v1")),
+        ] {
+            var info = stat()
+            guard lstat(file.path, &info) == 0 else { throw StoreError.fileSystem }
+            var object = [
+                "inode": NSNumber(value: info.st_ino),
+                "born": NSNumber(value: info.st_birthtimespec.tv_sec),
+                "nanoseconds": NSNumber(value: info.st_birthtimespec.tv_nsec),
+            ]
+            if version == 1 { object["device"] = NSNumber(value: device) }
+            binding[role] = object
+        }
+        let key = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: database), salt: audio,
+            info: Data("io.github.camkeith.halo.storage-layout-v1".utf8), outputByteCount: 32)
+        let encoded = try JSONSerialization.data(withJSONObject: binding, options: .sortedKeys)
+        return header
+            + Data(HMAC<SHA256>.authenticationCode(for: version == 1 ? encoded : header + encoded, using: key))
+    }
+
+    @Test func committedReceiptRecognizesAPFSObjectsAfterDeviceRenumbering() async throws {
+        try await withPrecommitFixture(activated: true) { _, source, destination, keys, access in
+            let volume = UUID()
+            let first = try await ShippingStagingWorkspace.activate(
+                in: destination, access: access, recoverySecret: keys.recoverySecret, source: { source },
+                mount: { _ in .init(device: 11, volume: volume) })
+            let receipt = destination.appending(path: ShippingActivationReceipt.name)
+            let issued = try Data(contentsOf: receipt)
+            func reopen(_ device: dev_t, _ uuid: UUID?) async throws -> URL {
+                try await ShippingStagingWorkspace.activate(
+                    in: destination, access: access,
+                    recoverySecret: {
+                        Issue.record("Committed receipt requested a secret")
+                        return nil
+                    },
+                    source: {
+                        Issue.record("Committed receipt requested its original source")
+                        throw StoreError.invalidPath
+                    },
+                    mount: { _ in .init(device: device, volume: uuid) })
+            }
+            let selected = try await reopen(27, volume)
+            #expect(selected == first)
+            await #expect(throws: StoreError.invalidPath) { try await reopen(11, UUID()) }
+            await #expect(throws: StoreError.invalidPath) { try await reopen(11, nil) }
+            #expect(try Data(contentsOf: receipt) == issued)
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            #expect(
+                issued
+                    == (try fixtureReceipt(
+                        in: destination, device: 11, volume: volume, database: database, audio: audio)))
+            let legacy = try fixtureReceipt(in: destination, device: 11, volume: nil, database: database, audio: audio)
+            func writeInPlace(_ bytes: Data) throws {
+                let handle = try FileHandle(forWritingTo: receipt)
+                defer { try? handle.close() }
+                try handle.write(contentsOf: bytes)
+            }
+            try writeInPlace(legacy)
+            let old = try await reopen(11, nil)
+            #expect(old == first)
+            await #expect(throws: StoreError.invalidPath) { try await reopen(27, volume) }
+            #expect(try Data(contentsOf: receipt) == legacy)
+            var unknown = legacy
+            unknown["HALO_LAYOUT_V".utf8.count] = 0x33
+            try writeInPlace(unknown)
+            await #expect(throws: StoreError.invalidPath) { try await reopen(11, volume) }
+            #expect(try Data(contentsOf: receipt) == unknown)
         }
     }
 

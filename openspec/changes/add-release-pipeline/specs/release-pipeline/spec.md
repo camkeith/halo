@@ -65,6 +65,11 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** the operation holds one completed database and audio key generation through the final receipt barrier, and an interrupted replacement preserves the last completed generation
 - **AND** locked, absent or stale authority stops activation before source access or writer construction. Competing replacement cannot change the pinned pair.
 
+#### Scenario: Recognize an activated private library after a mount renumbering
+- **WHEN** a private activation receipt is issued for an APFS volume and later opened with a different mount device number
+- **THEN** the same volume, original parent, library, database and receipt authenticate under the installed pair, without reading the old source or reissuing the receipt
+- **AND** a different volume, substituted object or unavailable required identity is refused. An older private receipt is accepted only when its original mount-local binding still verifies.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried

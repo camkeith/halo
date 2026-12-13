@@ -118,6 +118,7 @@ SUITES = {
         "HaloDataTests.ShippingRelocationTests/resumesExactPrecommitPlacementAfterTheMovingChildDies()",
         "HaloDataTests.ShippingRelocationTests/activationRefusesKeysAssembledAcrossGenerations()",
         "HaloDataTests.ShippingRelocationTests/activationRefusesUnavailableAndStaleAuthorityBeforeSourceAccess()",
+        "HaloDataTests.ShippingRelocationTests/committedReceiptRecognizesAPFSObjectsAfterDeviceRenumbering()",
         "HaloDataTests.ShippingRelocationTests/activationPinsTheLastCompleteGenerationThroughReceiptBarriers()",
         "HaloDataTests.ShippingRelocationTests/activationRestartsAtTemporaryAndPublishedReceiptCheckpoints()",
         "HaloDataTests.ShippingRelocationTests/activationStopsOnReceiptSyncErrorsAndRechecksPublishedBarriersWithoutSource()",
