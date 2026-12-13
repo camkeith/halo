@@ -331,6 +331,7 @@ import Testing
                 throw SpeechServiceError.sessionNotFound
             },
             testClock: TestClock? = nil,
+            reportPollInterval: Duration = .milliseconds(10),
             meterInterval: Duration = .milliseconds(10),
             captureError: (any Error)? = nil,
             defaultLanguage: DictationLanguage = .en,
@@ -354,7 +355,7 @@ import Testing
             monitor = HealthMonitor(
                 probes: system.probes,
                 facts: SystemFacts(osVersion: osVersion, signature: .certificate),
-                pollInterval: .milliseconds(10))
+                pollInterval: reportPollInterval)
             let capture = capture
             let world = world
             let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
@@ -889,7 +890,10 @@ import Testing
         case .disconnected:
             harness.system.device = nil
             harness.capture.emit(.noInputDevice)
-            #expect(await eventually { harness.model.state.microphonePhase == .noDevice })
+            #expect(
+                await eventually {
+                    harness.capture.stops == 1 && harness.model.state.microphonePhase == .noDevice
+                })
         case .permissionRevoked:
             harness.system.microphone = .denied
             #expect(await eventually { harness.capture.stops == 1 })
@@ -910,6 +914,48 @@ import Testing
         harness.capture.level = -30
         try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
         #expect(await run(clock) { harness.model.state.currentStep == .typing })
+    }
+
+    @Test(arguments: ["permission", "default input", "unrelated default input"])
+    func microphoneAdvanceRechecksInputBeforeTheNextPoll(change: String) async throws {
+        let clock = TestClock()
+        let manualSelection = change == "unrelated default input"
+        let harness = Harness(
+            step: .microphone, testClock: clock, reportPollInterval: .seconds(60),
+            configureDictation: { dictation, settings in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.builtIn, devices: [Self.builtIn, Self.shure], lidClosed: false)
+                if manualSelection { settings.microphone = .device(uid: Self.builtIn.uid) }
+            })
+        defer { harness.cleanUp() }
+        harness.capture.level = -30
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        try #require(await eventually { clock.sleepers >= 2 })
+        harness.capture.level = MicrophoneCapture.floor
+
+        if change == "permission" {
+            harness.system.microphone = .denied
+            #expect(harness.monitor.report.microphone == .granted)
+        } else {
+            harness.system.device = Self.shure
+            harness.dictation.environment = InputEnvironment(
+                defaultInput: Self.shure, devices: [Self.builtIn, Self.shure], lidClosed: false)
+        }
+
+        clock.advance(by: .seconds(1))
+        try #require(await eventually { harness.capture.stops >= 1 })
+
+        if manualSelection {
+            #expect(harness.model.state.currentStep == .typing)
+            #expect(harness.capture.selected.last == Self.builtIn.uid)
+        } else {
+            #expect(harness.model.state.currentStep == .microphone)
+            #expect(harness.model.state.proofLine != "Heard you")
+            if change == "default input" {
+                #expect(harness.capture.started == 2)
+                #expect(harness.capture.selected.last == Self.shure.uid)
+            }
+        }
     }
 
     /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.

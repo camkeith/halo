@@ -555,9 +555,11 @@ import Observation
     private func scheduleAdvance() {
         advanceTask?.cancel()
         let from = step
+        let provenDevice = from == .microphone ? resolvedDevice(in: environment) : nil
         advanceTask = Task { [weak self, clock, advanceDelay] in
             try? await clock.sleep(for: advanceDelay)
             guard !Task.isCancelled, let self, step == from else { return }
+            if from == .microphone, !microphoneProofIsCurrent(for: provenDevice) { return }
             advance()
         }
     }
@@ -778,7 +780,7 @@ import Observation
     private func startCapture() {
         stopCapture()
         let capture = makeCapture()
-        capture.select(deviceUID: resolvedDevice)
+        capture.select(deviceUID: resolvedDevice(in: environment))
         do {
             try capture.start()
         } catch {
@@ -817,7 +819,7 @@ import Observation
     }
 
     /// The device the microphone setting resolves to now (add-dictation D6), nil to follow the system default.
-    private var resolvedDevice: String? {
+    private func resolvedDevice(in environment: InputEnvironment) -> String? {
         let settings = dictation.settings
         return settings.microphone.resolve(
             defaultInput: environment.defaultInput, devices: environment.devices, lidClosed: environment.lidClosed,
@@ -841,6 +843,8 @@ import Observation
     private func captureEvent(_ event: MicrophoneCaptureEvent) {
         switch event {
         case .deviceChanged:
+            guard step == .microphone else { return }
+            environment = dictation.environment()
             resetMicrophoneProof()
         case .noInputDevice:
             stopCapture()
@@ -855,6 +859,22 @@ import Observation
         advanceTask = nil
         check = MicrophoneCheck()
         microphoneCheck = .listening
+    }
+
+    /// Recheck the effective input and grant, which may change between health polls.
+    private func microphoneProofIsCurrent(for device: String?) -> Bool {
+        monitor.refresh()
+        guard isGranted(.microphone) else {
+            stopCapture()
+            return false
+        }
+        let devices = dictation.environment()
+        guard resolvedDevice(in: devices) == device else {
+            environment = devices
+            startCapture()
+            return false
+        }
+        return true
     }
 
     private func sampleLevel() {

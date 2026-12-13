@@ -165,7 +165,7 @@ After the Microphone is granted, the step SHALL show a live input level meter fr
 - **THEN** the meter's lit ticks are gold while it captures and "Heard you" appears
 
 #### Scenario: A pending microphone proof becomes invalid
-- **WHEN** the input changes, disconnects, or loses microphone permission after "Heard you" and before the automatic advance
+- **WHEN** Halo detects an input rebuild or loss, or the effective input or microphone grant changes after "Heard you" and before the automatic advance
 - **THEN** Halo clears the proof and cancels its pending advance
 - **AND** further automatic advancement requires fresh microphone proof
 
