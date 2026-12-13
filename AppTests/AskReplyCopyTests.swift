@@ -130,10 +130,19 @@ import Testing
             }
         }
 
-        @Test(.timeLimit(.minutes(1)), arguments: [false, true], [AskWebProviderSettings.Provider.searxng, .exa])
+        enum ProviderHTTPOutcome: String, Sendable { case results, timeout }
+
+        @Test(
+            .timeLimit(.minutes(1)), arguments: [false, true],
+            [
+                (AskWebProviderSettings.Provider.searxng, ProviderHTTPOutcome.results), (.exa, .results),
+                (.searxng, .timeout), (.exa, .timeout),
+            ]
+        )
         func approvedSavedProvidersUseHTTPInBothHosts(
-            quick: Bool, provider: AskWebProviderSettings.Provider
+            quick: Bool, scenario: (AskWebProviderSettings.Provider, ProviderHTTPOutcome)
         ) async throws {
+            let (provider, outcome) = scenario
             let fixture = try await TemporaryStore()
             defer { fixture.remove() }
             let suite = "halo-ask-mounted-http-" + UUID().uuidString
@@ -145,12 +154,14 @@ import Testing
             let endpoint = try #require(
                 URL(string: provider == .exa ? "https://api.exa.ai/search" : instance + "search"))
             let fixtureKey = "synthetic-exa-key"
-            let probe = ProviderHTTPProbe(endpoint: endpoint)
+            let probe = ProviderHTTPProbe(endpoint: endpoint, outcome: outcome)
             ProviderHTTPFixture.probe.withLock { $0 = probe }
             defer { ProviderHTTPFixture.probe.withLock { $0 = nil } }
             let prepared = Mutex<[URLRequest]>([])
             let egress = ModelEgressSettings(defaults: defaults).policy
-            let runner = AskRunner(store: fixture.store, service: WebAnswerService(), tier: .essentials)
+            let localAnswer = "privatefallbackcanary [1]"
+            let service = WebAnswerService(answer: outcome == .timeout ? localAnswer : WebAnswerService.answer)
+            let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
             let configuration = AskLiveWebConfiguration(
                 runner: runner, egress: egress, openSettings: {}, openCitation: { _ in })
             configuration.bindProviderSettings(settings) { request in
@@ -181,6 +192,14 @@ import Testing
             try await waitUntil { configuration.canReview }
             let privateQuestion = "privatequestioncanary"
             let privateAttachment = "privateattachmentcanary"
+            let privateExcerpt = "privatefallbackevidence"
+            let localDictation: String?
+            if outcome == .timeout {
+                localDictation = try await fixture.store.insertDictation(
+                    rawText: "\(privateQuestion) \(privateExcerpt)", cleanedText: nil, bundleID: nil, createdAt: .now)
+            } else {
+                localDictation = nil
+            }
             session.draft = privateQuestion
             let attachment = try #require(session.attachPastedText(privateAttachment))
             let prefix = "rain café & "
@@ -234,24 +253,46 @@ import Testing
 
             let stream = await runner.updates(in: id)
             var updates = stream.makeAsyncIterator()
+            let webReplies = try #require(await updates.next()).sessionWebReplies
             let reopened = try await fixture.reopened()
             let stored = try #require(try await reopened.conversation(id: id)?.selectedPath().first)
-            let overlay = try #require(await updates.next()?.sessionWebReplies[stored.id])
-            #expect(overlay.answer == WebAnswerService.answer)
-            #expect(overlay.citations.map(\.provider) == [provider.title])
-            #expect(overlay.citations.first?.url?.absoluteString == "https://public.fixture.invalid/read")
+            let details = try #require(try await reopened.replyDetails(conversationID: id)[stored.id])
+            if outcome == .timeout {
+                #expect(session.notice == "Public search timed out. Continuing with local sources.")
+                #expect(webReplies.isEmpty)
+                #expect(stored.reply?.state == .done && stored.reply?.text == localAnswer)
+                #expect(stored.reply?.modelID == HardwareModelTiers.qwen4B)
+                #expect(details.failure == nil)
+                #expect(details.sources.contains { $0.kind == "dictation" && $0.itemID == localDictation })
+                #expect(details.sources.allSatisfy { ["dictation", "attachment"].contains($0.kind) })
+                #expect(try await reopened.search(.chat, query: "privatefallbackcanary") == [id])
+                let requests = await service.requests
+                try #require(requests.count == 1)
+                let request = try #require(requests.first)
+                #expect(request.messages.contains { $0.content.contains(privateExcerpt) })
+                #expect(request.messages.allSatisfy { !$0.content.contains(publicQuery) })
+            } else {
+                let overlay = try #require(webReplies[stored.id])
+                #expect(overlay.answer == WebAnswerService.answer)
+                #expect(overlay.citations.map(\.provider) == [provider.title])
+                #expect(overlay.citations.first?.url?.absoluteString == "https://public.fixture.invalid/read")
+                #expect(stored.reply?.state == .searchOnly && stored.reply?.text == "")
+                #expect(details.sources.isEmpty)
+            }
             #expect(stored.text == privateQuestion)
             #expect(stored.attachments.map(\.blobHash) == [attachment.file.draft.hash])
-            #expect(stored.reply?.state == .searchOnly && stored.reply?.text == "")
-            #expect(try await reopened.replyDetails(conversationID: id)[stored.id]?.sources.isEmpty == true)
             #expect(try await reopened.search(.chat, query: "publicanswercanary").isEmpty)
             await reopened.close()
         }
 
         private final class ProviderHTTPProbe: Sendable {
             let endpoint: URL
+            let outcome: ProviderHTTPOutcome
             let requests = Mutex<[URLRequest]>([])
-            init(endpoint: URL) { self.endpoint = endpoint }
+            init(endpoint: URL, outcome: ProviderHTTPOutcome) {
+                self.endpoint = endpoint
+                self.outcome = outcome
+            }
         }
 
         private final class ProviderHTTPFixture: URLProtocol, @unchecked Sendable {
@@ -263,10 +304,14 @@ import Testing
             nonisolated override func startLoading() {
                 let probe = Self.probe.withLock { $0 }
                 probe?.requests.withLock { $0.append(request) }
-                guard let url = request.url, url == probe?.endpoint,
+                guard let probe, let url = request.url, url == probe.endpoint,
                     let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
                 else {
                     client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+                    return
+                }
+                if probe.outcome == .timeout {
+                    client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
                     return
                 }
                 let body = Data(
@@ -407,11 +452,16 @@ import Testing
 
     private actor WebAnswerService: AskStreamingService {
         static let answer = "Secret-looking **publicanswercanary**. [Web 1]"
+        let answer: String
+        private(set) var requests: [LLMRequest] = []
+
+        init(answer: String = WebAnswerService.answer) { self.answer = answer }
 
         func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
             async throws -> LLMResult
         {
-            .init(text: Self.answer, finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
+            requests.append(request)
+            return .init(text: answer, finish: .stop, stats: .init(modelID: HardwareModelTiers.qwen4B))
         }
 
         func cancel(requestID: UUID) async {}

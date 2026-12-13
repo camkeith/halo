@@ -34,6 +34,10 @@
                 guard let url = request.url else { return }
                 Self.probes.withLock { $0[url] }?.record(.started)
                 guard url.path != "/held" else { return }
+                if url.path == "/timed-out" {
+                    client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
+                    return
+                }
 
                 let status = Int(url.lastPathComponent) ?? 200
                 var headers: [String: String] = [:]
@@ -94,6 +98,8 @@
             #expect(config.urlCache == nil && config.urlCredentialStorage == nil && config.httpCookieStorage == nil)
             #expect(!config.httpShouldSetCookies && !config.waitsForConnectivity)
             #expect(config.requestCachePolicy == .reloadIgnoringLocalCacheData)
+            #expect(config.timeoutIntervalForRequest == 8)
+            #expect(config.timeoutIntervalForResource == 12)
         }
 
         @Test func deniedStartNeverReachesTheProtocol() async throws {
@@ -122,6 +128,25 @@
                 return true
             }
             #expect(body == Data("{}".utf8))
+            #expect(authorizations.withLock { $0 } == 1)
+            #expect(probe.starts == 1)
+        }
+
+        @Test func reportsTimeoutWithoutRetryingTheRequest() async throws {
+            let url = try fixtureURL("timed-out")
+            let probe = monitored(url)
+            defer { stopMonitoring(url) }
+            let authorizations = Mutex(0)
+            do {
+                _ = try await fetch(url) { resume in
+                    authorizations.withLock { $0 += 1 }
+                    resume()
+                    return true
+                }
+                Issue.record("Expected the HTTP transport to throw timedOut.")
+            } catch {
+                #expect((error as? URLError)?.code == .timedOut)
+            }
             #expect(authorizations.withLock { $0 } == 1)
             #expect(probe.starts == 1)
         }
