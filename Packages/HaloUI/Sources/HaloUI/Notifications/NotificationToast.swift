@@ -4,7 +4,21 @@ import SwiftUI
 public struct NotificationToast: View {
     private enum Control: Hashable {
         case action
+        case secondaryAction
         case dismiss
+    }
+
+    /// A second action beside the first, such as a stopped meeting's Delete beside Resume.
+    public struct SecondaryAction {
+        let title: String
+        let hint: String?
+        let perform: @MainActor () -> Void
+
+        public init(title: String, hint: String? = nil, perform: @escaping @MainActor () -> Void) {
+            self.title = title
+            self.hint = hint
+            self.perform = perform
+        }
     }
 
     private let message: String
@@ -12,6 +26,7 @@ public struct NotificationToast: View {
     private let actionTitle: String?
     private let actionHint: String?
     private let onAction: (() -> Void)?
+    private let secondaryAction: SecondaryAction?
     private let onDismiss: () -> Void
     private let onHoverChanged: (Bool) -> Void
     private let onFocusChanged: (Bool) -> Void
@@ -20,7 +35,7 @@ public struct NotificationToast: View {
 
     public init(
         message: String, detail: String? = nil, actionTitle: String? = nil, actionHint: String? = nil,
-        onAction: (() -> Void)? = nil, onDismiss: @escaping () -> Void,
+        onAction: (() -> Void)? = nil, secondaryAction: SecondaryAction? = nil, onDismiss: @escaping () -> Void,
         onHoverChanged: @escaping (Bool) -> Void = { _ in },
         onFocusChanged: @escaping (Bool) -> Void = { _ in }
     ) {
@@ -29,6 +44,7 @@ public struct NotificationToast: View {
         self.actionTitle = actionTitle
         self.actionHint = actionHint
         self.onAction = onAction
+        self.secondaryAction = secondaryAction
         self.onDismiss = onDismiss
         self.onHoverChanged = onHoverChanged
         self.onFocusChanged = onFocusChanged
@@ -71,10 +87,19 @@ public struct NotificationToast: View {
             }
 
             if let actionTitle, !actionTitle.isEmpty, let onAction {
-                Button(action: onAction) { Text(verbatim: actionTitle) }
-                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
-                    .accessibilityHint(Text(verbatim: actionHint ?? ""))
-                    .focused($focusedControl, equals: .action)
+                HStack(spacing: HaloTokens.Spacing.xs) {
+                    Button(action: onAction) { Text(verbatim: actionTitle) }
+                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                        .accessibilityHint(Text(verbatim: actionHint ?? ""))
+                        .focused($focusedControl, equals: .action)
+
+                    if let secondaryAction, !secondaryAction.title.isEmpty {
+                        Button(action: secondaryAction.perform) { Text(verbatim: secondaryAction.title) }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                            .accessibilityHint(Text(verbatim: secondaryAction.hint ?? ""))
+                            .focused($focusedControl, equals: .secondaryAction)
+                    }
+                }
             }
         }
         .padding(HaloTokens.Spacing.md)

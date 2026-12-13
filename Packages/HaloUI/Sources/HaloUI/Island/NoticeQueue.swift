@@ -397,6 +397,11 @@ public struct NoticeQueue: Sendable {
         visible?.notice.personalID == id || pending.contains { $0.notice.personalID == id }
     }
 
+    /// A feature toast's actions can be released as soon as the queue drops its token.
+    public func containsFeatureNotice(_ id: UUID) -> Bool {
+        visible?.notice.featureID == id || pending.contains { $0.notice.featureID == id }
+    }
+
     // MARK: Rules
 
     /// Whether a notice may be drawn now, ignoring the quiet and rate gates.

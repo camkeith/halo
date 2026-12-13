@@ -304,6 +304,204 @@ import Testing
         #expect(added == ["new"])
     }
 
+    // MARK: Toast cue (add-app-notification-toasts D9)
+
+    @Test func toastCuesTheNotchOnceAndOnlyWhileItDrawsAShape() throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+
+        // At rest the notch draws nothing beside the housing, so there is nothing to cue.
+        rig.notices.recovered(count: 1, newestID: "at-rest")
+        #expect(toast.shown != nil)
+        #expect(rig.canvas.toastCues.isEmpty)
+        rig.notices.close()
+
+        rig.host.showControls()
+        let open = try #require(rig.host.committed)
+        let target = rig.canvas.commits.last?.target
+        rig.notices.postToast(.init(key: "test.first", title: "Answer ready"))
+        let first = try #require(toast.shown)
+        #expect(rig.canvas.toastCues == [false])
+        // The cue changes no shape and adds no notice content to the notch.
+        #expect(rig.host.committed == open)
+        #expect(rig.canvas.commits.last?.target == target)
+        #expect(
+            rig.canvas.commits.last?.content.body
+                == rig.canvas.commits.first(where: { $0.target == target })?.content.body)
+
+        // Later frames of the same toast do not cue again.
+        rig.update { $0.increaseContrast = true }
+        #expect(toast.shown?.presentationID == first.presentationID)
+        #expect(rig.canvas.toastCues == [false])
+
+        // A replacement is a new toast: one more cue, in Increase Contrast's stroke.
+        rig.notices.postToast(.init(key: "test.first", title: "Answer ready"))
+        #expect(toast.shown?.presentationID != first.presentationID)
+        #expect(rig.canvas.toastCues == [false, true])
+
+        // Hide While Presenting draws no notch and no toast, so nothing cues.
+        rig.notices.close()
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        rig.notices.postToast(.init(key: "test.second", title: "Answer ready"))
+        #expect(toast.shown == nil)
+        #expect(rig.canvas.toastCues == [false, true])
+    }
+
+    // MARK: Feature toasts (the presenter API for Ask and meetings)
+
+    @Test func featureToastRunsOneOfItsLiveActionsOnce() throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        var ran: [String] = []
+        #expect(
+            rig.notices.postToast(
+                .init(
+                    key: "meeting.stop.1", title: "Recording stopped", detail: "Your Mac went to sleep.",
+                    role: .warning, life: 30,
+                    primary: .init("Resume") {
+                        ran.append("resume")
+                        return true
+                    },
+                    secondary: .init("Delete", hint: "Move this meeting to Trash.") {
+                        ran.append("delete")
+                        return true
+                    })))
+        let shown = try #require(toast.shown)
+        #expect(shown.notice.key == "feature.meeting.stop.1")
+        #expect(shown.notice.action?.verb == "Resume")
+        #expect(shown.notice.life == 30)
+        #expect(rig.notices.featureToast(for: shown.notice)?.secondary?.title == "Delete")
+        #expect(rig.announcements.texts == ["Recording stopped Your Mac went to sleep."])
+
+        // Menu and stale paths never reach a feature's action.
+        rig.notices.act(on: shown.notice)
+        rig.notices.actOnMenuLine(shown.notice, openHome: false)
+        rig.notices.actOnFeature(shown.notice, secondary: true, presentationID: UUID(), surface: shown.surface)
+        #expect(ran.isEmpty)
+
+        rig.notices.actOnFeature(
+            shown.notice, secondary: true, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnFeature(
+            shown.notice, secondary: true, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(ran == ["delete"])
+        #expect(toast.shown == nil)
+        #expect(rig.notices.featureToast(for: shown.notice) == nil)
+        #expect(rig.status.noticeLine == nil)
+    }
+
+    @Test func refusedFeatureActionKeepsTheToastForAnotherTry() throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        var allowed = false
+        var opened = 0
+        rig.notices.postToast(
+            .init(
+                key: "ask.answer.thread", title: "Answer ready",
+                primary: .init("Open") {
+                    guard allowed else { return false }
+                    opened += 1
+                    return true
+                }))
+        let shown = try #require(toast.shown)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(opened == 0)
+        #expect(toast.shown == shown)
+        allowed = true
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(opened == 1)
+        #expect(toast.shown == nil)
+    }
+
+    @Test func actionThatPostsItsSuccessorLeavesTheSuccessorShowing() throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.notices.postToast(
+            .init(
+                key: "meeting.stop.1", title: "Recording stopped",
+                primary: .init("Resume") {
+                    rig.notices.postToast(.init(key: "meeting.stop.1", title: "Couldn't resume"))
+                    return true
+                }))
+        let shown = try #require(toast.shown)
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        let successor = try #require(toast.shown)
+        #expect(successor.presentationID != shown.presentationID)
+        #expect(successor.notice.title == "Couldn't resume")
+        #expect(successor.notice.action == nil)
+    }
+
+    enum FeatureToastChange: CaseIterable {
+        case replaced, retired, expired, dismissed, presenting
+    }
+
+    @Test(arguments: FeatureToastChange.allCases)
+    func staleFeatureToastCannotRunItsActions(change: FeatureToastChange) throws {
+        final class Clock { var now: TimeInterval = 10 }
+        let clock = Clock()
+        let rig = NotchRig(clock: { clock.now })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        var ran = 0
+        let action = NoticeCenter.FeatureToast.Action("Open") {
+            ran += 1
+            return true
+        }
+        rig.notices.postToast(.init(key: "meeting.recovered", title: "Recovered 1 meeting.", primary: action))
+        let shown = try #require(toast.shown)
+
+        switch change {
+        case .replaced:
+            rig.notices.postToast(.init(key: "meeting.recovered", title: "Recovered 2 meetings."))
+            #expect(toast.shown?.presentationID != shown.presentationID)
+        case .retired:
+            rig.notices.retireToast(key: "meeting.recovered")
+            rig.notices.retireToast(key: "meeting.recovered")
+            #expect(toast.shown == nil)
+        case .expired:
+            clock.now = try #require(shown.deadline)
+        case .dismissed:
+            rig.notices.closeCard(presentationID: shown.presentationID, surface: shown.surface)
+            #expect(toast.shown == nil)
+        case .presenting:
+            rig.update { $0.hide = .hiddenWhilePresenting }
+            #expect(toast.shown == nil)
+        }
+
+        rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
+        rig.notices.actOnFeature(
+            shown.notice, secondary: false, presentationID: shown.presentationID, surface: shown.surface)
+        #expect(ran == 0)
+        #expect(rig.notices.featureToast(for: shown.notice) == nil)
+    }
+
+    @Test func featureToastWaitsOutPresentingAndAnnouncesOnce() throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        rig.update { $0.hide = .hiddenWhilePresenting }
+        rig.announcements.texts = []
+        rig.notices.postToast(.init(key: "ask.answer", title: "Answer ready", tier: .p1))
+        #expect(toast.shown == nil)
+        #expect(rig.announcements.texts.isEmpty)
+
+        rig.update { $0.hide = .shown }
+        let shown = try #require(toast.shown)
+        #expect(shown.notice.title == "Answer ready")
+        #expect(rig.announcements.texts.filter { $0 == "Answer ready" }.count == 1)
+    }
+
+    @Test func noPresenterMeansNoFeatureToast() {
+        let rig = NotchRig(clock: { 10 })
+        #expect(!rig.notices.postToast(.init(key: "ask.answer", title: "Answer ready")))
+        #expect(rig.notices.queue.visible == nil)
+    }
+
     enum PersonalToastChange: CaseIterable {
         case replaced, expired, dismissed, presenting, locked
     }

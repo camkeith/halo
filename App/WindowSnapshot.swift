@@ -259,6 +259,7 @@
             ("notification-toast-teach-needs-selection", { personalToastWindow(.teachHaloNeedsSelection) }),
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
+            ("notification-toast-two-actions", { twoActionToastWindow() }),
         ]
 
         private static func dictionaryRefusalWindow() -> NSWindow {
@@ -275,6 +276,19 @@
             let toast = NotificationToast(
                 message: notice.message, actionTitle: notice.actionTitle, actionHint: notice.actionHint,
                 onAction: {}, onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
+        /// The presenter API's two-action layout (`NoticeCenter.FeatureToast` with a secondary action), with fixture
+        /// copy of the kind a stopped meeting will post.
+        private static func twoActionToastWindow() -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let toast = NotificationToast(
+                message: "Recording stopped", detail: "Your Mac went to sleep.", actionTitle: "Resume",
+                onAction: {}, secondaryAction: .init(title: "Delete", hint: "Move this meeting to Trash.") {},
+                onDismiss: {})
             let host = WindowNotificationToast()
             precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
             return window

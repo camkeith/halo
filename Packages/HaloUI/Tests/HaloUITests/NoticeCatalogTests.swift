@@ -76,6 +76,27 @@ enum NoticeFixtures {
         #expect(d9.detail == nil)
     }
 
+    @Test func featureToastsKeepTheirOwnKeySpaceAndNeverTakeTheHotkeyTier() {
+        let id = UUID()
+        let notice = NoticeCatalog.feature(
+            id: id, key: "meeting.stop.1", title: "Recording stopped", detail: "Your Mac went to sleep.",
+            tier: .p0, role: .warning, actionVerb: "Resume", life: 12)
+        #expect(notice.key == "feature.meeting.stop.1")
+        #expect(notice.featureID == id)
+        #expect(notice.tier == .p1)
+        #expect(notice.action?.verb == "Resume")
+        #expect(notice.action?.effect == .feature)
+        #expect(notice.action?.activates == HaloNotice.Action.Activation.none)
+        #expect(notice.life == 12)
+        #expect(notice.home == .none)
+        #expect(notice.announce.text == "Recording stopped Your Mac went to sleep.")
+
+        let quiet = NoticeCatalog.feature(id: id, key: "ask.answer", title: "Answer ready", detail: nil, tier: .p3)
+        #expect(quiet.action == nil)
+        #expect(quiet.life == NoticeCatalog.life(row: .operationResult, tier: .p3, hasAction: false))
+        #expect(quiet.announce.priority == .medium)
+    }
+
     @Test func livesFollowTheAction() {
         for notice in all {
             let expected: TimeInterval =

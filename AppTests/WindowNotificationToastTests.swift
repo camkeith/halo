@@ -39,6 +39,38 @@ import Testing
         #expect(!window.isVisible)
     }
 
+    @Test func featureToastRendersBothActionsBoundToItsPresentation() throws {
+        let window = MainWindowController.makeWindow()
+        defer { window.close() }
+        var ran: [String] = []
+        let center = NoticeCenter(.init(clock: { 10 }, announce: { _ in }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(currentPasteTarget: { nil }, keyWindow: { window })
+        center.toast = router
+        center.postToast(
+            .init(
+                key: "meeting.stop.1", title: "Recording stopped",
+                primary: .init("Resume") {
+                    ran.append("resume")
+                    return true
+                },
+                secondary: .init("Delete", hint: "Move this meeting to Trash.") {
+                    ran.append("delete")
+                    return true
+                }))
+        let primary = try #require(router.renderedAction())
+        let secondary = try #require(router.renderedSecondaryAction())
+        #expect(primary.title == "Resume")
+        #expect(secondary.title == "Delete")
+
+        secondary.perform()
+        primary.perform()
+        secondary.perform()
+        #expect(ran == ["delete"])
+        #expect(center.queue.visible == nil)
+        #expect(router.renderedSecondaryAction() == nil)
+        #expect(!window.isVisible)
+    }
+
     @Test func replacingNoticeResizesAboveHostedContentWithoutMovingFocus() async throws {
         let window = ToastContentWindow(
             contentRect: .zero, styleMask: [.titled, .resizable, .fullSizeContentView],

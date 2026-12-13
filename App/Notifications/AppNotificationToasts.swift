@@ -70,7 +70,10 @@ import HaloUI
 
     private func render() {
         let personal = shown.flatMap { center?.personalNotice(for: $0.notice) }
-        guard let shown, shown.notice.row != .personal || personal != nil else {
+        let feature = shown.flatMap { center?.featureToast(for: $0.notice) }
+        guard let shown, shown.notice.row != .personal || personal != nil,
+            shown.notice.featureID == nil || feature != nil
+        else {
             if rendered != nil {
                 inline.dismiss()
                 background.dismiss()
@@ -106,9 +109,13 @@ import HaloUI
         let viewID = next.viewID
 
         let action = renderedAction()
+        let secondary = renderedSecondaryAction().map {
+            NotificationToast.SecondaryAction(title: $0.title, hint: feature?.secondary?.hint, perform: $0.perform)
+        }
         let toast = NotificationToast(
             message: personal?.notice.message ?? notice.accessibilityTitle, detail: notice.accessibilityDetail,
-            actionTitle: action?.title, actionHint: personal?.notice.actionHint, onAction: action?.perform,
+            actionTitle: action?.title, actionHint: personal?.notice.actionHint ?? feature?.primary?.hint,
+            onAction: action?.perform, secondaryAction: secondary,
             onDismiss: { [weak self] in
                 guard let self, rendered?.viewID == viewID else { return }
                 center?.closeCard(presentationID: id, surface: shown.surface)
@@ -135,6 +142,19 @@ import HaloUI
                 guard let self, self.rendered?.viewID == rendered.viewID else { return }
                 if isPaste, currentPasteTarget() != rendered.pasteTarget { return }
                 center?.actOnCard(rendered.notice, presentationID: rendered.id, surface: rendered.surface)
+            }
+        )
+    }
+
+    /// A feature toast's second action (`NoticeCenter.FeatureToast.secondary`), bound to this presentation.
+    func renderedSecondaryAction() -> (title: String, perform: @MainActor () -> Void)? {
+        guard let rendered, let secondary = center?.featureToast(for: rendered.notice)?.secondary else { return nil }
+        return (
+            secondary.title,
+            { [weak self] in
+                guard let self, self.rendered?.viewID == rendered.viewID else { return }
+                center?.actOnFeature(
+                    rendered.notice, secondary: true, presentationID: rendered.id, surface: rendered.surface)
             }
         )
     }

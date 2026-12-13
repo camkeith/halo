@@ -64,6 +64,8 @@ public struct HaloNotice: Sendable, Equatable {
             /// Download the model again (Try again, Download again).
             case downloadModel
             case personal
+            /// A feature's own action (Ask, meetings), held by `NoticeCenter` beside the queue's token.
+            case feature
         }
 
         public enum Activation: Sendable, Equatable {
@@ -133,6 +135,8 @@ public struct HaloNotice: Sendable, Equatable {
     public var sourceSessionID: UUID?
     /// An opaque reference to private copy and its action while a personal toast is live.
     public var personalID: UUID?
+    /// An opaque reference to a feature toast's actions while it is live (`NoticeCatalog.feature`).
+    public var featureID: UUID?
     /// Assigned by the app for a particular model failure, even when later failures display identical copy.
     public var modelFailureID: UUID?
     /// True only for a blocker emitted directly in response to the dictation hotkey.

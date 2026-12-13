@@ -108,6 +108,26 @@ public enum NoticeCatalog {
         make(.operationResult, key: key, .p1, .warning, nil, title, detail, nil, home: .none)
     }
 
+    /// The key prefix that keeps feature toasts apart from the catalog's own keys.
+    public static let featureKeyPrefix = "feature."
+
+    /// A toast another feature posts through `NoticeCenter.postToast` (Ask answers, meeting stops and recoveries).
+    /// The words are the feature's predefined copy and counts, never transcript text, a file path or clipboard
+    /// contents. `actionVerb` names the primary action; its effect runs only through the live toast. P0 is
+    /// reserved for the dictation hotkey, so a feature toast is P1 at most.
+    public static func feature(
+        id: UUID, key: String, title: String, detail: String?, tier: HaloNotice.Tier = .p1,
+        role: HaloNotice.Role = .info, actionVerb: String? = nil, life: TimeInterval? = nil
+    ) -> HaloNotice {
+        let action = actionVerb.map { Action(symbol: "arrow.up.right", verb: $0, effect: .feature, activates: .none) }
+        var notice = make(
+            .operationResult, key: featureKeyPrefix + key, max(tier, .p1), role, nil, title, detail, action,
+            home: .none)
+        if let life, life > 0 { notice.life = life }
+        notice.featureID = id
+        return notice
+    }
+
     // MARK: P0, blockers at the hotkey
 
     /// B1: the hotkey with Microphone not granted.

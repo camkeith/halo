@@ -112,6 +112,8 @@ import QuartzCore
     #endif
     private var barNotice: NoticeQueue.Shown?
     private var personal: (id: UUID, payload: PersonalNotice)?
+    /// Live feature toasts by their queue key (`postToast`).
+    private var features: [String: (id: UUID, toast: FeatureToast)] = [:]
     /// The newest settled dictation, and the one whose transcription failed (D10's Retry and Open).
     private var latestSession: UUID?
     private var savedSession: UUID?
@@ -152,6 +154,95 @@ import QuartzCore
             liveCard(presentationID: shown.presentationID, surface: shown.surface)?.notice == notice
         else { return nil }
         return personal.payload
+    }
+
+    // MARK: Feature toasts (the presenter API for Ask, meetings and later features)
+
+    /// A toast another feature posts. The feature owns its words and actions; the center owns the queue position,
+    /// timing, the one announcement, Hide While Presenting and capture suppression, and one-shot dispatch from the
+    /// live toast only. The words follow the notice rule: predefined copy and counts, never transcript text, a
+    /// file path, clipboard contents or a raw error.
+    struct FeatureToast {
+        struct Action {
+            var title: String
+            /// The VoiceOver hint, for example "Move this meeting to Trash."
+            var hint: String?
+            /// Runs from the live toast only. Return false when the target is gone or no longer eligible: the
+            /// toast stays and nothing is consumed. Return true and the toast closes; the action never runs again.
+            var perform: @MainActor () -> Bool
+
+            init(_ title: String, hint: String? = nil, perform: @escaping @MainActor () -> Bool) {
+                self.title = title
+                self.hint = hint
+                self.perform = perform
+            }
+        }
+
+        /// Coalescing identity within the feature, for example "ask.answer.<thread id>": a newer toast with the
+        /// same key replaces the older one and retires its actions.
+        var key: String
+        var title: String
+        var detail: String?
+        /// P1 to P3; P0 is reserved for the dictation hotkey.
+        var tier: HaloNotice.Tier = .p1
+        var role: HaloNotice.Role = .info
+        /// Seconds at the Standard "Keep notices on screen" setting; nil keeps the catalog lifetime for the tier.
+        var life: TimeInterval?
+        var primary: Action?
+        /// Shown only beside a primary action.
+        var secondary: Action?
+    }
+
+    /// Posts a feature toast. False when this app has no toast presenter (a test host without one).
+    @discardableResult func postToast(_ toast: FeatureToast) -> Bool {
+        guard usesToasts else { return false }
+        let id = UUID()
+        var toast = toast
+        if toast.primary == nil { toast.secondary = nil }
+        let notice = NoticeCatalog.feature(
+            id: id, key: toast.key, title: toast.title, detail: toast.detail, tier: toast.tier, role: toast.role,
+            actionVerb: toast.primary?.title, life: toast.life)
+        features[notice.key] = (id, toast)
+        post(notice)
+        return true
+    }
+
+    /// The feature's condition no longer holds (the meeting was deleted, the answer was read): its toast and
+    /// actions go, visible or queued.
+    func retireToast(key: String) {
+        let key = NoticeCatalog.featureKeyPrefix + key
+        guard features.removeValue(forKey: key) != nil else { return }
+        resolve(key: key)
+    }
+
+    /// The live feature toast behind a rendered notice, or nil once it was replaced, closed or expired.
+    func featureToast(for notice: HaloNotice) -> FeatureToast? {
+        guard let id = notice.featureID, let entry = features[notice.key], entry.id == id,
+            let shown = queue.visible,
+            liveCard(presentationID: shown.presentationID, surface: shown.surface)?.notice == notice
+        else { return nil }
+        return entry.toast
+    }
+
+    /// A rendered feature button. The action runs once; a refused action leaves the toast as it was.
+    func actOnFeature(
+        _ notice: HaloNotice, secondary: Bool, presentationID: UUID, surface: NoticeQueue.Surface
+    ) {
+        guard liveCard(presentationID: presentationID, surface: surface)?.notice == notice,
+            let id = notice.featureID, let entry = features[notice.key], entry.id == id,
+            let action = secondary ? entry.toast.secondary : entry.toast.primary
+        else { return }
+        // Claim before running, so a re-entrant click cannot run it twice.
+        features[notice.key] = nil
+        guard action.perform() else {
+            if features[notice.key] == nil { features[notice.key] = entry }
+            return
+        }
+        // The action may have posted a replacement under the same key; only this toast closes.
+        if queue.visible?.presentationID == presentationID {
+            queue.close(at: deps.clock())
+        }
+        changed()
     }
 
     /// The notice's condition no longer holds.
@@ -318,6 +409,10 @@ import QuartzCore
     /// A rendered button belongs to one live presentation on one surface, not to the durable menu home.
     func actOnCard(_ notice: HaloNotice, presentationID: UUID, surface: NoticeQueue.Surface) {
         guard liveCard(presentationID: presentationID, surface: surface)?.notice == notice else { return }
+        if notice.featureID != nil {
+            actOnFeature(notice, secondary: false, presentationID: presentationID, surface: surface)
+            return
+        }
         if notice.row == .personal {
             guard let action = personalNotice(for: notice)?.action else { return }
             personal = nil
@@ -338,6 +433,7 @@ import QuartzCore
 
     /// The user chose the notice's action: it closes, then its effect runs.
     func act(on notice: HaloNotice) {
+        guard notice.featureID == nil else { return }
         switch notice.row {
         case .personal: return
         case .m3, .m4, .m5:
@@ -369,7 +465,7 @@ import QuartzCore
             Task { await self.retry(session: session) }
         case .showHalo: deps.effects.showHalo()
         case .quitAndReopen: deps.effects.quitAndReopen()
-        case .downloadModel, .personal:
+        case .downloadModel, .personal, .feature:
             break  // These actions are handled only by their live presentation.
         }
     }
@@ -464,6 +560,7 @@ import QuartzCore
     private func sync() {
         let announcements = queue.takeAnnouncements()
         if let personal, !queue.containsPersonalNotice(personal.id) { self.personal = nil }
+        features = features.filter { queue.containsFeatureNotice($0.value.id) }
         toast?.setNotice(queue.visible, center: self)
         for announcement in announcements { deps.announce(announcement) }
         let forBar = usesToasts ? nil : queue.visible.flatMap { $0.surface == .floatingBar ? $0 : nil }
