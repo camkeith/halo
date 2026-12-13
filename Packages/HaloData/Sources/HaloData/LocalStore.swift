@@ -1656,8 +1656,10 @@ public actor LocalStore {
 
     func fileURL(_ relative: String) throws -> URL {
         try AudioFile.validateRelativePath(relative)
-        let url = root.appending(path: relative).standardizedFileURL
-        let rootPath = root.standardizedFileURL.path
+        // Standardize the base first so a new child uses the same filesystem alias.
+        let base = root.standardizedFileURL
+        let url = base.appending(path: relative).standardizedFileURL
+        let rootPath = base.path
         guard url.path == rootPath || url.path.hasPrefix(rootPath + "/") else { throw StoreError.invalidPath }
         return url
     }

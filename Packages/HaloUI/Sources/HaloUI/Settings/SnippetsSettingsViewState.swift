@@ -52,14 +52,14 @@ public struct SnippetsSettingsViewState: Sendable, Equatable {
     public var searchKey: String
     /// The import waiting for its confirmation.
     public var pendingImport: ImportSummary?
-    public var importRefusal: String?
+    public var importRefusal: ImportRefusal?
     public var failure: String?
     /// The library is not open (locked, or still opening): the pane says so and offers no edit.
     public var locked: Bool
 
     public init(
         rows: [Row] = [], search: String = "", searchKey: String = "", pendingImport: ImportSummary? = nil,
-        importRefusal: String? = nil, failure: String? = nil, locked: Bool = false
+        importRefusal: ImportRefusal? = nil, failure: String? = nil, locked: Bool = false
     ) {
         self.rows = rows
         self.search = search
@@ -221,8 +221,9 @@ public struct SnippetsSettingsActions: Sendable {
     public var save: @MainActor @Sendable (SnippetEditorState) async -> Bool
     public var remove: @MainActor @Sendable (_ ids: [String]) -> Void
     public var chooseImport: @MainActor @Sendable () -> Void
-    public var confirmImport: @MainActor @Sendable () -> Void
-    public var cancelImport: @MainActor @Sendable () -> Void
+    public var confirmImport: @MainActor @Sendable (UUID) -> Void
+    public var cancelImport: @MainActor @Sendable (UUID) -> Void
+    public var dismissImportRefusal: @MainActor @Sendable (UUID) -> Void
     public var dismissFailure: @MainActor @Sendable () -> Void
 
     public init(
@@ -233,8 +234,9 @@ public struct SnippetsSettingsActions: Sendable {
         save: @escaping @MainActor @Sendable (SnippetEditorState) async -> Bool = { _ in true },
         remove: @escaping @MainActor @Sendable ([String]) -> Void = { _ in },
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
-        confirmImport: @escaping @MainActor @Sendable () -> Void = {},
-        cancelImport: @escaping @MainActor @Sendable () -> Void = {},
+        confirmImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+        cancelImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+        dismissImportRefusal: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         dismissFailure: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setSearch = setSearch
@@ -244,6 +246,7 @@ public struct SnippetsSettingsActions: Sendable {
         self.chooseImport = chooseImport
         self.confirmImport = confirmImport
         self.cancelImport = cancelImport
+        self.dismissImportRefusal = dismissImportRefusal
         self.dismissFailure = dismissFailure
     }
 }
