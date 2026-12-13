@@ -27,18 +27,22 @@ import Testing
                 try String.fetchOne($0, sql: "SELECT raw_text FROM dictation WHERE id = ?", arguments: [id])
             }
             #expect(text == "WAL-only relocation marker")
-            #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path) == ["halo.db"])
+            let stagedFiles = try FileManager.default.contentsOfDirectory(atPath: stage.path).sorted()
+            #expect(stagedFiles == ["halo.db", "recovery.bin"])
             #expect(!FileManager.default.fileExists(atPath: fixture.support.appending(path: "storage-layout-v1").path))
             #expect(try sourceState(fixture.root) == before)
         }
     }
 
-    @Test func interruptionCleansStageAndAllowsRetry() async throws {
+    @Test func interruptionAfterEnvelopeCopyCleansStageAndAllowsRetry() async throws {
         try await withCommittedWAL { fixture, key, _, stage in
             let before = try sourceState(fixture.root)
+            let envelope = try Data(contentsOf: fixture.recoveryURL)
+            let stagedEnvelope = stage.appending(path: "recovery.bin")
             #expect(throws: Stop.self) {
                 try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key) {
                     #expect(fileSize(stage.appending(path: "halo.db-wal")) > 32)
+                    try #require(try Data(contentsOf: stagedEnvelope) == envelope)
                     throw Stop()
                 }
             }
@@ -46,6 +50,7 @@ import Testing
             #expect(try sourceState(fixture.root) == before)
             let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
             #expect(FileManager.default.fileExists(atPath: snapshot.path))
+            #expect(try Data(contentsOf: stagedEnvelope) == envelope)
             #expect(try sourceState(fixture.root) == before)
         }
     }
@@ -71,8 +76,10 @@ import Testing
         let key = try #require(await fixture.keys.databaseKey())
         await store.close()
         let before = try sourceState(fixture.root)
+        #expect(before["recovery.bin"] == nil)
         let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
         let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path) == ["halo.db"])
         let db = try connection(snapshot, key: key)
         let migrations = try await db.read {
             try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
@@ -132,7 +139,8 @@ import Testing
             let source = try relocationSource(fixture)
             #expect(source.files == ["Audio/\(audio)", "Staging/\(journal)", "halo.db", "halo.db-wal", "recovery.bin"])
             _ = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
-            #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path) == ["halo.db"])
+            let stagedFiles = try FileManager.default.contentsOfDirectory(atPath: stage.path).sorted()
+            #expect(stagedFiles == ["halo.db", "recovery.bin"])
             #expect(try sourceState(fixture.root) == before)
             for file in [audioPath, journalPath, export] {
                 #expect(try Data(contentsOf: file) == marker)
@@ -222,7 +230,7 @@ import Testing
         #expect(try Data(contentsOf: other) == marker)
     }
 
-    @Test func databaseCopyUsesTheInventoriedDirectoryAfterRename() async throws {
+    @Test func databaseAndRecoveryCopiesUseTheInventoriedDirectoryAfterRename() async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let store = fixture.store()
@@ -230,14 +238,27 @@ import Testing
         let id = try await store.insertDictation(
             rawText: "original library", cleanedText: nil, bundleID: nil, createdAt: Date())
         let key = try #require(await fixture.keys.databaseKey())
+        let audioKey = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
         await store.close()
+        let originalEnvelope = try Data(contentsOf: fixture.recoveryURL)
         let source = try relocationSource(fixture)
         let original = fixture.support.appending(path: "original", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: fixture.root, to: original)
         try makeInventoryFixture(fixture)
+        try Data("different envelope".utf8).write(to: fixture.recoveryURL)
         let before = try sourceState(fixture.root)
         let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
         let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+        let stagedEnvelope = stage.appending(path: "recovery.bin")
+        #expect(mode(of: stagedEnvelope) == 0o600)
+        let bytes = try Data(contentsOf: stagedEnvelope)
+        #expect(bytes == originalEnvelope)
+        let recovered = try RecoverySecret.open(envelope: bytes, secret: secret)
+        let databaseKeyMatches = recovered.database == key
+        let audioKeyMatches = recovered.audio == audioKey
+        #expect(databaseKeyMatches)
+        #expect(audioKeyMatches)
         let db = try connection(snapshot, key: key)
         let text = try await db.read {
             try String.fetchOne($0, sql: "SELECT raw_text FROM dictation WHERE id = ?", arguments: [id])

@@ -106,7 +106,7 @@ SUITES = {
     ),
     "relocation": (
         "HaloDataTests.ShippingRelocationTests/snapshotKeepsCommittedWALRowsWithoutChangingSource()",
-        "HaloDataTests.ShippingRelocationTests/interruptionCleansStageAndAllowsRetry()",
+        "HaloDataTests.ShippingRelocationTests/interruptionAfterEnvelopeCopyCleansStageAndAllowsRetry()",
         "HaloDataTests.ShippingRelocationTests/wrongKeyLeavesNoStagedDatabase()",
         "HaloDataTests.ShippingRelocationTests/snapshotAcceptsOlderRegisteredPrefixWithoutMigratingIt()",
         "HaloDataTests.ShippingRelocationTests/refusesFutureMigration()",
@@ -120,7 +120,7 @@ SUITES = {
         "HaloDataTests.ShippingRelocationTests/refusesSymlinkedProductionComponents()",
         "HaloDataTests.ShippingRelocationTests/refusesUnexpectedLibraryAndJournalNames()",
         "HaloDataTests.ShippingRelocationTests/refusesNonregularAndLinkedItems()",
-        "HaloDataTests.ShippingRelocationTests/databaseCopyUsesTheInventoriedDirectoryAfterRename()",
+        "HaloDataTests.ShippingRelocationTests/databaseAndRecoveryCopiesUseTheInventoriedDirectoryAfterRename()",
     ),
     "peers": (
         "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",

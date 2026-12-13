@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// Inventory of the interim v1–v5 production library. The caller keeps the source quiescent.
-/// Keep the library directory open so the database copy is tied to the directory we inventoried.
+/// Keep the library directory open so staging reads the directory we inventoried.
 struct ShippingRelocationSource {
     private let library: FileHandle
     let files: [String]
@@ -46,8 +46,8 @@ struct ShippingRelocationSource {
         return Self(library: library, files: files.sorted())
     }
 
-    func openDatabaseFile(_ name: String) throws -> FileHandle {
-        guard name == "halo.db" || name == "halo.db-wal", files.contains(name) else {
+    func openRootFile(_ name: String) throws -> FileHandle {
+        guard ["halo.db", "halo.db-wal", "recovery.bin"].contains(name), files.contains(name) else {
             throw StoreError.invalidPath
         }
         let descriptor = openat(library.fileDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)

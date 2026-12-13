@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Database-only staging. The caller must hold a quiescence lease for the source and supply
+/// Stages the database and its optional recovery envelope. The caller must hold a quiescence lease and supply
 /// an unused stage path under a trusted, stable destination parent. This never activates storage.
 enum ShippingDatabaseSnapshot {
     static func stage(
@@ -12,9 +12,9 @@ enum ShippingDatabaseSnapshot {
         guard mkdir(directory.path, 0o700) == 0 else { throw StoreError.fileSystem }
         let snapshot = directory.appending(path: "halo.db")
         do {
-            try copyFile(from: source.openDatabaseFile("halo.db"), to: snapshot)
-            if source.files.contains("halo.db-wal") {
-                try copyFile(from: source.openDatabaseFile("halo.db-wal"), to: directory.appending(path: "halo.db-wal"))
+            try copyFile(from: source.openRootFile("halo.db"), to: snapshot)
+            for name in ["halo.db-wal", "recovery.bin"] where source.files.contains(name) {
+                try copyFile(from: source.openRootFile(name), to: directory.appending(path: name))
             }
             // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
             try afterCopy()
@@ -30,6 +30,7 @@ enum ShippingDatabaseSnapshot {
         let outputFD = open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard outputFD >= 0 else { throw StoreError.fileSystem }
         let output = FileHandle(fileDescriptor: outputFD, closeOnDealloc: true)
+        guard fchmod(outputFD, 0o600) == 0 else { throw StoreError.fileSystem }
         while let bytes = try input.read(upToCount: 1_048_576), !bytes.isEmpty {
             try output.write(contentsOf: bytes)
         }
