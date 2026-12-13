@@ -360,7 +360,7 @@ struct ShippingStagingWorkspace {
         return handle
     }
 
-    private static func checkPrivate(_ info: stat, directory: Bool, device: dev_t) throws {
+    static func checkPrivate(_ info: stat, directory: Bool, device: dev_t) throws {
         guard info.st_dev == device, info.st_uid == geteuid(),
             info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),
             info.st_mode & 0o7777 == (directory ? 0o700 : 0o600),
@@ -368,24 +368,23 @@ struct ShippingStagingWorkspace {
         else { throw StoreError.invalidPath }
     }
 
-    private static func move(_ name: String, from source: FileHandle, to newName: String, in parent: FileHandle) throws
-    {
+    static func move(_ name: String, from source: FileHandle, to newName: String, in parent: FileHandle) throws {
         guard renameatx_np(source.fileDescriptor, name, parent.fileDescriptor, newName, UInt32(RENAME_EXCL)) == 0 else {
             throw StoreError.fileSystem
         }
     }
 
-    private static func names(_ directory: FileHandle) throws -> [String] {
+    static func names(_ directory: FileHandle) throws -> [String] {
         try ShippingRelocationSource.names(in: directory.fileDescriptor)
     }
 
-    private static func status(_ handle: FileHandle) throws -> stat {
+    static func status(_ handle: FileHandle) throws -> stat {
         var info = stat()
         guard fstat(handle.fileDescriptor, &info) == 0 else { throw StoreError.fileSystem }
         return info
     }
 
-    private static func named(_ name: String, in parent: FileHandle) throws -> stat? {
+    static func named(_ name: String, in parent: FileHandle) throws -> stat? {
         var info = stat()
         if fstatat(parent.fileDescriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { return info }
         if errno == ENOENT { return nil }
@@ -496,13 +495,31 @@ extension ShippingStagingWorkspace {
         case syncFile, syncDirectory, syncPayload, willPlace, placed, syncOldParent, syncDestinationParent, syncDevice
     }
 
-    private static let finalName = "HaloData.noindex"
+    static let finalName = "HaloData.noindex"
     private static let placementAttribute = "io.github.camkeith.halo.precommit-placement-v1"
 
     private struct Pair {
         let database: Data
         let audio: Data
-        let secret: Data?
+        var secret: Data?
+
+        init(reading keys: any KeyStore) async throws {
+            guard let database = try await keys.databaseKey(), database.count == 32,
+                let audio = try await keys.audioKey(), audio.count == 32
+            else { throw StoreError.wrongKey }
+            self.database = database
+            self.audio = audio
+        }
+    }
+
+    private static func leaseDestination(_ destination: URL) throws -> ShippingLibraryLease {
+        guard destination.isFileURL, destination.lastPathComponent == "relocation-destination" else {
+            throw StoreError.invalidPath
+        }
+        let lease = try ShippingLibraryLease.open(at: destination)
+        let info = try status(lease.library)
+        try checkPrivate(info, directory: true, device: info.st_dev)
+        return lease
     }
 
     /// Only a preexisting synthetic destination participates. Placement never opens a writer or activates a layout.
@@ -511,25 +528,28 @@ extension ShippingStagingWorkspace {
         sync: (Int32, PlacementStep) -> Int32 = syncForPlacement,
         checkpoint: (PlacementStep) throws -> Void = { _ in }
     ) async throws -> URL {
-        guard destination.isFileURL, destination.lastPathComponent == "relocation-destination" else {
-            throw StoreError.invalidPath
-        }
-        let parentLease = try ShippingLibraryLease.open(at: destination)
-        defer { withExtendedLifetime(parentLease) {} }
-        let parent = parentLease.library
-        let info = try status(parent)
-        try checkPrivate(info, directory: true, device: info.st_dev)
-        let parentID = Identity(info)
+        let lease = try leaseDestination(destination)
+        defer { withExtendedLifetime(lease) {} }
+        var pair = try await Pair(reading: keys)
+        pair.secret = try await keys.recoverySecret()
+        return try verifiedPlacement(
+            from: source, in: destination, parent: lease.library, pair: pair, activation: false,
+            sync: sync, checkpoint: checkpoint
+        ) { _, database, _ in database }
+    }
+
+    private static func verifiedPlacement(
+        from source: ShippingRelocationSource, in destination: URL, parent: FileHandle, pair: Pair, activation: Bool,
+        sync: (Int32, PlacementStep) -> Int32, checkpoint: (PlacementStep) throws -> Void,
+        finish: (FileHandle, URL, () throws -> Void) throws -> URL
+    ) throws -> URL {
+        let parentID = Identity(try status(parent))
         try checkAncestry(source.libraryDirectory, excluding: parentID, rejectLibrary: false)
         try checkAncestry(parent, excluding: Identity(try status(source.libraryDirectory)), rejectLibrary: true)
-        guard let database = try await keys.databaseKey(), database.count == 32,
-            let audio = try await keys.audioKey(), audio.count == 32
-        else { throw StoreError.wrongKey }
-        let pair = Pair(database: database, audio: audio, secret: try await keys.recoverySecret())
         return try withWorkspace(from: source, in: destination.appending(path: "relocation-workspace")) { instance in
             try instance.place(
-                from: source, in: destination, parent: parent, parentID: parentID, pair: pair, sync: sync,
-                checkpoint: checkpoint)
+                from: source, in: destination, parent: parent, parentID: parentID, pair: pair,
+                activation: activation, sync: sync, checkpoint: checkpoint, finish: finish)
         }
     }
 
@@ -540,11 +560,19 @@ extension ShippingStagingWorkspace {
 
     private func place(
         from source: ShippingRelocationSource, in destination: URL, parent: FileHandle, parentID: Identity,
-        pair: Pair, sync: (Int32, PlacementStep) -> Int32, checkpoint: (PlacementStep) throws -> Void
+        pair: Pair, activation: Bool, sync: (Int32, PlacementStep) -> Int32, checkpoint: (PlacementStep) throws -> Void,
+        finish: (FileHandle, URL, () throws -> Void) throws -> URL
     ) throws -> URL {
-        func validateParent(finalExists: Bool?) throws {
+        func validateParent(finalExists: Bool?, publishing: Bool = false) throws {
             var info = stat()
-            let names = Set(try Self.names(parent))
+            var names = Set(try Self.names(parent))
+            if activation {
+                for name in names where ShippingActivationReceipt.isTemporary(name) {
+                    try ShippingActivationReceipt.checkTemporary(name, in: parent)
+                    names.remove(name)
+                }
+                if publishing { names.remove(ShippingActivationReceipt.name) }
+            }
             guard fstatat(AT_FDCWD, destination.path, &info, AT_SYMLINK_NOFOLLOW) == 0, Identity(info) == parentID,
                 workspaceID.device == parentID.device,
                 try Self.named("relocation-workspace", in: parent).map(Identity.init) == workspaceID,
@@ -604,12 +632,16 @@ extension ShippingStagingWorkspace {
         try barrier(.syncDestinationParent, parent)
         guard let database = entries.first(where: { $0.name == "halo.db" }) else { throw StoreError.invalidPath }
         try barrier(.syncDevice, database.openFile())
-        try validateParent(finalExists: true)
-        _ = try authenticate(payload, at: final, named: Self.finalName, in: parent, from: source, key: pair.database)
-        guard try Self.readAttribute(Self.placementAttribute, from: payload) == binding else {
-            throw StoreError.invalidPath
+        func revalidate(publishing: Bool) throws {
+            try validateParent(finalExists: true, publishing: publishing)
+            _ = try authenticate(
+                payload, at: final, named: Self.finalName, in: parent, from: source, key: pair.database)
+            guard try Self.readAttribute(Self.placementAttribute, from: payload) == binding else {
+                throw StoreError.invalidPath
+            }
         }
-        return final.appending(path: "halo.db")
+        try revalidate(publishing: false)
+        return try finish(payload, final.appending(path: "halo.db")) { try revalidate(publishing: activation) }
     }
 
     private static func placementBinding(_ seal: ReadySeal, parentID: Identity, key: Data) throws -> Data {
@@ -669,5 +701,39 @@ extension ShippingStagingWorkspace {
         }
         try queue.close()
         guard audioVerified else { throw StoreError.wrongKey }
+    }
+}
+
+extension ShippingStagingWorkspace {
+    typealias ActivationStep = ShippingActivationReceipt.Step
+
+    static func activate(
+        in destination: URL, keys: any KeyStore, source: () throws -> ShippingRelocationSource,
+        sync: (Int32, ActivationStep) -> Int32 = ShippingActivationReceipt.sync,
+        checkpoint: (ActivationStep) throws -> Void = { _ in }
+    ) async throws -> URL {
+        let lease = try leaseDestination(destination)
+        defer { withExtendedLifetime(lease) {} }
+        var pair = try await Pair(reading: keys)
+        let receipt = try ShippingActivationReceipt(
+            parent: lease.library, destination: destination, database: pair.database, audio: pair.audio)
+        if let selected = try receipt.committed(sync: sync, checkpoint: checkpoint) { return selected }
+        let original = try source()
+        pair.secret = try await keys.recoverySecret()
+        return try verifiedPlacement(
+            from: original, in: destination, parent: lease.library, pair: pair, activation: true,
+            sync: syncForPlacement, checkpoint: { _ in },
+            finish: { library, _, revalidate in
+                try receipt.publish(library: library, revalidate: revalidate, sync: sync, checkpoint: checkpoint)
+            })
+    }
+
+    static func openPrivateFile(_ name: String, in parent: FileHandle, device: dev_t) throws -> FileHandle {
+        guard let info = try named(name, in: parent) else { throw StoreError.invalidPath }
+        try checkPrivate(info, directory: false, device: device)
+        return try Entry(
+            parent: parent, name: name, identity: Identity(info), isDirectory: false,
+            fileGeneration: ShippingRelocationSource.FileGeneration(info)
+        ).openFile()
     }
 }

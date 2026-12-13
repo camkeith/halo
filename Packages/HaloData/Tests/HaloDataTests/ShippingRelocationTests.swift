@@ -362,7 +362,9 @@ import Testing
                 input.support.deletingLastPathComponent().standardizedFileURL
                     == FileManager.default.temporaryDirectory.standardizedFileURL
             else { throw StoreError.fileSystem }
-            let source = try #require(try ShippingRelocationSource.open(in: input.support))
+            func openSource() throws -> ShippingRelocationSource {
+                try #require(try ShippingRelocationSource.open(in: input.support))
+            }
             func stop() throws {
                 try Data(String(getpid()).utf8).write(
                     to: input.support.appending(path: "staging-child-checkpoint"), options: .withoutOverwriting)
@@ -375,12 +377,18 @@ import Testing
                 await keys.saveDatabaseKey(input.key)
                 await keys.saveAudioKey(audio)
                 if let secret = input.placementSecret { await keys.saveRecoverySecret(secret) }
-                _ = try await ShippingStagingWorkspace.placeVerified(
-                    from: source, in: input.support.appending(path: "relocation-destination"), keys: keys,
-                    checkpoint: { if $0 == .placed { try stop() } })
+                let destination = input.support.appending(path: "relocation-destination")
+                if let phase = input.activationPhase {
+                    _ = try await ShippingStagingWorkspace.activate(
+                        in: destination, keys: keys, source: openSource, checkpoint: { if $0 == phase { try stop() } })
+                } else {
+                    _ = try await ShippingStagingWorkspace.placeVerified(
+                        from: openSource(), in: destination, keys: keys,
+                        checkpoint: { if $0 == .placed { try stop() } })
+                }
             } else {
                 _ = try ShippingStagingWorkspace.stage(
-                    from: source, in: input.support.appending(path: "relocation-workspace"), key: input.key
+                    from: openSource(), in: input.support.appending(path: "relocation-workspace"), key: input.key
                 ) { if $0 == (input.published ? .published : .copied) { try stop() } }
             }
             return
@@ -429,7 +437,8 @@ import Testing
     }
 
     private func killPrivateStager(
-        support: URL, key: Data, published: Bool, placementAudio: Data? = nil, placementSecret: Data? = nil
+        support: URL, key: Data, published: Bool, placementAudio: Data? = nil, placementSecret: Data? = nil,
+        activationPhase: ShippingStagingWorkspace.ActivationStep? = nil
     ) throws {
         let parent = getpid()
         let checkpoint = support.appending(path: "staging-child-checkpoint")
@@ -450,7 +459,7 @@ import Testing
         try process.run()
         let context = StagingChildInput(
             support: support, key: key, parent: parent, child: process.processIdentifier, published: published,
-            placementAudio: placementAudio, placementSecret: placementSecret)
+            placementAudio: placementAudio, placementSecret: placementSecret, activationPhase: activationPhase)
         try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(context))
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
@@ -771,7 +780,211 @@ import Testing
         }
     }
 
+    @Test func activationRestartsAtTemporaryAndPublishedReceiptCheckpoints() async throws {
+        typealias Step = ShippingStagingWorkspace.ActivationStep
+        for phase: Step in [.temporaryCreated, .temporarySynced, .published] {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.open()
+            let id = try await store.insertDictation(
+                rawText: "before activation", cleanedText: nil, bundleID: nil, createdAt: Date())
+            await store.close()
+            let original = try sourceState(fixture.root)
+            let db = try #require(await fixture.keys.databaseKey())
+            let audio = try #require(await fixture.keys.audioKey())
+            let secret = try #require(await fixture.keys.recoverySecret())
+            let destination = fixture.support.appending(path: "relocation-destination")
+            let workspace = destination.appending(path: "relocation-workspace")
+            try privateDirectory(destination)
+            try privateDirectory(workspace)
+            _ = try ShippingStagingWorkspace.stage(from: relocationSource(fixture), in: workspace, key: db)
+            try killPrivateStager(
+                support: fixture.support, key: db, published: false,
+                placementAudio: audio, placementSecret: secret, activationPhase: phase)
+            let receipt = destination.appending(path: "storage-layout-v1")
+            let published = phase == .published
+            #expect(FileManager.default.fileExists(atPath: receipt.path) == published)
+            let manager = FileManager.default
+            func inode(_ url: URL) throws -> NSNumber {
+                let attributes = try manager.attributesOfItem(atPath: url.path)
+                guard let number = attributes[.systemFileNumber] as? NSNumber else { throw StoreError.invalidPath }
+                return number
+            }
+            let temporary = try manager.contentsOfDirectory(at: destination, includingPropertiesForKeys: nil).filter {
+                ShippingActivationReceipt.isTemporary($0.lastPathComponent)
+            }
+            let originalInode: NSNumber
+            if published {
+                originalInode = try inode(receipt)
+            } else {
+                originalInode = try inode(try #require(temporary.first))
+            }
+            var reads = 0
+            let selected = try await ShippingStagingWorkspace.activate(
+                in: destination, keys: fixture.keys,
+                source: {
+                    reads += 1
+                    guard !published else { throw StoreError.invalidPath }
+                    return try relocationSource(fixture)
+                })
+            #expect(reads == (published ? 0 : 1))
+            #expect(selected.path == destination.appending(path: "HaloData.noindex/halo.db").path)
+            #expect(mode(of: receipt) == 0o600)
+            if phase == .temporaryCreated {
+                #expect(try Data(contentsOf: try #require(temporary.first)).isEmpty)
+                #expect(try inode(receipt) != originalInode)
+            } else {
+                #expect(try inode(receipt) == originalInode)
+            }
+            let marker = try Data(contentsOf: receipt)
+            let queue = try connection(selected, key: db, readonly: false)
+            try await queue.write {
+                try $0.execute(sql: "UPDATE dictation SET raw_text = 'after activation' WHERE id = ?", arguments: [id])
+            }
+            try queue.close()
+            let reopened = try await ShippingStagingWorkspace.activate(
+                in: destination, keys: fixture.keys,
+                source: {
+                    Issue.record("A committed receipt consulted the original source")
+                    throw StoreError.invalidPath
+                })
+            #expect(reopened == selected)
+            #expect(try Data(contentsOf: receipt) == marker)
+            #expect(try sourceState(fixture.root) == original)
+        }
+    }
+
+    @Test func activationStopsOnReceiptSyncErrorsAndRechecksPublishedBarriersWithoutSource() async throws {
+        try await withPrecommitFixture(activated: true) { fixture, source, destination, keys in
+            typealias Step = ShippingStagingWorkspace.ActivationStep
+            let marker = destination.appending(path: "storage-layout-v1")
+            let manager = FileManager.default
+            var sourceCalls = 0
+            for failure: Step in [.syncTemporary, .syncParent, .syncDevice] {
+                let committedBeforeCall = manager.fileExists(atPath: marker.path)
+                var events: [Step] = []
+                await #expect(throws: StoreError.fileSystem) {
+                    try await ShippingStagingWorkspace.activate(
+                        in: destination, keys: keys,
+                        source: {
+                            sourceCalls += 1
+                            guard !committedBeforeCall else { throw StoreError.invalidPath }
+                            return source
+                        },
+                        sync: { fd, step in
+                            step == failure ? -1 : ShippingActivationReceipt.sync(fd, step)
+                        },
+                        checkpoint: { step in
+                            events.append(step)
+                            if step == .published {
+                                for root in [
+                                    fixture.root, destination, destination.appending(path: "relocation-workspace"),
+                                    destination.appending(path: "HaloData.noindex"),
+                                ] {
+                                    let probe = try ChildLease(root: root)
+                                    #expect(probe.status == "busy")
+                                    try probe.finish()
+                                }
+                            }
+                        })
+                }
+                #expect(events.last == failure)
+                #expect(manager.fileExists(atPath: marker.path) == (failure != .syncTemporary))
+                if committedBeforeCall { #expect(events == [.syncParent, .syncDevice]) }
+            }
+            #expect(sourceCalls == 2)
+            let unchanged = try Data(contentsOf: marker)
+            let offline = fixture.support.appending(path: "unavailable-original")
+            let workspace = destination.appending(path: "relocation-workspace")
+            let unused = fixture.support.appending(path: "unavailable-workspace")
+            try manager.moveItem(at: fixture.root, to: offline)
+            defer { try? manager.moveItem(at: offline, to: fixture.root) }
+            try manager.moveItem(at: workspace, to: unused)
+            defer { try? manager.moveItem(at: unused, to: workspace) }
+            let installed = MemoryKeyStore()
+            await installed.saveDatabaseKey(try #require(await keys.databaseKey()))
+            await installed.saveAudioKey(try #require(await keys.audioKey()))
+            var recovered: [Step] = []
+            let db = try await ShippingStagingWorkspace.activate(
+                in: destination, keys: installed,
+                source: {
+                    Issue.record("Committed receipt attempted legacy inventory")
+                    throw StoreError.invalidPath
+                }, checkpoint: { recovered.append($0) })
+            #expect(db.path == destination.appending(path: "HaloData.noindex/halo.db").path)
+            #expect(recovered == [.syncParent, .syncDevice])
+            #expect(try Data(contentsOf: marker) == unchanged)
+        }
+    }
+
+    @Test func activationPreservesForeignReceiptsAndRefusesSubstitutedDestinations() async throws {
+        try await withPrecommitFixture(activated: true) { fixture, source, destination, keys in
+            let manager = FileManager.default
+            let marker = destination.appending(path: "storage-layout-v1")
+            let final = destination.appending(path: "HaloData.noindex")
+            let db = final.appending(path: "halo.db")
+            let saved = fixture.support.appending(path: "saved")
+            let sentinel = Data("foreign receipt".utf8)
+            var sourceCalls = 0
+            func rejected(_ installed: any KeyStore) async {
+                await #expect(throws: StoreError.invalidPath) {
+                    try await ShippingStagingWorkspace.activate(
+                        in: destination, keys: installed,
+                        source: {
+                            sourceCalls += 1
+                            return source
+                        })
+                }
+            }
+            try manager.createSymbolicLink(at: marker, withDestinationURL: fixture.databaseURL)
+            await rejected(keys)
+            #expect(try manager.destinationOfSymbolicLink(atPath: marker.path) == fixture.databaseURL.path)
+            try manager.removeItem(at: marker)
+            await #expect(throws: StoreError.fileSystem) {
+                try await ShippingStagingWorkspace.activate(
+                    in: destination, keys: keys, source: { source },
+                    checkpoint: {
+                        if $0 == .willPublish { try sentinel.write(to: marker, options: .withoutOverwriting) }
+                    })
+            }
+            #expect(try Data(contentsOf: marker) == sentinel)
+            await rejected(keys)
+            #expect(try Data(contentsOf: marker) == sentinel)
+            try manager.removeItem(at: marker)
+            _ = try await ShippingStagingWorkspace.activate(in: destination, keys: keys, source: { source })
+            let authentic = try Data(contentsOf: marker)
+            let wrong = MemoryKeyStore()
+            await wrong.saveDatabaseKey(try #require(await keys.databaseKey()))
+            await wrong.saveAudioKey(Data(repeating: 0, count: 32))
+            await rejected(wrong)
+            await wrong.saveDatabaseKey(Data(repeating: 0, count: 32))
+            await wrong.saveAudioKey(try #require(await keys.audioKey()))
+            await rejected(wrong)
+            #expect(try Data(contentsOf: marker) == authentic)
+            try manager.linkItem(at: marker, to: saved)
+            await rejected(keys)
+            try manager.removeItem(at: saved)
+            for item in [marker, db, final] {
+                try manager.moveItem(at: item, to: saved)
+                try manager.copyItem(at: saved, to: item)
+                await rejected(keys)
+                try manager.removeItem(at: item)
+                try manager.moveItem(at: saved, to: item)
+            }
+            let writer = try FileHandle(forWritingTo: marker)
+            var tampered = authentic
+            tampered[tampered.count - 1] ^= 1
+            try writer.write(contentsOf: tampered)
+            try writer.close()
+            await rejected(keys)
+            #expect(try Data(contentsOf: marker) == tampered)
+            #expect(sourceCalls == 0)
+        }
+    }
+
     private func withPrecommitFixture(
+        activated: Bool = false,
         _ body: (StoreFixture, ShippingRelocationSource, URL, MemoryKeyStore) async throws -> Void
     ) async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
@@ -805,7 +1018,8 @@ import Testing
         #expect(await installed.databaseKey() == db)
         #expect(await installed.audioKey() == audio)
         #expect(await installed.recoverySecret() == secret)
-        #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path))
+        #expect(
+            FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path) == activated)
     }
 
     @Test func precommitPlacementRejectsWrongKeysAndConflictingNames() async throws {
@@ -1678,6 +1892,7 @@ private struct StagingChildInput: Codable {
     let published: Bool
     let placementAudio: Data?
     let placementSecret: Data?
+    let activationPhase: ShippingStagingWorkspace.ActivationStep?
 }
 
 /// Opens its own descriptor in a distinct process. Closing stdin acknowledges teardown after the lock probe.

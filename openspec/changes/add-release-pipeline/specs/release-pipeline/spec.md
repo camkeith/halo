@@ -55,6 +55,11 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** placement syncs its files and directories, moves the snapshot to the fixed destination without overwriting and syncs both affected parents
 - **AND** a restart after the move resumes only the same sealed placement with its original source generation and verified keys. Failed verification, a failed barrier or a conflicting destination cannot authorize writers, change the original or publish an activation receipt.
 
+#### Scenario: Publish the private activation receipt last
+- **WHEN** a synthetic destination has finished verified placement and its required barriers
+- **THEN** activation publishes an owner-only authenticated `storage-layout-v1` receipt without replacement, verifies its directory and device syncs, and returns the selected library only on success
+- **AND** after receipt publication a retry validates the same receipt, destination and installed key pair without consulting the source. Foreign or invalid receipts remain intact and cannot select a library.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried
