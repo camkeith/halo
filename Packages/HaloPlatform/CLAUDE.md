@@ -142,3 +142,5 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 | `swift test --package-path Packages/HaloPlatform` | the package tests with SwiftPM; no Xcode project needed |
 | `make test` | the full suite through `xcodebuild`, including `HaloPlatformTests` |
 | `make lint` | swift-format lint and the source guards |
+
+Test notes (fix-test-stability): every wall-clock upper bound uses `timingBudget()` from `Tests/HaloPlatformTests/TimingBudget.swift` (the limit times `HALO_TIMING_SLACK`, at least 1; CI sets 1000). Capture finish bounds measure to `Recording.endedAt` (`HubRig.swift`), the instant the stream ended read in the recording's own task, because a parallel run keeps the main actor busy. History sink fakes capture `[weak self]`, never `[unowned self]`, because a session can settle after its test returned. Hub tests let the drain run (`settle()`, or wait until the clock passes the stamped cycles) before a client restarts.
