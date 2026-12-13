@@ -197,7 +197,9 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     public func resume() throws {
         guard let pausedAt, !stopping else { return }
         try dependencies.mic.startInput()
-        let recording = systemRunning ? system.flatMap { openSystem($0, missingFrom: pausedAt) } : nil
+        // A source queued during Pause starts below with its own journal placement.
+        let restart = systemRunning && !othersAtResume
+        let recording = restart ? system.flatMap { openSystem($0, missingFrom: pausedAt) } : nil
         let index = max(pausedAt, timeline.index(at: dependencies.now()))
         self.pausedAt = nil
         let placement = placePause(from: pausedAt, to: index, includesOthers: journals(.others))

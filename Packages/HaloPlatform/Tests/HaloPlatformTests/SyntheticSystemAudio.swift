@@ -18,6 +18,7 @@ final class SyntheticSystemAudio: SystemAudioSource {
         var position = 0
         var discontinuityNext = false
         var generation = 0
+        var startRequests = 0
         var starts = 0
         var stops = 0
         var startError: (any Error)?
@@ -50,6 +51,7 @@ final class SyntheticSystemAudio: SystemAudioSource {
 
     func start() throws -> SystemAudioRecording {
         let (recording, generation) = try state.withLock { state -> (SystemAudioRecording.Sender, Int?) in
+            state.startRequests += 1
             if let recording = state.recording { return (recording, nil) }
             state.starts += 1
             if let error = state.startError {
@@ -157,6 +159,7 @@ final class SyntheticSystemAudio: SystemAudioSource {
     }
 
     var isRunning: Bool { state.withLock { $0.recording != nil } }
+    var startRequests: Int { state.withLock { $0.startRequests } }
     var starts: Int { state.withLock { $0.starts } }
     var stops: Int { state.withLock { $0.stops } }
     /// Samples of clock time since `startHostTime`.

@@ -429,6 +429,46 @@ final class FixtureMic: MeetingMicSource {
         await rig.recorder.stop()
     }
 
+    @Test(arguments: [false, true])
+    func aFailedTapRestartCanResumeWithOneSource(replaceSource: Bool) async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let first = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: first, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 1, base: base)
+        first.step(10)
+        try #require(await rig.placed(16_000))
+
+        rig.setNow(1)
+        rig.recorder.pause()
+        first.step(10)
+        first.failNextStart(with: CocoaError(.featureUnsupported))
+        rig.setNow(2)
+        try rig.recorder.resume()
+        #expect(!rig.recorder.othersRecording)
+        #expect(first.startRequests == 2)
+        rig.recorder.pause()
+
+        let next = replaceSource ? SyntheticSystemAudio(startHostTime: base) : first
+        next.step(replaceSource ? 30 : 10)
+        if replaceSource { rig.recorder.startOthers(next) }
+        let priorAttempts = next.startRequests
+        rig.setNow(3)
+        try rig.recorder.resume()
+        #expect(next.startRequests == priorAttempts + 1, "A resumed tap must install exactly one consumer")
+        #expect(rig.recorder.othersRecording)
+        mic.deliver(0.25, from: 3, to: 4, base: base)
+        next.step(10)
+        try #require(await rig.placed(64_000))
+        rig.setNow(4)
+        await rig.recorder.stop()
+
+        let others = try #require(rig.sink.snapshot.samples[.others])
+        try #require(others.count == 64_000)
+        #expect(Array(others[48_000...]) == SyntheticSystemAudio.tone)
+    }
+
     @Test func losingTheOthersTrackKeepsMeRecording() async throws {
         let base = Self.base()
         let mic = FixtureMic()
