@@ -126,6 +126,7 @@ import SwiftUI
         self.display = display
         appliedOrigin = nil
         if isSummon, !isPresented { summons += 1 }
+        session.beginCopyPresentation()
         isPresented = true
         applyFrame()
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -137,6 +138,7 @@ import SwiftUI
 
     func hide() {
         guard isPresented else { return }
+        session.endCopyPresentation()
         rememberMovedOrigin()
         removeMouseMonitors()
         session.attachmentPreview.close()
@@ -194,6 +196,7 @@ import SwiftUI
         hide()
         guard handoff(chatID, session.draftForHandoff) else {
             session.reportHandoffUnavailable()
+            session.beginCopyPresentation()
             isPresented = true
             present(panel)
             field.focus()

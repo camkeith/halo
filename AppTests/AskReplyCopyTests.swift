@@ -513,7 +513,7 @@ import Testing
                 guard acceptsWrite else { return false }
                 board.clearContents()
                 return board.setString(text, forType: .string)
-            }, announceCopy: { announcements.append($0) },
+            }, isKeyWindow: { _ in true }, announceCopy: { announcements.append($0) },
             presentReplyMenu: { menu, _ in chooseMarkdown = retainedMarkdownAction(in: menu) })
         let host = try await mount(session, store: store, chatID: thread.id, quick: quick)
         let window = host.window
@@ -600,10 +600,63 @@ import Testing
             session.transcript?.thread.selectedPath().first?.id == first.id && replyCopyButtons().count == 2
         }
         let restored = try #require(replyCopyButtons().first)
-        let chooseAfterLeaving = try openMarkdownMenu(beside: restored)
+        try #require(window.makeFirstResponder(restored))
+        let copyAcrossClose = try #require(
+            session.copyAnswerAction(in: window, field: host.field, chatID: thread.id))
+        let markdownAcrossClose = try openMarkdownMenu(beside: restored)
+        host.close()
+        copyAcrossClose()
+        markdownAcrossClose()
+        #expect(attempts.count == 6 && board.changeCount == afterCopy && announcements.count == 3)
+
+        try host.reopen()
+        #expect(session.transcript(in: thread.id)?.thread.selectedPath().first?.id == first.id)
+        copyAcrossClose()
+        markdownAcrossClose()
+        #expect(attempts.count == 6 && board.changeCount == afterCopy && announcements.count == 3)
+
+        func copyFromFreshMenu() async throws {
+            // Layout can still hold a stale callback until the presentation change reaches the rows.
+            let beforeCopy = attempts.count
+            try await waitUntil {
+                guard let freshCopy = replyCopyButtons().first,
+                    let freshMarkdown = try? openMarkdownMenu(beside: freshCopy)
+                else { return false }
+                freshMarkdown()
+                return attempts.count > beforeCopy
+            }
+        }
+        try await copyFromFreshMenu()
+        #expect(attempts.count == 7 && announcements == Array(repeating: "Copied", count: 4))
+        let reopenedText = try #require(board.string(forType: .string))
+        #expect(Array(reopenedText.utf8) == Array(firstAnswer.utf8))
+
+        if quick {
+            let openInHalo = try #require(host.openInHalo)
+            let beforeHandoff = try #require(session.copyPresentationID)
+            let previousCopy = try #require(replyCopyButtons().first)
+            let markdownAcrossHandoff = try openMarkdownMenu(beside: previousCopy)
+            let beforeHandoffCopy = board.changeCount
+            openInHalo()
+            #expect(session.copyPresentationID != nil && session.copyPresentationID != beforeHandoff)
+            #expect(session.notice == "Finish your draft in Halo before moving this chat.")
+            markdownAcrossHandoff()
+            #expect(attempts.count == 7 && board.changeCount == beforeHandoffCopy && announcements.count == 4)
+            try await copyFromFreshMenu()
+            #expect(attempts.count == 8 && announcements == Array(repeating: "Copied", count: 5))
+            let restoredText = try #require(board.string(forType: .string))
+            #expect(Array(restoredText.utf8) == Array(firstAnswer.utf8))
+        }
+
+        let currentCopy = try #require(replyCopyButtons().first)
+        let chooseAfterLeaving = try openMarkdownMenu(beside: currentCopy)
+        let beforeLeaving = board.changeCount
+        let attemptsBeforeLeaving = attempts.count
+        let announcementsBeforeLeaving = announcements.count
         host.leaveChat()
         chooseAfterLeaving()
-        #expect(attempts.count == 6 && board.changeCount == afterCopy && announcements.count == 3)
+        #expect(attempts.count == attemptsBeforeLeaving && board.changeCount == beforeLeaving)
+        #expect(announcements.count == announcementsBeforeLeaving)
     }
 
     @Test(arguments: [false, true]) func copyAnswerShortcutUsesOnlyTheKeyHostsFocusedOrVisibleReply(quick: Bool)
@@ -817,34 +870,50 @@ import Testing
     }
 
     private func mount(_ session: AskSession, store: LocalStore, chatID: String?, quick: Bool) async throws
-        -> (window: NSWindow, leaveChat: () -> Void, close: () -> Void)
+        -> (
+            window: NSWindow, field: AskComposerFieldHandle, leaveChat: () -> Void, close: () -> Void,
+            reopen: () throws -> Void, openInHalo: (() -> Void)?
+        )
     {
         if quick {
             let controller = QuickAskController(
                 session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1512, height: 940) },
                 dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
-            if let chatID { try #require(controller.openChat(chatID)) } else { controller.summon() }
+            let reopen = {
+                if let chatID { try #require(controller.openChat(chatID)) } else { controller.summon() }
+            }
+            try reopen()
             return (
-                controller.panel,
+                controller.panel, controller.field,
                 {
                     controller.hide()
                     #expect(controller.chatID == chatID && !controller.isPresented)
-                }, { controller.hide() }
+                }, { controller.hide() }, reopen,
+                {
+                    controller.openInHalo()
+                    #expect(controller.chatID == chatID && controller.isPresented)
+                }
             )
         }
         let library = LibraryWindowModel(store: store, registry: .shipping, defaults: LibraryTestStore.defaults())
         await library.storeOpened()
         library.state.select(.section(.ask))
         if let chatID { library.state.open(.item(.chat, chatID)) }
-        let controller = MainWindowController(model: library, ask: session)
+        let controller = MainWindowController(model: library, ask: session, present: { _ in })
         controller.window.setFrameAutosaveName("")
-        return (controller.window, { library.state.select(.section(.home)) }, { controller.window.close() })
+        controller.show()
+        return (
+            controller.window, session.composerField, { library.state.select(.section(.home)) },
+            { controller.window.close() }, { controller.show() }, nil
+        )
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(condition())
+        while !condition() {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     private func glyph(_ button: NSButton) throws -> Data {

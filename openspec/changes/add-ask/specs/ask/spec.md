@@ -62,6 +62,11 @@ The last reply SHALL always show Copy, Retry, Read Aloud and More. More SHALL of
 - **THEN** only that row SHALL show a checkmark for two seconds from its latest successful Copy and announce "Copied" once per successful write, preserving the Copy action name, focus and layout
 - **AND** a refused write SHALL leave the current feedback and its deadline unchanged and omit the announcement
 
+#### Scenario: Closing a host expires its captured reply Copy actions
+- **WHEN** main Ask closes or Quick Ask hides with a reply Copy or Copy as Markdown action already captured
+- **THEN** that action SHALL leave the pasteboard and copy feedback unchanged, even after reopening the same chat and reply version
+- **AND** a fresh action in the reopened host SHALL copy the displayed reply with its normal feedback
+
 #### Scenario: Hover is never the only path
 - **WHEN** VoiceOver focuses an older reply
 - **THEN** its custom actions include Copy, Retry, Read Aloud, Show Work and More

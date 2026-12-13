@@ -40,6 +40,7 @@ import Observation
     let readAloud: ReadAloud
     @ObservationIgnored let presentReplyMenu: ((NSMenu, NSView) -> Void)?
     @ObservationIgnored private var chatRead = UUID()
+    private(set) var copyPresentationID: UUID? = UUID()
     private var history = AskHistory(chatID: nil)
     @ObservationIgnored let composerField = AskComposerFieldHandle()
     var quickAskShortcut: QuickAskShortcut?
@@ -170,9 +171,19 @@ import Observation
     func copyAnswerAction(
         in window: NSWindow, field: AskComposerFieldHandle, chatID: String, revealing versionID: String? = nil
     ) -> (() -> Void)? {
-        guard isKeyWindow(window), window.attachedSheet == nil, transcript(in: chatID, revealing: versionID) != nil
+        guard copyPresentationID != nil, isKeyWindow(window), window.attachedSheet == nil,
+            transcript(in: chatID, revealing: versionID) != nil
         else { return nil }
         return field.copyAnswerAction(in: window)
+    }
+
+    func beginCopyPresentation() {
+        if copyPresentationID == nil { copyPresentationID = UUID() }
+    }
+
+    /// The host can keep a mounted thread when it closes. Its captured copy actions expire anyway.
+    func endCopyPresentation() {
+        copyPresentationID = nil
     }
 
     func copyText(_ text: String) -> Bool {

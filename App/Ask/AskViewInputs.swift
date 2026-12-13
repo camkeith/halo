@@ -135,6 +135,7 @@ enum AskViewInputs {
         let edit = session.edit
         let changing = session.isChangingVersion
         let attaching = session.isAttaching
+        let copyPresentationID = session.copyPresentationID
         return versions.flatMap { version -> [AskThreadRow] in
             let draft = edit.flatMap { $0.versionID == version.id ? $0 : nil }
             let count = canChangeVersion && edit == nil ? (counts[version.turnID] ?? 1) : 1
@@ -291,10 +292,12 @@ enum AskViewInputs {
                         }
                     },
                     copy: {
-                        isShowingChat() && (!hasWebAnswer || isShowingWeb())
-                            && session.copyReply(
-                                version, in: transcript.thread.id, revealing: transcript.requestedRevealID,
-                                requiresWebAnswer: hasWebAnswer)
+                        guard let copyPresentationID, session.copyPresentationID == copyPresentationID,
+                            isShowingChat(), !hasWebAnswer || isShowingWeb()
+                        else { return false }
+                        return session.copyReply(
+                            version, in: transcript.thread.id, revealing: transcript.requestedRevealID,
+                            requiresWebAnswer: hasWebAnswer)
                     },
                     presentMenu: session.presentReplyMenu,
                     perform: { action in

@@ -16,15 +16,20 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     private weak var responderBeforeOverlay: NSResponder?
     private let dictations: DictationsModel?
     private let ask: AskSession?
+    private let present: (NSWindow) -> Void
     private var confirmingChatDeletion = false
     var askComposerField: AskComposerFieldHandle? { ask?.composerField }
     var askNotices: AskNotices? { ask?.notices }
 
     /// The window shows `model`'s state; its Undo and Redo go through this window's undo manager (D12).
-    init(model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil) {
+    init(
+        model: LibraryWindowModel, dictations: DictationsModel? = nil, ask: AskSession? = nil,
+        present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) }
+    ) {
         self.model = model
         self.dictations = dictations
         self.ask = ask
+        self.present = present
         if dictations != nil { model.state.ownedSections = LibraryOwnerViews.sections }
         if ask != nil, model.state.registry.shipped.contains(.ask) { model.state.ownedSections.insert(.ask) }
         let window = Self.makeHosting(
@@ -56,7 +61,8 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
     }
 
     func show() {
-        window.makeKeyAndOrderFront(nil)
+        ask?.beginCopyPresentation()
+        present(window)
     }
 
     /// A menu command for this window (D14); the caller has shown it.
@@ -198,6 +204,7 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
 
     /// Playback stops when the window closes (add-dictation-history D8).
     func windowWillClose(_ notification: Notification) {
+        ask?.endCopyPresentation()
         dictations?.stopPlayback()
         ask?.retireWebPresentation()
     }
