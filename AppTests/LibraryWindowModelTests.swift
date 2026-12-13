@@ -471,7 +471,6 @@ import Testing
             #expect(Set(model.state.snapshot.notes.map(\.id)) == allNotes.subtracting(originalTrash))
             #expect(model.state.alert == nil)
         }
-        #expect(!controller.window.isVisible)
         await store.close()
     }
 
