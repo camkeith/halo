@@ -48,15 +48,20 @@ enum ShippingDatabaseSnapshot {
         do {
             var configuration = Configuration()
             configuration.prepareDatabase { db in
-                try db.execute(sql: "PRAGMA cipher_log_level = NONE")
-                try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
-                try db.useRawKey(key)
+                try LocalStore.prepareCipher(db, key: key)
             }
             let queue = try DatabaseQueue(path: snapshot.path, configuration: configuration)
+            let registered = try LocalStore.migrationPlan().migrations
             try queue.writeWithoutTransaction { db in
                 // The interim library is WAL-backed. Do not silently accept another journal format.
                 guard try String.fetchOne(db, sql: "PRAGMA journal_mode") == "wal",
-                    try db.tableExists("grdb_migrations"),
+                    try db.tableExists("grdb_migrations")
+                else { throw StoreError.cipherMismatch }
+                // GRDB's appliedMigrations filters unknown IDs and sorts by registration order.
+                let applied = try String.fetchAll(
+                    db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid LIMIT ?",
+                    arguments: [registered.count + 1])
+                guard !applied.isEmpty, registered.starts(with: applied),
                     try String.fetchOne(db, sql: "PRAGMA journal_mode = DELETE") == "delete",
                     try String.fetchAll(db, sql: "PRAGMA integrity_check") == ["ok"],
                     try String.fetchAll(db, sql: "PRAGMA cipher_integrity_check").isEmpty

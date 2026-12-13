@@ -1227,7 +1227,7 @@ public actor LocalStore {
         }
     }
 
-    private static func prepare(_ db: Database, key: Data) throws {
+    static func prepareCipher(_ db: Database, key: Data) throws {
         try db.useRawKey(key)
         let version = try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         let provider = try String.fetchOne(db, sql: "PRAGMA cipher_provider") ?? ""
@@ -1235,6 +1235,10 @@ public actor LocalStore {
         guard version.hasPrefix("4.20.0"), provider == "commoncrypto", hmac == "HMAC_SHA256" else {
             throw StoreError.cipherMismatch
         }
+    }
+
+    private static func prepare(_ db: Database, key: Data) throws {
+        try prepareCipher(db, key: key)
         try db.execute(sql: "PRAGMA secure_delete = ON")
         try db.execute(sql: "PRAGMA temp_store = MEMORY")
         try db.execute(sql: "PRAGMA cache_size = -\(cacheKiBPerConnection)")
@@ -1257,6 +1261,16 @@ public actor LocalStore {
 
     private func migrate() throws {
         guard let pool else { throw StoreError.notOpen }
+        let migrator = try Self.migrationPlan()
+        if let migrationTarget {
+            try migrator.migrate(pool, upTo: migrationTarget)
+        } else {
+            try migrator.migrate(pool)
+        }
+    }
+
+    /// Shared with the release snapshot check so both paths use the same order and verified SQL resources.
+    static func migrationPlan() throws -> DatabaseMigrator {
         let v1 = try migrationSQL(name: "v1")
         let v2 = try migrationSQL(name: "v2")
         let v3 = try migrationSQL(name: "v3")
@@ -1291,14 +1305,10 @@ public actor LocalStore {
         migrator.registerMigration("v5-personalization") { db in
             try db.execute(sql: v5)
         }
-        if let migrationTarget {
-            try migrator.migrate(pool, upTo: migrationTarget)
-        } else {
-            try migrator.migrate(pool)
-        }
+        return migrator
     }
 
-    private func migrationSQL(name: String) throws -> String {
+    private static func migrationSQL(name: String) throws -> String {
         guard
             let url = Bundle.module.url(forResource: name, withExtension: "sql", subdirectory: "Migrations")
                 ?? Bundle.module.url(forResource: name, withExtension: "sql")

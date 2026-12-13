@@ -108,6 +108,12 @@ SUITES = {
         "HaloDataTests.ShippingRelocationTests/snapshotKeepsCommittedWALRowsWithoutChangingSource()",
         "HaloDataTests.ShippingRelocationTests/interruptionCleansStageAndAllowsRetry()",
         "HaloDataTests.ShippingRelocationTests/wrongKeyLeavesNoStagedDatabase()",
+        "HaloDataTests.ShippingRelocationTests/snapshotAcceptsOlderRegisteredPrefixWithoutMigratingIt()",
+        "HaloDataTests.ShippingRelocationTests/refusesFutureMigration()",
+        "HaloDataTests.ShippingRelocationTests/refusesFutureMigrationCommittedOnlyInWAL()",
+        "HaloDataTests.ShippingRelocationTests/refusesGapInMigrationHistory()",
+        "HaloDataTests.ShippingRelocationTests/refusesReorderedMigrationHistory()",
+        "HaloDataTests.ShippingRelocationTests/refusesEmptyMigrationHistory()",
     ),
     "peers": (
         "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",
