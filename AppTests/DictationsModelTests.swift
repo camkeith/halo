@@ -860,10 +860,20 @@ import Testing
         #expect(model.state.detail?.markers.isEmpty == true)
     }
 
-    @Test func chordFollowsTheGlobeKey() {
-        #expect(DictationsModel.chordName(key: .fn, globeFree: true) == "Fn")
-        #expect(DictationsModel.chordName(key: .fn, globeFree: false) == "Control and Option")
-        #expect(DictationsModel.chordName(key: .rightOption, globeFree: true) == "Right Option")
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+            DictationsModel.chordName(
+                key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
+        }
+
+        #expect(hint(.fn, globeFree: true) == "Fn")
+        let occupiedGlobeHint = controlOption && !voiceOverRunning ? "Control and Option" : "Fn"
+        #expect(hint(.fn, globeFree: false) == occupiedGlobeHint)
+        for globeFree in [false, true] {
+            #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
+            #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+        }
     }
 }
 

@@ -921,13 +921,9 @@ extension LocalStore: DictationsStore {}
         "\(language ?? "")|\(engine ?? "")"
     }
 
-    /// The chord the empty state names, by onboarding's rule: Fn when the Globe key is free, Control and Option
-    /// otherwise; a remapped key by its own name.
-    nonisolated static func chordName(key: DictationKey, globeFree: Bool) -> String {
-        switch key {
-        case .fn: globeFree ? "Fn" : "Control and Option"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        }
+    nonisolated static func chordName(
+        key: DictationKey, globeFree: Bool, controlOption: Bool, voiceOverRunning: Bool
+    ) -> String {
+        key == .fn && !globeFree && controlOption && !voiceOverRunning ? "Control and Option" : key.displayName
     }
 }
