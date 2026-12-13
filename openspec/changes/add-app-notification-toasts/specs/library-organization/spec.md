@@ -27,3 +27,23 @@ When any note in a change set has been purged, Undo of that set SHALL report tha
 #### Scenario: Member purged, through the window
 - **WHEN** two notes are tagged `review` from the window, one is deleted now, and Edit › Undo is chosen
 - **THEN** a toast reads "Nothing was undone" with "This change can't be undone because a note in it was erased.", the other note keeps `review`, and Edit › Redo is not offered
+
+### Requirement: Grouped Undo and Redo retain committed changes after a write failure
+
+When a write throws while the Library reverts a grouped Undo or Redo, the Library SHALL stop the group, refresh its state, and show one dismissible toast titled "Undo stopped" or "Redo stopped". The reciprocal command SHALL include only the inverses that committed. If none committed, the Library SHALL remove the empty reciprocal command.
+
+#### Scenario: A later write fails after a member commits
+
+- **WHEN** one member of a grouped Undo or Redo commits and a later member's write throws
+- **THEN** the Library shows the committed change, leaves the failed member and subsequent members untouched, and shows the stopped toast with "Redo is available for the steps Halo completed." or "Undo is available for the steps Halo completed." as appropriate
+- **AND** the reciprocal command reverts only the completed member
+
+#### Scenario: The first write fails
+
+- **WHEN** the first write of a grouped Undo or Redo throws
+- **THEN** the toast reports "This attempt added no Redo command." or "This attempt added no Undo command." as appropriate
+
+#### Scenario: A completed member keeps a newer value
+
+- **WHEN** a member records an inverse while keeping a newer field value and a later member's write throws
+- **THEN** the Library preserves the newer value and the toast reports the reciprocal command's availability
