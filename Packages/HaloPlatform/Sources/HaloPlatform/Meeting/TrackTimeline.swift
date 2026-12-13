@@ -89,6 +89,13 @@ public struct TrackTimeline: Sendable {
         tracks[track]?.position ?? 0
     }
 
+    /// Drops queued samples at or beyond a capture cutoff while keeping everything already taken.
+    mutating func trimPending(_ track: MeetingTrack, at cutoff: Int) {
+        let taken = tracks[track]?.taken ?? 0
+        let trim = position(of: track) - max(taken, cutoff)
+        if trim > 0 { tracks[track]?.pending.removeLast(trim) }
+    }
+
     /// Places `chunk` on `track`. A late chunk is preceded by zeros, recorded as a gap with `reason` when the gap is
     /// longer than the tolerance (nil pads silently, as for an idle tap); an early chunk loses its overlap.
     /// Returns the gap span, if any.

@@ -78,6 +78,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     /// One track's two ordered loops: the journal and the live captions take the same seconds independently, so a
     /// slow caption call never holds a second back from the journal (D6).
     private struct Writer {
+        let start: Int
         let journal: AsyncStream<(samples: [Float], index: Int)>.Continuation
         let journalTask: Task<Void, Never>
         let captions: AsyncStream<(samples: [Float], index: Int)>.Continuation
@@ -97,6 +98,11 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         var end: Int?
     }
 
+    /// Each mic stream keeps its own cutoff after a new stream replaces it.
+    private final class MicInput {
+        var cutoff: Int?
+    }
+
     /// Smoothed dBFS per track for the bar (the dictation meter's smoothing).
     public private(set) var levels: [MeetingTrack: Double] = [
         .me: MicrophoneCapture.floor, .others: MicrophoneCapture.floor,
@@ -111,6 +117,8 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     @ObservationIgnored private var systemRunning = false
     @ObservationIgnored private var consumedSource: ObjectIdentifier?
     @ObservationIgnored private var micTask: Task<Void, Never>?
+    @ObservationIgnored private var micInput: MicInput?
+    @ObservationIgnored private var pendingMicResumes = 0
     @ObservationIgnored private var systemTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var writers: [MeetingTrack: Writer] = [:]
     /// Timeline index from which the Others track is not captured; nil while it is.
@@ -125,6 +133,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     @ObservationIgnored private var started = false
     /// An Others source given while paused: it starts at `resume()`, never while the microphone is stopped.
     @ObservationIgnored private var othersAtResume = false
+    @ObservationIgnored private var stopping = false
     @ObservationIgnored private var stopped = false
     /// Set after `stop()`'s caption wait: a caption update still in flight is dropped.
     @ObservationIgnored private var captionsClosed = false
@@ -168,23 +177,25 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// Takes every whole second up to `hostTime` (never past a pause) and hands it to the sink and the captioner.
     public func process(through hostTime: UInt64) {
-        guard started, !stopped else { return }
+        guard started, !stopping, pendingMicResumes == 0 else { return }
         take(through: timeline.index(at: hostTime))
     }
 
     /// Stops both inputs; the paused time becomes a `paused` gap at `resume()`.
     public func pause() {
-        guard started, !stopped, pausedAt == nil else { return }
-        pausedAt = max(0, timeline.index(at: dependencies.now()))
+        guard started, !stopping, pausedAt == nil else { return }
+        let cutoff = max(0, timeline.index(at: dependencies.now()))
+        pausedAt = cutoff
+        micInput?.cutoff = cutoff
+        for track in MeetingTrack.allCases { timeline.trimPending(track, at: cutoff) }
         dependencies.mic.stopInput()
         if systemRunning { system?.stop() }
     }
 
     /// Starts both inputs again. Throws when the microphone cannot start (the recorder stays paused).
     public func resume() throws {
-        guard let pausedAt, !stopped else { return }
+        guard let pausedAt, !stopping else { return }
         try dependencies.mic.startInput()
-        consumeMic()
         if systemRunning, let system {
             do {
                 try system.start()
@@ -193,21 +204,22 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
             }
         }
         let index = max(pausedAt, timeline.index(at: dependencies.now()))
-        take(through: pausedAt)
         self.pausedAt = nil
-        for gap in timeline.padAll(to: index, reason: .paused) where journals(gap.track) {
+        consumeMic(afterPause: (pausedAt, index))
+        if let gap = timeline.pad(.others, to: index, reason: .paused), journals(.others) {
             onEvent?(.gap(gap))
         }
         if othersAtResume, let system {
             othersAtResume = false
-            startSystem(system)
+            let journalStart = pausedAt / TrackTimeline.sampleRate * TrackTimeline.sampleRate
+            startSystem(system, journalStart: journalStart)
         }
     }
 
     /// Starts the Others track from `source` now (Meeting audio allowed, or In person turned off), or at `resume()`
     /// while paused. The first start opens its journal at that second, with an `othersUnavailable` gap before it.
     public func startOthers(_ source: any SystemAudioSource) {
-        guard started, !stopped, !othersRecording else { return }
+        guard started, !stopping, !othersRecording else { return }
         system = source
         guard pausedAt == nil else {
             othersAtResume = true
@@ -218,6 +230,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// Stops the Others track (In person turned on); it holds zeros from here, reported as `othersUnavailable`.
     public func stopOthers() {
+        guard !stopping else { return }
         othersAtResume = false
         guard systemRunning else { return }
         system?.stop()
@@ -227,7 +240,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// Mutes the Me track for a dictation inside the meeting (D2).
     public func dictation(_ signal: DictationSignal) {
-        guard started, !stopped else { return }
+        guard started, !stopping else { return }
         switch signal {
         case .keyDown(let id, let uptimeNanoseconds):
             guard activeDictations.insert(id).inserted, activeDictations.count == 1 else { return }
@@ -242,12 +255,15 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     /// Stops both inputs, writes the last second (padded to a whole second), reports the open spans and finishes
     /// both journals. Returns when every write has finished.
     public func stop() async {
-        guard started, !stopped else { return }
+        guard started, !stopping else { return }
+        stopping = true
         let now = pausedAt ?? max(0, timeline.index(at: dependencies.now()))
         let end = (now + TrackTimeline.sampleRate - 1) / TrackTimeline.sampleRate * TrackTimeline.sampleRate
+        micInput?.cutoff = now
         dependencies.mic.stopInput()
         if systemRunning { system?.stop() }
         closeDictation(at: now)
+        if pausedAt != nil || pendingMicResumes != 0 { await micTask?.value }
         if writers[.others] != nil, let since = othersMissingSince, now > since {
             onEvent?(.gap(MeetingGap(track: .others, start: since, end: now, reason: .othersUnavailable)))
         }
@@ -278,17 +294,32 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     // MARK: Placement
 
-    private func consumeMic() {
+    private func consumeMic(afterPause pause: (start: Int, end: Int)? = nil) {
+        let previous = micTask
+        let input = MicInput()
+        micInput = input
         let chunks = dependencies.mic.timedChunks()
+        if pause != nil { pendingMicResumes += 1 }
         micTask = Task { [weak self] in
+            if let pause {
+                // Keep the closing stream's pre-pause tail before padding or placing resumed samples.
+                await previous?.value
+                self?.fillMicPause(from: pause.start, to: pause.end)
+            }
             for await chunk in chunks {
                 guard let self else { return }
-                self.place(chunk, on: .me)
+                self.place(chunk, on: .me, before: input.cutoff)
             }
         }
     }
 
-    private func startSystem(_ source: any SystemAudioSource) {
+    private func fillMicPause(from start: Int, to end: Int) {
+        take(through: start)
+        if let gap = timeline.pad(.me, to: end, reason: .paused) { onEvent?(.gap(gap)) }
+        pendingMicResumes -= 1
+    }
+
+    private func startSystem(_ source: any SystemAudioSource, journalStart: Int? = nil) {
         do {
             try source.start()
         } catch {
@@ -298,7 +329,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         systemRunning = true
         let index = max(0, timeline.index(at: dependencies.now()))
         if writers[.others] == nil {
-            writers[.others] = makeWriter(.others, at: timeline.takenThrough)
+            writers[.others] = makeWriter(.others, at: max(timeline.takenThrough, journalStart ?? 0))
         }
         if let since = othersMissingSince, index - since > TrackTimeline.tolerance {
             onEvent?(.gap(MeetingGap(track: .others, start: since, end: index, reason: .othersUnavailable)))
@@ -313,7 +344,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
             Task { [weak self] in
                 for await chunk in chunks {
                     guard let self else { return }
-                    self.place(chunk, on: .others)
+                    self.place(chunk, on: .others, before: self.pausedAt)
                 }
             },
             Task { [weak self] in
@@ -342,10 +373,16 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         if report { onEvent?(.othersUnavailable) }
     }
 
-    private func place(_ chunk: TimedChunk, on track: MeetingTrack) {
+    private func place(_ received: TimedChunk, on track: MeetingTrack, before cutoff: Int?) {
         guard !stopped else { return }
         if track == .others {
-            guard othersRecording else { return }
+            guard othersRecording, !stopping else { return }
+        }
+        var chunk = received
+        if let cutoff {
+            let keep = cutoff - timeline.index(at: chunk.hostTime)
+            guard keep > 0 else { return }
+            if keep < chunk.samples.count { chunk.samples.removeLast(chunk.samples.count - keep) }
         }
         var reason: MeetingGapReason?
         if chunk.discontinuity {
@@ -368,8 +405,13 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         guard var me = taken[.me], !me.isEmpty else { return }
         applyMutes(to: &me, from: start)
         writers[.me]?.yield(me, at: start)
-        guard let othersWriter = writers[.others], let others = taken[.others] else { return }
-        othersWriter.yield(others, at: start)
+        guard let othersWriter = writers[.others], var others = taken[.others] else { return }
+        // A tap granted during Pause can start while Me still drains the pre-pause tail.
+        let othersStart = max(start, othersWriter.start)
+        let skip = othersStart - start
+        guard skip < others.count else { return }
+        if skip > 0 { others.removeFirst(skip) }
+        othersWriter.yield(others, at: othersStart)
         guard othersRecording else { return }
         var offset = 0
         while offset < others.count {
@@ -442,7 +484,8 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
                 }
             }
         }
-        return Writer(journal: journal, journalTask: journalTask, captions: captions, captionTask: captionTask)
+        return Writer(
+            start: index, journal: journal, journalTask: journalTask, captions: captions, captionTask: captionTask)
     }
 
     private func received(_ update: LiveTranscriptUpdate, on track: MeetingTrack) {

@@ -84,6 +84,7 @@ final class HungCaptioner: MeetingCaptioner {
 final class FixtureMic: MeetingMicSource {
     private struct State {
         var continuation: AsyncStream<TimedChunk>.Continuation?
+        var tailOnStop: TimedChunk?
         var starts = 0
         var stops = 0
     }
@@ -97,6 +98,8 @@ final class FixtureMic: MeetingMicSource {
     func stopInput() {
         state.withLock { state in
             state.stops += 1
+            if let tail = state.tailOnStop { state.continuation?.yield(tail) }
+            state.tailOnStop = nil
             state.continuation?.finish()
             state.continuation = nil
         }
@@ -107,6 +110,10 @@ final class FixtureMic: MeetingMicSource {
         state.withLock { $0.continuation = continuation }
         return stream
     }
+
+    func flushOnStop(_ chunk: TimedChunk) { state.withLock { $0.tailOnStop = chunk } }
+
+    func deliver(_ chunk: TimedChunk) { state.withLock { _ = $0.continuation?.yield(chunk) } }
 
     /// Yields `value` in 100 ms chunks from `from` to `to` seconds after `base`.
     func deliver(_ value: Float, from: Double, to: Double, base: UInt64) {
@@ -276,6 +283,80 @@ final class FixtureMic: MeetingMicSource {
         #expect(paused.allSatisfy { $0.start == 80_000 && $0.end == 128_000 })
     }
 
+    enum TailDelivery: CaseIterable { case beforePause, whilePaused, afterResume }
+
+    @Test(arguments: TailDelivery.allCases)
+    func pauseDropsTheMicTailAtTheSampleBoundary(delivery: TailDelivery) async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 5, base: base)
+        system.step(50)
+        try #require(await rig.placed(80_000))
+
+        // A timed reader can finish with its queued partial chunk. The first half precedes the pause.
+        let beforePause = [Float](repeating: 0.375, count: 800)
+        let privateTail = [Float](repeating: -0.875, count: 800)
+        let tail = TimedChunk(samples: beforePause + privateTail, hostTime: rig.at(5))
+        if delivery == .beforePause {
+            mic.deliver(tail)
+            try #require(await rig.placed(81_600, on: [.me]))
+        } else {
+            mic.flushOnStop(tail)
+        }
+        rig.setNow(5.05)
+        rig.recorder.pause()
+        if delivery == .whilePaused {
+            try #require(await rig.placed(80_800, on: [.me]))
+        }
+
+        system.step(30)
+        rig.setNow(8)
+        try rig.recorder.resume()
+        if delivery == .afterResume { rig.recorder.process(through: rig.at(8)) }
+        mic.deliver(0.25, from: 8, to: 10, base: base)
+        system.step(20)
+        try #require(await rig.placed(160_000))
+        rig.setNow(10)
+        rig.recorder.process(through: rig.at(10))
+        await rig.recorder.stop()
+
+        let me = try #require(rig.sink.snapshot.samples[.me])
+        let others = try #require(rig.sink.snapshot.samples[.others])
+        try #require(me.count == 160_000 && others.count == 160_000)
+        #expect(me[..<80_000].allSatisfy { $0 == 0.5 })
+        #expect(me[80_000..<80_800].allSatisfy { $0 == 0.375 }, "The valid pre-pause microphone tail was discarded")
+        #expect(me[80_800..<128_000].allSatisfy { $0 == 0 }, "Paused journal contains microphone samples")
+        #expect(me[128_000...].allSatisfy { $0 == 0.25 })
+        #expect(Array(others[..<80_000]) == Array(repeating: SyntheticSystemAudio.tone, count: 5).flatMap { $0 })
+        #expect(others[80_000..<128_000].allSatisfy { $0 == 0 })
+        #expect(Array(others[128_000...]) == SyntheticSystemAudio.tone + SyntheticSystemAudio.tone)
+        #expect(
+            rig.gaps.filter { $0.track == .me && $0.reason == .paused } == [
+                MeetingGap(track: .me, start: 80_800, end: 128_000, reason: .paused)
+            ])
+    }
+
+    @Test func stoppingWhilePausedKeepsOnlyTheValidMicTail() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let rig = Rig(mic: mic, system: nil, base: base)
+        try rig.recorder.start()
+        let valid = [Float](repeating: 0.375, count: 800)
+        let privateTail = [Float](repeating: -0.875, count: 800)
+        mic.flushOnStop(TimedChunk(samples: valid + privateTail, hostTime: base))
+        rig.setNow(0.05)
+        rig.recorder.pause()
+        await rig.recorder.stop()
+
+        let me = try #require(rig.sink.snapshot.samples[.me])
+        try #require(me.count == 16_000)
+        #expect(me[..<800].allSatisfy { $0 == 0.375 })
+        #expect(me[800...].allSatisfy { $0 == 0 })
+    }
+
     @Test func losingTheOthersTrackKeepsMeRecording() async throws {
         let base = Self.base()
         let mic = FixtureMic()
@@ -337,7 +418,6 @@ final class FixtureMic: MeetingMicSource {
         mic.deliver(0.5, from: 0, to: 5, base: base)
         #expect(await rig.placed(80_000, on: [.me]))
         rig.setNow(5)
-        rig.recorder.process(through: rig.at(5))
         rig.recorder.pause()
         let system = SyntheticSystemAudio(startHostTime: base)
         system.step(80)
@@ -359,9 +439,12 @@ final class FixtureMic: MeetingMicSource {
 
         let state = rig.sink.snapshot
         let begin = try #require(state.begins[.others])
-        #expect(begin >= 80_000)
+        #expect(begin == 80_000)
         #expect(state.finished.contains(.others))
-        #expect(state.samples[.others]?.contains { $0 != 0 } == true)
+        let others = try #require(state.samples[.others])
+        try #require(others.count == 80_000)
+        #expect(others[..<48_000].allSatisfy { $0 == 0 })
+        #expect(Array(others[48_000...]) == SyntheticSystemAudio.tone + SyntheticSystemAudio.tone)
         #expect(rig.gaps.allSatisfy { !($0.track == .others && $0.reason == .paused) })
     }
 
