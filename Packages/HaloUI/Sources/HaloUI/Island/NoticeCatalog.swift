@@ -79,10 +79,12 @@ public enum NoticeCatalog {
             case .erased: detail = "\(subject) can't be \(operation.past) because a note in it was erased."
             case .expired: detail = "\(subject) is too old to \(verb)."
             case .failed:
-                detail =
+                let inverse = operation == .undo ? "Redo" : "Undo"
+                let message =
                     partial
-                    ? "Halo couldn't \(verb) the rest of the change."
-                    : "Halo couldn't \(verb) the change to your library."
+                    ? "\(inverse) is available for the steps Halo completed."
+                    : "This attempt added no \(inverse) command."
+                return operationResult(key: "library.\(verb)", title: "\(operation.rawValue) stopped", detail: message)
             }
             let title = partial ? "Part of this change was \(operation.past)" : "Nothing was \(operation.past)"
             copy = ("library.\(verb)", title, detail)

@@ -53,7 +53,14 @@ Halo SHALL present transient outcomes in toasts and remove their duplicate statu
 
 ### Requirement: Report passive Library and Settings outcomes
 
-Halo SHALL present a dismissible toast for a refused Library write, unavailable or partly applied Undo, and incomplete erasure after a dictation was removed. It SHALL also present a toast for a Dictionary or Snippets import refusal, a zero-addition summary, or a failed save or Undo after its editor has closed. A destructive operation or a retry requiring consent SHALL retain its confirmation.
+Halo SHALL present a dismissible toast for a refused Library write, unavailable or partly applied Undo or Redo, grouped Undo or Redo stopped by a write failure, and incomplete erasure after a dictation was removed. It SHALL also present a toast for a Dictionary or Snippets import refusal, a zero-addition summary, or a failed save or Undo after its editor has closed. A destructive operation or a retry requiring consent SHALL retain its confirmation.
+
+#### Scenario: A grouped Undo or Redo write fails
+
+- **WHEN** one write in a grouped Library Undo or Redo throws
+- **THEN** the group stops, the Library refreshes, and one dismissible toast says "Undo stopped" or "Redo stopped"
+- **AND** the toast says that the reciprocal command is available for the steps Halo completed when any inverse was recorded
+- **AND** the toast says the attempt added no reciprocal command when no inverse was recorded
 
 #### Scenario: An erased dictation still has pending cleanup
 

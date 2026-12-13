@@ -51,6 +51,24 @@ enum NoticeFixtures {
         }
     }
 
+    @Test(arguments: [NoticeCatalog.LibraryOutcome.Revert.undo, .redo], [false, true])
+    func stoppedLibraryRevertReportsTheReciprocalCommand(
+        operation: NoticeCatalog.LibraryOutcome.Revert, hasInverse: Bool
+    ) {
+        let notice = NoticeCatalog.library(.revertUnavailable(operation, .failed, partial: hasInverse))
+        let inverse = operation == .undo ? "Redo" : "Undo"
+        let detail =
+            hasInverse
+            ? "\(inverse) is available for the steps Halo completed."
+            : "This attempt added no \(inverse) command."
+        #expect(notice.key == "library.\(operation.rawValue.lowercased())")
+        #expect(notice.title == "\(operation.rawValue) stopped")
+        #expect(notice.detail == detail)
+        #expect(notice.announce.text == "\(operation.rawValue) stopped \(detail)")
+        #expect(notice.action == nil)
+        #expect(notice.home == .none)
+    }
+
     @Test func passwordFieldNoticeNeverOffersPaste() {
         let d9 = NoticeCatalog.d9()
         #expect(d9.action == nil)

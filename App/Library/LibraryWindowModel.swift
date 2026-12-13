@@ -549,8 +549,8 @@ final class LibraryWindowModel {
     }
 
     /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
-    /// expired) or a field kept because it changed later is reported by the toast owner, and when nothing was recorded the
-    /// inverse registration is removed, so Redo never offers a step that does nothing.
+    /// expired) or a field kept because it changed later is reported by the toast owner. A thrown write stops
+    /// the group and keeps committed inverses. When nothing was recorded, the empty inverse is removed.
     private func revert(name: String, _ pending: @escaping @MainActor () async -> [String]) {
         let store = self.store
         let operation: NoticeCatalog.LibraryOutcome.Revert = undoManager()?.isRedoing == true ? .redo : .undo

@@ -402,6 +402,149 @@ import Testing
         try await waitUntil { model.state.snapshot.notes.map(\.id) == [note] }
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func groupedUndoOrRedoStopsAtAThrownWrite(isRedo: Bool, partiallyApplied: Bool) async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = LibraryFixtures.now
+        let untouched = try await store.insertNote(title: "Untouched fixture", body: "", createdAt: now)
+        let blocked = try await store.insertNote(title: "Blocked fixture", body: "", createdAt: now)
+        let completed = try await store.insertNote(title: "Completed fixture", body: "", createdAt: now)
+        let allNotes: Set<String> = [untouched, blocked, completed]
+        let model = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model)
+        let window = try #require(controller.window as? ToastContentWindow)
+        let undo = try #require(window.undoManager)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(keyWindow: { window })
+        defer {
+            window.close()
+            withExtendedLifetime(router) {}
+        }
+        center.toast = router
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        await model.storeOpened()
+
+        // Undo processes the original group in reverse. Its inverse reverses that order again on Redo.
+        let revertOrder = partiallyApplied ? [completed, blocked, untouched] : [blocked, completed, untouched]
+        model.moveToTrash(isRedo ? revertOrder : Array(revertOrder.reversed()))
+        try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == allNotes }
+        if isRedo {
+            undo.undo()
+            try await waitUntil { undo.canRedo && Set(model.state.snapshot.notes.map(\.id)) == allNotes }
+        }
+
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER refuse_grouped_revert BEFORE UPDATE OF trashed_at ON note
+                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS \(isRedo ? "NOT " : "")NULL
+                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                    """)
+        }
+        if isRedo { undo.redo() } else { undo.undo() }
+
+        let changed: Set<String> = partiallyApplied ? [completed] : []
+        let expectedTrash = isRedo ? changed : allNotes.subtracting(changed)
+        let expectedNotes = allNotes.subtracting(expectedTrash)
+        try await waitUntil {
+            Set(model.state.trash.map(\.id)) == expectedTrash
+                && Set(model.state.snapshot.notes.map(\.id)) == expectedNotes
+                && !announcements.isEmpty
+        }
+        let shown = try #require(center.queue.visible)
+        let title = isRedo ? "Redo stopped" : "Undo stopped"
+        #expect(shown.notice.title == title)
+        #expect(shown.notice.action == nil)
+        #expect(window.toastPresentation.item != nil)
+        #expect(model.state.alert == nil)
+        let inverse = isRedo ? "Undo" : "Redo"
+        let message =
+            partiallyApplied
+            ? "\(inverse) is available for the steps Halo completed."
+            : "This attempt added no \(inverse) command."
+        #expect(shown.notice.detail == message)
+        #expect(announcements == ["\(title) \(message)"])
+        #expect(Set(try await store.trashRows().map(\.id)) == expectedTrash)
+        #expect(Set(try await store.libraryRows(.note).map(\.id)) == expectedNotes)
+        let inverseAvailable = isRedo ? undo.canUndo : undo.canRedo
+        try #require(inverseAvailable == partiallyApplied)
+        center.closeCard(presentationID: shown.presentationID, surface: shown.surface)
+        #expect(window.toastPresentation.item == nil)
+        if partiallyApplied {
+            // Remove the failure injection before exercising the reciprocal action.
+            try await store.withWrite { db in try db.execute(sql: "DROP TRIGGER refuse_grouped_revert") }
+            if isRedo { undo.undo() } else { undo.redo() }
+            let originalTrash = isRedo ? Set<String>() : allNotes
+            try await waitUntil { Set(model.state.trash.map(\.id)) == originalTrash }
+            #expect(Set(try await store.trashRows().map(\.id)) == originalTrash)
+            #expect(Set(model.state.snapshot.notes.map(\.id)) == allNotes.subtracting(originalTrash))
+            #expect(window.toastPresentation.item == nil)
+            #expect(model.state.alert == nil)
+            #expect(announcements.count == 1)
+        }
+        await store.close()
+    }
+
+    @Test func groupedUndoReportsRedoAfterKeepingAnAlreadyRestoredNote() async throws {
+        let fixture = try await LibraryTestStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = LibraryFixtures.now
+        let blocked = try await store.insertNote(title: "Blocked fixture", body: "", createdAt: now)
+        let kept = try await store.insertNote(title: "Kept fixture", body: "", createdAt: now)
+        let model = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        let controller = MainWindowController(model: model)
+        let window = try #require(controller.window as? ToastContentWindow)
+        let undo = try #require(window.undoManager)
+        var announcements: [String] = []
+        let center = NoticeCenter(
+            .init(clock: { 10 }, announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
+        let router = AppNotificationToasts(keyWindow: { window })
+        defer {
+            window.close()
+            withExtendedLifetime(router) {}
+        }
+        center.toast = router
+        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
+        await model.storeOpened()
+
+        model.moveToTrash([blocked, kept])
+        try await waitUntil { undo.canUndo && Set(model.state.trash.map(\.id)) == [blocked, kept] }
+        try await store.restoreNote(id: kept, at: now)
+        await model.reload()
+        #expect(model.state.snapshot.notes.map(\.id) == [kept])
+        #expect(model.state.trash.map(\.id) == [blocked])
+
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TEMP TRIGGER refuse_grouped_revert BEFORE UPDATE OF trashed_at ON note
+                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS NULL
+                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
+                    """)
+        }
+        undo.undo()
+        try await waitUntil { !announcements.isEmpty }
+        let shown = try #require(center.queue.visible)
+        #expect(shown.notice.title == "Undo stopped")
+        #expect(shown.notice.detail == "Redo is available for the steps Halo completed.")
+        #expect(announcements == ["Undo stopped Redo is available for the steps Halo completed."])
+        #expect(window.toastPresentation.item != nil)
+        #expect(model.state.alert == nil)
+        #expect(undo.canRedo && undo.redoActionName == "Move to Trash")
+        #expect(model.state.snapshot.notes.map(\.id) == [kept])
+        #expect(model.state.trash.map(\.id) == [blocked])
+        #expect(try await store.libraryRows(.note).map(\.id) == [kept])
+        #expect(try await store.trashRows().map(\.id) == [blocked])
+        await store.close()
+    }
+
     @Test func staleTrashConfirmationReloadsAndKeepsTheRestoredNote() async throws {
         let keys = MemoryKeyStore()
         let fixture = try await LibraryTestStore(keys: keys)
@@ -562,40 +705,6 @@ import Testing
         undo.redo()
         try await waitUntil { try await store.store.trashRows().map(\.id) == [surviving] }
         #expect(outcomes.count == 1)
-    }
-
-    @Test func thrownGroupedUndoPreservesOnlyTheCommittedInverse() async throws {
-        let store = try await LibraryTestStore()
-        defer { store.remove() }
-        let blocked = try await store.store.insertNote(
-            title: "Blocked fixture", body: "", createdAt: LibraryFixtures.now)
-        let restored = try await store.store.insertNote(
-            title: "Restored fixture", body: "", createdAt: LibraryFixtures.now)
-        let (model, undo) = await notesModel(store)
-        var announcements: [String] = []
-        let center = NoticeCenter(
-            .init(announce: { announcements.append($0.text) }, defaults: LibraryTestStore.defaults()))
-        model.host.postOutcome = { center.post(NoticeCatalog.library($0)) }
-        model.moveToTrash([blocked, restored])
-        try await waitUntil { undo.canUndo }
-        try await store.store.withWrite { db in
-            try db.execute(
-                sql: """
-                    CREATE TEMP TRIGGER refuse_fixture_restore BEFORE UPDATE OF trashed_at ON note
-                    WHEN OLD.title = 'Blocked fixture' AND NEW.trashed_at IS NULL
-                    BEGIN SELECT RAISE(ABORT, 'fixture failure'); END
-                    """)
-        }
-
-        undo.undo()
-        try await waitUntil { !announcements.isEmpty }
-        #expect(announcements == ["Part of this change was undone Halo couldn't undo the rest of the change."])
-        #expect(try await store.store.trashRows().map(\.id) == [blocked])
-        #expect(try await store.store.libraryRows(.note).map(\.id) == [restored])
-        #expect(undo.canRedo)
-        undo.redo()
-        try await waitUntil { try await Set(store.store.trashRows().map(\.id)) == [blocked, restored] }
-        #expect(announcements.count == 1)
     }
 
     @Test func redoOfPurgedNoteReportsRedoAndLeavesNoUndo() async throws {
