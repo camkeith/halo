@@ -237,6 +237,8 @@ public struct ShortcutsStepState: Sendable, Equatable {
         return false
     }
 
+    public var offersControlOptionFix: Bool { offersGlobeFix && !voiceOver }
+
     // MARK: Plate stage (D6)
 
     /// The instructed key's caps above the bar.

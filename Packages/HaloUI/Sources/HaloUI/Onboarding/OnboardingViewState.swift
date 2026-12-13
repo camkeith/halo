@@ -393,6 +393,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     /// The name of the key Halo tells the user to press (add-onboarding-shortcuts D20): "Fn", "Right Option",
     /// "Right Command" or "Control and Option".
     public var dictationKey: String
+    public var dictationKeyBlockedByVoiceOver: Bool
     /// The Microphone step's picker (add-dictation D12); no devices hides it.
     public var microphoneChoice: MicrophoneChoice
     public var ledger: [LedgerRow]
@@ -431,6 +432,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         anywherePhase: AnywherePhase = .ready,
         anywhereDone: Bool = false,
         dictationKey: String = "Fn",
+        dictationKeyBlockedByVoiceOver: Bool = false,
         microphoneChoice: MicrophoneChoice = MicrophoneChoice(),
         ledger: [LedgerRow] = [],
         modelDownloadsOffline: Bool = false,
@@ -461,6 +463,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.anywherePhase = anywherePhase
         self.anywhereDone = anywhereDone
         self.dictationKey = dictationKey
+        self.dictationKeyBlockedByVoiceOver = dictationKeyBlockedByVoiceOver
         self.microphoneChoice = microphoneChoice
         self.ledger = ledger
         self.modelDownloadsOffline = modelDownloadsOffline
@@ -553,7 +556,8 @@ public struct OnboardingViewState: Sendable, Equatable {
 
     /// The hotkey step's object (add-onboarding-shortcuts D19): "the Right Option key", or "Control and Option".
     private var hotkeyObject: String {
-        keyName == "Control and Option" ? keyName : "the \(keyName) key"
+        if dictationKeyBlockedByVoiceOver { return "dictation shortcuts" }
+        return keyName == "Control and Option" ? keyName : "the \(keyName) key"
     }
 
     public var headline: String {
@@ -582,6 +586,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
+            if dictationKeyBlockedByVoiceOver { return "Try dictation here." }
             return "Hold \(keyName) and say hello."
         case .shortcuts:
             return "Your shortcuts."
@@ -589,9 +594,12 @@ public struct OnboardingViewState: Sendable, Equatable {
             switch anywherePhase {
             case .typed(let app, _, _): return "Typed into \(app)."
             case .copied(let app): return "Copied for \(app)."
-            case .hotkeyOff: return "Let Halo notice the \(keyNoun)."
+            case .hotkeyOff:
+                return dictationKeyBlockedByVoiceOver
+                    ? "Let Halo notice dictation shortcuts." : "Let Halo notice the \(keyNoun)."
             case .notNoticed: return "Halo didn't notice the \(keyNoun)."
             case .microphoneNeeded: return "Halo can't hear you yet."
+            case .ready where dictationKeyBlockedByVoiceOver: return "VoiceOver uses Control and Option."
             case .ready, .listening, .writing, .message, .waitingForModel: return "Now try it in any app."
             }
         case .complete:
@@ -628,6 +636,9 @@ public struct OnboardingViewState: Sendable, Equatable {
             }
         case .hotkey:
             if permission == .granted { return nil }
+            if dictationKeyBlockedByVoiceOver {
+                return "Input Monitoring lets Halo listen for dictation shortcuts. VoiceOver uses Control and Option."
+            }
             return protectionOverride
                 ? "Input Monitoring lets Halo start dictation when you hold \(keyName) in any app."
                 : "Typing is off, so Halo needs Input Monitoring to notice when you hold \(keyName) in other apps."
@@ -638,12 +649,18 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .waitingForModel(let reason): return reason.line
             case .message(let message): return message
             case .result: return nil
+            case .ready where dictationKeyBlockedByVoiceOver:
+                return "VoiceOver uses Control and Option. Activate Hold to Talk to start, then activate Stop."
             case .ready, .listening, .writing: return "Halo writes what you say right here, on this Mac, and times it."
             }
         case .shortcuts:
             return nil
         case .anywhere:
             switch anywherePhase {
+            case .ready where dictationKeyBlockedByVoiceOver:
+                return anywhereDone
+                    ? "Choose another key in Halo Settings › Dictation."
+                    : "Skip this test and choose another key in Halo Settings › Dictation."
             case .ready:
                 return
                     "Click into a text field in another app, like Notes or Mail. Hold \(keyName), speak, and let go. "
@@ -654,11 +671,18 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .copied:
                 return "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
             case .message(let message): return message.text(key: keyName)
-            case .hotkeyOff, .notNoticed: return "To start dictation in other apps, Halo needs Input Monitoring."
+            case .hotkeyOff, .notNoticed:
+                if dictationKeyBlockedByVoiceOver {
+                    return "Halo needs Input Monitoring to listen for shortcuts. VoiceOver uses Control and Option."
+                }
+                return "To start dictation in other apps, Halo needs Input Monitoring."
             case .microphoneNeeded: return "To type what you say in other apps, Halo needs the microphone."
             case .waitingForModel(let reason): return reason.line
             }
         case .complete:
+            if dictationKeyBlockedByVoiceOver {
+                return "VoiceOver uses Control and Option. Choose another key in Halo Settings › Dictation."
+            }
             return "Here's what's set up on this Mac. Diagnostics shows each of these and how to fix it."
         }
     }
@@ -680,10 +704,12 @@ public struct OnboardingViewState: Sendable, Equatable {
                     + "or what you type."
             }
         case .hotkey:
-            return permission == .granted ? nil : Self.modifiersOnlyLine(key: keyName)
+            guard permission != .granted, !dictationKeyBlockedByVoiceOver else { return nil }
+            return Self.modifiersOnlyLine(key: keyName)
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return microphoneDoesLine
+            case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
                 // The key is chosen on the next step (add-onboarding-shortcuts D1); Try it uses the stored one.
                 return "Or click the button to start and click again to stop."
@@ -693,9 +719,11 @@ public struct OnboardingViewState: Sendable, Equatable {
             return nil
         case .anywhere:
             switch anywherePhase {
+            case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
                 return "Halo types only while you hold its key, into the field you're in. It never records your screen."
-            case .hotkeyOff, .notNoticed: return Self.modifiersOnlyLine(key: keyName)
+            case .hotkeyOff, .notNoticed:
+                return dictationKeyBlockedByVoiceOver ? nil : Self.modifiersOnlyLine(key: keyName)
             case .microphoneNeeded: return microphoneDoesLine
             default: return nil
             }
@@ -926,7 +954,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             return []
         case .anywhere:
             switch anywherePhase {
-            case .ready: return [.openPracticeNote]
+            case .ready: return dictationKeyBlockedByVoiceOver ? [] : [.openPracticeNote]
             case .listening, .writing, .waitingForModel(.loading), .waitingForModel(.downloading): return []
             case .typed, .message: return [.tryAgain]
             case .copied: return [.allowTyping]

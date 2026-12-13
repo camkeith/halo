@@ -40,7 +40,7 @@ struct ShortcutsStepBody: View {
             if let line = step.keyConflictLine {
                 KeyConflictBlock(
                     line: line, guideLines: step.keyConflictGuideLines, offersGlobeFix: step.offersGlobeFix,
-                    actions: actions)
+                    offersControlOptionFix: step.offersControlOptionFix, actions: actions)
             }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(step.rows) { row in
@@ -107,6 +107,7 @@ private struct KeyConflictBlock: View {
     let line: String
     let guideLines: [String]
     let offersGlobeFix: Bool
+    let offersControlOptionFix: Bool
     let actions: ShortcutsStepActions
 
     var body: some View {
@@ -124,8 +125,10 @@ private struct KeyConflictBlock: View {
             }
             if offersGlobeFix {
                 HStack(spacing: HaloTokens.Spacing.sm) {
-                    Button(ShortcutsStepState.useControlOptionTitle) { actions.useControlOption() }
-                        .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    if offersControlOptionFix {
+                        Button(ShortcutsStepState.useControlOptionTitle) { actions.useControlOption() }
+                            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    }
                     Button(OnboardingButton.openKeyboardSettings.title) { actions.openKeyboardSettings() }
                         .buttonStyle(HaloButtonStyle(.secondary, size: .small))
                 }

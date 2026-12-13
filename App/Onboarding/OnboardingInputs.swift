@@ -38,6 +38,7 @@ struct OnboardingInputs: Equatable {
     var anywhereResult: AnywhereStep.Result?
     /// The key Halo tells the user to press (add-onboarding-shortcuts D20), `DictationSettings.instructedKey`.
     var dictationKey: DictationKey = .fn
+    var voiceOver = false
     /// The input devices for the Microphone step's picker; nil hides it.
     var environment: InputEnvironment?
     var microphone: MicrophoneSelection = .automatic
@@ -55,6 +56,8 @@ struct OnboardingInputs: Equatable {
     var sheet: ShortcutSheet?
     /// The Shortcuts step's live values; nil off the step.
     var shortcuts: ShortcutsInputs?
+
+    var dictationKeyBlockedByVoiceOver: Bool { voiceOver && dictationKey == .controlOption }
 }
 
 /// The Shortcuts step's live values (add-onboarding-shortcuts D3, D5 to D8): the stored key, the practice's keys,
@@ -104,6 +107,7 @@ extension OnboardingModel {
             anywherePhase: anywherePhase(inputs),
             anywhereDone: inputs.anywhereResult != nil,
             dictationKey: inputs.dictationKey.displayName,
+            dictationKeyBlockedByVoiceOver: inputs.dictationKeyBlockedByVoiceOver,
             microphoneChoice: microphoneChoice(inputs, resolution: resolution),
             ledger: inputs.ledger,
             modelDownloadsOffline: inputs.modelDownloadsOffline,
@@ -181,6 +185,7 @@ extension OnboardingModel {
         case .denied, .restricted: return .microphoneNeeded(denied: true)
         }
         if let wait = inputs.anywhereWait { return .waitingForModel(wait) }
+        if phase == .notNoticed && inputs.dictationKeyBlockedByVoiceOver { return .ready }
         return phase
     }
 
@@ -280,10 +285,15 @@ extension OnboardingModel {
             case .notGranted: CompletionRow(name: "Typing", value: "Clipboard only", kind: .status(typingOff))
             }
         let listenerOff: HealthStatus = inputs.skipped.contains(.hotkey) ? .info : .attention
-        let shortcuts =
-            report.hotkeyReady
-            ? CompletionRow(name: ShortcutsSummary.title, value: "Ready", kind: .shortcuts(.ready))
-            : CompletionRow(name: ShortcutsSummary.title, value: "Off", kind: .shortcuts(listenerOff))
+        let shortcuts: CompletionRow
+        if !report.hotkeyReady {
+            shortcuts = CompletionRow(name: ShortcutsSummary.title, value: "Off", kind: .shortcuts(listenerOff))
+        } else if inputs.dictationKeyBlockedByVoiceOver {
+            shortcuts = CompletionRow(
+                name: ShortcutsSummary.title, value: "VoiceOver conflict", kind: .shortcuts(.attention))
+        } else {
+            shortcuts = CompletionRow(name: ShortcutsSummary.title, value: "Ready", kind: .shortcuts(.ready))
+        }
         let fastest = inputs.fastestTest.map {
             CompletionRow(name: "Fastest test", value: String(format: "%.2f s", $0), kind: .figure)
         }

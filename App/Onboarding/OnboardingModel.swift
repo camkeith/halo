@@ -48,7 +48,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private(set) var practice: ShortcutPractice!
     /// The Shortcuts step's chord conflicts, read on entry, on activation and after a recorder change (D7).
     private var shortcutConflicts: [ShortcutAction: ShortcutConflict] = [:]
-    /// VoiceOver, read on entry and on activation (D7 rule 2).
+    /// VoiceOver, read while setup is visible (add-onboarding-shortcuts D7).
     private var voiceOver = false
     /// The action whose recorder is open on the Shortcuts step (D8).
     private var recording: ShortcutAction?
@@ -221,7 +221,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
-            dictationKey: dictation.settings.instructedKey(globeActs: globeActs), environment: environment,
+            dictationKey: dictation.settings.instructedKey(globeActs: globeActs),
+            voiceOver: voiceOver, environment: environment,
             microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
             ledger: ledger, modelDownloadsOffline: installs.isOffline,
             recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true,
@@ -566,6 +567,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// advance for a step that is already granted.
     private func startStep() {
         guard visible else { return }
+        refreshVoiceOver()
         switch step {
         case .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere:
             if liveToken == nil { liveToken = monitor.beginLive() }
@@ -691,6 +693,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Halo came back. After it opened the typing or Input Monitoring pane, a check still off `staleDelay` later
     /// offers Quit and Reopen (D5 "Known caches"). The Microphone check is live, so it never does.
     func applicationDidBecomeActive() {
+        refreshVoiceOver()
         activityChanged()
         if visible, step == .shortcuts {
             // The Globe key, VoiceOver or another app's chord may have changed while Halo was away (D7).
@@ -900,9 +903,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         dictation.suspendShortcuts(false)
     }
 
+    func refreshVoiceOver() {
+        voiceOver = dictation.voiceOver()
+    }
+
     /// Reads VoiceOver and the chord conflicts again, logging each conflict the step now shows (D7, D16).
     private func readShortcutConditions() {
-        voiceOver = dictation.voiceOver()
+        refreshVoiceOver()
         let conflicts = dictation.shortcutConflicts()
         if conflicts != shortcutConflicts { shortcutConflicts = conflicts }
         practice.reload(lookup: dictation.lookup(), settings: dictation.settings)

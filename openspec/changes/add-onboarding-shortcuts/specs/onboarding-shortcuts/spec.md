@@ -172,11 +172,11 @@ Practice SHALL NOT start the microphone, open a speech session, write a dictatio
 
 ### Requirement: Globe key conflict
 
-While the key is Fn and the Globe key is set to anything but Do Nothing, the step SHALL show the conflict with the System Settings paths "Keyboard › Press 🌐 key to › Do Nothing" and the Dictation shortcut path, an Open Keyboard Settings control, and a Use Control and Option control that switches the key in one click. The check SHALL run on entry and again when Halo becomes active.
+While the key is Fn and the Globe key is set to anything but Do Nothing, the step SHALL show the conflict with the System Settings paths "Keyboard › Press 🌐 key to › Do Nothing" and the Dictation shortcut path, an Open Keyboard Settings control, and, when VoiceOver is off, a Use Control and Option control that switches the key in one click. The check SHALL run on entry and again when Halo becomes active.
 
 #### Scenario: Globe key opens Emoji
 - **WHEN** the key is Fn and the Globe key is set to Emoji & Symbols
-- **THEN** the step shows "Your Globe key opens Emoji & Symbols." with the two System Settings paths, Open Keyboard Settings, and Use Control and Option
+- **THEN** the step shows "Your Globe key opens Emoji & Symbols." with the two System Settings paths and Open Keyboard Settings, with Use Control and Option available while VoiceOver is off
 
 #### Scenario: One click around the Globe key
 - **WHEN** the user activates Use Control and Option
@@ -268,8 +268,16 @@ The Complete step SHALL show a compact "Your shortcuts" block in place of the li
 
 ### Requirement: One key named everywhere
 
-Try it, the Shortcuts step's practice list, Any app, Complete, the menu bar menu, the Keyboard Shortcuts window, Diagnostics and the hotkey step SHALL name the same key: Control and Option when the stored key is Fn, the fallback chord is on and the Globe key does something; otherwise the stored key. When the selected card differs from that key, the Globe conflict SHALL be showing.
+Try it, the Shortcuts step's practice list, Any app, Complete, the menu bar menu, the Keyboard Shortcuts window, Diagnostics and the hotkey step SHALL name the same key when giving dictation instructions: Control and Option when the stored key is Fn, the fallback chord is on and the Globe key does something; otherwise the stored key. When the selected card differs from that key, the Globe conflict SHALL be showing.
 
 #### Scenario: Globe opens Emoji and the user moves on
-- **WHEN** the stored key is Fn, the fallback chord is on, the Globe key opens Emoji & Symbols, and the user presses Continue on the Shortcuts step without acting on the conflict
+- **WHEN** the stored key is Fn, the fallback chord is on, the Globe key opens Emoji & Symbols, VoiceOver is off, and the user presses Continue on the Shortcuts step without acting on the conflict
 - **THEN** Any app, Complete, the menu subtitle and the Keyboard Shortcuts window all name Control and Option
+
+### Requirement: Recovery when VoiceOver reserves the shortcut
+
+When VoiceOver reserves the instructed chord, Any app SHALL explain the conflict and keep Skip available when ready. A missed key event alone SHALL NOT trigger Input Monitoring recovery. Actual permission and readiness requirements still apply. When the listener is ready, Complete SHALL show the conflict instead of Ready. Complete SHALL explain how to choose another key in Halo Settings. These steps SHALL preserve the stored key.
+
+#### Scenario: The user keeps a shortcut reserved by VoiceOver
+- **WHEN** VoiceOver is running and the user keeps Control and Option on the Shortcuts step
+- **THEN** Any app explains the conflict and can be skipped, Complete explains how to choose another key, and neither rewrites the preference

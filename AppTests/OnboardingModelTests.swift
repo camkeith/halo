@@ -1294,6 +1294,40 @@ import Testing
         #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
     }
 
+    @Test func voiceOverConflictKeepsAccessiblePracticeAndLetsTheUserChooseAnotherKey() async throws {
+        let harness = Harness(
+            step: .tryIt, configure: { $0.trusted = true },
+            prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) },
+            configureDictation: { dictation, settings in
+                dictation.voiceOver = true
+                settings.key = .controlOption
+            })
+        defer { harness.cleanUp() }
+
+        try #require(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.model.state.headline == "Try dictation here.")
+        #expect(harness.model.state.primaryButton == .holdToTalk)
+        #expect(harness.model.state.paragraph?.contains("Activate Hold to Talk") == true)
+        harness.model.actions.toggleRecording()
+        guard case .listening(_, _, let handsFree) = harness.model.state.tryPhase else {
+            Issue.record("The accessible Hold to Talk action did not start recording")
+            return
+        }
+        #expect(handsFree)
+        #expect(harness.progress.defaults.string(forKey: DictationSettings.Key.key) == "controlOption")
+        harness.model.actions.cancelRecording()
+        harness.model.actions.perform(.skip, asPrimary: false)
+
+        #expect(harness.model.state.currentStep == .shortcuts)
+        #expect(try #require(harness.model.state.shortcuts).keyConflict == .voiceOver)
+        #expect(harness.settings.key == .controlOption)
+        harness.model.actions.shortcuts.chooseKey(.rightOption)
+        harness.model.actions.primary()
+        #expect(harness.settings.key == .rightOption)
+        #expect(harness.model.state.currentStep == .anywhere)
+        #expect(harness.model.state.paragraph?.contains("Hold Right Option") == true)
+    }
+
     // MARK: Language and suspension (add-dictation D12, task 11.3)
 
     /// A German system with no stored language: entering Try it stores `de`, which later dictations use.

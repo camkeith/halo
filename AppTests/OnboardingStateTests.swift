@@ -119,6 +119,61 @@ import Testing
         #expect(OnboardingModel.makeState(F.microphoneGranted).bluetoothLine == nil)
     }
 
+    @Test func reservedVoiceOverChordKeepsRealPermissionRecovery() {
+        var inputs = F.anywhereNotNoticed
+        inputs.dictationKey = .controlOption
+        inputs.voiceOver = true
+        let ready = OnboardingModel.makeState(inputs)
+        #expect(ready.headline == "VoiceOver uses Control and Option.")
+        #expect(ready.primaryButton == .skip)
+        #expect(ready.secondaryButtons.isEmpty)
+        #expect(ready.permissionName == nil)
+        #expect(ready.guideLines.isEmpty)
+        #expect(ready.paragraph?.contains("Halo Settings › Dictation") == true)
+
+        inputs.report = F.anywhereHotkeyOff.report
+        let blocked = OnboardingModel.makeState(inputs)
+        #expect(blocked.anywherePhase == .hotkeyOff)
+        #expect(blocked.permissionName == "Input Monitoring")
+        #expect(blocked.primaryButton == .openSystemSettings)
+        #expect(!blocked.guideLines.isEmpty)
+    }
+
+    @Test func hotkeyPermissionRemainsSeparateFromVoiceOverReservation() {
+        var inputs = F.hotkeyMacOS273
+        inputs.dictationKey = .controlOption
+        inputs.voiceOver = true
+        let state = OnboardingModel.makeState(inputs)
+        #expect(state.headline == "Let Halo notice dictation shortcuts.")
+        #expect(state.permissionName == "Input Monitoring")
+        #expect(state.primaryButton == .openSystemSettings)
+        #expect(state.paragraph?.contains("VoiceOver uses Control and Option") == true)
+    }
+
+    @Test func completeReportsReservedChordAndKeepsPreviouslyStoredKeyCaps() throws {
+        var inputs = F.complete
+        inputs.dictationKey = .controlOption
+        inputs.voiceOver = true
+        inputs.sheet = F.sheet(key: .controlOption)
+        let state = OnboardingModel.makeState(inputs)
+        let summary = try #require(state.shortcutsSummary)
+        #expect(summary.cells.first?.status == .attention)
+        #expect(summary.cells.first?.statusText == "VoiceOver conflict")
+        #expect(summary.cells.first?.caps.map(\.label) == ["control", "option"])
+        #expect(state.paragraph?.contains("Halo Settings › Dictation") == true)
+    }
+
+    @Test func globeKeyboardFixRemainsAvailableWhileVoiceOverOwnsTheChord() throws {
+        var inputs = F.shortcutsGlobe
+        let regular = try #require(OnboardingModel.makeState(inputs).shortcuts)
+        #expect(regular.offersGlobeFix)
+        #expect(regular.offersControlOptionFix)
+        inputs.shortcuts?.voiceOver = true
+        let reserved = try #require(OnboardingModel.makeState(inputs).shortcuts)
+        #expect(reserved.offersGlobeFix)
+        #expect(!reserved.offersControlOptionFix)
+    }
+
     /// Complete's "Your shortcuts" block replaces the listener's "Fn key" row (add-onboarding-shortcuts D9): the
     /// hold (or tap) cell carries the listener's Ready or Off, and the lock cell follows the key.
     @Test func completeShortcutsBlockFollowsTheKey() throws {

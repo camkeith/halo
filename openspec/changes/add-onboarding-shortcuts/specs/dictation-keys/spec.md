@@ -44,7 +44,7 @@ While the key is Control and Option, the "also start dictation" fallback SHALL r
 
 ### Requirement: Diagnostics and the hotkey step follow the key
 
-Diagnostics' hotkey row and its consequence, and the onboarding hotkey step's headline, SHALL name the key Halo tells the user to press. Diagnostics SHALL show the Globe key as needing attention only while that key is Fn.
+Diagnostics' hotkey row and its consequence, and the onboarding hotkey step's headline, SHALL name the key Halo tells the user to press. Diagnostics SHALL show the Globe key as needing attention only while that key is Fn. While VoiceOver reserves the instructed Control and Option chord, the onboarding hotkey step SHALL describe listener permission without promising that the chord will start dictation.
 
 #### Scenario: Diagnostics with Control and Option
 - **WHEN** the key is Control and Option and the Globe key opens Emoji & Symbols
@@ -60,7 +60,7 @@ When no dictation key was ever stored, onboarding SHALL store a starting key bef
 
 #### Scenario: Globe key opens Emoji on a first run
 - **WHEN** no key is stored and the Globe key opens Emoji & Symbols
-- **THEN** the stored key becomes Control and Option and Try it reads "Hold Control and Option and say hello."
+- **THEN** the stored key becomes Control and Option and Try it reads "Hold Control and Option and say hello." when VoiceOver is off
 
 #### Scenario: Third-party keyboard only
 - **WHEN** no key is stored, the Globe key is Do Nothing, and the only keyboard is a non-Apple external keyboard
@@ -76,7 +76,7 @@ When no dictation key was ever stored, onboarding SHALL store a starting key bef
 
 ### Requirement: Try it follows the stored key
 
-Try it's in-window key handling SHALL use the stored dictation key, the fallback chord setting and the VoiceOver state. Its headline SHALL name the instructed key: Control and Option when Fn is stored, the fallback is on and the Globe key does something; otherwise the stored key.
+Try it's in-window key handling SHALL use the stored dictation key, the fallback chord setting and the VoiceOver state. When available, its headline SHALL name the instructed key: Control and Option when Fn is stored, the fallback is on and the Globe key does something; otherwise the stored key. If VoiceOver blocks the instructed chord, the step SHALL guide users to the existing Hold to Talk control when the test is ready and keep Skip available. It SHALL NOT change the stored key.
 
 #### Scenario: Right Option on a second run
 - **WHEN** the stored key is Right Option and Try it shows
@@ -89,3 +89,7 @@ Try it's in-window key handling SHALL use the stored dictation key, the fallback
 #### Scenario: Fn with an acting Globe key and the fallback off
 - **WHEN** the stored key is Fn, the Globe key opens Emoji & Symbols, and the fallback is off
 - **THEN** the headline reads "Hold Fn and say hello."
+
+#### Scenario: VoiceOver reserves the instructed chord
+- **WHEN** Try it is ready, the instructed key is Control and Option, and VoiceOver is running
+- **THEN** the step explains the conflict and offers Hold to Talk and Skip, and activating Hold to Talk records without changing the stored key

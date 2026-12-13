@@ -124,9 +124,12 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
 /// Renders the model's state; observation re-renders it when the model or the health report changes.
 struct OnboardingHost: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
     let model: OnboardingModel
 
     var body: some View {
         OnboardingView(state: model.state, actions: model.actions)
+            .onChange(of: voiceOverEnabled) { model.refreshVoiceOver() }
     }
 }
