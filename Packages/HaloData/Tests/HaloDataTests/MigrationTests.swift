@@ -229,6 +229,28 @@ import Testing
         await store.close()
     }
 
+    /// The v1 train registers v6-ask before v6-meeting-capture. A library that applied the meeting migration before
+    /// the earlier one was registered still gets it at the next migrate: GRDB runs every unapplied migration in
+    /// registration order, whatever was applied after it.
+    @Test func aMigrationRegisteredBeforeAnAppliedOneStillRuns() throws {
+        let queue = try DatabaseQueue()
+        var first = DatabaseMigrator()
+        first.registerMigration("v5-personalization") { db in try db.execute(sql: "CREATE TABLE five (id INTEGER)") }
+        first.registerMigration("v6-meeting-capture") { db in try db.execute(sql: "CREATE TABLE meet (id INTEGER)") }
+        try first.migrate(queue)
+        var later = DatabaseMigrator()
+        later.registerMigration("v5-personalization") { db in try db.execute(sql: "CREATE TABLE five (id INTEGER)") }
+        later.registerMigration("v6-ask") { db in try db.execute(sql: "CREATE TABLE ask (id INTEGER)") }
+        later.registerMigration("v6-meeting-capture") { db in try db.execute(sql: "CREATE TABLE meet (id INTEGER)") }
+        try later.migrate(queue)
+        let applied = try queue.read { db in try later.appliedIdentifiers(db) }
+        #expect(applied == ["v5-personalization", "v6-ask", "v6-meeting-capture"])
+        let tables = try queue.read { db in
+            try String.fetchSet(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        #expect(tables.isSuperset(of: ["five", "ask", "meet"]))
+    }
+
     /// A library migrated by develop (through `v4-library-views`) gains the personalization and meeting tables.
     @Test func aLibraryViewsStoreGainsTheMeetingTables() async throws {
         let fixture = StoreFixture()

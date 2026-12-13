@@ -1423,7 +1423,10 @@ public actor LocalStore {
         migrator.registerMigration("v5-personalization") { db in
             try db.execute(sql: v5)
         }
-        // The meeting and personalization migrations touch disjoint tables, so either order is the same schema.
+        // The v1 migration train (lead, wave 1): v6-ask (add-ask) registers here, before v6-meeting-capture, then
+        // v7-notes-editor and v8-speech-timing follow it. The meeting, personalization and Ask migrations touch
+        // disjoint tables, so either order is the same schema, and GRDB runs a migration registered before one already
+        // applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask at its next open).
         migrator.registerMigration(Self.meetingMigration, merging: Self.meetingMigrationFormerNames) { db, applied in
             guard applied.isDisjoint(with: Self.meetingMigrationFormerNames) else { return }
             try db.execute(sql: meetings)
