@@ -46,10 +46,7 @@ public struct FloatingBarView: View {
 
     public var body: some View {
         GlassEffectContainer {
-            content
-                .padding(HaloTokens.Spacing.xs)
-                .frame(width: model.size.width, height: model.size.height)
-                .background { plate }
+            plate
                 .shadow(color: .black.opacity(0.12), radius: 1, y: 1)
                 .shadow(color: .black.opacity(0.18), radius: 10, y: 6)
         }
@@ -185,11 +182,17 @@ public struct FloatingBarView: View {
     /// The rehearsal bar sits on the onboarding plate's stone, so it takes the solid plate: glass there has nothing
     /// to refract and, in the window captures, drew over the mark and the label.
     @ViewBuilder private var plate: some View {
+        let foreground =
+            content
+            .padding(HaloTokens.Spacing.xs)
+            .frame(width: model.size.width, height: model.size.height)
         if reduceTransparency || rehearsal {
-            shape.fill(HaloTokens.Color.barTint.color)
-                .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
+            foreground.background {
+                shape.fill(HaloTokens.Color.barTint.color)
+                    .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
+            }
         } else {
-            Color.clear
+            foreground
                 .glassEffect(
                     .regular.tint(HaloTokens.Color.barTint.color.opacity(0.92)).interactive(),
                     in: shape)
