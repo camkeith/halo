@@ -78,8 +78,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var teachHalo: TeachHaloWiring?
     private var teachHaloService: TeachHaloService?
 
-    init(networkDefaults: UserDefaults = .standard) {
+    init(
+        networkDefaults: UserDefaults = .standard, localStore: LocalStore? = nil, notices: NoticeCenter? = nil
+    ) {
         modelEgressSettings = ModelEgressSettings(defaults: networkDefaults)
+        self.localStore = localStore
+        self.notices = notices
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -465,6 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             storeReopened: { [weak self] in
                 guard let self, let store = self.localStore else { return }
+                self.notices?.storeOpened(true)
                 Task { await self.storeDidOpen(store) }
             })
         return model

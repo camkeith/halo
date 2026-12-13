@@ -627,6 +627,27 @@ import Testing
 
     // MARK: Load states (D20)
 
+    @Test func reopeningLibraryClearsTheLockedToast() async throws {
+        let store = try await LibraryTestStore(keys: FailingOnceKeyStore(), open: false)
+        defer { store.remove() }
+        let rig = NotchRig()
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        let app = AppDelegate(
+            networkDefaults: LibraryTestStore.defaults(), localStore: store.store, notices: rig.notices)
+        let model = app.libraryModel
+
+        await #expect(throws: (any Error).self) { try await store.store.open() }
+        model.storeOpenFailed()
+        rig.notices.storeOpened(false)
+        try #require(toast.shown?.notice.row == .h5)
+
+        await model.tryAgain()
+
+        #expect(model.state.load == .ready)
+        #expect(toast.shown == nil)
+    }
+
     @Test func storeErrorIsUnavailableAndTryAgainLoads() async throws {
         let keys = FailingOnceKeyStore()
         let store = try await LibraryTestStore(keys: keys, open: false)
