@@ -83,14 +83,15 @@
 
         private func fetch(
             _ url: URL,
+            configuration: URLSessionConfiguration = AskWebHTTPTransport.configuration(),
             start: AskWebHTTPTransport.Start = { resume in
                 resume()
                 return true
             }
         ) async throws -> Data {
-            let config = AskWebHTTPTransport.configuration()
-            config.protocolClasses = [Fixture.self]
-            return try await AskWebHTTPTransport.body(for: URLRequest(url: url), configuration: config, start: start)
+            configuration.protocolClasses = [Fixture.self]
+            return try await AskWebHTTPTransport.body(
+                for: URLRequest(url: url), configuration: configuration, start: start)
         }
 
         @Test func isolatedConfiguration() {
@@ -148,6 +149,31 @@
                 #expect((error as? URLError)?.code == .timedOut)
             }
             #expect(authorizations.withLock { $0 } == 1)
+            #expect(probe.starts == 1)
+        }
+
+        @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+        func elapsedTimeoutEndsAnUnfinishedRequest(shortenRequestTimeout: Bool) async throws {
+            let url = try fixtureURL("held")
+            let probe = monitored(url)
+            defer { stopMonitoring(url) }
+            let configuration = AskWebHTTPTransport.configuration()
+            if shortenRequestTimeout {
+                configuration.timeoutIntervalForRequest = 0.3
+            } else {
+                configuration.timeoutIntervalForResource = 0.3
+            }
+
+            let start = ContinuousClock.now
+            await #expect {
+                try await fetch(url, configuration: configuration)
+            } throws: {
+                ($0 as? URLError)?.code == .timedOut
+            }
+            let elapsed = start.duration(to: .now)
+            #expect(elapsed >= .milliseconds(200))
+            // Allow Foundation's timer granularity and runner jitter while ruling out the unchanged longer timer.
+            #expect(elapsed < .seconds(7))
             #expect(probe.starts == 1)
         }
 
