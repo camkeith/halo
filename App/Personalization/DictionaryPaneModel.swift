@@ -37,8 +37,9 @@ import Observation
     var search = ""
     /// The entry an Add or edit duplicated.
     private(set) var duplicate: DictionaryEntryRecord?
+    @ObservationIgnored private var importRequest: UUID?
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
-    private(set) var importRefusal: String?
+    private(set) var importRefusal: ImportRefusal?
     private(set) var failure: String?
     /// The last Undo's work, so a test can wait for it.
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
@@ -74,9 +75,10 @@ import Observation
             setFilter: { [weak self] in self?.filter = $0 },
             setSearch: { [weak self] in self?.search = $0 },
             clearDuplicate: { [weak self] in self?.duplicate = nil },
-            chooseImport: { [weak self] in Task { await self?.chooseImport() } },
-            confirmImport: { [weak self] in Task { await self?.confirmImport() } },
-            cancelImport: { [weak self] in self?.cancelImport() },
+            chooseImport: { [weak self] in self?.chooseImport() },
+            confirmImport: { [weak self] id in self?.confirmImport(id) },
+            cancelImport: { [weak self] id in self?.cancelImport(id) },
+            dismissImportRefusal: { [weak self] id in self?.dismissImportRefusal(id) },
             clearLearned: { [weak self] in Task { await self?.clearLearned() } },
             deleteAll: { [weak self] in Task { await self?.deleteAll() } },
             addSuggestion: { [weak self] id in Task { await self?.addSuggestion(id) } },
@@ -196,44 +198,64 @@ import Observation
 
     // MARK: Import
 
-    func chooseImport() async {
-        guard let url = await environment.chooseFile() else { return }
-        importFile(at: url)
+    @discardableResult func chooseImport() -> Task<Void, Never> {
+        let request = UUID()
+        importRequest = request
+        return Task {
+            guard importRequest == request else { return }
+            let url = await environment.chooseFile()
+            guard importRequest == request else { return }
+            importRequest = nil
+            if let url { importFile(at: url) }
+        }
     }
 
-    /// Reads a chosen file, refusing one over the size limit before reading it (D15).
     func importFile(at url: URL) {
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= VocabularyImport.maximumBytes else {
-            importRefusal = ImportResult.Refusal.tooLarge.message(for: .dictionary)
-            return
+        importRequest = nil
+        switch VocabularyImport.readFile(at: url) {
+        case .success(let data): importData(data)
+        case .failure(let reason):
+            pendingImport = nil
+            importRefusal = ImportRefusal(message: reason.message(for: .dictionary))
         }
-        guard let data = try? Data(contentsOf: url) else {
-            importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
-            return
-        }
-        importData(data)
     }
 
     func importData(_ data: Data) {
+        importRequest = nil
+        pendingImport = nil
+        importRefusal = nil
         let result = VocabularyImport.parse(
             data: data, kind: .dictionary, existing: Set(records.entries.map(\.key)))
         if let refusal = result.refusal {
-            importRefusal = refusal.message(for: .dictionary)
+            importRefusal = ImportRefusal(message: refusal.message(for: .dictionary))
             return
         }
         pendingImport = (Self.summary(result, kind: .words), result.rows)
     }
 
-    func confirmImport() async {
-        guard let pending = pendingImport else { return }
+    @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
+        guard let pending = pendingImport, pending.summary.confirmationID == id, pending.summary.canImport
+        else { return nil }
         pendingImport = nil
-        let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
-        let wrote = await write("imported-words") { try await $0.importWords(pending.rows) }
-        if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        return Task {
+            let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+            let wrote = await write("imported-words") { try await $0.importWords(pending.rows) }
+            if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        }
     }
 
-    func cancelImport() {
+    func cancelImport(_ id: UUID) {
+        guard pendingImport?.summary.confirmationID == id else { return }
+        pendingImport = nil
+    }
+
+    func dismissImportRefusal(_ id: UUID) {
+        guard importRefusal?.id == id else { return }
+        importRefusal = nil
+    }
+
+    func discardImport() {
+        importRequest = nil
         pendingImport = nil
         importRefusal = nil
     }
@@ -301,6 +323,7 @@ import Observation
     /// The footer's reason for a failed download.
     static func downloadFailure(_ failure: ModelStoreFailure) -> DictionarySettingsViewState.DownloadFailure {
         switch failure {
+        case .offline: .offline
         case .download: .network
         case .insufficientSpace: .space
         case .fileSystem: .fileSystem

@@ -212,6 +212,7 @@ public struct MoveToFolderSheet: View {
     @State private var filter = ""
     /// A folder id, `topLevel`, or nil before a choice.
     @State private var selected: String?
+    @State private var hoveredChoiceID: String?
 
     public init(folders: [LibraryFolder], noteCount: Int, done: @escaping @MainActor (Choice?) -> Void) {
         self.folders = folders
@@ -228,34 +229,47 @@ public struct MoveToFolderSheet: View {
                 HaloField(placeholder: "Search folders", text: $filter, hasError: false)
                     .accessibilityLabel("Search folders")
                 let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.md, style: .continuous)
-                List(selection: $selected) {
-                    if filter.isEmpty {
-                        Label("Top level", systemImage: "tray.full")
-                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
-                            .ledgerRow(selected: selected == Self.topLevel)
-                            .tag(Self.topLevel)
+                let choices = rows
+                let showsTopLevel = filter.isEmpty
+                let hoveredRow: Int? =
+                    if showsTopLevel && hoveredChoiceID == Self.topLevel { 0 } else {
+                        choices.firstIndex { $0.folder.id == hoveredChoiceID }.map { $0 + (showsTopLevel ? 1 : 0) }
                     }
-                    ForEach(rows, id: \.folder.id) { row in
-                        Label(row.folder.name, systemImage: "folder")
-                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
-                            .padding(.leading, CGFloat(row.depth) * HaloTokens.Spacing.lg)
-                            .ledgerRow(selected: selected == row.folder.id)
-                            .tag(row.folder.id)
+                List(selection: $selected) {
+                    if showsTopLevel {
+                        choice(title: "Top level", symbol: "tray.full", id: Self.topLevel)
+                    }
+                    ForEach(choices, id: \.folder.id) { row in
+                        choice(title: row.folder.name, symbol: "folder", id: row.folder.id, depth: row.depth)
                     }
                 }
                 // Touchstone's field form, not the system's bordered list well (off the stone neutrals, a 1.85:1 edge).
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .ledgerSelection()
+                .ledgerSelection(hoveredRow: hoveredRow)
                 .background(HaloTokens.Color.surface.color, in: shape)
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1) }
                 .frame(height: 220)
+                .onChange(of: filter) { hoveredChoiceID = nil }
             }
         }
     }
 
     private static let topLevel = "\u{0}top-level"
+
+    private func choice(title: String, symbol: String, id: String, depth: Int = 0) -> some View {
+        Label(title, systemImage: symbol)
+            .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
+            .padding(.leading, CGFloat(depth) * HaloTokens.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { hoveredChoiceID = id } else if hoveredChoiceID == id { hoveredChoiceID = nil }
+            }
+            .ledgerRow(selected: selected == id)
+            .tag(id)
+    }
 
     private func cancel() { done(nil) }
 

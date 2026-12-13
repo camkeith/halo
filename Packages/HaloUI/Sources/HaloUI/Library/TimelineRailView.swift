@@ -75,7 +75,7 @@ struct LibraryTimelineView: View {
             } primaryAction: { ids in
                 openFirst(ids, state: &state, canOpen: canOpen)
             }
-            .onCopyCommand { copySelection(state: state, actions: actions) }
+            .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
             .onMoveCommand(
                 perform: state.selection.isEmpty
                     ? { direction in
@@ -115,15 +115,16 @@ struct LibraryTimelineView: View {
             DayHeaderRow(header: header, date: date)
                 .selectionDisabled()
         case .row(let row, let cell):
+            let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
             TimelineRowView(
                 time: row.time, title: AttributedString(row.title),
                 caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                 copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                copy: copyAction(row.kind, row.itemID, actions: actions),
+                copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
                 rail: cell, arriving: row.kind == .dictation && state.arrivals.contains(row.itemID),
-                drawInDelay: drawIn[row.id], reduceMotion: state.reduceMotion
+                drawInDelay: drawIn[row.id], reduceMotion: state.reduceMotion, open: open
             )
-            .ledgerRow(selected: state.selection.contains(row.id))
+            .ledgerRow(selected: state.selection.contains(row.id), open: open)
             .tag(row.id)
             .draggable(row.id)
         case .gap:
@@ -138,8 +139,9 @@ struct LibraryTimelineView: View {
                 nowHeight = $0
             }
             .accessibilityFocused($nowFocused)
-            // Outermost, or the list does not see them through the modifiers above.
-            .listRowInsets(LedgerInsets.row)
+            // Outermost, or the list does not see them through the modifiers above. The row carries its content
+            // inset itself, as `TimelineRowView` does, so both draw the time and the rail from one x.
+            .listRowInsets(EdgeInsets())
             .listRowSeparator(.hidden)
         case .runway:
             RailRunwayRow(height: max(0, visibleArea.height / 2 - nowHeight / 2))
@@ -716,7 +718,8 @@ struct RailNowRow: View {
 
     var body: some View {
         let ink = (live ? HaloTokens.Color.goldInk : HaloTokens.Color.ink2).color
-        // The shared ledger inset and time gutter line up the time and the rail with the item rows.
+        // The content inset (inside the row, as `TimelineRowView` pads) and the time gutter line up the time and the
+        // rail with the item rows.
         Text(time)
             .haloTextStyle(HaloTokens.Typography.monoMeta)
             .monospacedDigit()
@@ -743,6 +746,7 @@ struct RailNowRow: View {
                 }
                 .accessibilityHidden(true)
             }
+            .padding(.horizontal, HaloTokens.Layout.contentInset)
             .selectionDisabled()
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Now")

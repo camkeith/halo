@@ -1,7 +1,8 @@
 import Foundation
 import HaloCore
-import HaloModels
 import Testing
+
+@testable import HaloModels
 
 /// Opt-in (`HALO_NETWORK_TESTS=1`): a real install of one 507-byte file through `HubModelFileSource` into a
 /// temporary root (add-model-store design.md D12). Never run by `make test` or CI.
@@ -23,7 +24,8 @@ struct HubNetworkTests {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appending(path: "halo-hub-network-\(UUID().uuidString)")
         defer { try? manager.removeItem(at: root) }
-        let store = ModelStore(root: root, source: HubModelFileSource(root: root))
+        let store = ModelStore(
+            root: root, source: HubModelFileSource(root: root), egress: ModelEgressPolicy(isOffline: false))
 
         let directory = try await store.install(Self.notice) { _, _ in }
 

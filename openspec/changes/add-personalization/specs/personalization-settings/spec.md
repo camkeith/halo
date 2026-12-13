@@ -68,8 +68,27 @@ Settings SHALL have a Snippets pane with the same header, table and footer layou
 - **WHEN** the expansion passes 4,000 characters
 - **THEN** the count shows the overflow and Save is disabled
 
+### Requirement: Editable settings rows support one-click editing
+An eligible Dictionary or Snippets entry SHALL show a neutral hover highlight. One plain click on the row or Return on one selected entry SHALL open its existing editor. Dictionary editing SHALL stay inline and Snippets editing SHALL open in a sheet. Modifier selection, context actions and embedded controls SHALL retain their own behavior. Merely opening an editor SHALL make no storage write.
+
+#### Scenario: Open the correct editor after sorting or filtering
+- **WHEN** the user sorts or filters the table, hovers over an editable entry and clicks it once
+- **THEN** the visible row highlights and the existing editor opens with that entry's values
+
+#### Scenario: Selection and row controls remain independent
+- **WHEN** the user uses Command-click or Shift-click, opens a context menu, or clicks Star, Add or Dismiss
+- **THEN** the requested selection, menu or button action occurs without opening an editor
+
+#### Scenario: Click while a dictionary edit is in progress
+- **WHEN** a dictionary draft or inline edit is open and the user clicks another entry
+- **THEN** the open draft remains available with its current text until it is saved or cancelled
+
 ### Requirement: Import from plain text, CSV, TSV and Text Replacements
-The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of at most 3 MB and 1,000 rows, and the Snippets pane SHALL also import the Text Replacements property list from System Settings. Any other format SHALL be refused with a message naming the formats Halo can import.
+The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of at most 3 MiB (3,145,728 bytes) and 1,000 rows, and the Snippets pane SHALL also import the Text Replacements property list from System Settings. Any other format SHALL be refused with a message naming the formats Halo can import. Halo SHALL read only regular files and enforce the file size limit on the file it opens, including if the file grows during the read.
+
+#### Scenario: File exceeds the byte limit
+- **WHEN** the selected file exceeds 3,145,728 bytes at open or during the read
+- **THEN** the pane reports the file size limit and writes nothing to the library
 
 #### Scenario: Text Replacements from System Settings
 - **WHEN** the user imports a "Text Substitutions.plist" with the shortcut "omw" and the phrase "On my way!"
@@ -89,6 +108,18 @@ Import SHALL recognize an optional header row, treat two dictionary columns as a
 #### Scenario: Corrections CSV
 - **WHEN** the user imports a two-column CSV row "c thirty, calendly.com/call/30-mins"
 - **THEN** "calendly.com/call/30-mins" is an entry with the alias "c thirty"
+
+#### Scenario: An import preview is replaced or its window closes
+- **WHEN** an old Dictionary or Snippets import confirmation is handled after its preview was replaced or the Settings window closed
+- **THEN** the old action neither writes rows nor dismisses a replacement preview, and only the current preview can confirm its own rows
+
+#### Scenario: A file picker finishes after its import request is stale
+- **WHEN** a Dictionary or Snippets file picker returns after Settings closes or after a newer picker starts in the same pane
+- **THEN** the old picker cannot create or replace a preview
+
+#### Scenario: A refusal replaces an earlier refusal
+- **WHEN** an earlier import refusal is dismissed after a replacement refusal is presented, even with the same text
+- **THEN** the replacement refusal remains visible until its own dismissal
 
 ### Requirement: Every edit in the panes can be undone
 Each committed change in the Dictionary and Snippets panes SHALL register an action with the window's undo manager that undoes its change set through the journal, named by the change ("Undo Add Word", "Undo Import Words", "Undo Edit Snippet").

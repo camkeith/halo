@@ -20,14 +20,16 @@ import Testing
         }
         let image = try render(rows, scheme: scheme)
         let nowHeight = image.pixelsHigh - itemHeight
-        // NSBitmapImageRep uses top-left pixel coordinates. The title and rail are to the right of this crop.
-        let gutter = 0..<Int(HaloTokens.Layout.transcriptTimestampGutter * 2)
+        // NSBitmapImageRep uses top-left pixel coordinates. Both rows carry the content inset themselves; the title and
+        // rail are to the right of this crop.
+        let inset = Int(HaloTokens.Layout.contentInset * 2)
+        let gutter = inset..<(inset + Int(HaloTokens.Layout.transcriptTimestampGutter * 2))
         let itemTime = try #require(rightmostInk(image, x: gutter, y: 0..<itemHeight))
         let nowTime = try #require(rightmostInk(image, x: gutter, y: itemHeight..<image.pixelsHigh))
         #expect(abs(itemTime - nowTime) <= 1)
 
         // Find the vertical stroke independently in each row, away from the dot and horizontal rule.
-        let railBand = gutter.upperBound..<Int(RailGeometry.titleLeading * 2)
+        let railBand = gutter.upperBound..<(inset + Int(RailGeometry.titleLeading * 2))
         let itemStroke = try #require(rightmostInk(image, x: railBand, y: (itemHeight - 6)..<(itemHeight - 5)))
         let nowStroke = try #require(rightmostInk(image, x: railBand, y: (itemHeight + 5)..<(itemHeight + 6)))
         #expect(itemStroke == nowStroke)

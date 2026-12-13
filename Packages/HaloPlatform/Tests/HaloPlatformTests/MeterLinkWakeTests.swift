@@ -3,6 +3,26 @@ import HaloPlatform
 import Testing
 
 @Suite struct MeterLinkWakeTests {
+    @Test func waiterLetsItsOwnerDeinitializeDuringWake() throws {
+        let started = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        var wake: MeterLinkWake? = MeterLinkWake()
+        let observed = { [weak wake] in wake }
+        wake?.start {
+            started.signal()
+            resume.wait()
+        }
+        defer {
+            observed()?.stop()
+            resume.signal()
+        }
+        wake?.signal()
+        try #require(started.wait(timeout: .now() + 2) == .success)
+
+        wake = nil
+        #expect(observed() == nil)
+    }
+
     @Test func signalDeliversWakeWithinSixteenMilliseconds() async {
         let wake = MeterLinkWake()
         let box = WakeBox()

@@ -71,15 +71,22 @@ enum LibrarySearch {
     }
 
     private static let spaces = "' ' || char(9) || char(13)"
-    private static let spacesAndLines = "' ' || char(9) || char(10) || char(13)"
+    static let spacesAndLines = "' ' || char(9) || char(10) || char(13)"
 
-    /// The first line of the cleaned text, else the raw text, trimmed and cut to 120 characters. Dictation when empty.
+    /// Keep the chosen text verbatim, using the same whitespace set as the preview.
+    static func copyTextSQL(_ table: String) -> String {
+        """
+        CASE WHEN trim(\(table).corrected_text, \(spacesAndLines)) != '' THEN \(table).corrected_text
+             WHEN \(table).corrected_text IS NOT NULL THEN ''
+             WHEN \(table).ai_edit_undone = 0 AND trim(\(table).cleaned_text, \(spacesAndLines)) != ''
+               THEN \(table).cleaned_text
+             WHEN trim(\(table).raw_text, \(spacesAndLines)) != '' THEN \(table).raw_text ELSE '' END
+        """
+    }
+
+    /// The first line of the displayed transcript, trimmed and cut to 120 characters. Dictation when empty.
     static func previewSQL(_ table: String) -> String {
-        let text = """
-            CASE WHEN \(table).cleaned_text IS NULL OR trim(\(table).cleaned_text, \(spacesAndLines)) = '' \
-            THEN \(table).raw_text ELSE \(table).cleaned_text END
-            """
-        let lead = "ltrim(\(text), \(spacesAndLines))"
+        let lead = "ltrim(\(copyTextSQL(table)), \(spacesAndLines))"
         let line =
             "CASE WHEN instr(\(lead), char(10)) > 0 THEN substr(\(lead), 1, instr(\(lead), char(10)) - 1) "
             + "ELSE \(lead) END"

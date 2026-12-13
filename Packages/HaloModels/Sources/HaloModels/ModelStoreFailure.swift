@@ -6,6 +6,8 @@ public enum ModelStoreFailure: Error, Sendable, Equatable {
     case integrity(ModelIntegrityError)
     /// The bytes still needed plus a 1 GiB margin exceed the volume's space for important use.
     case insufficientSpace(requiredBytes: Int64, availableBytes: Int64)
+    /// Halo's shared Offline setting refused the transfer.
+    case offline
     /// The file source failed; the description carries no token or user text.
     case download(description: String)
     case fileSystem(description: String)

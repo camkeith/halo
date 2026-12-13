@@ -33,7 +33,7 @@ This change is the owner request of 2026-12-07, a follow-up to synthesis section
 
 ### Modified Capabilities
 
-None in `openspec/specs/` (that tree is still empty). This change supersedes parts of `add-library-views`'s `library-navigation` delta, recorded in design.md D16: "Timeline SHALL group items by local calendar day, newest first" (now chronological, for the library's Timeline mode), "Timeline SHALL contain no gold" (narrowed for the now line), the "Home header" requirement (the header moves above the Lens bar), and the Calendar header order of its D7. The lead reconciles them when the two changes are archived.
+- `library-navigation` (archived from `add-library-views`, design.md D16): "Timeline day ledger" (chronological in the library's Timeline mode), "Timeline rows" (the locale hour format without a padded 12-hour hour; no gold except the now line while listening), "One ledger for dictations" (the same time format) and "Keyboard and VoiceOver" (the row label reads "3:42 PM"). The "Home header" requirement keeps its content and hiding rule; only its placement above the Lens bar changes, which the requirement does not pin.
 
 ## Out of scope (deferred, with the change that owns each)
 

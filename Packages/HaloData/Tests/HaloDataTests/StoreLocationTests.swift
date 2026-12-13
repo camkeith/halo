@@ -55,14 +55,11 @@ import Testing
 
     @Test func cipherLogStaysOff() throws {
         let directory = repoRoot().appending(path: "Packages/HaloData/Sources")
-        guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else {
-            return
-        }
+        let enumerator = try #require(FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil))
         for case let url as URL in enumerator where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8)
-            #expect(!text.contains("enableCipherLogging"))
-            for line in text.split(separator: "\n") where line.contains("cipher_log") {
-                #expect(line.contains("cipher_log_level = NONE"), "\(url.lastPathComponent): \(line)")
+            for token in ["cipher_log", "enableCipherLogging", "disableCipherLogging"] {
+                #expect(!text.localizedCaseInsensitiveContains(token), "\(url.lastPathComponent) contains \(token)")
             }
         }
     }

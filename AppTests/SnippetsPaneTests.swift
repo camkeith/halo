@@ -96,18 +96,79 @@ import Testing
         defer { rig.library.remove() }
         let plist = try PropertyListSerialization.data(
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
-        rig.model.importData(plist)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
+        rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
         #expect(summary.title == "Import 1 snippet.")
         #expect(try await rig.snippets().isEmpty)
 
-        await rig.model.confirmImport()
+        await rig.model.confirmImport(summary.confirmationID)?.value
         #expect(rig.undo.undoActionName == "Import Snippets")
         let snippets = try await rig.snippets()
         #expect(snippets.map(\.trigger) == ["omw"])
         #expect(snippets.map(\.expansion) == ["On my way!"])
         await rig.undoLast()
         #expect(try await rig.snippets().isEmpty)
+    }
+
+    @Test func anOversizedFileSaysWhyAndWritesNothing() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let url = rig.library.support.appending(path: "snippets.txt")
+        try Data(count: VocabularyImport.maximumBytes + 1).write(to: url)
+
+        rig.model.importData(Data("First,One".utf8))
+        let oldID = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.importFile(at: url)
+        let firstRefusal = try #require(rig.model.state.importRefusal)
+        #expect(firstRefusal.message == "Halo imports files up to 3 MB.")
+        #expect(rig.model.state.pendingImport == nil)
+        #expect(rig.model.confirmImport(oldID) == nil)
+        #expect(try await rig.snippets().isEmpty)
+        #expect(!rig.undo.canUndo)
+
+        rig.model.importFile(at: url)
+        let secondRefusal = try #require(rig.model.state.importRefusal)
+        #expect(firstRefusal.message == secondRefusal.message)
+        #expect(firstRefusal.id != secondRefusal.id)
+        rig.model.actions.dismissImportRefusal(firstRefusal.id)
+        #expect(rig.model.state.importRefusal == secondRefusal)
+        rig.model.actions.dismissImportRefusal(secondRefusal.id)
+        #expect(rig.model.state.importRefusal == nil)
+
+        rig.model.importData(Data("Second,Two".utf8))
+        let replacement = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.actions.dismissImportRefusal(secondRefusal.id)
+        #expect(rig.model.state.importRefusal == nil)
+        #expect(rig.model.state.pendingImport?.confirmationID == replacement)
+    }
+
+    @Test(arguments: [false, true])
+    func staleImportActionKeepsTheReplacementPreview(confirm: Bool) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First,One".utf8))
+        let old = try #require(rig.model.state.pendingImport)
+        rig.model.importData(Data("Second,Two".utf8))
+        let replacement = try #require(rig.model.state.pendingImport)
+        #expect(old.title == replacement.title)
+        #expect(old.confirmationID != replacement.confirmationID)
+
+        if confirm {
+            await rig.model.confirmImport(old.confirmationID)?.value
+        } else {
+            rig.model.actions.cancelImport(old.confirmationID)
+        }
+        #expect(rig.model.state.pendingImport?.confirmationID == replacement.confirmationID)
+        #expect(try await rig.snippets().isEmpty)
+        #expect(!rig.undo.canUndo)
+
+        let write = try #require(rig.model.confirmImport(replacement.confirmationID))
+        rig.model.actions.cancelImport(replacement.confirmationID)
+        #expect(rig.model.confirmImport(replacement.confirmationID) == nil)
+        await write.value
+        #expect(try await rig.snippets().map(\.trigger) == ["Second"])
     }
 
     @Test func thePreviewFillsTheDateAndNamesTheClipboard() async throws {

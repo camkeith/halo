@@ -118,6 +118,66 @@ import Testing
         #expect(idle.meterReading == CaptureHub.emptyReading)
     }
 
+    @Test func inputSampleFollowsTheRunningOwnerAndStartsWithFreshMeterEvidence() async throws {
+        let amplitude = Locked<Float>(0.5)
+        let input = SyntheticInput(signal: { _ in amplitude.value })
+        let devices = CaptureDevices(
+            resolve: { ["A": 1, "B": 2][$0] }, defaultInput: { 1 },
+            uid: { [1: "A", 2: "B"][$0] })
+        let hub = CaptureHub(input: input, timing: .test, devices: devices)
+        let dictation = hub.client(role: .dictation)
+        let meter = hub.client()
+        let idle = hub.client()
+        defer {
+            meter.stop()
+            dictation.stop()
+        }
+        dictation.select(deviceUID: "A")
+        try dictation.start()
+        let recording = Recording(dictation.beginRecording())
+        try meter.start()
+        #expect(meter.inputSample == nil)
+        #expect(input.deliver(cycles: 8) == 8)
+        await hub.settle()
+        let first = try #require(meter.inputSample)
+        #expect(first.deviceUID == "A")
+        #expect(first.level > -20)
+        #expect(idle.inputSample == nil)
+
+        meter.select(deviceUID: "B")
+        #expect(meter.inputSample == first)
+        dictation.select(deviceUID: "B")
+        #expect(input.builds == [1])
+        #expect(meter.inputSample == first)
+
+        amplitude.set(0)
+        dictation.stop()
+        #expect(input.builds == [1, 2])
+        #expect(meter.inputSample == nil)
+        #expect(meter.level == MicrophoneCapture.floor)
+        _ = await recording.all()
+
+        #expect(input.deliver(cycles: 1) == 1)
+        await hub.settle()
+        let replacement = try #require(meter.inputSample)
+        #expect(replacement.deviceUID == "B")
+        #expect(replacement.generation == first.generation + 1)
+        #expect(replacement.level == MicrophoneCapture.floor)
+        #expect(dictation.inputSample == nil)
+
+        input.changeFormat(sampleRate: 44_100)
+        await hub.settle()
+        #expect(meter.inputSample == nil)
+        #expect(input.deliver(cycles: 1) == 1)
+        await hub.settle()
+        let rebuilt = try #require(meter.inputSample)
+        #expect(rebuilt.deviceUID == replacement.deviceUID)
+        #expect(rebuilt.generation == replacement.generation + 1)
+
+        meter.pauseInput()
+        #expect(meter.inputSample == nil)
+    }
+
     @Test func theGateHookRunsOnlyForDemandingClients() async throws {
         let rig = HubRig(signal: { $0 >= 5 * 512 ? Float(sin(Double($0) * 0.13)) * 0.5 : 0 })
         let running = rig.hub.client()
@@ -151,7 +211,12 @@ import Testing
         await rig.step(2, hostTimes: HubRig.times(from: base))
         #expect(client.firstBufferHostTime == base)
         client.stop()
+        // The stepped input can deliver samples faster than their host timestamps advance.
+        try #require(await eventually { mach_absolute_time() > base + 2 * HubRig.period })
         try client.start()
         #expect(client.firstBufferHostTime == nil)
+        let restart = mach_absolute_time()
+        await rig.step(1, hostTimes: HubRig.times(from: restart))
+        #expect(client.firstBufferHostTime == restart)
     }
 }

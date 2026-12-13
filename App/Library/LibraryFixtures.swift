@@ -51,7 +51,8 @@
             dictations: dictationSeeds.enumerated().map { index, seed in
                 LibraryItem(
                     id: seed.id, title: "Dictation", createdAt: seed.at, kind: .dictation,
-                    preview: preview(seed), appName: fixtureApps[index % fixtureApps.count],
+                    preview: preview(seed), hasCopyText: !seed.text.isEmpty,
+                    appName: fixtureApps[index % fixtureApps.count],
                     audioMilliseconds: 2_000 + seed.text.count * 70, recovered: index == 4,
                     fineness: index % 3 == 1 ? cleanedUp : nil)
             },

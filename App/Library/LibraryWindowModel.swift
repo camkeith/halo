@@ -41,8 +41,6 @@ final class LibraryWindowModel {
         var storeReopened: @MainActor () -> Void = {}
     }
 
-    /// How long a copied row's time shows the checkmark before it fades back (each fade takes `quick`, D3).
-    static let copiedHold: Duration = .seconds(1)
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
     static let arrivalHold: Duration = .milliseconds(400)
 
@@ -59,12 +57,13 @@ final class LibraryWindowModel {
     @ObservationIgnored private let store: LocalStore?
     @ObservationIgnored private let search: LibrarySearch
     @ObservationIgnored private let memory: ViewModeMemory
-    @ObservationIgnored private let pasteboard: NSPasteboard
+    @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private var storeIsOpen = false
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var copiedTask: Task<Void, Never>?
+    @ObservationIgnored private let copyClock: any Clock<Duration>
+    @ObservationIgnored private var copiedTasks: [String: Task<Void, Never>] = [:]
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
     @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
     /// The dictation ids of the last load, nil until the first load after open or Try Again, so that load never
@@ -83,11 +82,13 @@ final class LibraryWindowModel {
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
-        defaults: UserDefaults = .standard, pasteboard: NSPasteboard = .general, calendar: Calendar = .current,
+        defaults: UserDefaults = .standard, pasteboard: any PasteboardStore = NSPasteboard.general,
+        calendar: Calendar = .current, copyClock: any Clock<Duration> = ContinuousClock(),
         currentDate: @escaping @MainActor () -> Date = { Date() }, notificationCenter: NotificationCenter = .default,
         workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         minuteClock: any Clock<Duration> = ContinuousClock()
     ) {
+        self.copyClock = copyClock
         self.store = store
         self.currentDate = currentDate
         self.notificationCenter = notificationCenter
@@ -100,7 +101,7 @@ final class LibraryWindowModel {
             }
         let memory = ViewModeMemory(defaults: defaults)
         self.memory = memory
-        self.pasteboard = pasteboard
+        self.pasteboard = PasteboardWriter(pasteboard: pasteboard, sourceBundleID: Bundle.main.bundleIdentifier ?? "")
         let modes = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, memory.mode(for: $0)) })
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
@@ -112,6 +113,7 @@ final class LibraryWindowModel {
     isolated deinit {
         minuteTask?.cancel()
         for (center, token) in observers { center.removeObserver(token) }
+        for task in copiedTasks.values { task.cancel() }
     }
 
     // MARK: The clock and Reduce Motion (improve-timeline D8, D13)
@@ -234,9 +236,11 @@ final class LibraryWindowModel {
                 }
             }
             var dictations = try await rows(.dictation)
-            let previews = try await store.dictationPreviews(ids: dictations.map(\.id))
+            let previews = try await store.dictationPreviewRows(ids: dictations.map(\.id))
             for index in dictations.indices {
-                dictations[index].preview = previews[dictations[index].id]
+                let preview = previews[dictations[index].id]
+                dictations[index].preview = preview?.text
+                dictations[index].hasCopyText = preview?.hasCopyText == true
                 dictations[index].fineness = dictationFineness[dictations[index].id]
             }
             let notes = try await rows(.note)
@@ -445,21 +449,25 @@ final class LibraryWindowModel {
             HaloLog.store.notice("dictation copy failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
-        let joined = ids.compactMap { texts[$0] }.joined(separator: "\n\n")
-        guard !joined.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(joined, forType: .string)
-        showCopied(ids.map { LibraryWindowState.rowID(.dictation, $0) })
-        announce(ids.count == 1 ? "Copied" : "Copied \(ids.count) dictations")
+        let copied = ids.compactMap { id -> (id: String, text: String)? in
+            guard let text = texts[id], !text.isEmpty else { return nil }
+            return (id, text)
+        }
+        guard !copied.isEmpty, pasteboard.copyPlain(copied.map(\.text).joined(separator: "\n\n")) else { return }
+        showCopied(copied.map { LibraryWindowState.rowID(.dictation, $0.id) })
+        announce(copied.count == 1 ? DictationsCopy.copied : "Copied \(copied.count) dictations")
     }
 
     private func showCopied(_ rowIDs: [String]) {
-        copiedTask?.cancel()
-        state.copied = Set(rowIDs)
-        copiedTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.copiedHold)
-            guard !Task.isCancelled else { return }
-            self?.state.copied = []
+        state.copied.formUnion(rowIDs)
+        for id in Set(rowIDs) {
+            copiedTasks[id]?.cancel()
+            copiedTasks[id] = Task { [weak self, copyClock] in
+                try? await copyClock.sleep(for: DictationsCopy.confirmationDuration)
+                guard !Task.isCancelled, let self else { return }
+                self.state.copied.remove(id)
+                self.copiedTasks[id] = nil
+            }
         }
     }
 
@@ -588,7 +596,7 @@ final class LibraryWindowModel {
             deleteNow: { [weak self] id in
                 // Not undoable; the confirmation says so (D13).
                 self?.write(nil) { store, _ in
-                    try await store.deleteNoteNow(id: id)
+                    try await store.deleteTrashedNoteNow(id: id)
                     return []
                 }
             },
@@ -646,7 +654,7 @@ final class LibraryWindowModel {
     /// registration as Redo only while `isUndoing` is true. The inverse awaits that task and reverts the change sets
     /// it recorded, so Redo never waits on a registration made after an `await`.
     @discardableResult
-    private func registerUndo(name: String, _ pending: @escaping @MainActor () async throws -> [String])
+    private func registerUndo(name: String, _ pending: @escaping @MainActor () async -> [String])
         -> UndoToken?
     {
         guard let manager = undoManager() else { return nil }
@@ -660,35 +668,38 @@ final class LibraryWindowModel {
     }
 
     /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
-    /// expired) or a field kept because it changed later is reported in an alert, and when nothing was recorded the
-    /// inverse registration is removed, so Redo never offers a step that does nothing.
-    private func revert(name: String, _ pending: @escaping @MainActor () async throws -> [String]) {
+    /// expired) or a field kept because it changed later is reported in an alert. A thrown write ends the group,
+    /// keeping any committed inverses. When nothing was recorded, the inverse registration is removed.
+    private func revert(name: String, _ pending: @escaping @MainActor () async -> [String]) {
         let store = self.store
-        let task = Task { () async throws -> RevertOutcome in
+        let isRedo = undoManager()?.isRedoing == true
+        let task = Task {
             guard let store else { return RevertOutcome() }
             var outcome = RevertOutcome()
             var kept = false
             // The newest change set first. The inverses are recorded in the order they ran, so the next revert
             // undoes them newest first too.
-            for id in try await pending().reversed() {
-                let result = try await store.undoChangeSet(id: id, at: Date())
-                if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
-                if let reason = result.unavailableReason { outcome.notice = .undoUnavailable(reason) }
-                if !result.keptFields.isEmpty { kept = true }
+            for id in await pending().reversed() {
+                do {
+                    let result = try await store.undoChangeSet(id: id, at: Date())
+                    if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
+                    if let reason = result.unavailableReason { outcome.notice = .undoUnavailable(reason) }
+                    if !result.keptFields.isEmpty { kept = true }
+                } catch {
+                    outcome.notice = .revertFailed(isRedo: isRedo, hasInverse: !outcome.recorded.isEmpty)
+                    HaloLog.store.notice(
+                        "library revert write failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                    return outcome
+                }
             }
             if outcome.notice == nil, kept { outcome.notice = .undoKeptLaterChange }
             return outcome
         }
-        let redo = registerUndo(name: name) { try await task.value.recorded }
+        let inverse = registerUndo(name: name) { await task.value.recorded }
         Task {
-            do {
-                let outcome = try await task.value
-                if outcome.recorded.isEmpty, let redo { undoManager()?.removeAllActions(withTarget: redo) }
-                if let notice = outcome.notice { state.alert = notice }
-            } catch {
-                if let redo { undoManager()?.removeAllActions(withTarget: redo) }
-                HaloLog.store.notice("library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            }
+            let outcome = await task.value
+            if outcome.recorded.isEmpty, let inverse { undoManager()?.removeAllActions(withTarget: inverse) }
+            if let notice = outcome.notice { state.alert = notice }
             await reload()
         }
     }
