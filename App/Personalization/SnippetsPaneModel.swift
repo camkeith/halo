@@ -25,6 +25,7 @@ import Observation
 
     private(set) var snippets: [SnippetRecord] = []
     var search = ""
+    @ObservationIgnored private var importRequest: UUID?
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
     private(set) var failure: String?
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
@@ -52,7 +53,7 @@ import Observation
             },
             save: { [weak self] editor, open in await self?.save(editor, editorIsOpen: open) ?? false },
             remove: { [weak self] ids in Task { await self?.remove(ids) } },
-            chooseImport: { [weak self] in Task { await self?.chooseImport() } },
+            chooseImport: { [weak self] in self?.chooseImport() },
             confirmImport: { [weak self] id in self?.confirmImport(id) },
             cancelImport: { [weak self] id in self?.cancelImport(id) },
             dismissFailure: { [weak self] in self?.failure = nil })
@@ -102,12 +103,20 @@ import Observation
         await write("removed-snippet") { try await $0.removeSnippets(ids: ids) }
     }
 
-    func chooseImport() async {
-        guard let url = await environment.chooseFile() else { return }
-        importFile(at: url)
+    @discardableResult func chooseImport() -> Task<Void, Never> {
+        let request = UUID()
+        importRequest = request
+        return Task {
+            guard importRequest == request else { return }
+            let url = await environment.chooseFile()
+            guard importRequest == request else { return }
+            importRequest = nil
+            if let url { importFile(at: url) }
+        }
     }
 
     func importFile(at url: URL) {
+        importRequest = nil
         switch VocabularyImport.readFile(at: url) {
         case .success(let data): importData(data)
         case .failure(let reason):
@@ -117,23 +126,24 @@ import Observation
     }
 
     func importData(_ data: Data) {
+        importRequest = nil
+        pendingImport = nil
         let result = VocabularyImport.parse(data: data, kind: .snippets, existing: Set(snippets.map(\.key)))
         if let refusal = result.refusal {
-            pendingImport = nil
             environment.postOutcome(.refused(.snippets, refusal))
             return
         }
         let summary = DictionaryPaneModel.summary(result, kind: .snippets)
         guard summary.canImport else {
-            pendingImport = nil
             environment.postOutcome(.nothingToImport(summary))
             return
         }
         pendingImport = (summary, result.rows)
     }
 
-    @discardableResult func confirmImport(_ id: UUID? = nil) -> Task<Void, Never>? {
-        guard let pending = pendingImport, id == nil || id == pending.summary.confirmationID else { return nil }
+    @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
+        guard let pending = pendingImport, pending.summary.confirmationID == id, pending.summary.canImport
+        else { return nil }
         pendingImport = nil
         return Task {
             let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
@@ -142,8 +152,13 @@ import Observation
         }
     }
 
-    func cancelImport(_ id: UUID? = nil) {
-        guard id == nil || id == pendingImport?.summary.confirmationID else { return }
+    func cancelImport(_ id: UUID) {
+        guard pendingImport?.summary.confirmationID == id else { return }
+        pendingImport = nil
+    }
+
+    func discardImport() {
+        importRequest = nil
         pendingImport = nil
     }
 

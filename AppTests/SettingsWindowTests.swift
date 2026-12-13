@@ -85,6 +85,124 @@ import Testing
         #expect(controller.snippets.state.pendingImport == nil)
         #expect(controller.dictionary.confirmImport(word) == nil)
         #expect(controller.snippets.confirmImport(snippet) == nil)
+
+        // Settings keeps its pane models when the same window is used again.
+        controller.dictionary.importData(Data("Replacement word".utf8))
+        controller.snippets.importData(Data("Replacement trigger,Replacement expansion".utf8))
+        let replacementWord = try #require(controller.dictionary.state.pendingImport?.confirmationID)
+        let replacementSnippet = try #require(controller.snippets.state.pendingImport?.confirmationID)
+        controller.dictionary.actions.cancelImport(word)
+        controller.snippets.actions.cancelImport(snippet)
+        #expect(controller.dictionary.confirmImport(word) == nil)
+        #expect(controller.snippets.confirmImport(snippet) == nil)
+        #expect(controller.dictionary.state.pendingImport?.confirmationID == replacementWord)
+        #expect(controller.snippets.state.pendingImport?.confirmationID == replacementSnippet)
+    }
+
+    @Test(arguments: [ImportSummary.Kind.words, .snippets])
+    func dismissingAnOlderImportRefusalKeepsTheReplacement(kind: ImportSummary.Kind) throws {
+        let rig = NotchRig(clock: { 10 })
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        var sources = Self.sources(FakeWorld())
+        sources.postPaneOutcome = { rig.notices.post($0.notice) }
+        let controller = SettingsWindowController(sources: sources)
+        let isDictionary = kind == .words
+        let importData = isDictionary ? controller.dictionary.importData : controller.snippets.importData
+        let preview = {
+            isDictionary ? controller.dictionary.state.pendingImport : controller.snippets.state.pendingImport
+        }
+        let expectedDetail =
+            isDictionary
+            ? "Halo can import plain text, CSV or TSV files." : "Halo imports files up to 3 MB."
+        let refused = isDictionary ? Data([0]) : Data(count: VocabularyImport.maximumBytes + 1)
+        let valid = Data((isDictionary ? "Replacement word" : "Replacement trigger,Replacement expansion").utf8)
+
+        importData(valid)
+        #expect(preview() != nil)
+        importData(refused)
+        let first = try #require(toast.shown)
+        #expect(first.notice.detail == expectedDetail)
+        #expect(preview() == nil)
+
+        importData(refused)
+        let replacement = try #require(toast.shown)
+        #expect(replacement.notice == first.notice)
+        #expect(replacement.presentationID != first.presentationID)
+        rig.notices.closeCard(presentationID: first.presentationID, surface: first.surface)
+        #expect(toast.shown?.presentationID == replacement.presentationID)
+
+        importData(valid)
+        let held = try #require(preview()?.confirmationID)
+        rig.notices.closeCard(presentationID: replacement.presentationID, surface: replacement.surface)
+        #expect(toast.shown == nil)
+        #expect(preview()?.confirmationID == held)
+    }
+
+    enum ImportRequestInvalidation: CaseIterable {
+        case close, newerPicker, directImport
+    }
+
+    @Test(arguments: ImportRequestInvalidation.allCases)
+    func lateImportPickerCannotReplacePreviewOrReopenItAfterClose(invalidation: ImportRequestInvalidation) async throws
+    {
+        let (requests, arrived) = AsyncStream.makeStream(of: CheckedContinuation<URL?, Never>.self)
+        defer { arrived.finish() }
+        var replies = requests.makeAsyncIterator()
+        let chooseFile: @MainActor () async -> URL? = { await withCheckedContinuation { arrived.yield($0) } }
+        let dictionary = DictionaryPaneModel(
+            environment: .init(
+                store: { nil }, commonWords: rareWords(), language: { .en }, boosting: { .ready },
+                downloadBoosting: {}, chooseFile: chooseFile))
+        let snippets = SnippetsPaneModel(environment: .init(store: { nil }, chooseFile: chooseFile))
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let older = directory.appending(path: "older.csv")
+        let newer = directory.appending(path: "newer.csv")
+        try Data("First,One\nSecond,Two".utf8).write(to: older)
+        try Data("Third,Three".utf8).write(to: newer)
+
+        let panes:
+            [(
+                choose: () -> Task<Void, Never>, discard: () -> Void, importData: (Data) -> Void,
+                preview: () -> ImportSummary?
+            )] = [
+                (
+                    dictionary.chooseImport, dictionary.discardImport, dictionary.importData,
+                    { dictionary.state.pendingImport }
+                ),
+                (snippets.chooseImport, snippets.discardImport, snippets.importData, { snippets.state.pendingImport }),
+            ]
+        for pane in panes {
+            let firstTask = pane.choose()
+            let first = try #require(await replies.next())
+            switch invalidation {
+            case .close:
+                pane.discard()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(pane.preview() == nil)
+            case .newerPicker:
+                let secondTask = pane.choose()
+                let second = try #require(await replies.next())
+                second.resume(returning: newer)
+                await secondTask.value
+                let current = pane.preview()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(current?.adding == 1)
+                #expect(pane.preview()?.confirmationID == current?.confirmationID)
+            case .directImport:
+                pane.importData(Data("Direct,Import".utf8))
+                let current = pane.preview()
+                first.resume(returning: older)
+                await firstTask.value
+                #expect(current?.adding == 1)
+                #expect(pane.preview()?.confirmationID == current?.confirmationID)
+            }
+        }
     }
 
     @Test func aboutLicenseActionsOpenTheirOwnGitHubPages() {

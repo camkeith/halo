@@ -38,6 +38,7 @@ import Observation
     var search = ""
     /// The entry an Add or edit duplicated.
     private(set) var duplicate: DictionaryEntryRecord?
+    @ObservationIgnored private var importRequest: UUID?
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
     private(set) var failure: String?
     /// The last Undo's work, so a test can wait for it.
@@ -78,7 +79,7 @@ import Observation
             setFilter: { [weak self] in self?.filter = $0 },
             setSearch: { [weak self] in self?.search = $0 },
             clearDuplicate: { [weak self] in self?.duplicate = nil },
-            chooseImport: { [weak self] in Task { await self?.chooseImport() } },
+            chooseImport: { [weak self] in self?.chooseImport() },
             confirmImport: { [weak self] id in self?.confirmImport(id) },
             cancelImport: { [weak self] id in self?.cancelImport(id) },
             clearLearned: { [weak self] in Task { await self?.clearLearned() } },
@@ -206,13 +207,21 @@ import Observation
 
     // MARK: Import
 
-    func chooseImport() async {
-        guard let url = await environment.chooseFile() else { return }
-        importFile(at: url)
+    @discardableResult func chooseImport() -> Task<Void, Never> {
+        let request = UUID()
+        importRequest = request
+        return Task {
+            guard importRequest == request else { return }
+            let url = await environment.chooseFile()
+            guard importRequest == request else { return }
+            importRequest = nil
+            if let url { importFile(at: url) }
+        }
     }
 
     /// Reads a chosen file, refusing one over the size limit before reading it (D15).
     func importFile(at url: URL) {
+        importRequest = nil
         switch VocabularyImport.readFile(at: url) {
         case .success(let data): importData(data)
         case .failure(let reason):
@@ -222,6 +231,8 @@ import Observation
     }
 
     func importData(_ data: Data) {
+        importRequest = nil
+        pendingImport = nil
         let entries = Dictionary(uniqueKeysWithValues: records.entries.map { ($0.id, $0.term) })
         var existing = Set(records.entries.map(\.key))
         for alias in records.aliases {
@@ -231,21 +242,20 @@ import Observation
         }
         let result = VocabularyImport.parse(data: data, kind: .dictionary, existing: existing)
         if let refusal = result.refusal {
-            pendingImport = nil
             environment.postOutcome(.refused(.words, refusal))
             return
         }
         let summary = Self.summary(result, kind: .words)
         guard summary.canImport else {
-            pendingImport = nil
             environment.postOutcome(.nothingToImport(summary))
             return
         }
         pendingImport = (summary, result.rows)
     }
 
-    @discardableResult func confirmImport(_ id: UUID? = nil) -> Task<Void, Never>? {
-        guard let pending = pendingImport, id == nil || id == pending.summary.confirmationID else { return nil }
+    @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
+        guard let pending = pendingImport, pending.summary.confirmationID == id, pending.summary.canImport
+        else { return nil }
         pendingImport = nil
         return Task {
             let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
@@ -254,8 +264,13 @@ import Observation
         }
     }
 
-    func cancelImport(_ id: UUID? = nil) {
-        guard id == nil || id == pendingImport?.summary.confirmationID else { return }
+    func cancelImport(_ id: UUID) {
+        guard pendingImport?.summary.confirmationID == id else { return }
+        pendingImport = nil
+    }
+
+    func discardImport() {
+        importRequest = nil
         pendingImport = nil
     }
 

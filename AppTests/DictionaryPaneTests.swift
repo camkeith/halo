@@ -61,15 +61,17 @@ import Testing
         let valid = Data("Private fixture".utf8)
         for rejected in [Data(repeating: 65, count: VocabularyImport.maximumBytes + 1), Data([0])] {
             rig.model.importData(valid)
-            #expect(rig.model.state.pendingImport?.adding == 1)
+            let preview = try #require(rig.model.state.pendingImport)
+            #expect(preview.adding == 1)
             try rejected.write(to: privateFile)
             rig.model.importFile(at: privateFile)
             #expect(rig.model.state.pendingImport == nil)
-            await rig.model.confirmImport()?.value
+            #expect(rig.model.confirmImport(preview.confirmationID) == nil)
         }
         rig.model.importData(valid)
-        rig.model.cancelImport()
-        await rig.model.confirmImport()?.value
+        let cancelled = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.cancelImport(cancelled)
+        #expect(rig.model.confirmImport(cancelled) == nil)
         #expect(try await rig.entries().isEmpty)
         #expect(!rig.undo.canUndo)
         #expect(
@@ -77,12 +79,13 @@ import Testing
                 "Halo imports files up to 3 MB.", "Halo can import plain text, CSV or TSV files.",
             ])
         rig.model.importData(valid)
-        await rig.model.confirmImport()?.value
+        let confirmed = try #require(rig.model.state.pendingImport?.confirmationID)
+        await rig.model.confirmImport(confirmed)?.value
         rig.undo.removeAllActions()
         let tooLong = String(repeating: "q", count: 61)
         rig.model.importData(Data(("Private fixture\n" + tooLong + "\n!!!").utf8))
         #expect(rig.model.state.pendingImport == nil)
-        await rig.model.confirmImport()?.value
+        #expect(rig.model.confirmImport(confirmed) == nil)
         #expect(try await rig.entries().count == 1)
         #expect(!rig.undo.canUndo)
         #expect(notices.count == 3)
@@ -182,7 +185,7 @@ import Testing
         // Nothing is written before the confirmation.
         #expect(try await rig.entries().count == 1)
 
-        await rig.model.confirmImport()?.value
+        await rig.model.confirmImport(summary.confirmationID)?.value
         #expect(rig.model.state.pendingImport == nil)
         #expect(rig.undo.undoActionName == "Import Words")
         let imported = try await rig.entries().filter { $0.source == .imported }.map(\.term)
@@ -201,7 +204,7 @@ import Testing
         rig.undo.removeAllActions()
         rig.model.importData(Data("Private spelling,Private name".utf8))
         #expect(rig.model.pendingImport == nil)
-        await rig.model.confirmImport()?.value
+        #expect(rig.model.confirmImport(UUID()) == nil)
         #expect(!rig.undo.canUndo)
         #expect(notices.map(\.detail) == ["1 is already in your dictionary."])
         #expect(try await rig.library.store.aliases().count == 1)
@@ -215,12 +218,41 @@ import Testing
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
         let url = rig.library.support.appending(path: "Text Substitutions.plist")
         try plist.write(to: url)
+        rig.model.importData(Data("First".utf8))
+        let oldID = try #require(rig.model.state.pendingImport?.confirmationID)
         rig.model.importFile(at: url)
         #expect(notices.map(\.detail) == ["Halo can import plain text, CSV or TSV files."])
         #expect(rig.model.state.pendingImport == nil)
-        await rig.model.confirmImport()?.value
+        #expect(rig.model.confirmImport(oldID) == nil)
         #expect(try await rig.entries().isEmpty)
         #expect(!rig.undo.canUndo)
+    }
+
+    @Test(arguments: [false, true])
+    func staleImportActionKeepsTheReplacementPreview(confirm: Bool) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First".utf8))
+        let old = try #require(rig.model.state.pendingImport)
+        rig.model.importData(Data("Second".utf8))
+        let replacement = try #require(rig.model.state.pendingImport)
+        #expect(old.title == replacement.title)
+        #expect(old.confirmationID != replacement.confirmationID)
+
+        if confirm {
+            await rig.model.confirmImport(old.confirmationID)?.value
+        } else {
+            rig.model.actions.cancelImport(old.confirmationID)
+        }
+        #expect(rig.model.state.pendingImport?.confirmationID == replacement.confirmationID)
+        #expect(try await rig.entries().isEmpty)
+        #expect(!rig.undo.canUndo)
+
+        let write = try #require(rig.model.confirmImport(replacement.confirmationID))
+        rig.model.actions.cancelImport(replacement.confirmationID)
+        #expect(rig.model.confirmImport(replacement.confirmationID) == nil)
+        await write.value
+        #expect(try await rig.entries().map(\.term) == ["Second"])
     }
 
     @Test func aSuggestionIsAddedOrDismissed() async throws {

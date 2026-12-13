@@ -515,24 +515,27 @@ import Testing
         var audio = 0
         private(set) var dictationCutoffs: [Date] = []
         private(set) var audioCutoffs: [Date] = []
+        private let read: @Sendable (Int) async throws -> Int
 
-        init(dictations: Int = 0, audio: Int = 0) {
+        init(dictations: Int = 0, audio: Int = 0, read: @escaping @Sendable (Int) async throws -> Int = { $0 }) {
             self.dictations = dictations
             self.audio = audio
+            self.read = read
         }
 
         func dictationCount(createdBefore date: Date) async throws -> Int {
             dictationCutoffs.append(date)
-            return dictations
+            return try await read(dictations)
         }
 
         func dictationAudioCount(createdBefore date: Date) async throws -> Int {
             audioCutoffs.append(date)
-            return audio
+            return try await read(audio)
         }
     }
 
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private struct RetentionCountFailure: Error {}
 
     private static func historyModel(
         _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished }
@@ -582,6 +585,125 @@ import Testing
         await locked.setKeep(.oneDay)
         #expect(lockedSettings.keep == .oneDay)
         #expect(!locked.state.canDeleteAll)
+    }
+
+    @Test func failedDictationCountKeepsBothRetentionChoices() async {
+        let counts = FakeHistoryCounts { _ in throw RetentionCountFailure() }
+        let (model, settings) = Self.historyModel(counts)
+        settings.audio = .sevenDays
+        await model.setKeep(.oneDay)
+        #expect(settings.keep == .thirtyDays)
+        #expect(settings.audio == .sevenDays)
+        #expect(model.state.keep == "thirtyDays")
+        #expect(model.state.confirmation == nil)
+        #expect(await counts.dictationCutoffs.count == 1)
+
+        model.store = FakeHistoryCounts(dictations: 2)
+        await model.setKeep(.oneDay)
+        #expect(model.state.confirmation != nil)
+        model.cancel()
+        #expect(settings.keep == .thirtyDays)
+        #expect(settings.audio == .sevenDays)
+    }
+
+    @Test func failedAudioCountKeepsBothRetentionChoices() async {
+        let counts = FakeHistoryCounts { _ in throw RetentionCountFailure() }
+        let (model, settings) = Self.historyModel(counts)
+        await model.setAudio(.oneDay)
+        #expect(settings.keep == .thirtyDays)
+        #expect(settings.audio == .sameAsDictations)
+        #expect(model.state.audio == "sameAsDictations")
+        #expect(model.state.confirmation == nil)
+        #expect(await counts.audioCutoffs.count == 1)
+    }
+
+    @Test func failedResetCountKeepsBothRetentionChoices() async {
+        let counts = FakeHistoryCounts { _ in throw RetentionCountFailure() }
+        let (model, settings) = Self.historyModel(counts)
+        settings.keep = .forever
+        settings.audio = .sevenDays
+        settings.showFineness = false
+        await model.reset()
+        #expect(settings.keep == .forever)
+        #expect(settings.audio == .sevenDays)
+        #expect(settings.showFineness)
+        #expect(model.state.keep == "forever")
+        #expect(model.state.audio == "sevenDays")
+        #expect(model.state.confirmation == nil)
+        #expect(await counts.dictationCutoffs.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func staleResetCountLeavesNewResetPending(firstFails: Bool) async throws {
+        let (requests, writer) = AsyncStream<CheckedContinuation<Int, any Error>>.makeStream()
+        let counts = FakeHistoryCounts { _ in
+            try await withCheckedThrowingContinuation { writer.yield($0) }
+        }
+        let (model, settings) = Self.historyModel(counts)
+        settings.keep = .forever
+        settings.audio = .sevenDays
+        var reads = requests.makeAsyncIterator()
+
+        let first = Task { await model.reset() }
+        let firstCount = try #require(await reads.next())
+        let second = Task { await model.reset() }
+        let secondCount = try #require(await reads.next())
+        if firstFails {
+            firstCount.resume(throwing: RetentionCountFailure())
+        } else {
+            firstCount.resume(returning: 0)
+        }
+        await first.value
+        #expect(settings.keep == .forever)
+        #expect(settings.audio == .sevenDays)
+        #expect(model.state.confirmation == nil)
+
+        secondCount.resume(returning: 4)
+        await second.value
+        writer.finish()
+        #expect(model.state.confirmation == PrivacySettingsViewState.shortenDictations(count: 4, window: "30 days"))
+        #expect(settings.keep == .forever)
+        #expect(settings.audio == .sevenDays)
+        model.confirm()
+        #expect(settings.keep == .thirtyDays)
+        #expect(settings.audio == .sameAsDictations)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aCountFromTheOldStoreCannotChangeRetention(locked: Bool) async throws {
+        let (requests, writer) = AsyncStream<CheckedContinuation<Int, any Error>>.makeStream()
+        let counts = FakeHistoryCounts { _ in
+            try await withCheckedThrowingContinuation { writer.yield($0) }
+        }
+        let (model, settings) = Self.historyModel(counts)
+        var reads = requests.makeAsyncIterator()
+        let first = Task { await model.setKeep(.sevenDays) }
+        let firstCount = try #require(await reads.next())
+        model.store = counts
+        model.confirm()
+        model.cancel()
+        #expect(model.state.keep == "sevenDays")
+        #expect(settings.keep == .thirtyDays)
+
+        let replacement = FakeHistoryCounts(dictations: 3)
+        model.store = locked ? nil : replacement
+        await model.setKeep(.oneDay)
+        firstCount.resume(returning: 0)
+        await first.value
+        writer.finish()
+
+        if locked {
+            #expect(settings.keep == .oneDay)
+            #expect(model.state.confirmation == nil)
+        } else {
+            #expect(settings.keep == .thirtyDays)
+            #expect(model.state.confirmation != nil)
+            model.store = replacement
+            #expect(model.state.confirmation != nil)
+            model.cancel()
+            #expect(model.state.keep == "thirtyDays")
+        }
+        #expect(settings.audio == .sameAsDictations)
     }
 
     @Test func shorteningTheAudioWindowAsksWithTheCountAndCancelRestoresIt() async {
