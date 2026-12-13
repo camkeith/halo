@@ -47,6 +47,7 @@ final class HistoryRecorder {
     }
 
     private(set) var events: [Event] = []
+    private(set) var settledGroups: [UUID?] = []
     private(set) var starts: [DictationHistoryStart] = []
     var microphone: FakeMicrophone?
     var world: World?
@@ -77,7 +78,10 @@ final class HistoryRecorder {
                 // Cleanup ran before the hand-off, so its text comes with the raw words (add-dictation-cleanup D11).
                 #expect(text.cleanedText != nil)
             },
-            settled: { [weak self] id, outcome in self?.events.append(.settled(id, outcome)) },
+            settledWithFieldGroup: { [weak self] id, outcome, group in
+                self?.settledGroups.append(group)
+                self?.events.append(.settled(id, outcome))
+            },
             untranscribed: { [weak self] id in self?.events.append(.untranscribed(id)) },
             discarded: { [weak self] id in self?.events.append(.discarded(id)) })
     }
@@ -234,6 +238,7 @@ struct DictationHistorySinkTests {
             return
         }
         #expect(outcome == .cancelled)
+        #expect(recorder.settledGroups == [nil])
         #expect(controller.lastTranscript?.cancelled == true)
         #expect(controller.lastTranscript?.sessionID == id)
         #expect(recorder.isWellFormed)
@@ -249,6 +254,7 @@ struct DictationHistorySinkTests {
         #expect(recorder.shape == ["willCapture", "began", "audio", "transcribed", "settled"])
         #expect(
             recorder.terminals.first?.outcome == .failed(.notInserted(.interrupted, appName: "Notes")))
+        #expect(recorder.settledGroups == [nil])
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(recorder.isWellFormed)
     }
@@ -268,6 +274,7 @@ struct DictationHistorySinkTests {
         #expect(recorder.shape == ["willCapture", "began", "audio", "transcribed", "settled"])
         #expect(
             recorder.terminals.first?.outcome == .failed(.notInserted(.focusChanged, appName: "Notes")))
+        #expect(recorder.settledGroups == [nil])
         #expect(recorder.isWellFormed)
     }
 
@@ -293,6 +300,114 @@ struct DictationHistorySinkTests {
         rig.fnUp()
         #expect(await eventually { log.settled.count == 1 })
         #expect(recorder.shape == ["willCapture"])
+    }
+
+    @Test func anOutcomeOnlyDecoratorStillReceivesOneSettledEvent() {
+        let underlying = recorder.sink
+        var decorated = underlying
+        decorated.settled = { id, outcome in underlying.settled(id, outcome) }
+        let id = UUID()
+        decorated.settledWithFieldGroup(id, .inserted(.verified), UUID())
+        #expect(recorder.terminals == [.settled(id, .inserted(.verified))])
+        #expect(recorder.settledGroups == [nil])
+    }
+
+    @Test func twoVerifiedDeliveriesHandTheSameOpaqueGroupToHistory() async throws {
+        controller.startListening()
+        await dictate()
+        try #require(await waitForTerminals(1))
+        let first = try #require(recorder.settledGroups.first ?? nil)
+        rig.advance(.seconds(1))
+        await dictate()
+        try #require(await waitForTerminals(2))
+        #expect(recorder.settledGroups == [first, first])
+        #expect(recorder.isWellFormed)
+    }
+
+    @Test func focusChangeDuringCleanupHandsTheFinalFieldGroupToHistory() async throws {
+        controller.startListening()
+        await dictate()
+        try #require(await waitForTerminals(1))
+        let originalGroup = try #require(recorder.settledGroups.first ?? nil)
+
+        rig.advance(.seconds(1))
+        let previousCalls = rig.cleanup.calls
+        rig.speech.setDefaultText("um hello there")
+        rig.cleanup.answer(.hang)
+        await dictate()
+        try #require(await eventually { rig.cleanup.calls > previousCalls })
+        #expect(recorder.terminals.count == 1)
+
+        rig.ax.setFocus(focus(.native, token: 2), pid: DictationRig.notes.pid)
+        rig.cleanup.answer(.text("Hello there."))
+        try #require(
+            await eventually {
+                rig.advance(.milliseconds(50))
+                return recorder.terminals.count == 2
+            })
+        let destinationGroup = try #require(recorder.settledGroups.last ?? nil)
+        #expect(destinationGroup != originalGroup)
+
+        rig.advance(.seconds(1))
+        await dictate()
+        try #require(await waitForTerminals(3))
+        #expect(recorder.terminals.map(\.outcome) == Array(repeating: .inserted(.verified), count: 3))
+        #expect(recorder.settledGroups == [originalGroup, destinationGroup, destinationGroup])
+        #expect(recorder.isWellFormed)
+    }
+
+    @Test func aRefusedPasswordFieldDictationHasNoGroupAndBreaksTheRun() async throws {
+        controller.startListening()
+        await dictate()
+        try #require(await waitForTerminals(1))
+        let before = try #require(recorder.settledGroups.first ?? nil)
+
+        rig.advance(.seconds(1))
+        rig.fnDown()
+        try #require(await rig.waitForListening())
+        try #require(await eventually { rig.clock.sleepers == 3 })
+        rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+        rig.advance(.milliseconds(300))
+        rig.fnUp()
+        try #require(await waitForTerminals(2))
+        #expect(recorder.settledGroups == [before])
+
+        rig.ax.setFocus(focus(.native), pid: DictationRig.notes.pid)
+        rig.advance(.seconds(1))
+        await dictate()
+        try #require(await waitForTerminals(3))
+        #expect(recorder.terminals.map(\.kind) == ["settled", "discarded", "settled"])
+        let after = try #require(recorder.settledGroups.last ?? nil)
+        #expect(after != before)
+        #expect(recorder.isWellFormed)
+    }
+
+    @Test func cancellationFinishingAheadOfAnOlderWriteBreaksTheRun() async throws {
+        controller.startListening()
+        rig.world.holdWrites()
+        defer { rig.world.releaseWrites() }
+        await dictate()
+        try #require(await eventually { rig.world.writesWaiting == 1 })
+
+        rig.advance(.seconds(1))
+        controller.shortcutPressed(.toggleDictation)
+        try #require(await rig.waitForListening())
+        rig.advance(.milliseconds(500))
+        rig.escape()
+        try #require(await waitForTerminals(1))
+        #expect(recorder.terminals.first?.outcome == .cancelled)
+        #expect(recorder.settledGroups == [nil])
+
+        rig.world.releaseWrites()
+        try #require(await waitForTerminals(2))
+        let older = try #require(recorder.settledGroups.last ?? nil)
+        rig.advance(.seconds(1))
+        await dictate()
+        try #require(await waitForTerminals(3))
+        let later = try #require(recorder.settledGroups.last ?? nil)
+        #expect(older != later)
+        #expect(recorder.terminals.map(\.id) == [recorder.starts[1].id, recorder.starts[0].id, recorder.starts[2].id])
+        #expect(recorder.isWellFormed)
     }
 
     @Test func backToBackSessionsEachEndOnce() async {

@@ -67,8 +67,10 @@ public struct DictationListView: View {
                     .listRowSeparator(.hidden)
             }
             ForEach(state.sections) { section in
+                let positions = section.fieldGroupPositions
                 DayHeaderRow(header: section.header, date: section.date)
-                ForEach(section.rows) { row in
+                ForEach(section.rows.enumerated(), id: \.element.id) { index, row in
+                    let position = positions[index]
                     let open: @MainActor () -> Void = {
                         viewport?.open(row.id)
                         actions.select(row.id)
@@ -77,12 +79,27 @@ public struct DictationListView: View {
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.preview), caption: row.app.map { .text($0) },
                         ledger: row.ledger, copied: state.copiedIDs.contains(row.id) || state.copiedID == row.id,
-                        label: row.accessibilityLabel,
+                        label: position?.accessibilityLabel(for: row) ?? row.accessibilityLabel,
                         titleInk: row.hasText ? HaloTokens.Color.ink : HaloTokens.Color.ink3,
                         transcribing: row.transcribing,
                         copy: copyAction(row),
                         open: open
                     )
+                    .overlay(alignment: .leading) {
+                        if let position {
+                            Rectangle()
+                                .fill(RowInk(token: HaloTokens.Color.rule))
+                                .frame(width: 1)
+                                .padding(.top, position.ordinal == 1 ? HaloTokens.Spacing.sm : 0)
+                                .padding(.bottom, position.ordinal == position.count ? HaloTokens.Spacing.sm : 0)
+                                .offset(
+                                    x: HaloTokens.Layout.contentInset + HaloTokens.Layout.transcriptTimestampGutter
+                                        + HaloTokens.Spacing.xs
+                                )
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .ledgerRow(selected: state.selection == row.id, open: open)
                     .tag(row.id)
                 }
