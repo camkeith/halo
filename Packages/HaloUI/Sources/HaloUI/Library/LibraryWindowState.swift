@@ -456,8 +456,13 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// Selected dictation ids in row order (Copy, D3).
     public var selectedDictationIDs: [String] {
-        orderedSelection.compactMap { route in
-            guard case .item(.dictation, let id) = route else { return nil }
+        copyableDictationIDs(in: orderedSelection)
+    }
+
+    func copyableDictationIDs(in routes: [LibraryRoute]) -> [String] {
+        let available = Set(snapshot.dictations.lazy.filter(\.hasCopyText).map(\.id))
+        return routes.compactMap { route in
+            guard case .item(.dictation, let id) = route, available.contains(id) else { return nil }
             return id
         }
     }
