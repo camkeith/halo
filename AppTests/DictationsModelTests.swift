@@ -31,6 +31,14 @@ import Testing
         var lines: [String] = []
     }
 
+    final class RefusingPasteboard: PasteboardStore {
+        var changeCount: Int { 1 }
+        var accessBehavior: NSPasteboard.AccessBehavior { .default }
+        func prepareForNewContents(with options: NSPasteboard.ContentsOptions) -> Int { changeCount }
+        func clearContents() -> Int { changeCount }
+        func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { false }
+    }
+
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo-dictations-tests-\(UUID().uuidString)"))
     let last = LastTranscriptLink()
     let spoken = Spoken()
@@ -39,7 +47,8 @@ import Testing
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
-        cleanup: DictationRetryCleanup? = nil, chord: @escaping @MainActor () -> String = { "Fn" }
+        cleanup: DictationRetryCleanup? = nil, chord: @escaping @MainActor () -> String = { "Fn" },
+        copyPasteboard: (any PasteboardStore)? = nil, copyClock: any Clock<Duration> = ContinuousClock()
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -47,12 +56,14 @@ import Testing
             retry: DictationRetry(speech: speech, status: { Self.status }),
             player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
             history: history,
-            pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
+            pasteboard: PasteboardWriter(
+                pasteboard: copyPasteboard ?? pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
             settings: settings ?? temporaryHistorySettings(),
             environment: DictationsModel.Environment(
                 chord: chord,
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }, announce: { spoken.lines.append($0) },
+                isCapturing: isCapturing, clock: { Self.clock }, copyClock: copyClock,
+                announce: { spoken.lines.append($0) },
                 glossary: { personal?.snapshot.glossary ?? .empty },
                 snippets: { personal?.snapshot.snippets ?? .empty },
                 commonWords: { words, language in
@@ -119,6 +130,35 @@ import Testing
         return id
     }
 
+    @Test func aBlankCleanupCanCopyTheOriginalButABlankCorrectionCannotCopy() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let session = try await dictate(fixture.store, "original", cleaned: "\t", minutesAgo: 1)
+        let id = DictationHistory.key(session)
+        try await fixture.store.setAIEditUndone(id: id, true)
+        last.id = session
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        await model.toggleAIEdit(id: id)
+        #expect(last.replaced.isEmpty)
+        #expect(model.state.detail?.shownText == "original")
+        #expect(model.state.detail?.undoAIEdit == nil)
+        #expect(try await fixture.store.dictation(id: id)?.aiEditUndone == true)
+        await model.copy(id: id)
+        #expect(pasteboard.string(forType: .string) == "original")
+
+        try await fixture.store.setCorrectedText(id: id, text: "\t")
+        let correctedModel = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        #expect(correctedModel.state.detail?.shownText == "")
+        #expect(correctedModel.state.detail?.notices.contains(DictationsCopy.correctedByYou) == true)
+        await correctedModel.copy(id: id)
+        #expect(pasteboard.string(forType: .string) == "original")
+        #expect(correctedModel.state.copiedIDs.isEmpty)
+        #expect(spoken.lines == ["Copied"])
+    }
+
     @Test func dictationsAreGroupedNewestFirst() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -154,6 +194,73 @@ import Testing
         #expect(!types.contains(PasteboardWriter.concealedType))
         #expect(!types.contains(PasteboardWriter.transientType))
         pasteboard.releaseGlobally()
+    }
+
+    @Test func refusedCopyDoesNotConfirm() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(try await dictate(fixture.store, "keep the source text", minutesAgo: 5))
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber, copyPasteboard: RefusingPasteboard())
+        await model.copy(id: id)
+        #expect(model.state.detail?.copyTitle == "Copy")
+        #expect(model.state.copiedIDs.isEmpty)
+        #expect(spoken.lines.isEmpty)
+    }
+
+    @Test func repeatedCopyRestartsConfirmationForTheSameDictation() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let id = DictationHistory.key(try await dictate(fixture.store, "copy these words twice", minutesAgo: 5))
+        let copyClock = TestClock()
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, copyClock: copyClock)
+
+        await model.copy(id: id)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
+        await model.copy(id: id)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
+        #expect(model.state.detail?.copyTitle == "Copied")
+        #expect(copyClock.sleepers == 1)
+        copyClock.advance(by: .seconds(1))
+        #expect(await eventually { model.state.detail?.copyTitle == "Copy" })
+        #expect(spoken.lines == ["Copied", "Copied"])
+    }
+
+    @Test func copyConfirmsOnAnUnselectedRow() async throws {
+        let fixture = try await TemporaryStore()
+        defer {
+            fixture.remove()
+            pasteboard.releaseGlobally()
+        }
+        let older = DictationHistory.key(try await dictate(fixture.store, "copy the older text", minutesAgo: 10))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "keep this detail open", minutesAgo: 5))
+        let copyClock = TestClock()
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, copyClock: copyClock)
+        try #require(model.state.selection == newer)
+        await model.copy(id: newer)
+        try #require(await eventually { copyClock.sleepers == 1 })
+        copyClock.advance(by: .seconds(1))
+
+        await model.copy(id: older)
+        #expect(model.state.copiedID == older)
+        #expect(model.state.copiedIDs == [older, newer])
+        #expect(model.state.selection == newer)
+        #expect(model.state.detail?.copyTitle == "Copied")
+        try #require(await eventually { copyClock.sleepers == 2 })
+        #expect(pasteboard.string(forType: .string) == "copy the older text")
+        copyClock.advance(by: .seconds(1))
+        try #require(await eventually { model.state.detail?.copyTitle == "Copy" })
+        #expect(model.state.copiedID == older)
+        #expect(model.state.copiedIDs == [older])
+        copyClock.advance(by: .seconds(1))
+        try #require(await eventually { model.state.copiedID == nil })
+        #expect(model.state.copiedIDs.isEmpty)
+        #expect(model.state.selection == newer)
     }
 
     @Test func deleteRemovesTheRowAndItsAudio() async throws {

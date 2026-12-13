@@ -185,7 +185,7 @@ const STRIP: Array<{ id: Preview & string; label: string; caption?: string }> = 
   { id: 'listening', label: 'Listening', caption: 'Live while you speak' },
   { id: 'paused', label: 'Paused' },
   { id: 'writing', label: 'Writing' },
-  { id: 'meeting', label: 'Recording', caption: 'Meetings stay in the bar.' },
+  { id: 'meeting', label: 'Recording', caption: 'Meeting recording preview' },
   { id: 'notice', label: 'Copied instead' },
   { id: 'island', label: 'Around the notch', caption: 'Around the notch' },
 ];

@@ -38,6 +38,7 @@ extension LocalStore: DictationRecoveryStore {}
     @ObservationIgnored private let history: DictationHistory
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private var hasShownDictations = false
     /// Cleans a recovered dictation's words (add-dictation-cleanup D11); nil keeps them as transcribed.
     @ObservationIgnored private let cleanup: DictationRetryCleanup?
     /// The current dictionary and snippets applied to a recovered transcript, as Retry applies them
@@ -61,13 +62,14 @@ extension LocalStore: DictationRecoveryStore {}
 
     /// The Dictations section was shown.
     func markSeen() {
+        hasShownDictations = true
         hasUnseenRecovered = false
     }
 
     /// Transcribes every recovered dictation still waiting for text. Returns when the batch ends or the task is
     /// cancelled.
     func run() async {
-        if await store.lastRecoveryCounts.recovered > 0 { hasUnseenRecovered = true }
+        if await store.lastRecoveryCounts.recovered > 0 { hasUnseenRecovered = !hasShownDictations }
         let ids: [String]
         do {
             ids = try await store.recoveredDictationIDs()
@@ -82,7 +84,7 @@ extension LocalStore: DictationRecoveryStore {}
             if await transcribe(id) { transcribed.append(id) }
         }
         guard let newest = transcribed.last else { return }
-        hasUnseenRecovered = true
+        hasUnseenRecovered = !hasShownDictations
         await history.post(.recoveredNotice(count: transcribed.count, newestID: newest))
     }
 

@@ -84,7 +84,11 @@ An eligible Dictionary or Snippets entry SHALL show a neutral hover highlight. O
 - **THEN** the open draft remains available with its current text until it is saved or cancelled
 
 ### Requirement: Import from plain text, CSV, TSV and Text Replacements
-The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of at most 3 MB and 1,000 rows, and the Snippets pane SHALL also import the Text Replacements property list from System Settings. Any other format SHALL be refused with a message naming the formats Halo can import.
+The Dictionary and Snippets panes SHALL import plain text, CSV or TSV files of at most 3 MiB (3,145,728 bytes) and 1,000 rows, and the Snippets pane SHALL also import the Text Replacements property list from System Settings. Any other format SHALL be refused with a message naming the formats Halo can import. Halo SHALL read only regular files and enforce the file size limit on the file it opens, including if the file grows during the read.
+
+#### Scenario: File exceeds the byte limit
+- **WHEN** the selected file exceeds 3,145,728 bytes at open or during the read
+- **THEN** the pane reports the file size limit and writes nothing to the library
 
 #### Scenario: Text Replacements from System Settings
 - **WHEN** the user imports a "Text Substitutions.plist" with the shortcut "omw" and the phrase "On my way!"
