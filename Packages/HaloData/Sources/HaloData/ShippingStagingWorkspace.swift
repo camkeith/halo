@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import GRDB
 
 /// A preexisting, owner-only relocation workspace under trusted, stable ancestors. Only participating
 /// stagers may modify it. The source must also have quiesced its nonparticipating legacy writers.
@@ -43,6 +44,19 @@ struct ShippingStagingWorkspace {
             }
         }
 
+        func openFile() throws -> FileHandle {
+            guard let fileGeneration else { throw StoreError.invalidPath }
+            let fd = openat(parent.fileDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw StoreError.fileSystem }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            let opened = try status(file)
+            try checkPrivate(opened, directory: false, device: identity.device)
+            guard Identity(opened) == identity, ShippingRelocationSource.FileGeneration(opened) == fileGeneration else {
+                throw StoreError.invalidPath
+            }
+            return file
+        }
+
         func remove() throws {
             try validate()
             guard unlinkat(parent.fileDescriptor, name, isDirectory ? AT_REMOVEDIR : 0) == 0 else {
@@ -80,14 +94,9 @@ struct ShippingStagingWorkspace {
             guard let ready = try instance.directory("ready", in: instance.root) else { throw StoreError.invalidPath }
             let lease = try ShippingLibraryLease(ready)
             defer { withExtendedLifetime(lease) {} }
-            let seal: ReadySeal = try readAttribute(readyAttribute, from: ready)
             let directory = workspace.appending(path: "ready")
-            try instance.validateReady(ready, seal: seal)
-            let message = try instance.sealMessage(from: source, payload: ready, at: directory, claim: seal.claim)
-            guard
-                HMAC<SHA256>.isValidAuthenticationCode(seal.signature, authenticating: message, using: signingKey(key))
-            else { throw StoreError.invalidPath }
-            try instance.validateReady(ready, seal: seal)
+            _ = try instance.authenticate(
+                ready, at: directory, named: "ready", in: instance.root, from: source, key: key)
             return try read(directory.appending(path: "halo.db"))
         }
     }
@@ -385,20 +394,34 @@ struct ShippingStagingWorkspace {
 }
 
 extension ShippingStagingWorkspace {
-    private static func signingKey(_ key: Data) -> SymmetricKey {
+    private static func signingKey(_ key: Data, purpose: String = readyAttribute) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(
-            inputKeyMaterial: SymmetricKey(data: key), info: Data(readyAttribute.utf8), outputByteCount: 32)
+            inputKeyMaterial: SymmetricKey(data: key), info: Data(purpose.utf8), outputByteCount: 32)
     }
 
-    private func validateReady(_ ready: FileHandle, seal: ReadySeal) throws {
+    private func authenticate(
+        _ payload: FileHandle, at location: URL, named name: String, in parent: FileHandle,
+        from source: ShippingRelocationSource, key: Data
+    ) throws -> ReadySeal {
+        let seal: ReadySeal = try Self.readAttribute(Self.readyAttribute, from: payload)
+        try validateReady(payload, named: name, in: parent, seal: seal)
+        let message = try sealMessage(from: source, payload: payload, at: location, claim: seal.claim)
+        guard
+            HMAC<SHA256>.isValidAuthenticationCode(seal.signature, authenticating: message, using: Self.signingKey(key))
+        else { throw StoreError.invalidPath }
+        try validateReady(payload, named: name, in: parent, seal: seal)
+        return seal
+    }
+
+    private func validateReady(_ ready: FileHandle, named name: String, in parent: FileHandle, seal: ReadySeal) throws {
         let claim = seal.claim
         try validateRoot()
-        try checkWorkspace(recognizingReady: true)
+        try checkWorkspace(recognizingReady: name == "ready")
         let info = try Self.status(ready)
         try Self.checkPrivate(info, directory: true, device: workspaceID.device)
         guard claim.version == 1, claim.source == sourceID, claim.workspace == workspaceID,
             claim.payload == Identity(info),
-            try Self.named("ready", in: root).map(Identity.init) == claim.payload,
+            try Self.named(name, in: parent).map(Identity.init) == claim.payload,
             Set(claim.audio.keys).isSubset(of: ShippingRelocationSource.audioFolders),
             try Self.readAttribute(Self.readyAttribute, from: ready) == seal
         else { throw StoreError.invalidPath }
@@ -444,14 +467,8 @@ extension ShippingStagingWorkspace {
         let entries = try inventory(payload, claim: claim, requireAllFolders: true)
         let leaves = entries.filter { !$0.isDirectory }
         let files = try leaves.map { entry -> SealedFile in
-            let fd = openat(entry.parent.fileDescriptor, entry.name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else { throw StoreError.fileSystem }
-            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            let opened = try Self.status(file)
-            try Self.checkPrivate(opened, directory: false, device: workspaceID.device)
-            guard Identity(opened) == entry.identity, let generation = entry.fileGeneration,
-                ShippingRelocationSource.FileGeneration(opened) == generation
-            else { throw StoreError.invalidPath }
+            guard let generation = entry.fileGeneration else { throw StoreError.invalidPath }
+            let file = try entry.openFile()
             var hash = SHA256()
             while let chunk = try file.read(upToCount: 1_048_576), !chunk.isEmpty { hash.update(data: chunk) }
             guard ShippingRelocationSource.FileGeneration(try Self.status(file)) == generation else {
@@ -471,5 +488,186 @@ extension ShippingStagingWorkspace {
         encoder.outputFormatting = .sortedKeys
         let sourceDigest = SHA256.hash(data: try encoder.encode(source.snapshotGeneration()))
         return try encoder.encode(VerifiedSnapshot(claim: claim, sourceGeneration: Data(sourceDigest), files: files))
+    }
+}
+
+extension ShippingStagingWorkspace {
+    enum PlacementStep: Equatable {
+        case syncFile, syncDirectory, syncPayload, willPlace, placed, syncOldParent, syncDestinationParent, syncDevice
+    }
+
+    private static let finalName = "HaloData.noindex"
+    private static let placementAttribute = "io.github.camkeith.halo.precommit-placement-v1"
+
+    private struct Pair {
+        let database: Data
+        let audio: Data
+        let secret: Data?
+    }
+
+    /// Only a preexisting synthetic destination participates. Placement never opens a writer or activates a layout.
+    static func placeVerified(
+        from source: ShippingRelocationSource, in destination: URL, keys: any KeyStore,
+        sync: (Int32, PlacementStep) -> Int32 = syncForPlacement,
+        checkpoint: (PlacementStep) throws -> Void = { _ in }
+    ) async throws -> URL {
+        guard destination.isFileURL, destination.lastPathComponent == "relocation-destination" else {
+            throw StoreError.invalidPath
+        }
+        let parentLease = try ShippingLibraryLease.open(at: destination)
+        defer { withExtendedLifetime(parentLease) {} }
+        let parent = parentLease.library
+        let info = try status(parent)
+        try checkPrivate(info, directory: true, device: info.st_dev)
+        let parentID = Identity(info)
+        try checkAncestry(source.libraryDirectory, excluding: parentID, rejectLibrary: false)
+        try checkAncestry(parent, excluding: Identity(try status(source.libraryDirectory)), rejectLibrary: true)
+        guard let database = try await keys.databaseKey(), database.count == 32,
+            let audio = try await keys.audioKey(), audio.count == 32
+        else { throw StoreError.wrongKey }
+        let pair = Pair(database: database, audio: audio, secret: try await keys.recoverySecret())
+        return try withWorkspace(from: source, in: destination.appending(path: "relocation-workspace")) { instance in
+            try instance.place(
+                from: source, in: destination, parent: parent, parentID: parentID, pair: pair, sync: sync,
+                checkpoint: checkpoint)
+        }
+    }
+
+    static func syncForPlacement(_ fd: Int32, _ step: PlacementStep) -> Int32 {
+        if step == .syncFile || step == .syncDevice { return fcntl(fd, F_FULLFSYNC) }
+        return fsync(fd)
+    }
+
+    private func place(
+        from source: ShippingRelocationSource, in destination: URL, parent: FileHandle, parentID: Identity,
+        pair: Pair, sync: (Int32, PlacementStep) -> Int32, checkpoint: (PlacementStep) throws -> Void
+    ) throws -> URL {
+        func validateParent(finalExists: Bool?) throws {
+            var info = stat()
+            let names = Set(try Self.names(parent))
+            guard fstatat(AT_FDCWD, destination.path, &info, AT_SYMLINK_NOFOLLOW) == 0, Identity(info) == parentID,
+                workspaceID.device == parentID.device,
+                try Self.named("relocation-workspace", in: parent).map(Identity.init) == workspaceID,
+                names.subtracting([Self.finalName]) == ["relocation-workspace"],
+                finalExists == nil || finalExists == names.contains(Self.finalName)
+            else { throw StoreError.invalidPath }
+            try Self.checkPrivate(info, directory: true, device: parentID.device)
+        }
+        func barrier(_ step: PlacementStep, _ file: FileHandle) throws {
+            try checkpoint(step)
+            guard sync(file.fileDescriptor, step) == 0 else { throw StoreError.fileSystem }
+        }
+        let finalExists = try Self.named(Self.finalName, in: parent) != nil
+        try validateParent(finalExists: finalExists)
+        let currentParent = finalExists ? parent : root
+        let name = finalExists ? Self.finalName : "ready"
+        let final = destination.appending(path: Self.finalName)
+        let location = finalExists ? final : url.appending(path: "ready")
+        guard let payload = try directory(name, in: currentParent) else { throw StoreError.invalidPath }
+        let lease = try ShippingLibraryLease(payload)
+        defer { withExtendedLifetime(lease) {} }
+        let seal = try authenticate(
+            payload, at: location, named: name, in: currentParent, from: source, key: pair.database)
+        let entries = try inventory(payload, claim: seal.claim, requireAllFolders: true)
+        try Self.verifyPair(pair, entries: entries, at: location)
+        // The authenticated ready evidence survives relocation. Bind the intended parent before the namespace changes.
+        let binding = try Self.placementBinding(seal, parentID: parentID, key: pair.database)
+        if fgetxattr(payload.fileDescriptor, Self.placementAttribute, nil, 0, 0, 0) < 0 {
+            guard errno == ENOATTR, !finalExists else { throw StoreError.invalidPath }
+            try Self.writeAttribute(Self.placementAttribute, value: binding, to: payload)
+        }
+        guard try Self.readAttribute(Self.placementAttribute, from: payload) == binding else {
+            throw StoreError.invalidPath
+        }
+        for entry in entries where !entry.isDirectory { try barrier(.syncFile, entry.openFile()) }
+        for entry in entries where entry.isDirectory {
+            guard let child = try directory(entry.name, in: entry.parent),
+                Identity(try Self.status(child)) == entry.identity
+            else { throw StoreError.invalidPath }
+            try barrier(.syncDirectory, child)
+        }
+        try barrier(.syncPayload, payload)
+        if !finalExists {
+            try checkpoint(.willPlace)
+            // A competing final name is resolved atomically by RENAME_EXCL. Every other entry must still match.
+            try validateParent(finalExists: nil)
+            _ = try authenticate(
+                payload, at: location, named: name, in: currentParent, from: source, key: pair.database)
+            guard try Self.readAttribute(Self.placementAttribute, from: payload) == binding else {
+                throw StoreError.invalidPath
+            }
+            try Self.move("ready", from: root, to: Self.finalName, in: parent)
+            try checkpoint(.placed)
+        }
+        // A retry repeats every barrier, including both directories affected by the cross-directory rename.
+        try barrier(.syncOldParent, root)
+        try barrier(.syncDestinationParent, parent)
+        guard let database = entries.first(where: { $0.name == "halo.db" }) else { throw StoreError.invalidPath }
+        try barrier(.syncDevice, database.openFile())
+        try validateParent(finalExists: true)
+        _ = try authenticate(payload, at: final, named: Self.finalName, in: parent, from: source, key: pair.database)
+        guard try Self.readAttribute(Self.placementAttribute, from: payload) == binding else {
+            throw StoreError.invalidPath
+        }
+        return final.appending(path: "halo.db")
+    }
+
+    private static func placementBinding(_ seal: ReadySeal, parentID: Identity, key: Data) throws -> Data {
+        struct Placement: Encodable {
+            let ready: Data
+            let parent: Identity
+            let name: String
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let message = try encoder.encode(Placement(ready: seal.signature, parent: parentID, name: finalName))
+        return Data(HMAC<SHA256>.authenticationCode(for: message, using: signingKey(key, purpose: placementAttribute)))
+    }
+
+    private static func verifyPair(_ pair: Pair, entries: [Entry], at location: URL) throws {
+        var audioVerified = false
+        if let secret = pair.secret, let envelope = entries.first(where: { $0.name == "recovery.bin" }) {
+            let file = try envelope.openFile()
+            // Version, GCM nonce/tag and two 32-byte keys make the recovery envelope small.
+            guard let size = envelope.fileGeneration?.size, (1...4096).contains(size),
+                let bytes = try file.read(upToCount: Int(size)), bytes.count == Int(size)
+            else { throw StoreError.wrongRecoverySecret }
+            let recovered = try RecoverySecret.open(envelope: bytes, secret: secret)
+            guard recovered.database == pair.database, recovered.audio == pair.audio else { throw StoreError.wrongKey }
+            audioVerified = true
+        }
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.prepareDatabase { db in
+            try LocalStore.prepareCipher(db, key: pair.database)
+            try db.execute(sql: "PRAGMA query_only = ON")
+        }
+        let queue = try DatabaseQueue(path: location.appending(path: "halo.db").path, configuration: configuration)
+        try queue.read { db in
+            guard try Int.fetchOne(db, sql: "PRAGMA query_only") == 1,
+                try db.tableExists("grdb_migrations"), try String.fetchOne(db, sql: "PRAGMA journal_mode") == "delete"
+            else { throw StoreError.cipherMismatch }
+            for entry in entries where ShippingRelocationSource.isAudioFile(entry.name) {
+                let id = String(entry.name.dropLast(".haloaudio".count))
+                guard let uuid = UUID(uuidString: id),
+                    let row = try Row.fetchOne(
+                        db,
+                        sql: """
+                            SELECT r.wrapped_file_key, COALESCE(d.state = 'recording', 0) AS interrupted
+                            FROM recording r LEFT JOIN dictation d ON r.subject_kind = 'dictation' AND d.id = r.subject_id
+                            WHERE r.id = ?
+                            """, arguments: [id]),
+                    let wrapped: Data = row["wrapped_file_key"]
+                else { throw StoreError.invalidAudio }
+                var key = try LocalStore.unwrap(wrapped, audioKey: pair.audio)
+                defer { key.resetBytes(in: key.startIndex..<key.endIndex) }
+                guard key.count == 32 else { throw StoreError.invalidAudio }
+                let verified = try AudioFile.authenticatesFirstFrame(
+                    entry.openFile(), id: uuid, fileKey: SymmetricKey(data: key), interrupted: row["interrupted"])
+                audioVerified = verified || audioVerified
+            }
+        }
+        try queue.close()
+        guard audioVerified else { throw StoreError.wrongKey }
     }
 }

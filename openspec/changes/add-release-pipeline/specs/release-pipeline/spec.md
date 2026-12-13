@@ -50,6 +50,11 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** a reader holding the source, workspace and ready directory leases can recognize the sealed snapshot only while its source generation, owned directories and verified ciphertext still match
 - **AND** recognition leaves verified files, ambiguous or unsealed destinations and interrupted wrappers intact and does not activate a library.
 
+#### Scenario: Reopen a privately placed library before activation
+- **WHEN** a synthetic destination has a sealed snapshot and its installed database and audio keys verify against the intended library
+- **THEN** placement syncs its files and directories, moves the snapshot to the fixed destination without overwriting and syncs both affected parents
+- **AND** a restart after the move resumes only the same sealed placement with its original source generation and verified keys. Failed verification, a failed barrier or a conflicting destination cannot authorize writers, change the original or publish an activation receipt.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried

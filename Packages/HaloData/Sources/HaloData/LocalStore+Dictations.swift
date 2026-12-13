@@ -812,7 +812,7 @@ extension LocalStore {
         }
         let frames: (samples: [Float], validLength: Int, tornTail: Bool, corrupt: Bool)?
         do {
-            var fileKey = try unwrap(wrapped, audioKey: audioKey)
+            var fileKey = try Self.unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
             frames = try AudioFile.readCompleteFrames(from: url, fileKey: SymmetricKey(data: fileKey))
         } catch {

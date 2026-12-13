@@ -363,15 +363,25 @@ import Testing
                     == FileManager.default.temporaryDirectory.standardizedFileURL
             else { throw StoreError.fileSystem }
             let source = try #require(try ShippingRelocationSource.open(in: input.support))
-            _ = try ShippingStagingWorkspace.stage(
-                from: source, in: input.support.appending(path: "relocation-workspace"), key: input.key
-            ) { step in
-                guard step == (input.published ? .published : .copied) else { return }
+            func stop() throws {
                 try Data(String(getpid()).utf8).write(
                     to: input.support.appending(path: "staging-child-checkpoint"), options: .withoutOverwriting)
                 guard kill(getpid(), SIGKILL) == 0 else { throw StoreError.fileSystem }
                 // Another thread can receive the process-directed signal. Keep this thread at the checkpoint.
                 while true { _ = pause() }
+            }
+            if let audio = input.placementAudio {
+                let keys = MemoryKeyStore()
+                await keys.saveDatabaseKey(input.key)
+                await keys.saveAudioKey(audio)
+                if let secret = input.placementSecret { await keys.saveRecoverySecret(secret) }
+                _ = try await ShippingStagingWorkspace.placeVerified(
+                    from: source, in: input.support.appending(path: "relocation-destination"), keys: keys,
+                    checkpoint: { if $0 == .placed { try stop() } })
+            } else {
+                _ = try ShippingStagingWorkspace.stage(
+                    from: source, in: input.support.appending(path: "relocation-workspace"), key: input.key
+                ) { if $0 == (input.published ? .published : .copied) { try stop() } }
             }
             return
         }
@@ -418,7 +428,9 @@ import Testing
         await store.close()
     }
 
-    private func killPrivateStager(support: URL, key: Data, published: Bool) throws {
+    private func killPrivateStager(
+        support: URL, key: Data, published: Bool, placementAudio: Data? = nil, placementSecret: Data? = nil
+    ) throws {
         let parent = getpid()
         let checkpoint = support.appending(path: "staging-child-checkpoint")
         let arguments = ProcessInfo.processInfo.arguments
@@ -437,7 +449,8 @@ import Testing
         process.standardInput = input
         try process.run()
         let context = StagingChildInput(
-            support: support, key: key, parent: parent, child: process.processIdentifier, published: published)
+            support: support, key: key, parent: parent, child: process.processIdentifier, published: published,
+            placementAudio: placementAudio, placementSecret: placementSecret)
         try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(context))
         try input.fileHandleForWriting.close()
         process.waitUntilExit()
@@ -636,6 +649,283 @@ import Testing
             }
             #expect(try sourceState(ready) == before)
             #expect(try sourceState(fixture.root) == changedSource)
+        }
+    }
+
+    @Test func resumesExactPrecommitPlacementAfterTheMovingChildDies() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        _ = try await store.walTruncateCounts()
+        let id = UUID()
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: sineSamples(AudioFile.samplesPerFrame))
+        try await store.finishDictationJournal(id: id, text: textFields("precommit placement"))
+        let db = try #require(await fixture.keys.databaseKey())
+        let audio = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let original = try sourceState(fixture.root)
+        let destination = fixture.support.appending(path: "relocation-destination")
+        try privateDirectory(destination)
+        let workspace = destination.appending(path: "relocation-workspace")
+        try privateDirectory(workspace)
+        let readyDB = try ShippingStagingWorkspace.stage(from: relocationSource(fixture), in: workspace, key: db)
+        let inode = try #require(
+            try FileManager.default.attributesOfItem(atPath: readyDB.path)[.systemFileNumber] as? NSNumber)
+        try killPrivateStager(
+            support: fixture.support, key: db, published: false, placementAudio: audio, placementSecret: secret)
+        let final = destination.appending(path: "HaloData.noindex")
+        try #require(!FileManager.default.fileExists(atPath: readyDB.path))
+        let before = try sourceState(final)
+        let installed = MemoryKeyStore()
+        await installed.saveDatabaseKey(db)
+        let manager = FileManager.default
+        let saved = fixture.support.appending(path: "original-placed")
+        try manager.moveItem(at: final, to: saved)
+        try manager.copyItem(at: saved, to: final)
+        await installed.saveAudioKey(audio)
+        await #expect(throws: StoreError.invalidPath) {
+            try await ShippingStagingWorkspace.placeVerified(
+                from: relocationSource(fixture), in: destination, keys: installed)
+        }
+        #expect(try sourceState(final) == before)
+        try manager.removeItem(at: final)
+        try manager.moveItem(at: saved, to: final)
+        await installed.saveAudioKey(Data(repeating: 0, count: 32))
+        await #expect(throws: StoreError.invalidAudio) {
+            try await ShippingStagingWorkspace.placeVerified(
+                from: relocationSource(fixture), in: destination, keys: installed)
+        }
+        #expect(try sourceState(final) == before)
+        // Without a pending secret the matching audio key must authenticate the sealed recording itself.
+        await installed.saveAudioKey(audio)
+        let placed = try await ShippingStagingWorkspace.placeVerified(
+            from: relocationSource(fixture), in: destination, keys: installed)
+        #expect(placed.path == final.appending(path: "halo.db").path)
+        #expect(try FileManager.default.attributesOfItem(atPath: placed.path)[.systemFileNumber] as? NSNumber == inode)
+        #expect(try sourceState(final) == before)
+        #expect(try sourceState(fixture.root) == original)
+        #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path))
+        #expect(await installed.databaseKey() == db)
+        #expect(await installed.audioKey() == audio)
+        await store.close()
+    }
+
+    @Test func placementPreservesAnIncompleteFirstJournalFrameOnlyWithIndependentPairEvidence() async throws {
+        enum Case { case envelope, peerRecording, unproven, badTag }
+        for testCase: Case in [.envelope, .peerRecording, .unproven, .badTag] {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let store = fixture.store()
+            try await store.open()
+            let id = UUID()
+            let samples = sineSamples(AudioFile.samplesPerFrame)
+            try await beginJournal(store, id: id)
+            try await appendInChunks(store, id: id, samples: samples)
+            let recording = try #require(try await store.dictation(id: LocalStore.key(id))?.recordingID)
+            if testCase == .peerRecording {
+                let peer = UUID()
+                try await beginJournal(store, id: peer)
+                try await appendInChunks(store, id: peer, samples: samples)
+                try await store.finishDictationJournal(id: peer, text: textFields("independent recording"))
+            }
+            await store.close()
+            let path = "Staging/" + recording + ".haloaudio"
+            let journal = fixture.root.appending(path: path)
+            var bytes = try Data(contentsOf: journal)
+            try #require(
+                bytes.count == AudioFile.headerLength + AudioFile.frameLength(samples: AudioFile.samplesPerFrame))
+            if testCase == .badTag {
+                bytes[bytes.count - 1] ^= 1
+            } else {
+                bytes = Data(bytes.prefix(AudioFile.headerLength + (testCase == .envelope ? 3 : 44)))
+            }
+            try bytes.write(to: journal)
+            let before = try sourceState(fixture.root)
+            let destination = fixture.support.appending(path: "relocation-destination")
+            let workspace = destination.appending(path: "relocation-workspace")
+            try privateDirectory(destination)
+            try privateDirectory(workspace)
+            let source = try relocationSource(fixture)
+            let db = try #require(await fixture.keys.databaseKey())
+            let keys = MemoryKeyStore()
+            await keys.saveDatabaseKey(db)
+            await keys.saveAudioKey(try #require(await fixture.keys.audioKey()))
+            if testCase == .envelope || testCase == .badTag {
+                await keys.saveRecoverySecret(try #require(await fixture.keys.recoverySecret()))
+            }
+            _ = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: db)
+            if testCase == .badTag || testCase == .unproven {
+                let expected: StoreError = testCase == .badTag ? .invalidAudio : .wrongKey
+                await #expect(throws: expected) {
+                    try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: keys)
+                }
+                #expect(try Data(contentsOf: workspace.appending(path: "ready/" + path)) == bytes)
+                #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "HaloData.noindex").path))
+            } else {
+                let placed = try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: keys)
+                #expect(try Data(contentsOf: placed.deletingLastPathComponent().appending(path: path)) == bytes)
+            }
+            #expect(try sourceState(fixture.root) == before)
+        }
+    }
+
+    private func withPrecommitFixture(
+        _ body: (StoreFixture, ShippingRelocationSource, URL, MemoryKeyStore) async throws -> Void
+    ) async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = UUID()
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: sineSamples(AudioFile.samplesPerFrame))
+        try await store.finishDictationJournal(id: id, text: textFields("placement fixture"))
+        await store.close()
+        let original = try sourceState(fixture.root)
+        let db = try #require(await fixture.keys.databaseKey())
+        let audio = try #require(await fixture.keys.audioKey())
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let installed = MemoryKeyStore()
+        await installed.saveDatabaseKey(db)
+        await installed.saveAudioKey(audio)
+        await installed.saveRecoverySecret(secret)
+        let destination = fixture.support.appending(path: "relocation-destination")
+        try privateDirectory(destination)
+        let workspace = destination.appending(path: "relocation-workspace")
+        try privateDirectory(workspace)
+        let source = try relocationSource(fixture)
+        _ = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: db)
+        try await body(fixture, source, destination, installed)
+        #expect(try sourceState(fixture.root) == original)
+        #expect(await fixture.keys.databaseKey() == db)
+        #expect(await fixture.keys.audioKey() == audio)
+        #expect(await fixture.keys.recoverySecret() == secret)
+        #expect(await installed.databaseKey() == db)
+        #expect(await installed.audioKey() == audio)
+        #expect(await installed.recoverySecret() == secret)
+        #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "storage-layout-v1").path))
+    }
+
+    @Test func precommitPlacementRejectsWrongKeysAndConflictingNames() async throws {
+        try await withPrecommitFixture { fixture, source, destination, keys in
+            let manager = FileManager.default
+            let ready = destination.appending(path: "relocation-workspace/ready")
+            let final = destination.appending(path: "HaloData.noindex")
+            let before = try sourceState(ready)
+            let mixed = MemoryKeyStore()
+            let db = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            let secret = try #require(await keys.recoverySecret())
+            await mixed.saveAudioKey(audio)
+            await #expect(throws: StoreError.wrongKey) {
+                try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: mixed)
+            }
+            await mixed.saveDatabaseKey(Data(repeating: 0, count: 32))
+            await #expect(throws: StoreError.invalidPath) {
+                try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: mixed)
+            }
+            await mixed.saveDatabaseKey(db)
+            await mixed.saveRecoverySecret(secret)
+            await mixed.saveAudioKey(Data(repeating: 0, count: 32))
+            await #expect(throws: StoreError.wrongKey) {
+                try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: mixed)
+            }
+            #expect(try sourceState(ready) == before)
+            #expect(!manager.fileExists(atPath: final.path))
+            for name in ["storage-layout-v1", "unknown", "HaloData.noindex"] {
+                let foreign = destination.appending(path: name)
+                let sentinel = Data([0x73])
+                try sentinel.write(to: foreign, options: .withoutOverwriting)
+                await #expect(throws: StoreError.invalidPath) {
+                    try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: keys)
+                }
+                #expect(try Data(contentsOf: foreign) == sentinel)
+                try manager.removeItem(at: foreign)
+            }
+            try manager.createSymbolicLink(at: final, withDestinationURL: fixture.root)
+            await #expect(throws: StoreError.invalidPath) {
+                try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: keys)
+            }
+            #expect(try manager.destinationOfSymbolicLink(atPath: final.path) == fixture.root.path)
+            try manager.removeItem(at: final)
+            let busy = try ChildLease(root: destination)
+            try #require(busy.status == "held")
+            await #expect(throws: POSIXError(.EWOULDBLOCK)) {
+                try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: keys)
+            }
+            try busy.finish()
+            try manager.moveItem(at: ready, to: final)
+            // A valid ready seal without prior binding to this final slot cannot prove placement.
+            await #expect(throws: StoreError.invalidPath) {
+                try await ShippingStagingWorkspace.placeVerified(from: source, in: destination, keys: keys)
+            }
+            #expect(try sourceState(final) == before)
+        }
+    }
+
+    @Test func precommitPlacementStopsAtEachFailedSyncAndResumesInOrder() async throws {
+        try await withPrecommitFixture { _, source, destination, keys in
+            typealias Step = ShippingStagingWorkspace.PlacementStep
+            let manager = FileManager.default
+            let ready = destination.appending(path: "relocation-workspace/ready")
+            let final = destination.appending(path: "HaloData.noindex")
+            for failure: Step in [
+                .syncFile, .syncDirectory, .syncPayload, .syncOldParent, .syncDestinationParent, .syncDevice,
+            ] {
+                var events: [Step] = []
+                await #expect(throws: StoreError.fileSystem) {
+                    try await ShippingStagingWorkspace.placeVerified(
+                        from: source, in: destination, keys: keys,
+                        sync: { fd, step in
+                            if step == failure { return -1 }
+                            return ShippingStagingWorkspace.syncForPlacement(fd, step)
+                        }, checkpoint: { events.append($0) })
+                }
+                #expect(events.last == failure)
+                let postMove: [Step] = [.syncOldParent, .syncDestinationParent, .syncDevice]
+                let moved = postMove.contains(failure)
+                #expect(manager.fileExists(atPath: final.path) == moved)
+                #expect(manager.fileExists(atPath: ready.path) == !moved)
+                #expect(!manager.fileExists(atPath: destination.appending(path: "storage-layout-v1").path))
+            }
+            var retry: [Step] = []
+            let db = try await ShippingStagingWorkspace.placeVerified(
+                from: source, in: destination, keys: keys, checkpoint: { retry.append($0) })
+            #expect(db.path == final.appending(path: "halo.db").path)
+            #expect(
+                retry == [
+                    .syncFile, .syncFile, .syncFile, .syncDirectory, .syncPayload, .syncOldParent,
+                    .syncDestinationParent, .syncDevice,
+                ])
+        }
+    }
+
+    @Test func privatePlacementPreservesAFinalCreatedBeforeRename() async throws {
+        try await withPrecommitFixture { _, source, destination, keys in
+            let manager = FileManager.default
+            let final = destination.appending(path: "HaloData.noindex")
+            let ready = destination.appending(path: "relocation-workspace/ready")
+            let before = try sourceState(ready)
+            let sentinel = Data([0xe4])
+            await #expect(throws: StoreError.fileSystem) {
+                try await ShippingStagingWorkspace.placeVerified(
+                    from: source, in: destination, keys: keys,
+                    checkpoint: { if $0 == .willPlace { try sentinel.write(to: final, options: .withoutOverwriting) } })
+            }
+            #expect(try Data(contentsOf: final) == sentinel)
+            #expect(try sourceState(ready) == before)
+            try manager.removeItem(at: final)
+            var steps: [ShippingStagingWorkspace.PlacementStep] = []
+            _ = try await ShippingStagingWorkspace.placeVerified(
+                from: source, in: destination, keys: keys,
+                checkpoint: { steps.append($0) })
+            #expect(
+                steps == [
+                    .syncFile, .syncFile, .syncFile, .syncDirectory, .syncPayload, .willPlace, .placed,
+                    .syncOldParent, .syncDestinationParent, .syncDevice,
+                ])
         }
     }
 
@@ -1386,6 +1676,8 @@ private struct StagingChildInput: Codable {
     let parent: pid_t
     let child: pid_t
     let published: Bool
+    let placementAudio: Data?
+    let placementSecret: Data?
 }
 
 /// Opens its own descriptor in a distinct process. Closing stdin acknowledges teardown after the lock probe.

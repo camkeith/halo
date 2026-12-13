@@ -1084,7 +1084,7 @@ public actor LocalStore {
             return (path, wrapped)
         }
         guard let row else { throw StoreError.invalidAudio }
-        var fileKey = try unwrap(row.wrapped, audioKey: audioKey)
+        var fileKey = try Self.unwrap(row.wrapped, audioKey: audioKey)
         defer { fileKey.resetBytes(in: 0..<fileKey.count) }
         return try AudioFile.readSamples(from: try fileURL(row.path), fileKey: SymmetricKey(data: fileKey))
     }
@@ -1632,7 +1632,7 @@ public actor LocalStore {
         return wrapped
     }
 
-    func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
+    static func unwrap(_ wrapped: Data, audioKey: Data) throws -> Data {
         guard wrapped.first == 1, wrapped.count > 1 else { throw StoreError.invalidAudio }
         do {
             let box = try AES.GCM.SealedBox(combined: wrapped.dropFirst())
