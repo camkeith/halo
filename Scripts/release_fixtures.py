@@ -30,6 +30,15 @@ ENGINE_PEER_CASES = (
 )
 XCODE_PEER_CASES = {"HaloAppTests": HOSTED_PEER_CASES, "HaloLLMEngineTests": ENGINE_PEER_CASES}
 BOOL_ARMS = {"true", "false"}
+HOSTED_LOCATION_CASES = {
+    "DistributionLaunchTests/shippingStartupRequiresPreparation(authorized:)": BOOL_ARMS,
+    "DistributionLaunchTests/liveShippingProviderRemainsUnavailable()": set(),
+    "DistributionLaunchTests/developmentEntersAppKitStartup()": set(),
+    "ShippingLocationTests/deniesStartupBeforeComposition(_:)": {".privateContainer", ".modelContainer", ".keychainLocked"},
+    "ShippingLocationTests/passesOnlyTheResolvedRootsAfterKeyAccessSucceeds()": set(),
+    "ReleaseTestHostStartupTests/hostedLaunchDoesNotStartLiveWork()": set(),
+}
+XCODE_LOCATION_CASES = {"HaloAppTests": HOSTED_LOCATION_CASES}
 PACKAGE_ONLY_CASES = {
     'PeerSigningPolicyTests/rejectsMalformedTeam(_:)': {'""', '"ABC123"', '"ABCDEFGHIJK"', '"abcdef1234"',
                                                       '"ABCD1234"!"', '"ABCD1234ÉZ"'},
@@ -54,6 +63,9 @@ SUITES = {
         "test_release_fixtures.HostedPeerGateTests.test_fresh_hosted_result_cannot_relabel_stale_products",
         "test_release_fixtures.HostedPeerGateTests.test_build_receipt_fingerprints_the_plan_host_and_test_bundle",
         "test_release_fixtures.HostedPeerGateTests.test_package_result_requires_each_argument",
+        "test_release_fixtures.HostedLocationGateTests.test_requires_each_location_case_and_argument",
+        "test_release_fixtures.HostedLocationGateTests.test_runs_exact_selection_from_a_verified_build",
+        "test_release_fixtures.HostedLocationGateTests.test_refuses_missing_stale_or_changed_hosted_evidence",
     ),
     "distribution-graph": (
         "test_release_fixtures.DistributionGraphTests.test_distribution_archives_only_the_shipping_app",
@@ -104,6 +116,7 @@ SUITES = {
         "test_release_fixtures.LocationConfinementTests.test_unreadable_service_entitlements_fail_closed",
         "test_release_fixtures.LocationConfinementTests.test_xcodegen_product_alias_is_retained_for_lint",
     ),
+    "location": tuple(f"HaloAppTests.{case}" for case in HOSTED_LOCATION_CASES),
     "relocation": (
         "HaloDataTests.ShippingRelocationTests/sharedLeaseBlocksInventoryAndCannotBeTakenDuringStaging()",
         "HaloDataTests.ShippingRelocationTests/participatingOpenAndUnlockRefuseAnIndependentExclusiveHolder()",
@@ -429,26 +442,40 @@ def package_statuses(records, required, arms_for):
 
 
 def hosted_peer_statuses(report):
+    return hosted_case_statuses(report, XCODE_PEER_CASES, expected_arms, ("checkOnClient: ", "retire: "))
+
+
+def hosted_location_statuses(report):
+    return hosted_case_statuses(report, XCODE_LOCATION_CASES, HOSTED_LOCATION_CASES.__getitem__,
+                                ("authorized: ", "denial: "))
+
+
+def hosted_case_statuses(report, cases_by_bundle, arms_for, argument_prefixes):
     statuses = {}
 
     def passed(node):
         return node.get("result") == "Passed" and all(passed(child) for child in node.get("children", []))
 
+    def argument_name(child):
+        name = child["name"]
+        for prefix in argument_prefixes:
+            name = name.removeprefix(prefix)
+        return name
+
     for plan in report.get("testNodes", []):
         for bundle in plan.get("children", []):
             name = bundle.get("name")
-            if name not in XCODE_PEER_CASES or bundle.get("nodeType") != "Unit test bundle":
+            if name not in cases_by_bundle or bundle.get("nodeType") != "Unit test bundle":
                 continue
             for suite in bundle.get("children", []):
                 for case in suite.get("children", []):
                     identifier = case.get("nodeIdentifier")
-                    if identifier in XCODE_PEER_CASES[name] and case.get("nodeType") == "Test Case":
+                    if identifier in cases_by_bundle[name] and case.get("nodeType") == "Test Case":
                         key = f"{name}.{identifier}"
                         children = case.get("children", [])
-                        arms = [child["name"].removeprefix("checkOnClient: ").removeprefix("retire: ") for child in children
-                                if child.get("nodeType") == "Arguments"]
+                        arms = [argument_name(child) for child in children if child.get("nodeType") == "Arguments"]
                         valid = (key not in statuses and passed(case) and len(arms) == len(children)
-                                 and complete_arms(arms, expected_arms(identifier)))
+                                 and complete_arms(arms, arms_for(identifier)))
                         statuses[key] = "passed" if valid else "failed"
     return statuses
 
@@ -469,11 +496,11 @@ def main(suite):
             print(f"release-fixtures: peer suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())
-    elif suite == "relocation":
+    elif suite in ("location", "relocation"):
         try:
-            statuses = run_relocation()
+            statuses = run_location() if suite == "location" else run_relocation()
         except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
-            print(f"release-fixtures: relocation suite failed: {error}", file=sys.stderr)
+            print(f"release-fixtures: {suite} suite failed: {error}", file=sys.stderr)
             return 1
         successful = all(status == "passed" for status in statuses.values())
     else:
@@ -518,6 +545,8 @@ HOSTED_BUNDLE = Path("Contents/PlugIns/HaloAppTests.xctest")
 ENGINE_BUNDLE = Path("Debug/HaloLLMEngineTests.xctest")
 XCODE_PEER_FILTERS = tuple(dict.fromkeys(f"{bundle}/{case.split('/', 1)[0]}"
                                          for bundle, cases in XCODE_PEER_CASES.items() for case in cases))
+XCODE_LOCATION_FILTERS = tuple(dict.fromkeys(f"HaloAppTests/{case.split('/', 1)[0]}"
+                                            for case in HOSTED_LOCATION_CASES))
 
 
 def hosted_products(stage):
@@ -598,6 +627,32 @@ def complete_hosted_report(report):
     return statuses
 
 
+def run_hosted_selection(plan, result, filters):
+    # Use the shared hosted window lock without invoking make test, which can rebuild.
+    subprocess.run(["/usr/bin/lockf", "-k", "-t", os.environ.get("HALO_LOCK_WAIT", "420"),
+                    "/tmp/halo-hermes-snapshots.lock", "/usr/bin/xcrun", "xcodebuild", "test-without-building",
+                    "-xctestrun", str(plan), "-destination", "platform=macOS,arch=arm64",
+                    "-resultBundlePath", str(result), "-parallel-testing-enabled", "NO",
+                    *(f"-only-testing:{selected}" for selected in filters)], check=True)
+
+
+def run_location():
+    path = os.environ.get("LOCATION_HOSTED_XCRESULT")
+    if not path:
+        raise ValueError("set LOCATION_HOSTED_XCRESULT to an unused .xcresult path in the hosted build stage")
+    result = Path(path).absolute()
+    if result.suffix != ".xcresult" or result.exists() or result.is_symlink():
+        raise ValueError("hosted location run needs an unused .xcresult path")
+    if os.environ.get("XCODE_XCCONFIG_FILE"):
+        raise ValueError("unset XCODE_XCCONFIG_FILE before running location evidence")
+    commit = clean_source()
+    plan, build_digest = verify_hosted_build(result.parent, commit)
+    run_hosted_selection(plan, result, XCODE_LOCATION_FILTERS)
+    if clean_source() != commit or verify_hosted_build(result.parent, commit) != (plan, build_digest):
+        raise ValueError("source or build receipt changed during the hosted location run")
+    return hosted_location_statuses(json.loads(hosted_report(result)))
+
+
 def run_hosted(result):
     if result.exists() or hosted_receipt_path(result).exists():
         raise ValueError("hosted peer run needs an unused result path")
@@ -605,12 +660,7 @@ def run_hosted(result):
         raise ValueError("unset XCODE_XCCONFIG_FILE before running peer evidence")
     commit = clean_source()
     plan, build_digest = verify_hosted_build(result.parent, commit)
-    # Use the shared hosted window lock without invoking make test, which can rebuild.
-    subprocess.run(["/usr/bin/lockf", "-k", "-t", os.environ.get("HALO_LOCK_WAIT", "420"),
-                    "/tmp/halo-hermes-snapshots.lock", "/usr/bin/xcrun", "xcodebuild", "test-without-building",
-                    "-xctestrun", str(plan), "-destination", "platform=macOS,arch=arm64",
-                    "-resultBundlePath", str(result), "-parallel-testing-enabled", "NO",
-                    *(f"-only-testing:{selected}" for selected in XCODE_PEER_FILTERS)], check=True)
+    run_hosted_selection(plan, result, XCODE_PEER_FILTERS)
     if clean_source() != commit or verify_hosted_build(result.parent, commit) != (plan, build_digest):
         raise ValueError("source or build receipt changed during the hosted peer run")
     report = hosted_report(result)

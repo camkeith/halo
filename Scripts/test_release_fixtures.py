@@ -470,6 +470,136 @@ class HostedPeerGateTests(unittest.TestCase):
         self.assertEqual(problems(), [f"HaloAppTests.{case}: missing" for case in identifiers])
 
 
+class HostedLocationGateTests(unittest.TestCase):
+    @staticmethod
+    def report():
+        suites = {
+            "DistributionLaunchTests": {
+                "shippingStartupRequiresPreparation(authorized:)": ("authorized: false", "true"),
+                "liveShippingProviderRemainsUnavailable()": (),
+                "developmentEntersAppKitStartup()": (),
+            },
+            "ShippingLocationTests": {
+                "deniesStartupBeforeComposition(_:)": (".privateContainer", ".modelContainer", ".keychainLocked"),
+                "passesOnlyTheResolvedRootsAfterKeyAccessSucceeds()": (),
+            },
+            "ReleaseTestHostStartupTests": {"hostedLaunchDoesNotStartLiveWork()": ()},
+        }
+        children = []
+        for suite, methods in suites.items():
+            children.append({"children": [
+                {"nodeType": "Test Case", "nodeIdentifier": f"{suite}/{method}", "result": "Passed", "children": [
+                    {"nodeType": "Arguments", "name": value, "result": "Passed"} for value in arguments
+                ]}
+                for method, arguments in methods.items()
+            ]})
+        app = {"name": "HaloAppTests", "nodeType": "Unit test bundle", "children": children}
+        return {"testNodes": [{"children": [app]}]}
+
+    def test_requires_each_location_case_and_argument(self):
+        report = self.report()
+
+        def problems():
+            statuses = release_fixtures.hosted_location_statuses(report)
+            return suite_problems("location", statuses)
+
+        self.assertEqual(problems(), [])
+        app = report["testNodes"][0]["children"][0]
+        for suite in app["children"]:
+            for case in tuple(suite["children"]):
+                key = f"HaloAppTests.{case['nodeIdentifier']}"
+                suite["children"].remove(case)
+                self.assertEqual(problems(), [f"{key}: missing"])
+                suite["children"].extend([case, case])
+                self.assertEqual(problems(), [f"{key}: failed"])
+                suite["children"].pop()
+                case["result"] = "Skipped"
+                self.assertEqual(problems(), [f"{key}: failed"])
+                case["result"] = "Passed"
+                arms = case["children"]
+                if arms:
+                    for invalid in (
+                        arms[:-1],
+                        [*arms[:-1], arms[0]],
+                        [*arms[:-1], {**arms[-1], "name": "unexpected"}],
+                        [*arms[:-1], {**arms[-1], "result": "Skipped"}],
+                        [*arms[:-1], {**arms[-1], "result": "Failed"}],
+                    ):
+                        case["children"] = invalid
+                        self.assertEqual(problems(), [f"{key}: failed"])
+                    case["children"] = arms
+        app["name"] = "HaloLLMEngineTests"
+        self.assertEqual(len(problems()), 6)
+
+    def test_runs_exact_selection_from_a_verified_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            result = stage / "Location.xcresult"
+            plan = stage / "DerivedData/Build/Products/Halo_macosx26.0-arm64.xctestrun"
+            with patch.dict(os.environ, {"LOCATION_HOSTED_XCRESULT": str(result), "XCODE_XCCONFIG_FILE": ""}), \
+                 patch.object(release_fixtures, "clean_source", return_value="test-commit") as source, \
+                 patch.object(release_fixtures, "verify_hosted_build", return_value=(plan, "digest")) as build, \
+                 patch.object(release_fixtures.subprocess, "run") as hosted, \
+                 patch.object(release_fixtures, "hosted_report", return_value=json.dumps(self.report())) as read, \
+                 redirect_stdout(io.StringIO()):
+                self.assertEqual(release_fixtures.main("location"), 0)
+                self.assertEqual(source.call_count, 2)
+                self.assertEqual([call.args for call in build.call_args_list], [(stage, "test-commit")] * 2)
+                hosted.assert_called_once()
+                command = hosted.call_args.args[0]
+                self.assertIn("/tmp/halo-hermes-snapshots.lock", command)
+                self.assertIn("test-without-building", command)
+                self.assertEqual(command[command.index("-xctestrun") + 1], str(plan))
+                self.assertEqual(command[command.index("-resultBundlePath") + 1], str(result))
+                self.assertEqual([option for option in command if option.startswith("-only-testing:")], [
+                    "-only-testing:HaloAppTests/DistributionLaunchTests",
+                    "-only-testing:HaloAppTests/ShippingLocationTests",
+                    "-only-testing:HaloAppTests/ReleaseTestHostStartupTests",
+                ])
+                self.assertTrue(hosted.call_args.kwargs["check"])
+                read.assert_called_once_with(result)
+
+    def test_refuses_missing_stale_or_changed_hosted_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            result = stage / "Location.xcresult"
+            with patch.dict(os.environ, {"LOCATION_HOSTED_XCRESULT": "", "XCODE_XCCONFIG_FILE": ""}), \
+                 patch.object(release_fixtures.subprocess, "run") as hosted, \
+                 patch.object(release_fixtures, "hosted_report") as report:
+                with self.assertRaisesRegex(ValueError, "set LOCATION_HOSTED_XCRESULT"):
+                    release_fixtures.run_location()
+                os.environ["LOCATION_HOSTED_XCRESULT"] = str(stage / "Location.json")
+                with self.assertRaisesRegex(ValueError, "unused .xcresult"):
+                    release_fixtures.run_location()
+                os.environ["LOCATION_HOSTED_XCRESULT"] = str(result)
+                result.mkdir()
+                with self.assertRaisesRegex(ValueError, "unused .xcresult"):
+                    release_fixtures.run_location()
+                result.rmdir()
+                result.symlink_to(stage / "missing")
+                with self.assertRaisesRegex(ValueError, "unused .xcresult"):
+                    release_fixtures.run_location()
+                result.unlink()
+                with patch.object(release_fixtures, "clean_source", return_value="test-commit"):
+                    with self.assertRaisesRegex(ValueError, "missing hosted peer build receipt"):
+                        release_fixtures.run_location()
+                    (stage / "build-receipt.json").write_text(json.dumps({"commit": "other-commit"}))
+                    with self.assertRaisesRegex(ValueError, "not for the current commit"):
+                        release_fixtures.run_location()
+                hosted.assert_not_called()
+                plan = stage / "Plan.xctestrun"
+                with patch.object(release_fixtures, "clean_source", return_value="test-commit"), \
+                     patch.object(release_fixtures, "verify_hosted_build", side_effect=[(plan, "before"), (plan, "after")]):
+                    with self.assertRaisesRegex(ValueError, "changed during the hosted location run"):
+                        release_fixtures.run_location()
+                with patch.object(release_fixtures, "clean_source", side_effect=["test-commit", "other-commit"]), \
+                     patch.object(release_fixtures, "verify_hosted_build", return_value=(plan, "digest")):
+                    with self.assertRaisesRegex(ValueError, "changed during the hosted location run"):
+                        release_fixtures.run_location()
+                self.assertEqual(hosted.call_count, 2)
+                report.assert_not_called()
+
+
 class LanePolicyTests(unittest.TestCase):
     def fixture(self, lane):
         production_id = "io.github.camkeith.halo"
