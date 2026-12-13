@@ -4,6 +4,7 @@ usage:
   log show ... | latency.py summarize --fixture NAME [--expect-trials N] [--target BUNDLE] [--out FILE]
                                       [--load-start "{ 1 5 15 }"]
   latency.py clean-scratch DIRECTORY DIRECTORY_ID FILE_ID REFUSAL REFUSAL_ID
+  latency.py clean-launcher DIRECTORY DIRECTORY_ID LAUNCHER_ID LEASE_ID PID_ID
   latency.py selftest      (also run by bench.py selftest, so make bench-check covers it)
 
 `make bench-latency` pipes one launch's `log show` output into `summarize` per fixture. Only the `dictation done`
@@ -117,7 +118,7 @@ def identity(info: os.stat_result) -> str:
     return f"{info.st_dev}:{info.st_ino}"
 
 
-def clean_scratch(directory: Path, directory_id: str, file_id: str, refusal: str, refusal_id: str) -> None:
+def clean_entries(directory: Path, directory_id: str, entries: Iterable[tuple[str, str, int]]) -> None:
     # Pin the directory while checking and unlinking its entry so a replacement directory is never traversed.
     try:
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -129,13 +130,10 @@ def clean_scratch(directory: Path, directory_id: str, file_id: str, refusal: str
         info = os.fstat(fd)
         if identity(info) != directory_id or info.st_uid != os.getuid() or info.st_mode & 0o077:
             return
-        entries = [("scratch.txt", file_id)]
-        if refusal.startswith("refusal.") and Path(refusal).name == refusal:
-            entries.append((refusal, refusal_id))
-        for name, recorded_id in entries:
+        for name, recorded_id, file_type in entries:
             try:
                 item = os.stat(name, dir_fd=fd, follow_symlinks=False)
-                if stat.S_ISREG(item.st_mode) and item.st_uid == os.getuid() and identity(item) == recorded_id:
+                if stat.S_IFMT(item.st_mode) == file_type and item.st_uid == os.getuid() and identity(item) == recorded_id:
                     os.unlink(name, dir_fd=fd)
             except FileNotFoundError:
                 pass
@@ -147,6 +145,13 @@ def clean_scratch(directory: Path, directory_id: str, file_id: str, refusal: str
                 raise
     finally:
         os.close(fd)
+
+
+def clean_scratch(directory: Path, directory_id: str, file_id: str, refusal: str, refusal_id: str) -> None:
+    entries = [("scratch.txt", file_id, stat.S_IFREG)]
+    if refusal.startswith("refusal.") and Path(refusal).name == refusal:
+        entries.append((refusal, refusal_id, stat.S_IFREG))
+    clean_entries(directory, directory_id, entries)
 
 
 # Selftest --------------------------------------------------------------------------------------------------------------
@@ -329,6 +334,7 @@ def selftest_scratch_wait(check) -> None:
             ("reused-before-stop", "lost Halo launch identity", ["launch"]),
             ("exited", "exited before producing a transcript", ["launch"]),
             ("timeout", "timed out waiting for a transcript", ["launch", "terminate"]),
+            ("replaced-launcher-directory", "timed out waiting for a transcript", ["launch", "terminate"]),
             ("interrupt", "latency launch interrupted", ["launch", "terminate"]),
             ("interrupt-opening", "latency launch interrupted", ["launch", "terminate"]),
             ("force", None, ["launch", "terminate", "force"]),
@@ -383,7 +389,15 @@ xcrun() { cp "$LATENCY_TEST_LAUNCHER" "$6"; }
             if name in ("replaced", "completed"):
                 markers = list(case.glob("build/bench/latency/scratch.*/refusal.*"))
                 ok = ok and len(markers) == 1 and markers[0].read_bytes() == b"foreign"
-            ok = ok and not list(case.glob("build/bench/latency/launcher.*"))
+            stages = list(case.glob("build/bench/latency/launcher.*"))
+            if name == "replaced-launcher-directory":
+                replacements = [stage for stage in stages if stage.suffix != ".saved"]
+                saved = [stage for stage in stages if stage.suffix == ".saved"]
+                ok = ok and len(replacements) == len(saved) == 1 and all(
+                    (replacements[0] / entry).read_bytes() == b"foreign" for entry in ("launch", "lease", "pid")
+                )
+            else:
+                ok = ok and not stages
             check(f"latency launch {name}", ok and visited == actions and summary.read_text() == "prior summary",
                   f"status={process.returncode} actions={visited} stdout={stdout} stderr={stderr}")
 
@@ -419,11 +433,24 @@ def main(argv: List[str]) -> int:
     cleanup.add_argument("file_id")
     cleanup.add_argument("refusal")
     cleanup.add_argument("refusal_id")
+    launcher_cleanup = sub.add_parser("clean-launcher")
+    launcher_cleanup.add_argument("directory", type=Path)
+    launcher_cleanup.add_argument("directory_id")
+    launcher_cleanup.add_argument("launcher_id")
+    launcher_cleanup.add_argument("lease_id")
+    launcher_cleanup.add_argument("pid_id")
     sub.add_parser("selftest")
     args = parser.parse_args(argv)
     try:
         if args.command == "clean-scratch":
             clean_scratch(args.directory, args.directory_id, args.file_id, args.refusal, args.refusal_id)
+            return 0
+        if args.command == "clean-launcher":
+            clean_entries(args.directory, args.directory_id, [
+                ("launch", args.launcher_id, stat.S_IFREG),
+                ("lease", args.lease_id, stat.S_IFIFO),
+                ("pid", args.pid_id, stat.S_IFREG),
+            ])
             return 0
         return cmd_summarize(args) if args.command == "summarize" else selftest()
     except (OSError, KeyError, ValueError) as error:

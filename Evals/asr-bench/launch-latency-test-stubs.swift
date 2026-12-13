@@ -77,6 +77,15 @@ final class NSWorkspace {
         {
             try Data("synthetic".utf8).write(to: transcript!)
         }
+        if testCase == "replaced-launcher-directory" {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            try FileManager.default.moveItem(at: directory, to: directory.appendingPathExtension("saved"))
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            for name in ["launch", "lease", "pid"] {
+                try Data("foreign".utf8).write(to: directory.appending(path: name))
+            }
+        }
         record("launch")
         if testCase == "interrupt-opening" { try await Task.sleep(for: .milliseconds(300)) }
         return app

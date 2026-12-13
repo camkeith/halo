@@ -224,6 +224,8 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 - **THEN** the launcher fails without stopping the unproven process and the last complete summary remains intact
 - **WHEN** the owning recipe is interrupted or the transcript deadline expires
 - **THEN** the launcher stops only its verified instance and returns failure
+- **WHEN** interruption occurs while the LaunchServices request is pending
+- **THEN** the launcher waits for the response before stopping a returned instance whose ownership it can verify
 
 #### Scenario: TextEdit scratch ownership
 
@@ -243,6 +245,8 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 
 - **WHEN** the recipe exits with a replaced scratch file, directory or refusal marker, or with a foreign entry in the scratch directory
 - **THEN** cleanup preserves the replaced and foreign entries and removes only the recorded files and their empty directory
+- **WHEN** the private launcher directory is renamed and its path is replaced
+- **THEN** cleanup preserves the replacement directory and its entries
 
 #### Scenario: Recipe terminates
 - **WHEN** `make bench-latency LATENCY_REPEAT=1 LATENCY_INSERT=NO` runs with no Halo instance from this build running

@@ -179,8 +179,8 @@ bench-publish:
 
 # End of speech to inserted text (add-asr-benchmarks D11): an optimized Debug build, three spoken fixtures, then per
 # fixture one LaunchServices instance of this build with the add-dictation file harness inserting into TextEdit.
-# The launcher waits for <wav>.txt (at most 30 minutes), stops its owned app, and returns the PID for the log filter.
-# The recipe holds the FIFO writer. The launcher gets a read-only descriptor and stops when the writer closes.
+# The launcher sets a 30-minute transcript deadline and returns its PID only after confirming app shutdown.
+# The recipe holds the FIFO writer and pins both ends of the PID receipt before starting the launcher.
 # LATENCY_REPEAT=1 LATENCY_INSERT=NO drives no other app.
 LATENCY_REPEAT ?= 30
 LATENCY_INSERT ?= YES
@@ -204,12 +204,13 @@ bench-latency:
 		afconvert -f WAVE -d LEI16@16000 -c 1 $(LATENCY_DIR)/$$name.aiff $(LATENCY_DIR)/$$name.wav || exit 1; \
 	done
 	set -o pipefail; staged="$$(mktemp "$(LATENCY_OUT).XXXXXXXX")" || exit 1; \
-	launcher_dir=""; \
+	launcher_dir_id=""; launcher_id=""; lease_id=""; pid_id=""; \
 	scratch_dir_identity=""; scratch_identity=""; refusal=""; refusal_identity=""; \
 	cleanup() { \
-		exec 3>&- 4<&-; wait; \
-		if [ -n "$$launcher_dir" ]; then \
-			rm -f "$$launcher_dir/launch" "$$launcher_dir/lease" "$$launcher_dir/pid"; rmdir "$$launcher_dir"; \
+		exec 3>&- 4<&- 5<&- 6>&-; wait; \
+		if [ -n "$$launcher_dir_id" ]; then \
+			$(PYTHON) -I Evals/asr-bench/latency.py clean-launcher "$$launcher_dir" "$$launcher_dir_id" \
+				"$$launcher_id" "$$lease_id" "$$pid_id"; \
 		fi; \
 		rm -f "$$staged"; \
 		if [ -n "$$scratch_dir_identity" ]; then \
@@ -220,8 +221,13 @@ bench-latency:
 	trap cleanup EXIT; \
 	trap 'exit 1' HUP INT TERM; \
 	launcher_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/launcher.XXXXXXXX")" || exit 1; \
+	launcher_dir_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir")" || exit 1; \
 	xcrun swiftc -swift-version 6 "$(LATENCY_LAUNCHER)" -o "$$launcher_dir/launch" || exit 1; \
+	launcher_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir/launch")" || exit 1; \
 	mkfifo "$$launcher_dir/lease" || exit 1; \
+	lease_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir/lease")" || exit 1; \
+	(umask 077; : > "$$launcher_dir/pid") || exit 1; \
+	pid_id="$$(/usr/bin/stat -f '%d:%i' "$$launcher_dir/pid")" || exit 1; \
 	$(if $(filter YES,$(LATENCY_INSERT)),scratch_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/scratch.XXXXXXXX")" || exit 1; \
 		scratch_dir_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch_dir")" || exit 1; \
 		scratch_dir="$$(cd "$$scratch_dir" && pwd -P)" || exit 1; \
@@ -234,18 +240,18 @@ bench-latency:
 	echo '{"fixtures":[]}' > "$$staged" || exit 1; \
 	for name in latency-3s latency-6s latency-10s; do \
 		wav="$(CURDIR)/$(LATENCY_DIR)/$$name.wav"; start="$$(date '+%Y-%m-%d %H:%M:%S')"; load="$$(sysctl -n vm.loadavg)"; \
-		exec 3<>"$$launcher_dir/lease" 4<"$$launcher_dir/lease"; \
+		exec 3<>"$$launcher_dir/lease" 4<"$$launcher_dir/lease" 5<"$$launcher_dir/pid" 6>"$$launcher_dir/pid"; \
 		"$$launcher_dir/launch" run "$(APP)" -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
 			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit \
 			$(if $(filter YES,$(LATENCY_INSERT)),-HaloTranscribeInsertDocument "$$scratch" \
 			-HaloTranscribeInsertDocumentIdentity "$$scratch_identity" \
 			-HaloTranscribeInsertDirectoryIdentity "$$scratch_dir_identity" \
 			-HaloTranscribeInsertRefusal "$$refusal" -HaloTranscribeInsertRefusalIdentity "$$refusal_identity") \
-			<&4 3>&- 4<&- >"$$launcher_dir/pid" & launcher_pid=$$!; \
-		exec 4<&-; \
+			<&4 >&6 3>&- 4<&- 5<&- 6>&- & launcher_pid=$$!; \
+		exec 4<&- 6>&-; \
 		wait "$$launcher_pid"; launch_status=$$?; exec 3>&-; \
 		if [ "$$launch_status" -ne 0 ]; then echo "error: $$name: latency launch failed" >&2; exit 1; fi; \
-		read -r pid < "$$launcher_dir/pid" || exit 1; \
+		read -r pid <&5 || exit 1; exec 5<&-; \
 		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
 			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" \
 			--out "$$staged" $(LATENCY_LOG_CHECK) || exit 1; \
