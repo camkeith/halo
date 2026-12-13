@@ -33,6 +33,7 @@ BOOL_ARMS = {"true", "false"}
 HOSTED_LOCATION_CASES = {
     "DistributionLaunchTests/liveShippingProviderRemainsUnavailable()": set(),
     "DistributionLaunchTests/startsWithAnOpenCommittedWriter()": set(),
+    "DistributionLaunchTests/admittedWriterPersistsGroupedAppHistoryAndMountsEachRow()": set(),
     "DistributionLaunchTests/deniesStartupWithoutCommittedWriter(denial:)": {".lockedKeys", ".missingReceipt"},
     "ShippingLocationTests/deniesStartupBeforeStoreAdmission(denial:)": {".peerPolicy", ".privateContainer", ".modelRoot"},
     "ReleaseTestHostStartupTests/hostedLaunchDoesNotStartLiveWork()": set(),

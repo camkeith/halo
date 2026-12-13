@@ -477,6 +477,7 @@ class HostedLocationGateTests(unittest.TestCase):
             "DistributionLaunchTests": {
                 "liveShippingProviderRemainsUnavailable()": (),
                 "startsWithAnOpenCommittedWriter()": (),
+                "admittedWriterPersistsGroupedAppHistoryAndMountsEachRow()": (),
                 "deniesStartupWithoutCommittedWriter(denial:)": ("denial: .lockedKeys", ".missingReceipt"),
             },
             "ShippingLocationTests": {

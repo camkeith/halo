@@ -2,12 +2,13 @@ import AppKit
 
 // AppKit owns the lifecycle: no storyboard and no SwiftUI App (design.md D4).
 #if HALO_DISTRIBUTION
-    if !(await AppLaunch.runShipping()) { exit(EXIT_FAILURE) }
+    guard let appDelegate = await AppLaunch.prepareShipping() else { exit(EXIT_FAILURE) }
+    let app = NSApplication.shared
 #else
     let app = NSApplication.shared
     let appDelegate = AppDelegate()
-    app.delegate = appDelegate
-    app.setActivationPolicy(.regular)
-    app.mainMenu = MainMenu.make()
-    withExtendedLifetime(appDelegate) { app.run() }
 #endif
+app.delegate = appDelegate
+app.setActivationPolicy(.regular)
+app.mainMenu = MainMenu.make()
+withExtendedLifetime(appDelegate) { app.run() }

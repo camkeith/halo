@@ -11,7 +11,7 @@ import Testing
     }
 
     @Test func liveShippingProviderRemainsUnavailable() async {
-        #expect(!(await AppLaunch.runShipping()))
+        #expect(await AppLaunch.prepareShipping() == nil)
     }
 
     @Test func startsWithAnOpenCommittedWriter() async throws {
@@ -20,42 +20,56 @@ import Testing
         let fixture = try await Self.makeCommittedLibrary(in: support)
         let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCD123456"))
         let modelRoot = support.appending(path: "Models", directoryHint: .isDirectory)
-        var startupCalls = 0
+        let transcript = "Previously committed dictation"
+        let seed = try await fixture.open(in: fixture.destination)
+        let dictation = try await seed.insertDictation(
+            rawText: transcript, cleanedText: nil, bundleID: nil, createdAt: .now)
+        await seed.close()
+        var admission: [String] = []
         var startupStore: LocalStore?
-        var newNote: String?
 
-        let didStart = await AppLaunch.runShipping(
+        let prepared = await AppLaunch.prepareShipping(
             composition: .init(
-                privateContainer: { fixture.destination },
-                modelRoot: { modelRoot },
-                openCommittedStore: { try await fixture.open(in: $0) },
-                start: { startup in
-                    startupCalls += 1
-                    startupStore = startup.store
-                    #expect(startup.store.storageDirectory.path == fixture.library.path)
-                    #expect(startup.modelRoot == modelRoot)
-                    #expect(startup.peerPolicy.appRequirement == policy.appRequirement)
-                    #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: fixture.library) }
-                    do {
-                        #expect(try await startup.store.noteBody(id: fixture.noteID) == "Preserved note")
-                        newNote = try await startup.store.insertNote(
-                            title: "Startup write", body: "Written with the admitted lease", createdAt: .now)
-                    } catch {
-                        Issue.record(error)
-                    }
+                privateContainer: {
+                    admission.append("container")
+                    return fixture.destination
+                },
+                modelRoot: {
+                    admission.append("models")
+                    return modelRoot
+                },
+                openCommittedStore: { destination in
+                    admission.append("writer")
+                    let store = try await fixture.open(in: destination)
+                    startupStore = store
+                    return store
                 }),
-            resolvePeerPolicy: { policy })
+            resolvePeerPolicy: {
+                admission.append("peer")
+                return policy
+            })
 
-        #expect(didStart)
-        #expect(startupCalls == 1)
+        let delegate = try #require(prepared)
+        #expect(admission == ["peer", "container", "models", "writer"])
+        #expect(delegate.mainWindowController == nil)
+        #expect(delegate.libraryModel.state.load == .ready)
+        let row = try #require(delegate.libraryModel.state.snapshot.dictations.first { $0.id == dictation })
+        #expect(row.preview == transcript)
+
         let store = try #require(startupStore)
+        #expect(store.storageDirectory.path == fixture.library.path)
+        #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: fixture.library) }
+        #expect(try await store.noteBody(id: fixture.noteID) == "Preserved note")
+        let note = try await store.insertNote(
+            title: "Startup write", body: "Written with the admitted lease", createdAt: .now)
         await store.close()
         _ = try ShippingLibraryLease.open(at: fixture.library)
-        let note = try #require(newNote)
         let reopened = try await fixture.open(in: fixture.destination)
         let savedBody = try? await reopened.noteBody(id: note)
+        let savedDictation = try? await reopened.dictation(id: dictation)
         await reopened.close()
         #expect(savedBody == "Written with the admitted lease")
+        #expect(savedDictation?.rawText == transcript)
     }
 
     @Test(arguments: Denial.allCases) func deniesStartupWithoutCommittedWriter(denial: Denial) async throws {
@@ -74,18 +88,17 @@ import Testing
         }
         var openCalls = 0
 
-        let didStart = await AppLaunch.runShipping(
+        let prepared = await AppLaunch.prepareShipping(
             composition: .init(
                 privateContainer: { fixture.destination },
                 modelRoot: { modelRoot },
                 openCommittedStore: { destination in
                     openCalls += 1
                     return try await fixture.open(in: destination)
-                },
-                start: { _ in Issue.record("Startup ran without an admitted writer") }),
+                }),
             resolvePeerPolicy: { policy })
 
-        #expect(!didStart)
+        #expect(prepared == nil)
         #expect(openCalls == 1)
         #expect(try Data(contentsOf: database) == originalDatabase)
         switch denial {
@@ -156,7 +169,7 @@ import Testing
     @Test(arguments: Denial.allCases) func deniesStartupBeforeStoreAdmission(denial: Denial) async throws {
         let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCD123456"))
         var lookups: [Denial] = []
-        let didStart = await AppLaunch.runShipping(
+        let prepared = await AppLaunch.prepareShipping(
             composition: .init(
                 privateContainer: {
                     lookups.append(.privateContainer)
@@ -169,14 +182,13 @@ import Testing
                 openCommittedStore: { _ in
                     Issue.record("Store opener ran before resolving peer policy and roots")
                     throw StoreError.invalidPath
-                },
-                start: { _ in Issue.record("Startup ran before resolving peer policy and roots") }),
+                }),
             resolvePeerPolicy: {
                 lookups.append(.peerPolicy)
                 return denial == .peerPolicy ? nil : policy
             })
 
-        #expect(!didStart)
+        #expect(prepared == nil)
         switch denial {
         case .peerPolicy: #expect(lookups == [.peerPolicy])
         case .privateContainer: #expect(lookups == [.peerPolicy, .privateContainer])

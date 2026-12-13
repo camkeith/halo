@@ -64,6 +64,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         modelEgressSettings = ModelEgressSettings(defaults: networkDefaults)
     }
 
+    /// Binds the admitted writer before the Library model captures it.
+    @MainActor static func prepareCommittedLibrary(_ store: LocalStore) async -> AppDelegate {
+        let delegate = AppDelegate()
+        delegate.localStore = store
+        await delegate.libraryModel.storeOpened()
+        return delegate
+    }
+
     // The shipping entry point has a separate composition; it cannot start interim writers.
     #if !HALO_DISTRIBUTION
         // Test-host evidence reads the actual startup objects, not the environment guard.

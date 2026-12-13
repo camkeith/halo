@@ -7,37 +7,29 @@ import HaloData
         let privateContainer: () -> URL?
         let modelRoot: () -> URL?
         let openCommittedStore: (URL) async throws -> LocalStore
-        let start: (ShippingStartup) async -> Void
     }
 
-    struct ShippingStartup {
-        let store: LocalStore
-        let modelRoot: URL
-        let peerPolicy: PeerSigningPolicy
-    }
-
-    static func runShipping() async -> Bool {
+    static func prepareShipping() async -> AppDelegate? {
         // Live protected storage is unavailable until the shipping topology is approved.
         #if HALO_DISTRIBUTION
-            await runShipping(composition: nil, resolvePeerPolicy: PeerSigningPolicy.distribution)
+            await prepareShipping(composition: nil, resolvePeerPolicy: PeerSigningPolicy.distribution)
         #else
-            await runShipping(composition: nil, resolvePeerPolicy: { nil })
+            await prepareShipping(composition: nil, resolvePeerPolicy: { nil })
         #endif
     }
 
-    static func runShipping(
+    static func prepareShipping(
         composition: ShippingComposition?, resolvePeerPolicy: () -> PeerSigningPolicy?
-    ) async -> Bool {
+    ) async -> AppDelegate? {
         guard let composition,
-            let peerPolicy = resolvePeerPolicy(),
+            resolvePeerPolicy() != nil,
             let privateContainer = composition.privateContainer(),
-            let modelRoot = composition.modelRoot(),
+            composition.modelRoot() != nil,
             let store = try? await composition.openCommittedStore(privateContainer)
         else {
             HaloLog.app.error("distribution startup blocked: protected storage unavailable")
-            return false
+            return nil
         }
-        await composition.start(ShippingStartup(store: store, modelRoot: modelRoot, peerPolicy: peerPolicy))
-        return true
+        return await AppDelegate.prepareCommittedLibrary(store)
     }
 }
