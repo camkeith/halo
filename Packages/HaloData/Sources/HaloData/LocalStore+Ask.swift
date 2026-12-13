@@ -666,6 +666,44 @@ extension LocalStore {
         }
     }
 
+    /// Settings › Ask › Delete All Chats… (D14, TRASH FIRST): moves every chat outside Trash to Trash, each in its
+    /// own `trashed-chat` change set, in one transaction. Returns how many moved.
+    @discardableResult
+    public func trashAllConversations(at time: Date) async throws -> Int {
+        let stamp = StoreTime.string(from: time)
+        return try await exclusive {
+            try await self.write { db in
+                let ids = try String.fetchAll(
+                    db, sql: "SELECT id FROM ask_conversation WHERE trashed_at IS NULL ORDER BY updated_at")
+                for id in ids {
+                    try db.execute(
+                        sql: "UPDATE ask_conversation SET trashed_at = ? WHERE id = ?", arguments: [stamp, id])
+                    _ = try AskJournal.record(
+                        db, chatID: id, key: "trashed-chat", field: "trashed_at", before: nil, after: stamp,
+                        createdAt: stamp)
+                }
+                return ids.count
+            }
+        }
+    }
+
+    /// Delete All Chats… with Erase Immediately chosen: deletes every chat, in Trash or not, and the content no chat
+    /// references, without Undo. Returns how many chats were deleted.
+    @discardableResult
+    public func deleteAllConversationsNow() async throws -> Int {
+        try await exclusive {
+            let (count, paths) = try await self.write { db -> (Int, [String]) in
+                let ids = try String.fetchAll(db, sql: "SELECT id FROM ask_conversation")
+                return (ids.count, try AskStore.purge(db, conversationIDs: ids))
+            }
+            if count > 0 || !paths.isEmpty {
+                try await self.requireFullTruncate()
+                try self.removePurgedAskAttachments(paths)
+            }
+            return count
+        }
+    }
+
     /// Puts a chat back from Trash in one `restored-chat` change set.
     @discardableResult
     public func restoreConversation(id: String, at time: Date) async throws -> String {

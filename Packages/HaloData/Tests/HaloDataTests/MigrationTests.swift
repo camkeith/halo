@@ -71,28 +71,37 @@ import Testing
         #expect(text.contains("INSERT INTO ask_fts(ask_fts, rank) VALUES('secure-delete', 1);"))
     }
 
-    @Test func ordinaryLibraryOpensWithoutTheProvisionalAskSchema() async throws {
+    /// Every library runs `v6-ask` right after `v5-personalization` (add-ask D3, the wave 1 order).
+    @Test func ownerLibraryRunsAskAfterPersonalizationInOrder() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
+        let old = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: nil, includesAsk: false)
+        try await old.open()
+        #expect(try await old.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let now = Date()
+        let dictation = try await old.insertDictation(
+            rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
+        let note = try await old.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
+        try await old.trashNote(id: note, at: now)
+        await old.close()
+
         let store = LocalStore(root: fixture.root, keys: fixture.keys)
         try await store.open()
-        #expect(try await store.migrationIdentifiers() == Array(identifiers.prefix(5)))
+        let order = try await store.withDatabase { db in
+            try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
+        }
+        #expect(order == identifiers)
         let hasAskTables = try await store.withDatabase { db in
             try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name GLOB 'ask_*')")
         }
-        #expect(hasAskTables == false)
-        let now = Date()
-        let dictation = try await store.insertDictation(
-            rawText: "owner library marker", cleanedText: nil, bundleID: nil, createdAt: now)
-        let note = try await store.insertNote(title: "Trashed", body: "Synthetic note", createdAt: now)
-        try await store.trashNote(id: note, at: now)
+        #expect(hasAskTables == true)
+        #expect(try await store.dictationRawText(id: dictation) == "owner library marker")
+        #expect(try await store.trashRows().map(\.id) == [note])
         await store.close()
 
         let reopened = LocalStore(root: fixture.root, keys: fixture.keys)
         try await reopened.open()
-        #expect(try await reopened.migrationIdentifiers() == Array(identifiers.prefix(5)))
-        #expect(try await reopened.dictationRawText(id: dictation) == "owner library marker")
-        #expect(try await reopened.trashRows().map(\.id) == [note])
+        #expect(try await reopened.migrationIdentifiers() == identifiers)
         try await reopened.emptyTrash()
         #expect(try await reopened.trashRows().isEmpty)
     }

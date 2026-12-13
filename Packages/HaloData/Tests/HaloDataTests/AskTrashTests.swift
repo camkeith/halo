@@ -35,6 +35,35 @@ import Testing
         }
     }
 
+    @Test func deleteAllChatsMovesEveryChatToTrashWithUndo() async throws {
+        try await withAskStore { store, _ in
+            let first = try await askChat(store, text: "First chat")
+            let second = try await askChat(store, text: "Second chat")
+            let already = try await askChat(store, text: "Already trashed")
+            try await store.trashConversation(id: already.id, at: askEpoch.addingTimeInterval(5))
+            #expect(try await store.trashAllConversations(at: askEpoch.addingTimeInterval(10)) == 2)
+            #expect(try await store.recentConversations(limit: 5).isEmpty)
+            #expect(Set(try await store.trashRows().map(\.id)) == [first.id, second.id, already.id])
+            try await store.restoreConversation(id: first.id, at: askEpoch.addingTimeInterval(20))
+            #expect(try await store.recentConversations(limit: 5).map(\.id) == [first.id])
+            #expect(try await store.trashAllConversations(at: askEpoch.addingTimeInterval(30)) == 1)
+        }
+    }
+
+    @Test func eraseAllChatsDeletesEveryChatAndItsFiles() async throws {
+        try await withAskStore { store, fixture in
+            let draft = askDraft("Erase me")
+            _ = try await askChat(store, text: "With a file", drafts: [(draft, "erase.txt")])
+            let trashed = try await askChat(store, text: "In Trash")
+            try await store.trashConversation(id: trashed.id, at: askEpoch.addingTimeInterval(5))
+            #expect(!attachmentFiles(fixture).isEmpty)
+            #expect(try await store.deleteAllConversationsNow() == 2)
+            #expect(try await store.recentConversations(limit: 5).isEmpty)
+            #expect(try await store.trashRows().isEmpty)
+            #expect(attachmentFiles(fixture).isEmpty)
+        }
+    }
+
     @Test func trashedChatRefusesNewTurnsVersionsAndRepliesUntilRestored() async throws {
         try await withAskStore { store, fixture in
             let seeded = AskThread.start(text: "Original question", lookIn: askScope(), at: askEpoch)

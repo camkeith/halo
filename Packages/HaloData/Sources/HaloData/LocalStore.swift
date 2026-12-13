@@ -151,17 +151,14 @@ public actor LocalStore {
     /// Search statements run since open, for tests of cancellation.
     private(set) var searchStatementCount = 0
 
+    /// Every library runs the full schema, `v6-ask` included (add-ask D3).
     public init(root: URL, keys: any KeyStore) {
-        self.init(root: root, keys: keys, migrationTarget: nil, includesAsk: false)
+        self.init(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
     }
 
-    /// The provisional Ask migration is only for an isolated preview or test database, never the owner library.
-    public static func askPreview(root: URL, keys: any KeyStore) -> LocalStore {
-        LocalStore(root: root, keys: keys, migrationTarget: nil, includesAsk: true)
-    }
-
+    /// Tests only: `includesAsk` false builds a library from before `v6-ask`, to check the upgrade path.
     init(
-        root: URL, keys: any KeyStore, migrationTarget: String?, includesAsk: Bool = false,
+        root: URL, keys: any KeyStore, migrationTarget: String?, includesAsk: Bool = true,
         beforeAskAttachmentDirectorySync: @escaping @Sendable (Int32) throws -> Void = { _ in },
         beforeAskDeleteCheckpoint: @escaping @Sendable () throws -> Void = {}
     ) {
