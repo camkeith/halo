@@ -1,14 +1,15 @@
 import CryptoKit
 import Darwin
 import Foundation
+import Synchronization
 
 /// Private activation protocol. The caller holds the destination lock for every operation.
-struct ShippingActivationReceipt {
+struct ShippingActivationReceipt: Sendable {
     enum Step: String, Codable {
         case temporaryCreated, syncTemporary, temporarySynced, willPublish, published, syncParent, syncDevice
     }
 
-    struct Mount {
+    struct Mount: Sendable {
         let device: dev_t
         let volume: UUID?
 
@@ -75,15 +76,17 @@ struct ShippingActivationReceipt {
     private let destination: URL
     private let parentID: Identity
     private let mount: Mount
+    private let pair: ShippingKeyPairAuthority.Pair
     private let key: SymmetricKey
 
-    init(parent: FileHandle, destination: URL, database: Data, audio: Data, mount: Mount) throws {
+    init(parent: FileHandle, destination: URL, pair: ShippingKeyPairAuthority.Pair, mount: Mount) throws {
         self.mount = mount
         self.parent = parent
         self.destination = destination
+        self.pair = pair
         parentID = Identity(try FS.status(parent))
         key = HKDF<SHA256>.deriveKey(
-            inputKeyMaterial: SymmetricKey(data: database), salt: audio,
+            inputKeyMaterial: SymmetricKey(data: pair.database), salt: pair.audio,
             info: Data("io.github.camkeith.halo.storage-layout-v1".utf8), outputByteCount: 32)
     }
 
@@ -174,7 +177,68 @@ struct ShippingActivationReceipt {
             using: key)
     }
 
-    func committed(sync: (Int32, Step) -> Int32, checkpoint: (Step) throws -> Void) throws -> URL? {
+    final class CommittedLibrary: Sendable {
+        private struct Inputs {
+            let lease: ShippingLibraryLease
+            let activation: ShippingActivationReceipt
+            let receipt: FileHandle
+            let database: FileHandle
+        }
+
+        let databaseURL: URL
+        private let available: Mutex<Inputs?>
+
+        fileprivate init(
+            databaseURL: URL, lease: ShippingLibraryLease, activation: ShippingActivationReceipt,
+            receipt: FileHandle, database: FileHandle
+        ) {
+            self.databaseURL = databaseURL
+            available = Mutex(Inputs(lease: lease, activation: activation, receipt: receipt, database: database))
+        }
+
+        /// The caller must keep the hierarchy stable against nonparticipating writers during SQLite open.
+        func takeWriter() throws -> (lease: ShippingLibraryLease, pair: ShippingKeyPairAuthority.Pair) {
+            guard
+                let inputs = available.withLock({ inputs in
+                    let value = inputs
+                    inputs = nil
+                    return value
+                })
+            else { throw StoreError.notOpen }
+
+            let library = inputs.lease.library
+            try inputs.activation.verify(library: library, receipt: inputs.receipt)
+            let opened = try FS.status(inputs.database)
+            guard try FS.named("halo.db", in: library).map(Identity.init) == Identity(opened) else {
+                throw StoreError.invalidPath
+            }
+            for name in ["halo.db-wal", "halo.db-shm", "halo.db-journal", "recovery.bin"] {
+                if try FS.named(name, in: library) != nil {
+                    _ = try FS.openPrivateFile(name, in: library, device: opened.st_dev)
+                }
+            }
+            for folder in ShippingRelocationSource.managedFolders {
+                guard let directory = try ShippingLibraryLease.openDirectory(folder, in: library.fileDescriptor)
+                else { continue }
+                try FS.checkPrivate(FS.status(directory), directory: true, device: opened.st_dev)
+                for name in try FS.names(directory) {
+                    guard ShippingRelocationSource.isManagedFile(name, in: folder) else {
+                        throw StoreError.invalidPath
+                    }
+                    _ = try FS.openPrivateFile(name, in: directory, device: opened.st_dev)
+                }
+            }
+            if let info = try FS.named("Exports.tmp", in: library) {
+                try FS.checkPrivate(info, directory: true, device: opened.st_dev)
+            }
+            if try LocalStore.headerIsPlaintext(inputs.database) { throw StoreError.plaintextDatabase }
+            // Closing a separate descriptor can release this process's POSIX locks on the file.
+            try inputs.database.close()
+            return (inputs.lease, inputs.activation.pair)
+        }
+    }
+
+    func committed(sync: (Int32, Step) -> Int32, checkpoint: (Step) throws -> Void) throws -> CommittedLibrary? {
         guard try FS.named(Self.name, in: parent) != nil else {
             guard mount.volume != nil else { throw StoreError.invalidPath }
             return nil
@@ -183,9 +247,10 @@ struct ShippingActivationReceipt {
             throw StoreError.invalidPath
         }
         let lease = try ShippingLibraryLease(library)
-        defer { withExtendedLifetime(lease) {} }
         let receipt = try FS.openPrivateFile(Self.name, in: parent, device: parentID.device)
-        return try finish(library: library, receipt: receipt, sync: sync, checkpoint: checkpoint)
+        let database = try FS.openPrivateFile("halo.db", in: library, device: parentID.device)
+        let url = try finish(library: library, receipt: receipt, sync: sync, checkpoint: checkpoint)
+        return CommittedLibrary(databaseURL: url, lease: lease, activation: self, receipt: receipt, database: database)
     }
 
     func publish(
@@ -236,23 +301,24 @@ struct ShippingActivationReceipt {
         return try finish(library: library, receipt: file, sync: sync, checkpoint: checkpoint)
     }
 
+    private func verify(library: FileHandle, receipt: FileHandle) throws {
+        let names = Set(try FS.names(parent))
+        guard names.contains(Self.name), names.contains(FS.finalName),
+            try FS.named(Self.name, in: parent).map(Identity.init) == Identity(try FS.status(receipt)),
+            try matches(receipt, library: library, allowLegacy: true)
+        else { throw StoreError.invalidPath }
+    }
+
     private func finish(
         library: FileHandle, receipt: FileHandle,
         sync: (Int32, Step) -> Int32, checkpoint: (Step) throws -> Void
     ) throws -> URL {
-        func verify() throws {
-            let names = Set(try FS.names(parent))
-            guard names.contains(Self.name), names.contains(FS.finalName),
-                try FS.named(Self.name, in: parent).map(Identity.init) == Identity(try FS.status(receipt)),
-                try matches(receipt, library: library, allowLegacy: true)
-            else { throw StoreError.invalidPath }
-        }
-        try verify()
+        try verify(library: library, receipt: receipt)
         try checkpoint(.syncParent)
         guard sync(parent.fileDescriptor, .syncParent) == 0 else { throw StoreError.fileSystem }
         try checkpoint(.syncDevice)
         guard sync(receipt.fileDescriptor, .syncDevice) == 0 else { throw StoreError.fileSystem }
-        try verify()
+        try verify(library: library, receipt: receipt)
         return destination.appending(path: FS.finalName + "/halo.db")
     }
 }

@@ -117,7 +117,7 @@ public actor LocalStore {
     private static let cacheKiBPerConnection = 131_072
 
     let root: URL
-    private let keys: any KeyStore
+    private let keys: (any KeyStore)?
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
@@ -146,13 +146,35 @@ public actor LocalStore {
     }
 
     init(
-        root: URL, keys: any KeyStore, migrationTarget: String?,
+        root: URL, keys: (any KeyStore)?, migrationTarget: String?,
         requiresRelocationWriterLease: Bool = false
     ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
         self.requiresRelocationWriterLease = requiresRelocationWriterLease
+    }
+
+    static func openCommitted(
+        _ library: ShippingActivationReceipt.CommittedLibrary
+    ) async throws -> LocalStore {
+        let store = LocalStore(
+            root: library.databaseURL.deletingLastPathComponent(), keys: nil, migrationTarget: nil,
+            requiresRelocationWriterLease: true)
+        try await store.openCommitted(library)
+        return store
+    }
+
+    private func openCommitted(_ library: ShippingActivationReceipt.CommittedLibrary) async throws {
+        let writer = try library.takeWriter()
+        relocationWriterLease = writer.lease
+        do {
+            try createDirectories()
+            try await openWithKeys(database: writer.pair.database, audio: writer.pair.audio, databaseExists: true)
+        } catch {
+            closeStorage()
+            throw error
+        }
     }
 
     isolated deinit {
@@ -165,6 +187,7 @@ public actor LocalStore {
     public func open() async throws {
         try await exclusive {
             guard self.pool == nil else { return }
+            guard self.keys != nil else { throw StoreError.notOpen }
             do {
                 try await self.openWithWriterLease { try await self.openNow() }
             } catch let error as StoreError {
@@ -224,6 +247,7 @@ public actor LocalStore {
     /// Restores the two keys from `recovery.bin` and opens the same database.
     public func unlock(secret: Data) async throws {
         try await exclusive {
+            guard self.keys != nil else { throw StoreError.notOpen }
             if !self.requiresRelocationWriterLease {
                 try await self.unlockNow(secret: secret)
                 return
@@ -706,6 +730,7 @@ public actor LocalStore {
     }
 
     private func unlockNow(secret: Data) async throws {
+        guard let keys else { throw StoreError.notOpen }
         let envelope: Data
         do {
             envelope = try Data(contentsOf: recoveryURL)
@@ -1199,6 +1224,7 @@ public actor LocalStore {
     }
 
     private func openNow() async throws {
+        guard let keys else { throw StoreError.notOpen }
         try createDirectories()
         let databaseExists = fileManager.fileExists(atPath: databaseURL.path)
         let recoveryExists = fileManager.fileExists(atPath: recoveryURL.path)
@@ -1222,11 +1248,20 @@ public actor LocalStore {
             try await keys.saveAudioKey(keyAudio)
             sealRecovery = true
         }
+        try await openWithKeys(
+            database: keyDB, audio: keyAudio, databaseExists: databaseExists,
+            sealRecoveryWith: sealRecovery ? keys : nil)
+    }
+
+    private func openWithKeys(
+        database keyDB: Data, audio keyAudio: Data, databaseExists: Bool, sealRecoveryWith keys: (any KeyStore)? = nil
+    ) async throws {
         databaseKey = keyDB
         audioKey = keyAudio
         try openPool(key: keyDB, databaseExisted: databaseExists)
         try migrate()
-        if try headerIsPlaintext() {
+        // Committed admission checks its pinned header before SQLite takes its file locks.
+        if self.keys != nil, try headerIsPlaintext() {
             if !requiresRelocationWriterLease { pool = nil }
             throw StoreError.plaintextDatabase
         }
@@ -1236,7 +1271,7 @@ public actor LocalStore {
         try setMode(0o600, at: databaseURL)
         try emptyDirectory(exportsURL)
         try await repairRecordingPaths()
-        if sealRecovery {
+        if let keys {
             var secret = try RecoverySecret.random()
             defer { secret.resetBytes(in: 0..<secret.count) }
             let envelope = try RecoverySecret.seal(databaseKey: keyDB, audioKey: keyAudio, secret: secret)
@@ -1638,8 +1673,11 @@ public actor LocalStore {
         guard fileManager.fileExists(atPath: databaseURL.path) else { return false }
         let handle = try FileHandle(forReadingFrom: databaseURL)
         defer { try? handle.close() }
-        let prefix = try handle.read(upToCount: 16) ?? Data()
-        return prefix == Self.sqliteHeader
+        return try Self.headerIsPlaintext(handle)
+    }
+
+    static func headerIsPlaintext(_ database: FileHandle) throws -> Bool {
+        try database.read(upToCount: sqliteHeader.count) == sqliteHeader
     }
 
     func wrap(fileKey: Data, audioKey: Data) throws -> Data {

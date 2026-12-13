@@ -938,6 +938,192 @@ import Testing
         }
     }
 
+    @Test func committedWriterKeepsReceiptAndLibraryLeasesThroughOpen() async throws {
+        try await withPrecommitFixture(activated: true) { _, source, destination, keys, _ in
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            let pair = try ShippingKeyPairAuthority.Pair(database: database, audio: audio)
+            let authority = ShippingKeyPairAuthority()
+            try authority.replace { pair }
+            let access = try authority.access()
+            let location = try await ShippingStagingWorkspace.activate(
+                in: destination, access: access, recoverySecret: keys.recoverySecret, source: { source })
+            let library = location.deletingLastPathComponent()
+            let receipt = destination.appending(path: ShippingActivationReceipt.name)
+            let receiptBytes = try Data(contentsOf: receipt)
+            let recovery = library.appending(path: "recovery.bin")
+            try FileManager.default.removeItem(at: recovery)
+            var barriers: [ShippingStagingWorkspace.ActivationStep] = []
+            let store = try await ShippingStagingWorkspace.openCommittedStore(
+                in: destination, access: access, includesAsk: true,
+                checkpoint: { step in
+                    barriers.append(step)
+                    #expect(throws: ShippingKeyPairAuthority.Failure.busy) { try authority.replace { pair } }
+                    #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: destination) }
+                    #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: library) }
+                })
+            #expect(barriers == [.syncParent, .syncDevice])
+            #expect(store.storageDirectory.path == library.path)
+            #expect(try await store.withDatabase { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM dictation") } == 1)
+            #expect(await store.audioKey == audio)
+            #expect(!FileManager.default.fileExists(atPath: recovery.path))
+            #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: library) }
+            _ = try ShippingLibraryLease.open(at: destination)
+            let note = try await store.insertNote(title: "Admitted writer", body: "fixture", createdAt: Date())
+            await store.close()
+            _ = try ShippingLibraryLease.open(at: library)
+            let beforeRefusedReopen = try sourceState(library)
+            await #expect(throws: StoreError.notOpen) { try await store.open() }
+            await #expect(throws: StoreError.notOpen) { try await store.unlock(secret: Data()) }
+            #expect(try sourceState(library) == beforeRefusedReopen)
+
+            try await access.withPair { installed in
+                let parent = try ShippingLibraryLease.open(at: destination)
+                defer { withExtendedLifetime(parent) {} }
+                let activation = try ShippingActivationReceipt(
+                    parent: parent.library, destination: destination, pair: installed,
+                    mount: ShippingActivationReceipt.Mount.observe(parent.library))
+                let admission = try #require(
+                    try activation.committed(sync: ShippingActivationReceipt.sync, checkpoint: { _ in }))
+                let reopened = try await LocalStore.openCommitted(admission, includesAsk: true)
+                #expect(
+                    try await reopened.withDatabase {
+                        try String.fetchOne($0, sql: "SELECT title FROM note WHERE id = ?", arguments: [note])
+                    } == "Admitted writer")
+                await #expect(throws: StoreError.notOpen) {
+                    _ = try await LocalStore.openCommitted(admission, includesAsk: true)
+                }
+                await reopened.close()
+                _ = try ShippingLibraryLease.open(at: library)
+                await #expect(throws: StoreError.notOpen) {
+                    _ = try await LocalStore.openCommitted(admission, includesAsk: true)
+                }
+            }
+            #expect(try Data(contentsOf: receipt) == receiptBytes)
+        }
+    }
+
+    @Test func committedWriterRefusesMissingOrForeignReceiptWithoutWriting() async throws {
+        try await withPrecommitFixture(activated: true) { _, source, destination, keys, access in
+            let location = try await ShippingStagingWorkspace.activate(
+                in: destination, access: access, recoverySecret: keys.recoverySecret, source: { source })
+            let library = location.deletingLastPathComponent()
+            let receipt = destination.appending(path: ShippingActivationReceipt.name)
+            let saved = destination.appending(path: "original-receipt")
+            let manager = FileManager.default
+            let before = try sourceState(library)
+            try manager.moveItem(at: receipt, to: saved)
+
+            await #expect(throws: StoreError.invalidPath) {
+                _ = try await ShippingStagingWorkspace.openCommittedStore(
+                    in: destination, access: access, includesAsk: true)
+            }
+            #expect(!manager.fileExists(atPath: receipt.path))
+            #expect(try sourceState(library) == before)
+
+            try manager.copyItem(at: saved, to: receipt)
+            let foreign = try Data(contentsOf: receipt)
+            await #expect(throws: StoreError.invalidPath) {
+                _ = try await ShippingStagingWorkspace.openCommittedStore(
+                    in: destination, access: access, includesAsk: true)
+            }
+            #expect(try Data(contentsOf: receipt) == foreign)
+            #expect(mode(of: receipt) == 0o600)
+            #expect(try sourceState(library) == before)
+
+            try manager.removeItem(at: receipt)
+            try manager.moveItem(at: saved, to: receipt)
+        }
+    }
+
+    @Test func committedWriterRefusesReplacedLibraryOrDatabaseAtTheLastBarrier() async throws {
+        for replaceLibrary in [true, false] {
+            try await withPrecommitFixture(activated: true) { _, source, destination, keys, access in
+                let location = try await ShippingStagingWorkspace.activate(
+                    in: destination, access: access, recoverySecret: keys.recoverySecret, source: { source })
+                let library = location.deletingLastPathComponent()
+                let receipt = destination.appending(path: ShippingActivationReceipt.name)
+                let receiptBytes = try Data(contentsOf: receipt)
+                let manager = FileManager.default
+                var replaced: [String: FileState]?
+                await #expect(throws: StoreError.invalidPath) {
+                    _ = try await ShippingStagingWorkspace.openCommittedStore(
+                        in: destination, access: access, includesAsk: true,
+                        checkpoint: { step in
+                            guard step == .syncDevice else { return }
+                            let original = replaceLibrary ? library : location
+                            let other = destination.appending(path: "displaced")
+                            try manager.moveItem(at: original, to: other)
+                            try manager.copyItem(at: other, to: original)
+                            replaced = try sourceState(library)
+                        })
+                }
+                #expect(try sourceState(library) == (try #require(replaced)))
+                #expect(try Data(contentsOf: receipt) == receiptBytes)
+                _ = try ShippingLibraryLease.open(at: destination)
+                _ = try ShippingLibraryLease.open(at: library)
+            }
+        }
+    }
+
+    @Test func committedWriterRefusesUnsafeLeavesAndDenialsWithoutWriting() async throws {
+        try await withPrecommitFixture(activated: true) { _, source, destination, keys, _ in
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            let pair = try ShippingKeyPairAuthority.Pair(database: database, audio: audio)
+            let authority = ShippingKeyPairAuthority()
+            try authority.replace { pair }
+            let access = try authority.access()
+            let location = try await ShippingStagingWorkspace.activate(
+                in: destination, access: access, recoverySecret: keys.recoverySecret, source: { source })
+            let library = location.deletingLastPathComponent()
+            let receipt = destination.appending(path: ShippingActivationReceipt.name)
+            let receiptBytes = try Data(contentsOf: receipt)
+            let before = try sourceState(library)
+            let manager = FileManager.default
+            let control = destination.appending(path: "foreign-data")
+            let sentinel = Data([0x42])
+            try sentinel.write(to: control)
+            let wal = library.appending(path: "halo.db-wal")
+            let recording = library.appending(path: "Audio/\(UUID().uuidString.lowercased()).haloaudio")
+            for unsafe in [wal, recording] {
+                try manager.createSymbolicLink(at: unsafe, withDestinationURL: control)
+                await #expect(throws: StoreError.invalidPath) {
+                    _ = try await ShippingStagingWorkspace.openCommittedStore(
+                        in: destination, access: access, includesAsk: true)
+                }
+                #expect(try manager.destinationOfSymbolicLink(atPath: unsafe.path) == control.path)
+                #expect(try Data(contentsOf: control) == sentinel)
+                try manager.removeItem(at: unsafe)
+            }
+
+            let holder = try ChildLease(root: library)
+            try #require(holder.status == "held")
+            await #expect(throws: POSIXError(.EWOULDBLOCK)) {
+                _ = try await ShippingStagingWorkspace.openCommittedStore(
+                    in: destination, access: access, includesAsk: true)
+            }
+            try holder.finish()
+
+            try authority.setLocked(true)
+            await #expect(throws: ShippingKeyPairAuthority.Failure.locked) {
+                _ = try await ShippingStagingWorkspace.openCommittedStore(
+                    in: destination, access: access, includesAsk: true,
+                    checkpoint: { _ in Issue.record("Locked authority reached a receipt barrier") })
+            }
+            try authority.setLocked(false)
+            try authority.replace { pair }
+            await #expect(throws: ShippingKeyPairAuthority.Failure.stale) {
+                _ = try await ShippingStagingWorkspace.openCommittedStore(
+                    in: destination, access: access, includesAsk: true,
+                    checkpoint: { _ in Issue.record("Stale authority reached a receipt barrier") })
+            }
+            #expect(try sourceState(library) == before)
+            #expect(try Data(contentsOf: receipt) == receiptBytes)
+            _ = try ShippingLibraryLease.open(at: library)
+        }
+    }
+
     @Test func activationRestartsAtTemporaryAndPublishedReceiptCheckpoints() async throws {
         typealias Step = ShippingStagingWorkspace.ActivationStep
         for phase: Step in [.temporaryCreated, .temporarySynced, .published] {

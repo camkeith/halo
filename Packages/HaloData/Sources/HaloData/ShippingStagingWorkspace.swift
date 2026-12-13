@@ -724,9 +724,11 @@ extension ShippingStagingWorkspace {
         defer { withExtendedLifetime(lease) {} }
         return try await access.withPair { installed in
             let receipt = try ShippingActivationReceipt(
-                parent: lease.library, destination: destination, database: installed.database, audio: installed.audio,
+                parent: lease.library, destination: destination, pair: installed,
                 mount: mount(lease.library))
-            if let selected = try receipt.committed(sync: sync, checkpoint: checkpoint) { return selected }
+            if let selected = try receipt.committed(sync: sync, checkpoint: checkpoint) {
+                return selected.databaseURL
+            }
             let original = try source()
             let pair = Pair(installed, secret: try await recoverySecret())
             return try verifiedPlacement(
@@ -735,6 +737,23 @@ extension ShippingStagingWorkspace {
                 finish: { library, _, revalidate in
                     try receipt.publish(library: library, revalidate: revalidate, sync: sync, checkpoint: checkpoint)
                 })
+        }
+    }
+
+    /// Opens only an already committed synthetic destination. There is no source or recovery-secret provider.
+    static func openCommittedStore(
+        in destination: URL, access: ShippingKeyPairAuthority.Access, includesAsk: Bool,
+        checkpoint: (ActivationStep) throws -> Void = { _ in }
+    ) async throws -> LocalStore {
+        try await access.withPair { installed in
+            let lease = try leaseDestination(destination)
+            defer { withExtendedLifetime(lease) {} }
+            let receipt = try ShippingActivationReceipt(
+                parent: lease.library, destination: destination, pair: installed,
+                mount: ShippingActivationReceipt.Mount.observe(lease.library))
+            guard let library = try receipt.committed(sync: ShippingActivationReceipt.sync, checkpoint: checkpoint)
+            else { throw StoreError.invalidPath }
+            return try await LocalStore.openCommitted(library, includesAsk: includesAsk)
         }
     }
 
