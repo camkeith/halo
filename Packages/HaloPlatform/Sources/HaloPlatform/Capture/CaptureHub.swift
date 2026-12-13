@@ -36,9 +36,11 @@ struct CaptureTiming: Sendable {
 struct CaptureDevices: Sendable {
     var resolve: @Sendable (String) -> AudioObjectID?
     var defaultInput: @Sendable () -> AudioObjectID?
+    var uid: @Sendable (AudioObjectID) -> String? = { _ in nil }
 
     static let live = CaptureDevices(
-        resolve: { InputDevice.objectID(uid: $0) }, defaultInput: { InputDevice.defaultInputID() })
+        resolve: { InputDevice.objectID(uid: $0) }, defaultInput: { InputDevice.defaultInputID() },
+        uid: { InputDevice.uid(of: $0) })
 }
 
 /// The drain's wake: the Mach semaphore the realtime block signals, and the counters the drain and the
@@ -132,6 +134,7 @@ public final class CaptureHub: Sendable {
         var converter: AVAudioConverter
         /// The device the input was built on: the pinned one, or the default input at build time.
         var device: AudioObjectID?
+        var deviceUID: String?
     }
 
     private struct State {
@@ -141,6 +144,7 @@ public final class CaptureHub: Sendable {
         var pendingUID: String??
         var live: Live?
         var running = false
+        var startGeneration: UInt64 = 0
         /// Whether the input was built when the Mac went to sleep, so a wake rebuilds only what existed.
         var builtBeforeSleep = false
         var clients: [Int: Client] = [:]
@@ -453,6 +457,15 @@ public final class CaptureHub: Sendable {
         state.withLock { state in state.clients[id]?.demanding == true ? state.level : MicrophoneCapture.floor }
     }
 
+    func inputSample(for id: Int) -> CaptureInputSample? {
+        state.withLock { state in
+            guard state.clients[id]?.demanding == true, state.running, !state.awaitingFirstCycle,
+                let uid = state.live?.deviceUID
+            else { return nil }
+            return CaptureInputSample(deviceUID: uid, generation: state.startGeneration, level: state.level)
+        }
+    }
+
     func meterReading(for id: Int) -> CaptureMeterReading {
         state.withLock { state in state.clients[id]?.demanding == true ? state.reading : Self.emptyReading }
     }
@@ -749,7 +762,9 @@ public final class CaptureHub: Sendable {
             input.tearDown()
             throw MicrophoneCaptureError.noInputDevice
         }
-        state.live = Live(format: format, ring: ring, converter: converter, device: pinned ?? devices.defaultInput())
+        let device = pinned ?? devices.defaultInput()
+        state.live = Live(
+            format: format, ring: ring, converter: converter, device: device, deviceUID: device.flatMap(devices.uid))
         state.anchorBase = state.history.endIndex
         state.inputFrames = 0
         state.overrunsSeen = 0
@@ -796,6 +811,8 @@ public final class CaptureHub: Sendable {
 
     private func markRunning(_ state: inout State, effects: inout Effects) {
         state.running = true
+        state.startGeneration &+= 1
+        resetMeter(&state)
         state.phase = .running
         state.lastActivity = mach_absolute_time()
         state.awaitingFirstCycle = true
@@ -820,12 +837,16 @@ public final class CaptureHub: Sendable {
         state.inputFrames = 0
         state.lastCycleEnd = 0
         state.overrunsSeen = 0
-        state.meter.reset()
-        state.level = MicrophoneCapture.floor
-        state.reading = Self.emptyReading
+        resetMeter(&state)
         for id in state.clients.keys where state.clients[id]?.reader != nil {
             state.clients[id]?.reader?.nextIndex = 0
         }
+    }
+
+    private func resetMeter(_ state: inout State) {
+        state.meter.reset()
+        state.level = MicrophoneCapture.floor
+        state.reading = Self.emptyReading
     }
 
     /// Stops the IO, drains what is staged and flushes the converter to the readers; `final` completes finishes.
