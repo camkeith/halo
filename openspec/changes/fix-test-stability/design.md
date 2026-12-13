@@ -158,6 +158,27 @@ Machine load came from sibling worktrees (load average about 320 falling to 60 o
 - 7.3: `-test-iterations 20` repeats Swift Testing suites: "Test run with 160 tests in 20 suites passed after 433.112 seconds" (`AneSchedulerTests`) and "Test run with 220 tests in 20 suites passed after 6.532 seconds" (`DictationRetryTests`); `✔ Test twoFinalsNeverOverlap() passed` 20 times (Swift Testing does not print XCTest's `Test case '...' passed`); summary Passed, 19 unique, failed 0.
 - 7.4: `** TEST SUCCEEDED **` under stress; 8 and 11 tests passed; summary Passed, failed 0, expected failures 0.
 
+### Rebase onto develop (2026-12-13)
+
+The branch was meant to land first; `develop` moved 145 commits on and absorbed part of it through separate test PRs. The branch was rebased onto `origin/develop` at 23fbcae8 (wave 1, worktree `halo-worktrees/w1-stability`). What happened to each part:
+
+| Part | On `develop` at 23fbcae8 | Kept here |
+|---|---|---|
+| D1, a35c9c8's hunks (`AXReaderPolicyTests`, `CaptureClientTests`, `CaptureHubTests`, `DictationHistorySinkTests`, `MicrophoneCaptureTests`) and the `DictationControllerTests` comment | identical, through `feature/add-llm-service` (a35c9c87, c59a843e) | nothing; the rebased commit holds only the ledger |
+| D2, the first-buffer restart race | fixed differently by a1ef773c (`test: make capture restart timestamps deterministic`): the test waits until the clock passes the stamped cycles before it restarts, and then steps one more cycle and checks its stamp | `develop`'s version; D2's two `settle()` calls are dropped |
+| D3, `LegacyCadenceCaptureTests` bound | still `elapsed < 1_000` | `timingBudget()` |
+| 7.1's fix, `Recording.endedAt` | `aFinishWithNoFurtherCyclesEndsAtTheDeadline` and `finishWaitsTheOldTailThenEndsWithEverySample` still read the clock after the hop back to the main actor | kept |
+| D4, `AneScheduler` seam | `cbf35a0f` moved the three priority tests to `atLowPriority`, but `alwaysOnLiveWaitsBehindFinalAndRunsBeforePost` and `historyPassRunsAfterALaterFinalAndBeforePost` still order by `Task.sleep(50 ms)` and still run `.alwaysOnPost` at `.background` | kept (justification below) |
+| D5, `LibraryAccessibilityTests` | absent; `feature/onboarding-live-mark` (#40, open) carries the identical 784cea31 | kept verbatim, so whichever merges second has no conflict |
+| D6, `captureForCheck` | absent; `develop` added one more pixel check, `FloatingBarSnapshotTests.longNoticeCopyIsVisible` | kept, and that check now captures through it |
+
+Decisions:
+
+- R-1. The clone head 3e7492bb named by the inventory is gone: `.gstack/codex-worktrees/` no longer exists, the object is not in the repository (`git cat-file` fails) and no dangling commit matches. The handoff note says its extra commits were an independent review, an AX policy probe and recorded native runs, with the original dirty proof edits preserved; those edits survive as `archive/wip/fix-test-stability` (160261fb), which is applied here as `docs: record the platform and scheduler proof runs`. Nothing else is reconstructed: invented proof would be worse than a missing one.
+- R-2. Keep the `AneScheduler` seam. The two ordering tests are the ones reported over the suite's 1 minute limit, and on `develop` they still depend on a 50 ms sleep for arrival order and on a `.background` thread under load. The seam is three internal members and one changed line in `run`; `minimumJobPriority` is nil unless a test binds it, so production priorities are unchanged (`minimumJobPriorityRaisesOnlyInsideItsBinding` pins both sides), and it is never bound outside `HaloSpeechEngineTests` (R2's grep).
+- R-3. Keep `captureForCheck`. CI skips the pixel captures (`TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1` under `CI`), so the local `make test`, which CLAUDE.md section 5 makes the done gate, is where `-3811`, a late composite and an off-Space window fail, and that run shares the Mac with other worktrees. The helper never excuses a mismatch, and `WindowCaptureCheckTests` (no screen needed) runs on CI.
+- R-4. Route `FloatingBarSnapshotTests` through `captureForCheck`: it is a whole-window pixel check like the four D6 sites. The opt-in `SettingsWindowTests.mountedModelsChecklistTracksOffline` (enabled only with `HALO_SKIP_CAPTURE_TESTS=0`) reads the AX tree of its own key window after it takes the foreground and fails with a report when it cannot; it is left as is, since an explicit opt-in run is a request for the real check.
+
 ## Open questions
 
 - Q1 (for add-meeting-capture and add-always-on): `run` keeps the slot until the job returns, so a `.background` job starved by load delays a queued dictation final by as long as the starvation lasts. Should the scheduler escalate the running job (Swift 6.2 `Task.escalatePriority(_:to:)`, SE-0462) when a final queues, or keep `.alwaysOnPost` at `.utility` like `meetingRepass`? Not changed here: no production caller on `develop`.
