@@ -164,6 +164,11 @@ After the Microphone is granted, the step SHALL show a live input level meter fr
 - **WHEN** the user allows the microphone and speaks
 - **THEN** the meter's lit ticks are gold while it captures and "Heard you" appears
 
+#### Scenario: A pending microphone proof becomes invalid
+- **WHEN** the input changes, disconnects, or loses microphone permission after "Heard you" and before the automatic advance
+- **THEN** Halo clears the proof and cancels its pending advance
+- **AND** further automatic advancement requires fresh microphone proof
+
 #### Scenario: No sound
 - **WHEN** no level above -60 dBFS arrives within 5 seconds of the grant
 - **THEN** the headline reads "Halo can't hear anything yet." above the no-sound line, with Open Sound Settings and Continue

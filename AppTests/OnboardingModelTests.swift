@@ -860,6 +860,58 @@ import Testing
         #expect(harness.capture.stops >= 1)
     }
 
+    enum MicrophoneChange: CaseIterable {
+        case defaultInput, picker, disconnected, permissionRevoked
+    }
+
+    @Test(arguments: MicrophoneChange.allCases)
+    func inputChangesInvalidatePendingMicrophoneProof(change: MicrophoneChange) async throws {
+        let clock = TestClock()
+        let harness = Harness(
+            step: .microphone, testClock: clock,
+            configureDictation: { dictation, _ in
+                dictation.environment = InputEnvironment(
+                    defaultInput: Self.builtIn, devices: [Self.builtIn, Self.shure], lidClosed: false)
+            })
+        defer { harness.cleanUp() }
+        harness.capture.level = -30
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        try #require(await eventually { clock.sleepers >= 2 })
+        harness.capture.level = MicrophoneCapture.floor
+
+        switch change {
+        case .defaultInput:
+            harness.capture.emit(.deviceChanged)
+            #expect(await eventually { harness.model.state.microphonePhase == .listening })
+        case .picker:
+            harness.model.actions.setMicrophone(Self.shure.uid)
+            #expect(harness.capture.selected.last == Self.shure.uid)
+        case .disconnected:
+            harness.system.device = nil
+            harness.capture.emit(.noInputDevice)
+            #expect(await eventually { harness.model.state.microphonePhase == .noDevice })
+        case .permissionRevoked:
+            harness.system.microphone = .denied
+            #expect(await eventually { harness.capture.stops == 1 })
+        }
+
+        clock.advance(by: .seconds(1))
+        for _ in 0..<10 { await Task.yield() }
+        try #require(harness.model.state.currentStep == .microphone)
+
+        if change == .disconnected {
+            harness.system.device = Self.shure
+            try #require(await eventually { harness.capture.started == 2 })
+        } else if change == .permissionRevoked {
+            harness.system.microphone = .granted
+            try #require(await eventually { harness.capture.started == 2 })
+        }
+        #expect(harness.model.state.proofLine != "Heard you")
+        harness.capture.level = -30
+        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
+        #expect(await run(clock) { harness.model.state.currentStep == .typing })
+    }
+
     /// No level above -60 dBFS for 5 s shows the no-sound state; a device change starts the check again.
     @Test func noSoundAfterFiveSecondsThenDeviceChangeRestartsTheCheck() async {
         let clock = TestClock()

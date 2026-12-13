@@ -790,8 +790,6 @@ import Observation
         captureHasNoDevice = false
         captureFailed = false
         self.capture = capture
-        check = MicrophoneCheck()
-        microphoneCheck = .listening
         let events = capture.events
         eventsTask = Task { [weak self] in
             for await event in events { self?.captureEvent(event) }
@@ -815,6 +813,7 @@ import Observation
         capture?.stop()
         capture = nil
         level = MicrophoneCapture.floor
+        resetMicrophoneProof()
     }
 
     /// The device the microphone setting resolves to now (add-dictation D6), nil to follow the system default.
@@ -842,13 +841,20 @@ import Observation
     private func captureEvent(_ event: MicrophoneCaptureEvent) {
         switch event {
         case .deviceChanged:
-            guard microphoneCheck != .heard else { return }
-            check = MicrophoneCheck()
-            microphoneCheck = .listening
+            resetMicrophoneProof()
         case .noInputDevice:
             stopCapture()
             captureHasNoDevice = true
         }
+    }
+
+    /// Input changes invalidate both the verdict and the advance it scheduled.
+    private func resetMicrophoneProof() {
+        guard step == .microphone else { return }
+        advanceTask?.cancel()
+        advanceTask = nil
+        check = MicrophoneCheck()
+        microphoneCheck = .listening
     }
 
     private func sampleLevel() {
