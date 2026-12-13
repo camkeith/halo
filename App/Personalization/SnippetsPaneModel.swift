@@ -24,8 +24,9 @@ import Observation
 
     private(set) var snippets: [SnippetRecord] = []
     var search = ""
+    @ObservationIgnored private var importRequest: UUID?
     private(set) var pendingImport: (summary: ImportSummary, rows: [ImportResult.Row])?
-    private(set) var importRefusal: String?
+    private(set) var importRefusal: ImportRefusal?
     private(set) var failure: String?
     @ObservationIgnored private(set) var undoWork: Task<Void, Never>?
 
@@ -52,9 +53,10 @@ import Observation
             },
             save: { [weak self] editor in await self?.save(editor) ?? false },
             remove: { [weak self] ids in Task { await self?.remove(ids) } },
-            chooseImport: { [weak self] in Task { await self?.chooseImport() } },
-            confirmImport: { [weak self] in Task { await self?.confirmImport() } },
-            cancelImport: { [weak self] in self?.cancelImport() },
+            chooseImport: { [weak self] in self?.chooseImport() },
+            confirmImport: { [weak self] id in self?.confirmImport(id) },
+            cancelImport: { [weak self] id in self?.cancelImport(id) },
+            dismissImportRefusal: { [weak self] id in self?.dismissImportRefusal(id) },
             dismissFailure: { [weak self] in self?.failure = nil })
     }
 
@@ -100,36 +102,63 @@ import Observation
         await write("removed-snippet") { try await $0.removeSnippets(ids: ids) }
     }
 
-    func chooseImport() async {
-        guard let url = await environment.chooseFile() else { return }
-        importFile(at: url)
+    @discardableResult func chooseImport() -> Task<Void, Never> {
+        let request = UUID()
+        importRequest = request
+        return Task {
+            guard importRequest == request else { return }
+            let url = await environment.chooseFile()
+            guard importRequest == request else { return }
+            importRequest = nil
+            if let url { importFile(at: url) }
+        }
     }
 
     func importFile(at url: URL) {
+        importRequest = nil
         switch VocabularyImport.readFile(at: url) {
         case .success(let data): importData(data)
-        case .failure(let reason): importRefusal = reason.message(for: .snippets)
+        case .failure(let reason):
+            pendingImport = nil
+            importRefusal = ImportRefusal(message: reason.message(for: .snippets))
         }
     }
 
     func importData(_ data: Data) {
+        importRequest = nil
+        pendingImport = nil
+        importRefusal = nil
         let result = VocabularyImport.parse(data: data, kind: .snippets, existing: Set(snippets.map(\.key)))
         if let refusal = result.refusal {
-            importRefusal = refusal.message(for: .snippets)
+            importRefusal = ImportRefusal(message: refusal.message(for: .snippets))
             return
         }
         pendingImport = (DictionaryPaneModel.summary(result, kind: .snippets), result.rows)
     }
 
-    func confirmImport() async {
-        guard let pending = pendingImport else { return }
+    @discardableResult func confirmImport(_ id: UUID) -> Task<Void, Never>? {
+        guard let pending = pendingImport, pending.summary.confirmationID == id, pending.summary.canImport
+        else { return nil }
         pendingImport = nil
-        let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
-        let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
-        if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        return Task {
+            let skipped = pending.summary.duplicates + pending.summary.tooLong + pending.summary.empty
+            let wrote = await write("imported-snippets") { try await $0.importSnippets(pending.rows) }
+            if wrote { await environment.store()?.logImport(added: pending.rows.count, skipped: skipped) }
+        }
     }
 
-    func cancelImport() {
+    func cancelImport(_ id: UUID) {
+        guard pendingImport?.summary.confirmationID == id else { return }
+        pendingImport = nil
+    }
+
+    func dismissImportRefusal(_ id: UUID) {
+        guard importRefusal?.id == id else { return }
+        importRefusal = nil
+    }
+
+    func discardImport() {
+        importRequest = nil
         pendingImport = nil
         importRefusal = nil
     }

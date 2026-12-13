@@ -106,7 +106,7 @@ import Testing
         // Nothing is written before the confirmation.
         #expect(try await rig.entries().count == 1)
 
-        await rig.model.confirmImport()
+        await rig.model.confirmImport(summary.confirmationID)?.value
         #expect(rig.model.state.pendingImport == nil)
         #expect(rig.undo.undoActionName == "Import Words")
         let imported = try await rig.entries().filter { $0.source == .imported }.map(\.term)
@@ -124,14 +124,57 @@ import Testing
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
         let url = rig.library.support.appending(path: "Text Substitutions.plist")
         try plist.write(to: url)
+        rig.model.importData(Data("First".utf8))
+        let oldID = try #require(rig.model.state.pendingImport?.confirmationID)
         rig.model.importFile(at: url)
-        #expect(rig.model.state.importRefusal == "Halo can import plain text, CSV or TSV files.")
+        let firstRefusal = try #require(rig.model.state.importRefusal)
+        #expect(firstRefusal.message == "Halo can import plain text, CSV or TSV files.")
         #expect(rig.model.state.pendingImport == nil)
-        await rig.model.confirmImport()
+        #expect(rig.model.confirmImport(oldID) == nil)
         #expect(try await rig.entries().isEmpty)
         #expect(!rig.undo.canUndo)
-        rig.model.cancelImport()
+
+        rig.model.importFile(at: url)
+        let secondRefusal = try #require(rig.model.state.importRefusal)
+        #expect(firstRefusal.message == secondRefusal.message)
+        #expect(firstRefusal.id != secondRefusal.id)
+        rig.model.actions.dismissImportRefusal(firstRefusal.id)
+        #expect(rig.model.state.importRefusal == secondRefusal)
+        rig.model.actions.dismissImportRefusal(secondRefusal.id)
         #expect(rig.model.state.importRefusal == nil)
+
+        rig.model.importData(Data("Second".utf8))
+        let replacement = try #require(rig.model.state.pendingImport?.confirmationID)
+        rig.model.actions.dismissImportRefusal(secondRefusal.id)
+        #expect(rig.model.state.importRefusal == nil)
+        #expect(rig.model.state.pendingImport?.confirmationID == replacement)
+    }
+
+    @Test(arguments: [false, true])
+    func staleImportActionKeepsTheReplacementPreview(confirm: Bool) async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        rig.model.importData(Data("First".utf8))
+        let old = try #require(rig.model.state.pendingImport)
+        rig.model.importData(Data("Second".utf8))
+        let replacement = try #require(rig.model.state.pendingImport)
+        #expect(old.title == replacement.title)
+        #expect(old.confirmationID != replacement.confirmationID)
+
+        if confirm {
+            await rig.model.confirmImport(old.confirmationID)?.value
+        } else {
+            rig.model.actions.cancelImport(old.confirmationID)
+        }
+        #expect(rig.model.state.pendingImport?.confirmationID == replacement.confirmationID)
+        #expect(try await rig.entries().isEmpty)
+        #expect(!rig.undo.canUndo)
+
+        let write = try #require(rig.model.confirmImport(replacement.confirmationID))
+        rig.model.actions.cancelImport(replacement.confirmationID)
+        #expect(rig.model.confirmImport(replacement.confirmationID) == nil)
+        await write.value
+        #expect(try await rig.entries().map(\.term) == ["Second"])
     }
 
     @Test func aSuggestionIsAddedOrDismissed() async throws {

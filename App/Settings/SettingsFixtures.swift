@@ -343,7 +343,8 @@
 
         static var dictionaryImportRefusedState: DictionarySettingsViewState {
             var state = dictionaryState
-            state.importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
+            state.importRefusal = ImportRefusal(
+                message: ImportResult.Refusal.unsupportedFormat.message(for: .dictionary))
             return state
         }
 
