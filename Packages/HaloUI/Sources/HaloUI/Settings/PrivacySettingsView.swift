@@ -312,14 +312,13 @@ public struct PrivacySettingsView: View {
         } message: {
             Text(S.deleteAllConfirm)
         }
-        .confirmationDialog(
-            S.shortenConfirmTitle, isPresented: shortening, titleVisibility: .hidden,
-            presenting: state.history.confirmation
-        ) { _ in
-            Button(S.shortenConfirmTitle, role: .destructive) { actions.confirmHistoryChange() }
-            Button("Cancel", role: .cancel) { actions.cancelHistoryChange() }
-        } message: { question in
-            Text(question)
+        .sheet(isPresented: shortening) {
+            if let question = state.history.confirmation {
+                // The model clears the choice after the action. Dismissing first would send Cancel through the binding.
+                HaloDestructiveConfirmation(
+                    title: question, confirmTitle: S.shortenConfirmTitle,
+                    cancel: actions.cancelHistoryChange, confirm: actions.confirmHistoryChange)
+            }
         }
     }
 
