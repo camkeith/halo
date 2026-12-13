@@ -105,6 +105,7 @@ SUITES = {
         "test_release_fixtures.LocationConfinementTests.test_xcodegen_product_alias_is_retained_for_lint",
     ),
     "relocation": (
+        "HaloDataTests.ShippingRelocationTests/sharedLeaseBlocksInventoryAndCannotBeTakenDuringStaging()",
         "HaloDataTests.ShippingRelocationTests/snapshotKeepsCommittedWALRowsWithoutChangingSource()",
         "HaloDataTests.ShippingRelocationTests/interruptionAfterEnvelopeCopyCleansStageAndAllowsRetry()",
         "HaloDataTests.ShippingRelocationTests/wrongKeyLeavesNoStagedDatabase()",

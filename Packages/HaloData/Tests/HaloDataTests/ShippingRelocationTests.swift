@@ -14,6 +14,40 @@ import Testing
         return try #require(source)
     }
 
+    @Test func sharedLeaseBlocksInventoryAndCannotBeTakenDuringStaging() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let writer = open(fixture.root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard writer >= 0 else { throw StoreError.fileSystem }
+            defer { _ = close(writer) }
+            guard flock(writer, LOCK_SH | LOCK_NB) == 0 else { throw StoreError.fileSystem }
+
+            // A caller with a contended lease must stop before it even inspects this entry.
+            let unexpected = fixture.root.appending(path: "unexpected")
+            try Data([0x41]).write(to: unexpected)
+            let before = try sourceState(fixture.root)
+            #expect(throws: POSIXError(.EWOULDBLOCK)) {
+                try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
+            }
+            #expect(!FileManager.default.fileExists(atPath: stage.path))
+            #expect(!FileManager.default.fileExists(atPath: fixture.support.appending(path: "storage-layout-v1").path))
+            #expect(try sourceState(fixture.root) == before)
+            try FileManager.default.removeItem(at: unexpected)
+            guard flock(writer, LOCK_UN) == 0 else { throw StoreError.fileSystem }
+
+            let quiescent = try sourceState(fixture.root)
+            let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key) {
+                let result = flock(writer, LOCK_SH | LOCK_NB)
+                let lockError = errno
+                #expect(result == -1 && lockError == EWOULDBLOCK)
+            }
+            #expect(FileManager.default.fileExists(atPath: snapshot.path))
+            #expect(try sourceState(fixture.root) == quiescent)
+            let reacquired = flock(writer, LOCK_SH | LOCK_NB)
+            let lockError = errno
+            #expect(reacquired == 0, "Shared lock after stage returned errno \(lockError)")
+        }
+    }
+
     @Test func snapshotKeepsCommittedWALRowsWithoutChangingSource() async throws {
         try await withCommittedWAL { fixture, key, id, stage in
             let before = try sourceState(fixture.root)
@@ -247,6 +281,8 @@ import Testing
         try FileManager.default.moveItem(at: fixture.root, to: original)
         try makeInventoryFixture(fixture)
         try Data("different envelope".utf8).write(to: fixture.recoveryURL)
+        // The replacement directory can be leased while the original inode remains leased at its new name.
+        #expect(try relocationSource(fixture).files == ["halo.db", "recovery.bin"])
         let before = try sourceState(fixture.root)
         let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
         let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)

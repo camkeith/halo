@@ -1,10 +1,27 @@
 import Darwin
 import Foundation
 
-/// Inventory of the interim v1–v5 production library. The caller keeps the source quiescent.
-/// Keep the library directory open so staging reads the directory we inventoried.
+/// Inventory of the interim v1–v5 production library. Its open directory holds the
+/// exclusive advisory lock even after a rename. The caller must quiesce older writers separately.
 struct ShippingRelocationSource {
-    private let library: FileHandle
+    private final class Lease {
+        let library: FileHandle
+
+        init(_ library: FileHandle) throws {
+            guard flock(library.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
+                if errno == EWOULDBLOCK { throw POSIXError(.EWOULDBLOCK) }
+                throw StoreError.fileSystem
+            }
+            self.library = library
+        }
+
+        deinit {
+            // Closing one descriptor can leave the lock held by another reference to the open file description.
+            _ = flock(library.fileDescriptor, LOCK_UN)
+        }
+    }
+
+    private let lease: Lease
     let files: [String]
 
     /// `applicationSupport` is the trusted system location. A missing production library returns nil.
@@ -15,6 +32,7 @@ struct ShippingRelocationSource {
             let library = try openDirectory("HaloData.noindex", in: app.fileDescriptor)
         else { return nil }
 
+        let lease = try Lease(library)
         let directory = library.fileDescriptor
         var files: [String] = []
         for name in try names(in: directory) {
@@ -43,14 +61,14 @@ struct ShippingRelocationSource {
             }
         }
         guard files.contains("halo.db") else { throw StoreError.invalidPath }
-        return Self(library: library, files: files.sorted())
+        return Self(lease: lease, files: files.sorted())
     }
 
     func openRootFile(_ name: String) throws -> FileHandle {
         guard ["halo.db", "halo.db-wal", "recovery.bin"].contains(name), files.contains(name) else {
             throw StoreError.invalidPath
         }
-        let descriptor = openat(library.fileDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        let descriptor = openat(lease.library.fileDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw StoreError.fileSystem }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()

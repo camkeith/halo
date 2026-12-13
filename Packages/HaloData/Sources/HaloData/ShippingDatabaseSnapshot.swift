@@ -2,12 +2,13 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Stages the database and its optional recovery envelope. The caller must hold a quiescence lease and supply
-/// an unused stage path under a trusted, stable destination parent. This never activates storage.
+/// Stages the database and its optional recovery envelope under the source's advisory lock.
+/// The caller must quiesce nonparticipating writers and supply an unused path under a trusted, stable parent.
 enum ShippingDatabaseSnapshot {
     static func stage(
         from source: ShippingRelocationSource, in directory: URL, key: Data, afterCopy: () throws -> Void = {}
     ) throws -> URL {
+        defer { withExtendedLifetime(source) {} }
         // mkdir with no intermediate creation also refuses an existing stage or symlink.
         guard mkdir(directory.path, 0o700) == 0 else { throw StoreError.fileSystem }
         let snapshot = directory.appending(path: "halo.db")
