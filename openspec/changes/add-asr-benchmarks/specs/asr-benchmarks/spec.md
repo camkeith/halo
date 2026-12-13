@@ -210,11 +210,20 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 - **THEN** it lists nothing
 
 ### Requirement: End-to-end latency protocol
-`make bench-latency` SHALL measure end of speech to inserted text through Halo's speech service, cleanup and insertion into TextEdit with the add-dictation file harness for 3 s, 6 s and 10 s spoken fixtures, at least 30 trials each, SHALL end each launch by quitting the instance it started after the harness writes its output file or after a timeout, and SHALL refuse to start when this build's Halo is already running.
+`make bench-latency` SHALL measure end of speech to inserted text through Halo's speech service, cleanup and insertion into TextEdit with the add-dictation file harness for 3 s, 6 s and 10 s spoken fixtures, at least 30 trials each, SHALL end each launch by quitting the instance it started after the harness writes its output file, a timeout or interruption, and SHALL refuse to start when this build's Halo is already running.
 
 #### Scenario: Fixtures
 - **WHEN** `make -n bench-latency` is printed
-- **THEN** it names the fixtures `latency-3s`, `latency-6s` and `latency-10s`, launches with `-HaloTranscribeFile`, `-HaloTranscribeRepeat 30` and `-HaloTranscribeInsertBundle com.apple.TextEdit`, kills the started instance, and never uses `open -W`
+- **THEN** it names the fixtures `latency-3s`, `latency-6s` and `latency-10s`, launches with `-HaloTranscribeFile`, `-HaloTranscribeRepeat 30` and `-HaloTranscribeInsertBundle com.apple.TextEdit`, and delegates process ownership to the LaunchServices launcher
+
+#### Scenario: Launch instance ownership
+
+- **WHEN** LaunchServices returns a new application instance from the exact build with a matching launch identity
+- **THEN** the launcher waits for its transcript and confirms that this instance has stopped before the recipe can summarize its log
+- **WHEN** the instance or its executable cannot be verified, or a different process takes its PID
+- **THEN** the launcher fails without stopping the unproven process and the last complete summary remains intact
+- **WHEN** the owning recipe is interrupted or the transcript deadline expires
+- **THEN** the launcher stops only its verified instance and returns failure
 
 #### Scenario: TextEdit scratch ownership
 

@@ -19,10 +19,12 @@ import json
 import math
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
@@ -290,61 +292,100 @@ def selftest_scratch_cleanup(check) -> None:
 
 
 def selftest_scratch_wait(check) -> None:
-    # Run the generated wait and EXIT trap with stubbed launches and process operations. Stop before log collection.
-    stubs = """
-alive=yes
-open() {
-    [ "$1" = -a ] && return 0
-    case "$1:$test_case" in
-        -g:refused) printf 'wrongTarget\\n' > "$refusal" ;;
-        -g:missing) mv "$refusal" marker-moved ;;
-        -g:linked) ln "$refusal" marker-link ;;
-        -g:replaced|-g:completed)
-            printf 'foreign value' > marker-new
-            mv marker-new "$refusal"
-            if [ "$test_case" = completed ]; then touch "$wav.txt"; fi ;;
-        -g:directory)
-            mv "$scratch_dir" "$scratch_dir.saved"
-            mkdir -m 700 "$scratch_dir"
-            mv "$scratch_dir.saved/${refusal##*/}" "$refusal" ;;
-    esac
-}
-pgrep() { echo 42; }
-kill() { if [ "$1" = -0 ]; then [ "$alive" = yes ]; else alive=no; fi; }
-sleep() {
-    [ -n "$pid" ] || return 0
-    [ "$test_case" = pending ] || exit 9
-    touch "$wav.txt"
-}
-sysctl() { echo '{ 0 0 0 }'; }
-"""
-    for test_case in ("pending", "refused", "missing", "replaced", "directory", "linked", "completed"):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            (root / "Evals").symlink_to(ROOT / "Evals", target_is_directory=True)
-            (root / "build/bench/latency").mkdir(parents=True)
-            summary = root / "build/bench/latency.json"
+    # Run the real launcher against inert LaunchServices types, then the generated Make wait and EXIT trap.
+    sources = ROOT / "Evals/asr-bench"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        source = (sources / "launch-latency.swift").read_text()
+        source = source.replace(".seconds(seconds)", ".milliseconds(seconds * 50)")
+        source = source.replace(".seconds(1800)", ".seconds(1)")
+        main = root / "main.swift"
+        main.write_text(source)
+        launcher = root / "launcher"
+        build = subprocess.run(
+            ["xcrun", "swiftc", "-swift-version", "6", "-D", "LATENCY_LAUNCH_TEST", str(main),
+             str(sources / "launch-latency-test-stubs.swift"), "-o", str(launcher)],
+            capture_output=True, text=True, check=False,
+        )
+        check("latency launcher test compiles", build.returncode == 0, build.stderr)
+        if build.returncode:
+            return
+
+        for name, diagnostic, actions in [
+            ("pending", None, ["launch", "terminate"]),
+            ("diagnostic", None, ["launch", "terminate"]),
+            ("refused", "refused the TextEdit", ["launch", "terminate"]),
+            ("missing", "marker unavailable", ["launch", "terminate"]),
+            ("replaced", "marker unavailable", ["launch", "terminate"]),
+            ("directory", "marker unavailable", ["launch", "terminate"]),
+            ("linked", "marker unavailable", ["launch", "terminate"]),
+            ("completed", "marker unavailable", ["launch", "terminate"]),
+            ("lost-marker-at-stop", "marker unavailable", ["launch", "terminate"]),
+            ("preexisting", "from this build is running", []),
+            ("old-pid", "did not return a new Halo", ["launch"]),
+            ("stale-date", "did not return a new Halo", ["launch"]),
+            ("wrong-executable", "did not return a new Halo", ["launch"]),
+            ("reused", "lost Halo launch identity", ["launch"]),
+            ("reused-before-stop", "lost Halo launch identity", ["launch"]),
+            ("exited", "exited before producing a transcript", ["launch"]),
+            ("timeout", "timed out waiting for a transcript", ["launch", "terminate"]),
+            ("interrupt", "latency launch interrupted", ["launch", "terminate"]),
+            ("interrupt-opening", "latency launch interrupted", ["launch", "terminate"]),
+            ("force", None, ["launch", "terminate", "force"]),
+            ("stubborn", "owned Halo instance did not exit", ["launch", "terminate", "force"]),
+        ]:
+            case = root / name
+            case.mkdir()
+            (case / "Evals").symlink_to(ROOT / "Evals", target_is_directory=True)
+            (case / "build/bench/latency").mkdir(parents=True)
+            summary = case / "build/bench/latency.json"
             summary.write_text("prior summary")
+            app = case / "build/DerivedData/Build/Products/Debug/Halo.app"
+            insert = "NO" if name == "diagnostic" else "YES"
             layout = subprocess.run(
-                ["/usr/bin/make", "-n", "--no-print-directory", "bench-latency", f"CURDIR={root}", "LATENCY_INSERT=YES"],
+                ["/usr/bin/make", "-n", "--no-print-directory", "bench-latency", f"CURDIR={case}", f"LATENCY_INSERT={insert}"],
                 cwd=ROOT, env=dict(os.environ, MAKEFLAGS=""), check=True, capture_output=True, text=True,
             ).stdout
             wait = layout[layout.index("set -o pipefail; staged="):layout.index("/usr/bin/log show")]
-            result = subprocess.run(
-                ["/bin/bash", "-s"], cwd=root, env=dict(os.environ, test_case=test_case),
-                input=stubs + wait + "break; done\n", capture_output=True, text=True, timeout=5,
+            stubs = """
+open() { [ "$LATENCY_TEST_CASE" != diagnostic ] && [ "$1" = -a ] && [ "$2" = TextEdit ]; }
+xcrun() { cp "$LATENCY_TEST_LAUNCHER" "$6"; }
+"""
+            trace = case / "trace"
+            env = dict(os.environ, LATENCY_TEST_CASE=name, LATENCY_TEST_TRACE=str(trace),
+                       LATENCY_TEST_EXECUTABLE=str(app / "Contents/MacOS/Halo"), LATENCY_TEST_LAUNCHER=str(launcher))
+            with subprocess.Popen(
+                ["/bin/bash", "-c", stubs + wait + "break; done\n"], cwd=case, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as process:
+                if name in ("interrupt", "interrupt-opening"):
+                    deadline = time.monotonic() + 3
+                    while not trace.exists() and process.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if process.poll() is None:
+                        process.send_signal(signal.SIGTERM)
+                try:
+                    stdout, stderr = process.communicate(timeout=4)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    stdout, stderr = process.communicate()
+                    check(f"latency launch {name} did not finish", False, stderr)
+
+            visited = trace.read_text().splitlines() if trace.exists() else []
+            ok = (process.returncode == 0) if diagnostic is None else (
+                process.returncode == 1 and diagnostic in stderr
             )
-            if test_case == "pending":
-                ok = result.returncode == 0 and (root / "build/bench/latency/latency-3s.wav.txt").exists()
-            else:
-                diagnostic = "Halo refused" if test_case == "refused" else "refusal marker unavailable"
-                ok = result.returncode == 1 and diagnostic in result.stderr
-            if test_case == "linked":
-                ok = ok and (root / "marker-link").exists()
-            if test_case in ("replaced", "completed"):
-                markers = list(root.glob("build/bench/latency/scratch.*/refusal.*"))
-                ok = ok and len(markers) == 1 and markers[0].read_text() == "foreign value"
-            check(f"latency wait {test_case}", ok and summary.read_text() == "prior summary", result.stderr)
+            # The shell's TERM trap closes the lease. Its owned launcher must stop before EXIT retires the stage.
+            if name in ("interrupt", "interrupt-opening"):
+                ok = process.returncode == 1
+            if name == "linked":
+                ok = ok and (case / "link").exists()
+            if name in ("replaced", "completed"):
+                markers = list(case.glob("build/bench/latency/scratch.*/refusal.*"))
+                ok = ok and len(markers) == 1 and markers[0].read_bytes() == b"foreign"
+            ok = ok and not list(case.glob("build/bench/latency/launcher.*"))
+            check(f"latency launch {name}", ok and visited == actions and summary.read_text() == "prior summary",
+                  f"status={process.returncode} actions={visited} stdout={stdout} stderr={stderr}")
 
 
 def selftest() -> int:

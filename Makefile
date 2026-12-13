@@ -178,20 +178,19 @@ bench-publish:
 		$(if $(WER_ONLY),--wer-only)
 
 # End of speech to inserted text (add-asr-benchmarks D11): an optimized Debug build, three spoken fixtures, then per
-# fixture one launch of this build with the add-dictation file harness inserting into TextEdit. The harness never quits
-# the app, so the recipe never uses open -W: it waits for <wav>.txt (at most 30 minutes), kills the instance it started
-# and summarizes that instance's `dictation done` lines into build/bench/latency.json. It drives TextEdit, so the full
-# run is the lead's idle-Mac run; LATENCY_REPEAT=1 LATENCY_INSERT=NO drives no other app.
-# The guarded marker status is 0 while pending, 1 for refusal, and 2 when unavailable.
+# fixture one LaunchServices instance of this build with the add-dictation file harness inserting into TextEdit.
+# The launcher waits for <wav>.txt (at most 30 minutes), stops its owned app, and returns the PID for the log filter.
+# The recipe holds the FIFO writer. The launcher gets a read-only descriptor and stops when the writer closes.
+# LATENCY_REPEAT=1 LATENCY_INSERT=NO drives no other app.
 LATENCY_REPEAT ?= 30
 LATENCY_INSERT ?= YES
 LATENCY_DIR := build/bench/latency
 LATENCY_OUT = $(if $(filter YES,$(LATENCY_INSERT)),build/bench/latency.json,build/bench/latency-diagnostic.json)
 LATENCY_LOG_CHECK = $(if $(filter YES,$(LATENCY_INSERT)),--expect-trials $(LATENCY_REPEAT))
-LATENCY_EXE = $(abspath $(APP))/Contents/MacOS/Halo
+LATENCY_LAUNCHER := Evals/asr-bench/launch-latency.swift
 bench-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench-latency is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
-	@if pgrep -f "$(LATENCY_EXE)" >/dev/null; then echo "error: Halo from this build is running; quit it" >&2; exit 1; fi
+	xcrun swift -swift-version 6 "$(LATENCY_LAUNCHER)" check "$(APP)"
 	@$(MAKE) --no-print-directory build BUILD_SETTINGS='SWIFT_OPTIMIZATION_LEVEL=-O'
 	mkdir -p "$(LATENCY_DIR)" "$$(dirname "$(LATENCY_OUT)")"
 	rm -f "$(LATENCY_DIR)/latency-3s.wav.txt" "$(LATENCY_DIR)/latency-6s.wav.txt" "$(LATENCY_DIR)/latency-10s.wav.txt"
@@ -205,8 +204,13 @@ bench-latency:
 		afconvert -f WAVE -d LEI16@16000 -c 1 $(LATENCY_DIR)/$$name.aiff $(LATENCY_DIR)/$$name.wav || exit 1; \
 	done
 	set -o pipefail; staged="$$(mktemp "$(LATENCY_OUT).XXXXXXXX")" || exit 1; \
+	launcher_dir=""; \
 	scratch_dir_identity=""; scratch_identity=""; refusal=""; refusal_identity=""; \
 	cleanup() { \
+		exec 3>&- 4<&-; wait; \
+		if [ -n "$$launcher_dir" ]; then \
+			rm -f "$$launcher_dir/launch" "$$launcher_dir/lease" "$$launcher_dir/pid"; rmdir "$$launcher_dir"; \
+		fi; \
 		rm -f "$$staged"; \
 		if [ -n "$$scratch_dir_identity" ]; then \
 			$(PYTHON) -I Evals/asr-bench/latency.py clean-scratch "$$scratch_dir" "$$scratch_dir_identity" "$$scratch_identity" \
@@ -215,6 +219,9 @@ bench-latency:
 	}; \
 	trap cleanup EXIT; \
 	trap 'exit 1' HUP INT TERM; \
+	launcher_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/launcher.XXXXXXXX")" || exit 1; \
+	xcrun swiftc -swift-version 6 "$(LATENCY_LAUNCHER)" -o "$$launcher_dir/launch" || exit 1; \
+	mkfifo "$$launcher_dir/lease" || exit 1; \
 	$(if $(filter YES,$(LATENCY_INSERT)),scratch_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/scratch.XXXXXXXX")" || exit 1; \
 		scratch_dir_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch_dir")" || exit 1; \
 		scratch_dir="$$(cd "$$scratch_dir" && pwd -P)" || exit 1; \
@@ -223,40 +230,25 @@ bench-latency:
 		scratch_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch")" || exit 1; \
 		refusal="$$(umask 077; mktemp "$$scratch_dir/refusal.XXXXXXXX")" || exit 1; \
 		refusal_identity="$$(/usr/bin/stat -f '%d:%i' "$$refusal")" || exit 1; \
-		scratch_owner="$$(/usr/bin/id -u)" || exit 1; \
-		marker_status() { \
-			[ "$$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$$scratch_dir" 2>/dev/null)" = "$$scratch_dir_identity:$$scratch_owner:700" ] || return 2; \
-			marker="$$(/usr/bin/stat -f '%d:%i:%u:%Lp:%l:%z' "$$refusal" 2>/dev/null)" || return 2; \
-			[ "$${marker%:*}" = "$$refusal_identity:$$scratch_owner:600:1" ] || return 2; \
-			[ "$${marker##*:}" = 0 ]; \
-		}; \
 		open -a TextEdit "$$scratch" || exit 1;) \
 	echo '{"fixtures":[]}' > "$$staged" || exit 1; \
 	for name in latency-3s latency-6s latency-10s; do \
 		wav="$(CURDIR)/$(LATENCY_DIR)/$$name.wav"; start="$$(date '+%Y-%m-%d %H:%M:%S')"; load="$$(sysctl -n vm.loadavg)"; \
-		open -g -n "$(APP)" --args -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
+		exec 3<>"$$launcher_dir/lease" 4<"$$launcher_dir/lease"; \
+		"$$launcher_dir/launch" run "$(APP)" -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
 			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit \
 			$(if $(filter YES,$(LATENCY_INSERT)),-HaloTranscribeInsertDocument "$$scratch" \
-				-HaloTranscribeInsertDocumentIdentity "$$scratch_identity" \
-				-HaloTranscribeInsertDirectoryIdentity "$$scratch_dir_identity" \
-				-HaloTranscribeInsertRefusal "$$refusal" -HaloTranscribeInsertRefusalIdentity "$$refusal_identity") || exit 1; \
-		pid=""; tries=0; while [ -z "$$pid" ] && [ $$tries -lt 30 ]; do \
-			sleep 1; tries=$$((tries + 1)); pid="$$(pgrep -n -f "$(LATENCY_EXE)")"; done; \
-		if [ -z "$$pid" ]; then echo "error: $$name: Halo did not start" >&2; exit 1; fi; \
-		$(if $(filter YES,$(LATENCY_INSERT)),refusal_status=0;) \
-		waited=0; while [ ! -f "$$wav.txt" ] && [ $$waited -lt 1800 ] && kill -0 $$pid 2>/dev/null; do \
-			$(if $(filter YES,$(LATENCY_INSERT)),marker_status || { refusal_status=$$?; break; };) \
-			sleep 1; waited=$$((waited + 1)); done; \
-		kill $$pid 2>/dev/null; tries=0; while kill -0 $$pid 2>/dev/null && [ $$tries -lt 30 ]; do \
-			sleep 1; tries=$$((tries + 1)); done; \
-		$(if $(filter YES,$(LATENCY_INSERT)),if [ "$$refusal_status" -eq 0 ]; then marker_status || refusal_status=$$?; fi; \
-			if [ "$$refusal_status" -eq 1 ]; then echo "error: $$name: Halo refused the TextEdit scratch target" >&2; exit 1; fi; \
-			if [ "$$refusal_status" -eq 2 ]; then echo "error: $$name: TextEdit scratch refusal marker unavailable" >&2; exit 1; fi;) \
-		if [ ! -f "$$wav.txt" ]; then echo "error: $$name: no transcript (Halo quit or 30 minutes passed)" >&2; exit 1; fi; \
+			-HaloTranscribeInsertDocumentIdentity "$$scratch_identity" \
+			-HaloTranscribeInsertDirectoryIdentity "$$scratch_dir_identity" \
+			-HaloTranscribeInsertRefusal "$$refusal" -HaloTranscribeInsertRefusalIdentity "$$refusal_identity") \
+			<&4 3>&- 4<&- >"$$launcher_dir/pid" & launcher_pid=$$!; \
+		exec 4<&-; \
+		wait "$$launcher_pid"; launch_status=$$?; exec 3>&-; \
+		if [ "$$launch_status" -ne 0 ]; then echo "error: $$name: latency launch failed" >&2; exit 1; fi; \
+		read -r pid < "$$launcher_dir/pid" || exit 1; \
 		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
 			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" \
 			--out "$$staged" $(LATENCY_LOG_CHECK) || exit 1; \
-		echo "$$name: $${waited}s"; \
 	done; mv -f "$$staged" "$(LATENCY_OUT)"
 
 # Every check runs even after an earlier one fails; the target fails if any did.
