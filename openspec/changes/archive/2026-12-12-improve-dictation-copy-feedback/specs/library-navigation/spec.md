@@ -1,5 +1,21 @@
 ## MODIFIED Requirements
 
+### Requirement: Read-only dictation view
+
+When the App returns no item view for a dictation, the window SHALL show a read-only view with the preview as title, a metadata line (kind, date and time), the saved text resolved by the same rule as Copy in the human reading style inside the 680 pt measure, leading-aligned and selectable, and a Copy button. Notes and meetings SHALL have no built-in item view.
+
+#### Scenario: Open a dictation
+- **WHEN** a dictation is selected in Timeline and Return is pressed
+- **THEN** the detail shows that dictation's saved text using the same precedence as Copy, and the toolbar shows a back button
+
+### Requirement: Dictation previews
+
+A dictation row SHALL be titled with the first line of its saved text using the same precedence as Copy, trimmed and cut to 120 characters, in Timeline, List, Calendar cells, search results and the item view. The library row query SHALL still select no transcript text. Previews SHALL be read separately for the rows shown.
+
+#### Scenario: Distinct rows
+- **WHEN** two dictations with different text are shown on Home
+- **THEN** their rows have different titles, each the start of its own text
+
 ### Requirement: Copy dictations
 
 Edit › Copy (Command-C) and a context-menu Copy on one or more selected dictation rows SHALL copy their available text in row order, joined by one blank line, to the general pasteboard as a normal copy. The successfully copied rows SHALL confirm by motion without a toast. VoiceOver SHALL hear "Copied" (or "Copied <n> dictations") after the pasteboard accepts the write.
