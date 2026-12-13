@@ -126,6 +126,10 @@ On launch, Halo SHALL mark interrupted dictations untranscribed and recovered. I
 - **WHEN** a launch recovered at least one dictation and its background transcription finished
 - **THEN** the bar (or the island) shows "Recovered 1 dictation." once with Open, the status item menu shows "Recovered Dictations" until the Dictations section is next shown, both open Dictations with the newest recovered item selected, and no window opens without the user's action
 
+#### Scenario: Dictations is shown during launch recovery
+- **WHEN** the user shows Dictations while the library opens or before recovery transcription finishes
+- **THEN** the Recovered Dictations menu item stays cleared for that launch, and a successful recovery still posts the one notice with Open
+
 ### Requirement: Dictations list
 The Dictations section SHALL list dictations newest first, grouped under day headers (Today, Yesterday, then the localized weekday and date), in rows 48 pt tall showing the start of the shown text, the localized time, the app and the duration, with one marker where it applies ("Recovered", "Not transcribed", "Copied", "Not inserted", "Cancelled", or the compact fineness when below 100%), never in gold.
 
