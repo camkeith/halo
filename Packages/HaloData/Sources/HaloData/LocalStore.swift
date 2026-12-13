@@ -309,6 +309,15 @@ public actor LocalStore {
         }
     }
 
+    /// Purges a note from Trash. A confirmation for a restored or already purged note does nothing.
+    public func deleteTrashedNoteNow(id: String) async throws {
+        try await exclusive {
+            if try await self.purgeNoteNow(id: id, onlyIfTrashed: true) {
+                try await self.requireFullTruncate()
+            }
+        }
+    }
+
     /// Trashed notes and chats, newest trash first. An empty title is Note or Chat. No body or message is read.
     public func trashRows() async throws -> [TrashRow] {
         try await exclusive {
@@ -820,10 +829,17 @@ public actor LocalStore {
     }
 
     /// Purges one note. The caller checks the full WAL truncate once after its last purge.
-    private func purgeNoteNow(id: String) async throws {
+    @discardableResult
+    private func purgeNoteNow(id: String, onlyIfTrashed: Bool = false) async throws -> Bool {
         let handlers = derivedHandlers
-        try await write { db in
+        return try await write { db in
+            if onlyIfTrashed {
+                let row = try Int.fetchOne(
+                    db, sql: "SELECT 1 FROM note WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+                guard row != nil else { return false }
+            }
             try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+            return true
         }
     }
 

@@ -40,9 +40,16 @@ struct TrashView: View {
                     Button("Empty Trash…") { state.alert = .emptyTrash }
                 }
             }
-            .onDeleteCommand {
-                let rows = state.restorableTrashRows(in: state.selection)
-                if rows.count == 1, let row = rows.first { state.alert = .deleteNow(id: row.itemID, kind: row.kind) }
+            .onKeyPress(phases: .down) { press in
+                // AppKit's table can send backward Delete as DEL.
+                let isDelete = press.key == .delete || press.key == .deleteForward || press.characters == "\u{7F}"
+                let plain = press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty
+                guard isDelete, plain, state.alert == nil, state.selection.count == 1,
+                    let rowID = state.selection.first,
+                    let row = state.trashRows.first(where: { $0.id == rowID })
+                else { return .ignored }
+                state.alert = .deleteNow(id: row.itemID, kind: row.kind)
+                return .handled
             }
         }
     }

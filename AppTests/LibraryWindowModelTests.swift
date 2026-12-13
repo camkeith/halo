@@ -423,6 +423,32 @@ import Testing
         try await waitUntil { model.state.snapshot.notes.map(\.id) == [note] }
     }
 
+    @Test func staleTrashConfirmationReloadsAndKeepsTheRestoredNote() async throws {
+        let keys = MemoryKeyStore()
+        let fixture = try await LibraryTestStore(keys: keys)
+        defer { fixture.remove() }
+        let root = StoreLocation.root(
+            applicationSupport: fixture.support, bundleIdentifier: "io.github.camkeith.halo.dev")
+        let peer = LocalStore(root: root, keys: keys)
+        try await peer.open()
+        let note = try await fixture.store.insertNote(
+            title: "Restored roadmap", body: "Plans", createdAt: LibraryFixtures.now)
+        try await fixture.store.trashNote(id: note, at: LibraryFixtures.now)
+        let (model, _) = await notesModel(fixture)
+        #expect(model.state.trash.map(\.id) == [note])
+
+        try await peer.restoreNote(id: note, at: LibraryFixtures.now.addingTimeInterval(1))
+        await peer.close()
+        #expect(model.state.trash.map(\.id) == [note])
+        model.makeActions().deleteNow(LibraryWindowState.rowID(.note, note))
+
+        try await waitUntil {
+            model.state.trash.isEmpty && model.state.snapshot.notes.map(\.id) == [note]
+        }
+        #expect(model.state.alert == nil)
+        await fixture.store.close()
+    }
+
     @Test func undoRestore() async throws {
         let store = try await LibraryTestStore()
         defer { store.remove() }

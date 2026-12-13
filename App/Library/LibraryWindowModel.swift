@@ -581,7 +581,7 @@ final class LibraryWindowModel {
             return
         }
         write(nil) { store, _ in
-            try await store.deleteNoteNow(id: row.itemID)
+            try await store.deleteTrashedNoteNow(id: row.itemID)
             return []
         }
     }
