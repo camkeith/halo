@@ -4,6 +4,20 @@ private import GRDBSQLite
 
 /// The single participating writer or relocation reader of a pinned interim library directory.
 final class ShippingLibraryLease: Sendable {
+    struct Identity: Codable, Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let born: Int
+        let nanoseconds: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            born = info.st_birthtimespec.tv_sec
+            nanoseconds = info.st_birthtimespec.tv_nsec
+        }
+    }
+
     let library: FileHandle
 
     init(_ library: FileHandle) throws {
@@ -74,7 +88,7 @@ final class ShippingLibraryLease: Sendable {
 struct ShippingRelocationSource {
     static let audioFolders = ["Audio", "Staging"]
 
-    private struct FileGeneration: Equatable {
+    struct FileGeneration: Encodable, Equatable {
         let device: dev_t
         let inode: ino_t
         let size: off_t
@@ -160,6 +174,31 @@ struct ShippingRelocationSource {
         let suffix = ".haloaudio"
         let id = String(name.dropLast(suffix.count))
         return name.hasSuffix(suffix) && UUID(uuidString: id)?.uuidString.lowercased() == id
+    }
+
+    func snapshotGeneration() throws -> some Encodable {
+        struct Manifest: Encodable {
+            let files: [String: FileGeneration]
+            let audio: [String: [String: FileGeneration]]
+            let folders: [String: ShippingLibraryLease.Identity]
+        }
+        let root = lease.library.fileDescriptor
+        let transient = Set(["Exports.tmp", "halo.db-shm"])
+        let included = Set(snapshotInputs.keys).union(audioDirectories.keys)
+        guard Set(try Self.names(in: root)).subtracting(transient) == included else { throw StoreError.invalidPath }
+        _ = try Self.fileGeneration(of: "halo.db-shm", in: root)
+        var exports = stat()
+        if fstatat(root, "Exports.tmp", &exports, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard exports.st_mode & S_IFMT == S_IFDIR else { throw StoreError.invalidPath }
+        } else if errno != ENOENT {
+            throw StoreError.fileSystem
+        }
+        let folders = try audioDirectories.mapValues { directory in
+            var info = stat()
+            guard fstat(directory.handle.fileDescriptor, &info) == 0 else { throw StoreError.fileSystem }
+            return ShippingLibraryLease.Identity(info)
+        }
+        return Manifest(files: snapshotInputs, audio: audioDirectories.mapValues(\.entries), folders: folders)
     }
 
     var libraryDirectory: FileHandle { lease.library }

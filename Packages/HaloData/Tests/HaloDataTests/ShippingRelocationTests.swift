@@ -366,10 +366,12 @@ import Testing
             _ = try ShippingStagingWorkspace.stage(
                 from: source, in: input.support.appending(path: "relocation-workspace"), key: input.key
             ) { step in
-                guard step == .copied else { return }
+                guard step == (input.published ? .published : .copied) else { return }
                 try Data(String(getpid()).utf8).write(
-                    to: input.support.appending(path: "staging-child-at-after-copy"), options: .withoutOverwriting)
+                    to: input.support.appending(path: "staging-child-checkpoint"), options: .withoutOverwriting)
                 guard kill(getpid(), SIGKILL) == 0 else { throw StoreError.fileSystem }
+                // Another thread can receive the process-directed signal. Keep this thread at the checkpoint.
+                while true { _ = pause() }
             }
             return
         }
@@ -392,30 +394,7 @@ import Testing
         let workspace = support.appending(path: "relocation-workspace")
         try FileManager.default.createDirectory(
             at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        let parent = getpid()
-        let checkpoint = support.appending(path: "staging-child-at-after-copy")
-        let arguments = ProcessInfo.processInfo.arguments
-        let bundleFlag = try #require(arguments.firstIndex(of: "--test-bundle-path"))
-        let bundle = arguments[bundleFlag + 1]
-        let process = Process()
-        process.executableURL = URL(filePath: arguments[0])
-        process.arguments = [
-            "--test-bundle-path", bundle, "--filter", "retriesAPrivateStageAfterTheCopyingProcessDies",
-            bundle, "--testing-library", "swift-testing",
-        ]
-        var environment = ProcessInfo.processInfo.environment
-        environment["HALO_TEST_STAGING_CHILD"] = "1"
-        process.environment = environment
-        let input = Pipe()
-        process.standardInput = input
-        try process.run()
-        let context = StagingChildInput(support: support, key: key, parent: parent, child: process.processIdentifier)
-        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(context))
-        try input.fileHandleForWriting.close()
-        process.waitUntilExit()
-        try #require(process.terminationReason == .uncaughtSignal && process.terminationStatus == SIGKILL)
-        let child = try #require(Int32(try String(contentsOf: checkpoint, encoding: .utf8)))
-        try #require(child == process.processIdentifier && child != parent)
+        try killPrivateStager(support: support, key: key, published: false)
         let partial = workspace.appending(path: "pending/payload")
         for name in ["halo.db", "halo.db-wal", "recovery.bin", "Audio/\(recording).haloaudio"] {
             #expect(try Data(contentsOf: partial.appending(path: name)) == original[name]?.bytes)
@@ -437,6 +416,227 @@ import Testing
         #expect(try sourceState(result.deletingLastPathComponent()) == ready)
         #expect(try sourceState(fixture.root) == original)
         await store.close()
+    }
+
+    private func killPrivateStager(support: URL, key: Data, published: Bool) throws {
+        let parent = getpid()
+        let checkpoint = support.appending(path: "staging-child-checkpoint")
+        let arguments = ProcessInfo.processInfo.arguments
+        let bundleFlag = try #require(arguments.firstIndex(of: "--test-bundle-path"))
+        let bundle = arguments[bundleFlag + 1]
+        let process = Process()
+        process.executableURL = URL(filePath: arguments[0])
+        process.arguments = [
+            "--test-bundle-path", bundle, "--filter", "retriesAPrivateStageAfterTheCopyingProcessDies",
+            bundle, "--testing-library", "swift-testing",
+        ]
+        var environment = ProcessInfo.processInfo.environment
+        environment["HALO_TEST_STAGING_CHILD"] = "1"
+        process.environment = environment
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        let context = StagingChildInput(
+            support: support, key: key, parent: parent, child: process.processIdentifier, published: published)
+        try input.fileHandleForWriting.write(contentsOf: JSONEncoder().encode(context))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        try #require(process.terminationReason == .uncaughtSignal && process.terminationStatus == SIGKILL)
+        let child = try #require(Int32(try String(contentsOf: checkpoint, encoding: .utf8)))
+        try #require(child == process.processIdentifier && child != parent)
+    }
+
+    @Test func recognizesReadyAfterThePublishingProcessDies() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            let original = try sourceState(fixture.root)
+            try killPrivateStager(support: fixture.support, key: key, published: true)
+            let ready = workspace.appending(path: "ready")
+            let wrapper = workspace.appending(path: "pending")
+            try #require(try FileManager.default.contentsOfDirectory(atPath: wrapper.path).isEmpty)
+            let before = try sourceState(ready)
+            func inode(_ url: URL) throws -> NSNumber {
+                try #require(try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? NSNumber)
+            }
+            let directoryInode = try inode(ready)
+            let databaseInode = try inode(ready.appending(path: "halo.db"))
+            let source = try relocationSource(fixture)
+            for _ in 0..<2 {
+                let observed = try ShippingStagingWorkspace.withRecognizedReady(from: source, in: workspace, key: key) {
+                    try Data(contentsOf: $0)
+                }
+                #expect(observed == before["halo.db"]?.bytes)
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: wrapper.path).isEmpty)
+            #expect(try inode(ready) == directoryInode)
+            #expect(try inode(ready.appending(path: "halo.db")) == databaseInode)
+            #expect(try sourceState(ready) == before)
+            #expect(try sourceState(fixture.root) == original)
+        }
+    }
+
+    @Test func recognizesANormallyPublishedReadyOnlyWhileAllThreeLeasesAreHeld() async throws {
+        try await withCommittedWAL { fixture, key, id, _ in
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            let source = try relocationSource(fixture)
+            let database = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+            let ready = database.deletingLastPathComponent()
+            let original = try sourceState(fixture.root)
+            let before = try sourceState(ready)
+            let holder = try ChildLease(root: ready)
+            try #require(holder.status == "held")
+            #expect(throws: POSIXError(.EWOULDBLOCK)) {
+                try ShippingStagingWorkspace.withRecognizedReady(from: source, in: workspace, key: key) { _ in
+                    Issue.record("A busy stage reached the reader")
+                }
+            }
+            try holder.finish()
+            let text = try ShippingStagingWorkspace.withRecognizedReady(from: source, in: workspace, key: key) {
+                snapshot in
+                #expect(snapshot == database)
+                for root in [fixture.root, workspace, ready] {
+                    let probe = try ChildLease(root: root)
+                    #expect(probe.status == "busy")
+                    try probe.finish()
+                }
+                let queue = try connection(snapshot, key: key)
+                defer { try? queue.close() }
+                return try queue.read {
+                    try String.fetchOne($0, sql: "SELECT raw_text FROM dictation WHERE id = ?", arguments: [id])
+                }
+            }
+            #expect(text == "WAL-only relocation marker")
+            #expect(try sourceState(ready) == before)
+            #expect(try sourceState(fixture.root) == original)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: workspace.path) == ["ready"])
+        }
+    }
+
+    @Test func rejectsForeignUnsealedOrSubstitutedReadyWithoutTouchingIt() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let manager = FileManager.default
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            let source = try relocationSource(fixture)
+            let ready = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+                .deletingLastPathComponent()
+            let original = try sourceState(ready)
+            func refuse(_ root: URL, _ providedKey: Data) {
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingStagingWorkspace.withRecognizedReady(from: source, in: root, key: providedKey) { _ in
+                        Issue.record("An ambiguous stage reached the reader")
+                    }
+                }
+            }
+            refuse(workspace, Data(repeating: 0, count: key.count))
+            let unownedSource = fixture.root.appending(path: "unrecognized-after-inventory")
+            try Data([0xff]).write(to: unownedSource)
+            refuse(workspace, key)
+            #expect(try Data(contentsOf: unownedSource) == Data([0xff]))
+            try manager.removeItem(at: unownedSource)
+            let wrong = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { wrong.remove() }
+            try makeInventoryFixture(wrong)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.withRecognizedReady(from: relocationSource(wrong), in: workspace, key: key)
+                { _ in
+                    Issue.record("A different source reached the reader")
+                }
+            }
+            let pending = workspace.appending(path: "pending")
+            try privateDirectory(pending)
+            refuse(workspace, key)
+            #expect(try manager.contentsOfDirectory(atPath: pending.path).isEmpty)
+            try manager.removeItem(at: pending)
+            let unknown = ready.appending(path: "unknown")
+            try manager.createSymbolicLink(at: unknown, withDestinationURL: fixture.databaseURL)
+            refuse(workspace, key)
+            #expect(try manager.destinationOfSymbolicLink(atPath: unknown.path) == fixture.databaseURL.path)
+            try manager.removeItem(at: unknown)
+            let other = fixture.support.appending(path: "second")
+            try privateDirectory(other)
+            let otherWorkspace = other.appending(path: "relocation-workspace")
+            try privateDirectory(otherWorkspace)
+            let moved = otherWorkspace.appending(path: "ready")
+            try manager.moveItem(at: ready, to: moved)
+            refuse(otherWorkspace, key)
+            try manager.copyItem(at: moved, to: ready)
+            refuse(workspace, key)
+            #expect(try sourceState(ready) == original)
+            try manager.removeItem(at: ready)
+            try manager.moveItem(at: moved, to: ready)
+            let attribute = "io.github.camkeith.halo.private-ready-v1"
+            let size = getxattr(ready.path, attribute, nil, 0, 0, 0)
+            try #require((1...4096).contains(size))
+            var data = Data(count: size)
+            let count = data.withUnsafeMutableBytes { getxattr(ready.path, attribute, $0.baseAddress, size, 0, 0) }
+            try #require(count == size)
+            var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            object["signature"] = Data(repeating: 0, count: 32).base64EncodedString()
+            let forged = try JSONSerialization.data(withJSONObject: object)
+            let result = forged.withUnsafeBytes {
+                setxattr(ready.path, attribute, $0.baseAddress, $0.count, 0, XATTR_REPLACE)
+            }
+            guard result == 0 else { throw StoreError.fileSystem }
+            refuse(workspace, key)
+            guard removexattr(ready.path, attribute, 0) == 0 else { throw StoreError.fileSystem }
+            refuse(workspace, key)
+            #expect(try sourceState(ready) == original)
+        }
+    }
+
+    @Test func refusesChangedReadyCiphertextAndSourceWALAfterReinventory() async throws {
+        try await withCommittedWAL { fixture, key, _, _ in
+            let manager = FileManager.default
+            let leaf = UUID().uuidString.lowercased() + ".haloaudio"
+            let audio = "Audio/" + leaf
+            try Data([0x48]).write(to: fixture.root.appending(path: audio))
+            for path in ["halo.db", "recovery.bin", audio] {
+                let parent = fixture.support.appending(path: UUID().uuidString)
+                try privateDirectory(parent)
+                let workspace = parent.appending(path: "relocation-workspace")
+                try privateDirectory(workspace)
+                let source = try relocationSource(fixture)
+                let ready = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: key)
+                    .deletingLastPathComponent()
+                let file = ready.appending(path: path)
+                let writer = try FileHandle(forWritingTo: file)
+                try writer.write(contentsOf: Data([0x45]))
+                try writer.close()
+                let changed = try sourceState(ready)
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingStagingWorkspace.withRecognizedReady(from: source, in: workspace, key: key) { _ in
+                        Issue.record("Modified ciphertext reached the reader")
+                    }
+                }
+                #expect(try sourceState(ready) == changed)
+            }
+            let workspace = fixture.support.appending(path: "relocation-workspace")
+            try privateDirectory(workspace)
+            _ = try ShippingStagingWorkspace.stage(from: relocationSource(fixture), in: workspace, key: key)
+            let ready = workspace.appending(path: "ready")
+            let before = try sourceState(ready)
+            let wal = fixture.root.appending(path: "halo.db-wal")
+            let inode = try #require(try manager.attributesOfItem(atPath: wal.path)[.systemFileNumber] as? NSNumber)
+            let prior = try Data(contentsOf: wal)
+            let queue = try connection(fixture.databaseURL, key: key, readonly: false)
+            try queue.write { try $0.execute(sql: "UPDATE dictation SET raw_text = 'advanced'") }
+            try queue.close()
+            try #require(try Data(contentsOf: wal) != prior)
+            try #require(try manager.attributesOfItem(atPath: wal.path)[.systemFileNumber] as? NSNumber == inode)
+            let changedSource = try sourceState(fixture.root)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingStagingWorkspace.withRecognizedReady(
+                    from: relocationSource(fixture), in: workspace, key: key
+                ) { _ in
+                    Issue.record("An older generation reached the reader")
+                }
+            }
+            #expect(try sourceState(ready) == before)
+            #expect(try sourceState(fixture.root) == changedSource)
+        }
     }
 
     @Test func rejectsForeignBusyAndActivePrivateDestinations() async throws {
@@ -1185,6 +1385,7 @@ private struct StagingChildInput: Codable {
     let key: Data
     let parent: pid_t
     let child: pid_t
+    let published: Bool
 }
 
 /// Opens its own descriptor in a distinct process. Closing stdin acknowledges teardown after the lock probe.

@@ -59,12 +59,12 @@ enum ShippingDatabaseSnapshot {
         return snapshot
     }
 
-    private static func verifyBackupExclusion(_ directory: URL) throws {
-        var url = directory
+    static func verifyBackupExclusion(_ file: URL, expected: Bool = true) throws {
+        var url = file
         url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
-        guard (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true else {
-            throw StoreError.fileSystem
-        }
+        guard let values = try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]),
+            (values.isExcludedFromBackup == true) == expected
+        else { throw StoreError.fileSystem }
     }
 
     private static func copyFile(from input: FileHandle, to destination: URL) throws {

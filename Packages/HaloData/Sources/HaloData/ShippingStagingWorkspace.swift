@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -5,22 +6,10 @@ import Foundation
 /// stagers may modify it. The source must also have quiesced its nonparticipating legacy writers.
 struct ShippingStagingWorkspace {
     enum Checkpoint {
-        case prepared, copied
+        case prepared, copied, published
     }
 
-    private struct Identity: Codable, Equatable {
-        let device: dev_t
-        let inode: ino_t
-        let born: Int
-        let nanoseconds: Int
-
-        init(_ info: stat) {
-            device = info.st_dev
-            inode = info.st_ino
-            born = info.st_birthtimespec.tv_sec
-            nanoseconds = info.st_birthtimespec.tv_nsec
-        }
-    }
+    private typealias Identity = ShippingLibraryLease.Identity
 
     // The attribute survives partially completed cleanup, including removal of the payload itself.
     private struct Claim: Codable, Equatable {
@@ -32,17 +21,26 @@ struct ShippingStagingWorkspace {
         let audio: [String: Identity]
     }
 
+    private struct ReadySeal: Codable, Equatable {
+        let claim: Claim
+        let signature: Data
+    }
+
     private struct Entry {
         let parent: FileHandle
         let name: String
         let identity: Identity
         let isDirectory: Bool
+        var fileGeneration: ShippingRelocationSource.FileGeneration?
 
         func validate() throws {
             guard let info = try named(name, in: parent), Identity(info) == identity else {
                 throw StoreError.invalidPath
             }
             try checkPrivate(info, directory: isDirectory, device: identity.device)
+            if let fileGeneration, ShippingRelocationSource.FileGeneration(info) != fileGeneration {
+                throw StoreError.invalidPath
+            }
         }
 
         func remove() throws {
@@ -54,6 +52,7 @@ struct ShippingStagingWorkspace {
     }
 
     private static let attribute = "io.github.camkeith.halo.private-stage-v1"
+    private static let readyAttribute = "io.github.camkeith.halo.private-ready-v1"
     private let url: URL
     private let root: FileHandle
     private let workspaceID: Identity
@@ -63,6 +62,39 @@ struct ShippingStagingWorkspace {
         from source: ShippingRelocationSource, in workspace: URL, key: Data,
         checkpoint: (Checkpoint) throws -> Void = { _ in }
     ) throws -> URL {
+        try withWorkspace(from: source, in: workspace) { instance in
+            try instance.checkWorkspace()
+            if let pending = try instance.directory("pending", in: instance.root) {
+                try instance.discard(pending)
+            }
+            return try instance.copy(from: source, key: key, checkpoint: checkpoint)
+        }
+    }
+
+    /// The validated read runs while the source, workspace and ready directory remain leased.
+    static func withRecognizedReady<T>(
+        from source: ShippingRelocationSource, in workspace: URL, key: Data, read: (URL) throws -> T
+    ) throws -> T {
+        try withWorkspace(from: source, in: workspace) { instance in
+            try instance.checkWorkspace(recognizingReady: true)
+            guard let ready = try instance.directory("ready", in: instance.root) else { throw StoreError.invalidPath }
+            let lease = try ShippingLibraryLease(ready)
+            defer { withExtendedLifetime(lease) {} }
+            let seal: ReadySeal = try readAttribute(readyAttribute, from: ready)
+            let directory = workspace.appending(path: "ready")
+            try instance.validateReady(ready, seal: seal)
+            let message = try instance.sealMessage(from: source, payload: ready, at: directory, claim: seal.claim)
+            guard
+                HMAC<SHA256>.isValidAuthenticationCode(seal.signature, authenticating: message, using: signingKey(key))
+            else { throw StoreError.invalidPath }
+            try instance.validateReady(ready, seal: seal)
+            return try read(directory.appending(path: "halo.db"))
+        }
+    }
+
+    private static func withWorkspace<T>(
+        from source: ShippingRelocationSource, in workspace: URL, use: (Self) throws -> T
+    ) throws -> T {
         guard workspace.isFileURL, workspace.lastPathComponent == "relocation-workspace" else {
             throw StoreError.invalidPath
         }
@@ -75,11 +107,7 @@ struct ShippingStagingWorkspace {
             sourceID: Identity(try status(source.libraryDirectory)))
         try checkAncestry(lease.library, excluding: instance.sourceID, rejectLibrary: true)
         try checkAncestry(source.libraryDirectory, excluding: instance.workspaceID, rejectLibrary: false)
-        try instance.checkWorkspace()
-        if let pending = try instance.directory("pending", in: lease.library) {
-            try instance.discard(pending)
-        }
-        return try instance.copy(from: source, key: key, checkpoint: checkpoint)
+        return try use(instance)
     }
 
     private func copy(
@@ -107,15 +135,11 @@ struct ShippingStagingWorkspace {
         let claim = Claim(
             version: 1, source: sourceID, workspace: workspaceID, wrapper: Identity(try Self.status(wrapper)),
             payload: Identity(try Self.status(payload)), audio: audio)
-        let encoded = try JSONEncoder().encode(claim)
-        let set = encoded.withUnsafeBytes {
-            fsetxattr(wrapper.fileDescriptor, Self.attribute, $0.baseAddress, $0.count, 0, XATTR_CREATE)
-        }
-        guard set == 0 else { throw StoreError.fileSystem }
+        try Self.writeAttribute(Self.attribute, value: claim, to: wrapper)
         try checkpoint(.prepared)
         try validateRoot()
         try validateEmptyPreparation(created)
-        guard try readClaim(wrapper) == claim else { throw StoreError.invalidPath }
+        guard try Self.readAttribute(Self.attribute, from: wrapper) == claim else { throw StoreError.invalidPath }
         try Self.move(preparing, from: root, to: "pending", in: root)
         claimed = true
 
@@ -136,7 +160,13 @@ struct ShippingStagingWorkspace {
                 let callback = Result { try checkpoint(.copied) }
                 try validateBinding(wrapper, claim: claim)
                 let current = try inventory(payload, claim: claim, requireAllFolders: true)
-                guard copied.elementsEqual(current, by: { $0.name == $1.name && $0.identity == $1.identity }) else {
+                guard
+                    copied.elementsEqual(
+                        current,
+                        by: {
+                            $0.name == $1.name && $0.identity == $1.identity && $0.fileGeneration == $1.fileGeneration
+                        })
+                else {
                     // A same-shaped substituted leaf could pass the allowlist on a later retry.
                     guard fremovexattr(wrapper.fileDescriptor, Self.attribute, 0) == 0 else {
                         throw StoreError.fileSystem
@@ -147,8 +177,16 @@ struct ShippingStagingWorkspace {
                 try callback.get()
             }
             try validateBinding(wrapper, claim: claim)
-            _ = try inventory(payload, claim: claim, requireAllFolders: true)
+            let message = try sealMessage(from: source, payload: payload, at: active, claim: claim)
+            let signature = HMAC<SHA256>.authenticationCode(for: message, using: Self.signingKey(key))
+            let seal = ReadySeal(claim: claim, signature: Data(signature))
+            try Self.writeAttribute(Self.readyAttribute, value: seal, to: payload)
+            guard try Self.readAttribute(Self.readyAttribute, from: payload) == seal else {
+                throw StoreError.invalidPath
+            }
+            try validateBinding(wrapper, claim: claim)
             try Self.move("payload", from: wrapper, to: "ready", in: root)
+            try checkpoint(.published)
         } catch {
             // A regular error may discard our own still-bound tree. Ambiguous or busy state remains for inspection.
             if mayDiscard, (try? validateBinding(wrapper, claim: claim)) != nil { try? discard(wrapper) }
@@ -185,13 +223,13 @@ struct ShippingStagingWorkspace {
         try validateRoot()
         guard try Self.named("pending", in: root).map(Identity.init) == claim.wrapper,
             try Self.named("payload", in: wrapper).map(Identity.init) == claim.payload,
-            try readClaim(wrapper) == claim, try Self.names(wrapper) == ["payload"]
+            try Self.readAttribute(Self.attribute, from: wrapper) == claim, try Self.names(wrapper) == ["payload"]
         else { throw StoreError.invalidPath }
         try checkWorkspace()
     }
 
-    private func checkWorkspace() throws {
-        for name in try Self.names(root) where name != "pending" {
+    private func checkWorkspace(recognizingReady: Bool = false) throws {
+        for name in try Self.names(root) where name != "pending" && !(recognizingReady && name == "ready") {
             let prefix = ".prepare-"
             let suffix = String(name.dropFirst(prefix.count))
             guard name.hasPrefix(prefix), UUID(uuidString: suffix)?.uuidString.lowercased() == suffix,
@@ -210,7 +248,7 @@ struct ShippingStagingWorkspace {
     }
 
     private func discard(_ wrapper: FileHandle) throws {
-        let claim = try readClaim(wrapper)
+        let claim: Claim = try Self.readAttribute(Self.attribute, from: wrapper)
         guard claim.version == 1, claim.workspace == workspaceID, claim.source == sourceID,
             claim.wrapper == Identity(try Self.status(wrapper)), claim.payload.device == workspaceID.device,
             Set(claim.audio.keys).isSubset(of: ShippingRelocationSource.audioFolders),
@@ -258,16 +296,26 @@ struct ShippingStagingWorkspace {
     private func regular(_ name: String, in parent: FileHandle) throws -> Entry {
         guard let info = try Self.named(name, in: parent) else { throw StoreError.invalidPath }
         try Self.checkPrivate(info, directory: false, device: workspaceID.device)
-        return Entry(parent: parent, name: name, identity: Identity(info), isDirectory: false)
+        return Entry(
+            parent: parent, name: name, identity: Identity(info), isDirectory: false,
+            fileGeneration: ShippingRelocationSource.FileGeneration(info))
     }
 
-    private func readClaim(_ wrapper: FileHandle) throws -> Claim {
-        let fd = wrapper.fileDescriptor
-        let size = fgetxattr(fd, Self.attribute, nil, 0, 0, 0)
+    private static func writeAttribute<T: Encodable>(_ name: String, value: T, to handle: FileHandle) throws {
+        let encoded = try JSONEncoder().encode(value)
+        let result = encoded.withUnsafeBytes {
+            fsetxattr(handle.fileDescriptor, name, $0.baseAddress, $0.count, 0, XATTR_CREATE)
+        }
+        guard result == 0 else { throw StoreError.fileSystem }
+    }
+
+    private static func readAttribute<T: Decodable>(_ name: String, from handle: FileHandle) throws -> T {
+        let fd = handle.fileDescriptor
+        let size = fgetxattr(fd, name, nil, 0, 0, 0)
         guard (1...4096).contains(size) else { throw StoreError.invalidPath }
         var bytes = Data(count: size)
-        let read = bytes.withUnsafeMutableBytes { fgetxattr(fd, Self.attribute, $0.baseAddress, size, 0, 0) }
-        guard read == size, let decoded = try? JSONDecoder().decode(Claim.self, from: bytes) else {
+        let read = bytes.withUnsafeMutableBytes { fgetxattr(fd, name, $0.baseAddress, size, 0, 0) }
+        guard read == size, let decoded = try? JSONDecoder().decode(T.self, from: bytes) else {
             throw StoreError.invalidPath
         }
         return decoded
@@ -333,5 +381,95 @@ struct ShippingStagingWorkspace {
         if fstatat(parent.fileDescriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { return info }
         if errno == ENOENT { return nil }
         throw StoreError.fileSystem
+    }
+}
+
+extension ShippingStagingWorkspace {
+    private static func signingKey(_ key: Data) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: key), info: Data(readyAttribute.utf8), outputByteCount: 32)
+    }
+
+    private func validateReady(_ ready: FileHandle, seal: ReadySeal) throws {
+        let claim = seal.claim
+        try validateRoot()
+        try checkWorkspace(recognizingReady: true)
+        let info = try Self.status(ready)
+        try Self.checkPrivate(info, directory: true, device: workspaceID.device)
+        guard claim.version == 1, claim.source == sourceID, claim.workspace == workspaceID,
+            claim.payload == Identity(info),
+            try Self.named("ready", in: root).map(Identity.init) == claim.payload,
+            Set(claim.audio.keys).isSubset(of: ShippingRelocationSource.audioFolders),
+            try Self.readAttribute(Self.readyAttribute, from: ready) == seal
+        else { throw StoreError.invalidPath }
+        if let wrapper = try directory("pending", in: root) {
+            guard Identity(try Self.status(wrapper)) == claim.wrapper, try Self.names(wrapper).isEmpty,
+                try Self.readAttribute(Self.attribute, from: wrapper) == claim
+            else { throw StoreError.invalidPath }
+        }
+    }
+
+    private struct SealedFile: Encodable {
+        let parent: Identity
+        let name: String
+        let generation: ShippingRelocationSource.FileGeneration
+        let digest: Data
+    }
+
+    private struct VerifiedSnapshot: Encodable {
+        let claim: Claim
+        let sourceGeneration: Data
+        let files: [SealedFile]
+    }
+
+    private func sealMessage(
+        from source: ShippingRelocationSource, payload: FileHandle, at location: URL, claim: Claim
+    ) throws -> Data {
+        try source.validateSnapshotInputs()
+        let expectedFolders = ShippingRelocationSource.audioFolders.filter { !source.audioFiles(in: $0).isEmpty }
+        guard Set(expectedFolders) == Set(claim.audio.keys) else { throw StoreError.invalidPath }
+        var expectedRoots = Set(expectedFolders + ["halo.db"])
+        if source.files.contains("recovery.bin") { expectedRoots.insert("recovery.bin") }
+        guard Set(try Self.names(payload)) == expectedRoots else { throw StoreError.invalidPath }
+        try ShippingDatabaseSnapshot.verifyBackupExclusion(location, expected: false)
+        for file in expectedRoots.subtracting(expectedFolders) {
+            try ShippingDatabaseSnapshot.verifyBackupExclusion(location.appending(path: file), expected: false)
+        }
+        for folder in expectedFolders {
+            guard let child = try directory(folder, in: payload),
+                try Self.names(child).sorted() == source.audioFiles(in: folder)
+            else { throw StoreError.invalidPath }
+            try ShippingDatabaseSnapshot.verifyBackupExclusion(location.appending(path: folder))
+        }
+        let entries = try inventory(payload, claim: claim, requireAllFolders: true)
+        let leaves = entries.filter { !$0.isDirectory }
+        let files = try leaves.map { entry -> SealedFile in
+            let fd = openat(entry.parent.fileDescriptor, entry.name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw StoreError.fileSystem }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            let opened = try Self.status(file)
+            try Self.checkPrivate(opened, directory: false, device: workspaceID.device)
+            guard Identity(opened) == entry.identity, let generation = entry.fileGeneration,
+                ShippingRelocationSource.FileGeneration(opened) == generation
+            else { throw StoreError.invalidPath }
+            var hash = SHA256()
+            while let chunk = try file.read(upToCount: 1_048_576), !chunk.isEmpty { hash.update(data: chunk) }
+            guard ShippingRelocationSource.FileGeneration(try Self.status(file)) == generation else {
+                throw StoreError.invalidPath
+            }
+            return SealedFile(
+                parent: Identity(try Self.status(entry.parent)), name: entry.name, generation: generation,
+                digest: Data(hash.finalize()))
+        }
+        let current = try inventory(payload, claim: claim, requireAllFolders: true)
+        guard entries.elementsEqual(current, by: { $0.name == $1.name && $0.identity == $1.identity }) else {
+            throw StoreError.invalidPath
+        }
+        for entry in leaves { try entry.validate() }
+        try source.validateSnapshotInputs()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let sourceDigest = SHA256.hash(data: try encoder.encode(source.snapshotGeneration()))
+        return try encoder.encode(VerifiedSnapshot(claim: claim, sourceGeneration: Data(sourceDigest), files: files))
     }
 }

@@ -45,6 +45,11 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** it rebuilds only a recognized incomplete stage bound to that source and workspace, verifies the new snapshot and publishes the completed stage without replacing an existing destination
 - **AND** an unrecognized directory, unsafe entry, changed identity or held lease stops the operation without retiring the source, a completed stage or an active library.
 
+#### Scenario: Recognize a verified private snapshot after publication
+- **WHEN** a private stage was published normally or the copying process exited immediately after publication
+- **THEN** a reader holding the source, workspace and ready directory leases can recognize the sealed snapshot only while its source generation, owned directories and verified ciphertext still match
+- **AND** recognition leaves verified files, ambiguous or unsealed destinations and interrupted wrappers intact and does not activate a library.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried
