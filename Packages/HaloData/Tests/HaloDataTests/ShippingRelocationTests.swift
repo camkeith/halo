@@ -281,6 +281,177 @@ import Testing
         }
     }
 
+    @Test func stagesCompletedAndInterruptedAudioAndRecoversTheStagedCopy() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let completed = UUID()
+        let interrupted = UUID()
+        let moved = UUID()
+        let samples = sineSamples(2 * AudioFile.samplesPerFrame)
+        for id in [completed, interrupted, moved] {
+            try await beginJournal(store, id: id)
+            try await appendInChunks(store, id: id, samples: samples)
+        }
+        try await store.finishDictationJournal(id: completed, text: textFields("completed recording"))
+        let completedID = try #require(try await store.dictation(id: LocalStore.key(completed))?.recordingID)
+        let interruptedID = try #require(try await store.dictation(id: LocalStore.key(interrupted))?.recordingID)
+        let movedID = try #require(try await store.dictation(id: LocalStore.key(moved))?.recordingID)
+        let key = try #require(await fixture.keys.databaseKey())
+        await store.close()
+
+        let completedPath = "Audio/\(completedID).haloaudio"
+        let interruptedPath = "Staging/\(interruptedID).haloaudio"
+        let beforeMove = "Staging/\(movedID).haloaudio"
+        let movedPath = "Audio/\(movedID).haloaudio"
+        let oneFrame = AudioFile.frameLength(samples: AudioFile.samplesPerFrame)
+        try truncateFile(fixture.root.appending(path: interruptedPath), to: AudioFile.headerLength + oneFrame + 300)
+        try FileManager.default.moveItem(
+            at: fixture.root.appending(path: beforeMove), to: fixture.root.appending(path: movedPath))
+        let before = try sourceState(fixture.root)
+        let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
+        let source = try relocationSource(fixture)
+        #expect(throws: Stop.self) {
+            try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                #expect(try Data(contentsOf: stage.appending(path: interruptedPath)) == before[interruptedPath]?.bytes)
+                throw Stop()
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: stage.path))
+        #expect(try sourceState(fixture.root) == before)
+
+        let original = fixture.support.appending(path: "original", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: fixture.root, to: original)
+        let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+        for folder in ShippingRelocationSource.audioFolders {
+            #expect(mode(of: stage.appending(path: folder)) == 0o700)
+        }
+        for path in [completedPath, interruptedPath, movedPath] {
+            let file = stage.appending(path: path)
+            #expect(mode(of: file) == 0o600)
+            #expect(try Data(contentsOf: file) == before[path]?.bytes)
+        }
+        let db = try connection(snapshot, key: key)
+        let paths = try await db.read { try String.fetchSet($0, sql: "SELECT relative_path FROM recording") }
+        #expect(paths == [completedPath, interruptedPath, beforeMove])
+        try db.close()
+
+        let relocated = LocalStore(root: stage, keys: fixture.keys)
+        try await relocated.open()
+        #expect(await relocated.lastRecoveryCounts == DictationRecoveryCounts(recovered: 2, empty: 0))
+        #expect(try await relocated.readSamples(recordingID: completedID) == samples)
+        #expect(try await relocated.readSamples(recordingID: interruptedID) == Array(samples.prefix(samples.count / 2)))
+        #expect(try await relocated.readSamples(recordingID: movedID) == samples)
+        await relocated.close()
+        try await relocated.open()
+        #expect(await relocated.lastRecoveryCounts == DictationRecoveryCounts(recovered: 0, empty: 0))
+        #expect(try await relocated.readSamples(recordingID: movedID) == samples)
+        await relocated.close()
+        #expect(try sourceState(original) == before)
+    }
+
+    @Test func refusesAudioFolderReplacementAndNewFolderAfterCopy() async throws {
+        for existsAtInventory in [true, false] {
+            try await withCommittedWAL { fixture, key, _, stage in
+                let directory = fixture.root.appending(path: "Staging", directoryHint: .isDirectory)
+                if !existsAtInventory { try FileManager.default.removeItem(at: directory) }
+                let source = try relocationSource(fixture)
+                var after: [String: FileState]?
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                        if existsAtInventory {
+                            let original = fixture.support.appending(path: "old-staging", directoryHint: .isDirectory)
+                            try FileManager.default.moveItem(at: directory, to: original)
+                        }
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                        after = try sourceState(fixture.root)
+                    }
+                }
+                #expect(!FileManager.default.fileExists(atPath: stage.path))
+                #expect(try sourceState(fixture.root) == after)
+            }
+        }
+    }
+
+    @Test func preservesAbsentAudioAndRefusesUnsafeRecordingPaths() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = UUID()
+        try await beginJournal(store, id: id)
+        try await appendInChunks(store, id: id, samples: sineSamples(AudioFile.samplesPerFrame))
+        try await store.finishDictationJournal(id: id, text: textFields("backup omitted this recording"))
+        let recordingID = try #require(try await store.dictation(id: LocalStore.key(id))?.recordingID)
+        let key = try #require(await fixture.keys.databaseKey())
+        await store.close()
+        let path = "Audio/\(recordingID).haloaudio"
+        try FileManager.default.removeItem(at: fixture.root.appending(path: path))
+        let before = try sourceState(fixture.root)
+        let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
+        let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
+        let staged = try connection(snapshot, key: key)
+        let storedPath = try await staged.read { try String.fetchOne($0, sql: "SELECT relative_path FROM recording") }
+        #expect(storedPath == path)
+        try staged.close()
+        #expect(!FileManager.default.fileExists(atPath: stage.appending(path: path).path))
+        #expect(try sourceState(fixture.root) == before)
+        try FileManager.default.removeItem(at: stage)
+
+        let writer = try connection(fixture.databaseURL, key: key, readonly: false)
+        try await writer.write { db in
+            try db.execute(sql: "UPDATE recording SET relative_path = ?", arguments: ["../\(recordingID).haloaudio"])
+        }
+        try writer.close()
+        let tampered = try sourceState(fixture.root)
+        #expect(throws: StoreError.invalidPath) {
+            try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
+        }
+        #expect(!FileManager.default.fileExists(atPath: stage.path))
+        #expect(try sourceState(fixture.root) == tampered)
+    }
+
+    @Test func refusesAudioReplacementBeforeCopyAndInventoryChangesAfterCopy() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let audio = fixture.root.appending(path: "Audio/\(LocalStore.key(UUID())).haloaudio")
+            let bytes = Data("audio fixture".utf8)
+            try bytes.write(to: audio)
+            do {
+                let source = try relocationSource(fixture)
+                try bytes.write(to: audio, options: .atomic)
+                let before = try sourceState(fixture.root)
+                var copiedAllInputs = false
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                        copiedAllInputs = true
+                    }
+                }
+                try #require(!FileManager.default.fileExists(atPath: stage.path))
+                #expect(!copiedAllInputs)
+                #expect(try sourceState(fixture.root) == before)
+            }
+
+            let added = fixture.root.appending(path: "Staging/\(LocalStore.key(UUID())).haloaudio")
+            for addsFile in [false, true] {
+                let source = try relocationSource(fixture)
+                var after: [String: FileState]?
+                #expect(throws: StoreError.invalidPath) {
+                    try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                        if addsFile {
+                            try bytes.write(to: added)
+                        } else {
+                            try flipByte(audio, at: 0)
+                        }
+                        after = try sourceState(fixture.root)
+                    }
+                }
+                #expect(!FileManager.default.fileExists(atPath: stage.path))
+                #expect(try sourceState(fixture.root) == after)
+            }
+        }
+    }
+
     @Test func refusesWALAdvanceAfterCopy() async throws {
         try await withCommittedWAL { fixture, key, _, stage in
             let writer = try connection(fixture.databaseURL, key: key, readonly: false)
@@ -462,7 +633,9 @@ import Testing
             #expect(source.files == ["Audio/\(audio)", "Staging/\(journal)", "halo.db", "halo.db-wal", "recovery.bin"])
             _ = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
             let stagedFiles = try FileManager.default.contentsOfDirectory(atPath: stage.path).sorted()
-            #expect(stagedFiles == ["halo.db", "recovery.bin"])
+            #expect(stagedFiles == ["Audio", "Staging", "halo.db", "recovery.bin"])
+            #expect(try Data(contentsOf: stage.appending(path: "Audio/\(audio)")) == marker)
+            #expect(try Data(contentsOf: stage.appending(path: "Staging/\(journal)")) == marker)
             #expect(try sourceState(fixture.root) == before)
             for file in [audioPath, journalPath, export] {
                 #expect(try Data(contentsOf: file) == marker)
@@ -675,7 +848,14 @@ import Testing
         var state = [".": FileState(bytes: Data(), mode: mode(of: root))]
         for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
             let bytes = file.hasDirectoryPath ? Data() : try Data(contentsOf: file)
-            state[file.lastPathComponent] = FileState(bytes: bytes, mode: mode(of: file))
+            let name = file.lastPathComponent
+            state[name] = FileState(bytes: bytes, mode: mode(of: file))
+            if file.hasDirectoryPath && ShippingRelocationSource.audioFolders.contains(name) {
+                for audio in try FileManager.default.contentsOfDirectory(at: file, includingPropertiesForKeys: nil) {
+                    state["\(name)/\(audio.lastPathComponent)"] = FileState(
+                        bytes: try Data(contentsOf: audio), mode: mode(of: audio))
+                }
+            }
         }
         return state
     }

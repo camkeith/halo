@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Stages the database and its optional recovery envelope under the source's advisory lock.
+/// Stages the database, optional recovery envelope and encrypted recordings under the source's advisory lock.
 /// The caller must quiesce nonparticipating writers and supply an unused path under a trusted, stable parent.
 enum ShippingDatabaseSnapshot {
     static func stage(
@@ -16,6 +16,15 @@ enum ShippingDatabaseSnapshot {
             try copyFile(from: source.openRootFile("halo.db"), to: snapshot)
             for name in ["halo.db-wal", "recovery.bin"] where source.files.contains(name) {
                 try copyFile(from: source.openRootFile(name), to: directory.appending(path: name))
+            }
+            for folder in ShippingRelocationSource.audioFolders {
+                let files = source.audioFiles(in: folder)
+                if files.isEmpty { continue }
+                let destination = directory.appending(path: folder, directoryHint: .isDirectory)
+                guard mkdir(destination.path, 0o700) == 0 else { throw StoreError.fileSystem }
+                for name in files {
+                    try copyFile(from: source.openAudioFile(name, in: folder), to: destination.appending(path: name))
+                }
             }
             // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
             try afterCopy()
@@ -68,12 +77,24 @@ enum ShippingDatabaseSnapshot {
                 let expected = try reference.read(searchSchema)
                 guard try searchSchema(db) == expected else { throw StoreError.cipherMismatch }
                 try verifySearchIndexes(db)
+                try verifyRecordingPaths(db)
             }
             try queue.close()
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw StoreError.wrongKey
         } catch is DatabaseError {
             throw StoreError.fileSystem
+        }
+    }
+
+    private static func verifyRecordingPaths(_ db: Database) throws {
+        let rows = try Row.fetchCursor(db, sql: "SELECT id, relative_path FROM recording")
+        while let row = try rows.next() {
+            // Preserve canonical links even if a backup omitted audio or a crash moved a file ahead of its commit.
+            guard let id: String = row["id"], let path: String = row["relative_path"],
+                UUID(uuidString: id)?.uuidString.lowercased() == id,
+                path == "Audio/\(id).haloaudio" || path == "Staging/\(id).haloaudio"
+            else { throw StoreError.invalidPath }
         }
     }
 

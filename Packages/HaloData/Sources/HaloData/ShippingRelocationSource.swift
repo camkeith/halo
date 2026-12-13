@@ -72,6 +72,8 @@ final class ShippingLibraryLease: Sendable {
 /// Inventory of the interim v1–v5 production library. Its open directory holds the
 /// exclusive advisory lock even after a rename. The caller must quiesce older writers separately.
 struct ShippingRelocationSource {
+    static let audioFolders = ["Audio", "Staging"]
+
     private struct FileGeneration: Equatable {
         let device: dev_t
         let inode: ino_t
@@ -93,8 +95,14 @@ struct ShippingRelocationSource {
         }
     }
 
+    private struct AudioDirectory {
+        let handle: FileHandle
+        let entries: [String: FileGeneration]
+    }
+
     private let lease: ShippingLibraryLease
     private let snapshotInputs: [String: FileGeneration]
+    private let audioDirectories: [String: AudioDirectory]
     let files: [String]
 
     /// `applicationSupport` is the trusted system location. A missing production library returns nil.
@@ -109,6 +117,7 @@ struct ShippingRelocationSource {
         let directory = library.fileDescriptor
         var files: [String] = []
         var snapshotInputs: [String: FileGeneration] = [:]
+        var audioDirectories: [String: AudioDirectory] = [:]
         for name in try names(in: directory) {
             switch name {
             case "halo.db", "halo.db-wal", "halo.db-shm", "recovery.bin":
@@ -121,17 +130,20 @@ struct ShippingRelocationSource {
                 guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
                     throw StoreError.fileSystem
                 }
+                var entries: [String: FileGeneration] = [:]
                 for audio in try names(in: child.fileDescriptor) {
                     let suffix = ".haloaudio"
                     let id = String(audio.dropLast(suffix.count))
                     guard audio.hasSuffix(suffix), UUID(uuidString: id)?.uuidString.lowercased() == id else {
                         throw StoreError.invalidPath
                     }
-                    guard try fileGeneration(of: audio, in: child.fileDescriptor) != nil else {
+                    guard let generation = try fileGeneration(of: audio, in: child.fileDescriptor) else {
                         throw StoreError.fileSystem
                     }
+                    entries[audio] = generation
                     files.append("\(name)/\(audio)")
                 }
+                audioDirectories[name] = AudioDirectory(handle: child, entries: entries)
             case "Exports.tmp":
                 // Excluded from relocation. Verify the directory entry without reading its contents.
                 var info = stat()
@@ -142,12 +154,28 @@ struct ShippingRelocationSource {
             }
         }
         guard files.contains("halo.db") else { throw StoreError.invalidPath }
-        return Self(lease: lease, snapshotInputs: snapshotInputs, files: files.sorted())
+        return Self(
+            lease: lease, snapshotInputs: snapshotInputs, audioDirectories: audioDirectories, files: files.sorted())
     }
 
     func openRootFile(_ name: String) throws -> FileHandle {
         guard let expected = snapshotInputs[name] else { throw StoreError.invalidPath }
-        let descriptor = openat(lease.library.fileDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        return try Self.openFile(name, in: lease.library.fileDescriptor, expected: expected)
+    }
+
+    func audioFiles(in folder: String) -> [String] {
+        audioDirectories[folder]?.entries.keys.sorted() ?? []
+    }
+
+    func openAudioFile(_ name: String, in folder: String) throws -> FileHandle {
+        guard let directory = audioDirectories[folder], let expected = directory.entries[name] else {
+            throw StoreError.invalidPath
+        }
+        return try Self.openFile(name, in: directory.handle.fileDescriptor, expected: expected)
+    }
+
+    private static func openFile(_ name: String, in directory: Int32, expected: FileGeneration) throws -> FileHandle {
+        let descriptor = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw StoreError.fileSystem }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
@@ -161,6 +189,28 @@ struct ShippingRelocationSource {
         for name in ["halo.db", "halo.db-wal", "recovery.bin"] {
             let current = try Self.fileGeneration(of: name, in: lease.library.fileDescriptor)
             guard current == snapshotInputs[name] else { throw StoreError.invalidPath }
+        }
+        for folder in Self.audioFolders {
+            let named = try ShippingLibraryLease.openDirectory(folder, in: lease.library.fileDescriptor)
+            guard let directory = audioDirectories[folder] else {
+                guard named == nil else { throw StoreError.invalidPath }
+                continue
+            }
+            guard let named else { throw StoreError.invalidPath }
+            let descriptor = directory.handle.fileDescriptor
+            var expected = stat()
+            var actual = stat()
+            guard fstat(descriptor, &expected) == 0, fstat(named.fileDescriptor, &actual) == 0 else {
+                throw StoreError.fileSystem
+            }
+            guard expected.st_dev == actual.st_dev, expected.st_ino == actual.st_ino,
+                try Set(Self.names(in: descriptor)) == Set(directory.entries.keys)
+            else { throw StoreError.invalidPath }
+            for (name, generation) in directory.entries {
+                guard try Self.fileGeneration(of: name, in: descriptor) == generation else {
+                    throw StoreError.invalidPath
+                }
+            }
         }
     }
 
@@ -176,7 +226,8 @@ struct ShippingRelocationSource {
 
     private static func names(in directory: Int32) throws -> [String] {
         guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name) else { throw StoreError.fileSystem }
-        let copy = fcntl(directory, F_DUPFD_CLOEXEC, 0)
+        // A new file description starts at the first entry on each enumeration.
+        let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard copy >= 0 else { throw StoreError.fileSystem }
         guard let entries = fdopendir(copy) else {
             _ = close(copy)
