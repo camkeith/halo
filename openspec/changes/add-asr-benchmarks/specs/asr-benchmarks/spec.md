@@ -216,6 +216,18 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 - **WHEN** `make -n bench-latency` is printed
 - **THEN** it names the fixtures `latency-3s`, `latency-6s` and `latency-10s`, launches with `-HaloTranscribeFile`, `-HaloTranscribeRepeat 30` and `-HaloTranscribeInsertBundle com.apple.TextEdit`, kills the started instance, and never uses `open -W`
 
+#### Scenario: TextEdit scratch ownership
+
+- **WHEN** the focused window belongs to a different document in the same TextEdit process, its document URL is unavailable, or the scratch path no longer names the file the recipe created
+- **THEN** the Debug insertion refuses the trial before the AX write and sends no keystrokes or clipboard text
+- **WHEN** the recipe's private scratch file still owns the focused editable element
+- **THEN** the AX write targets that exact element and an unverified trial cannot replace the last complete latency summary
+
+#### Scenario: Scratch admission refuses
+
+- **WHEN** a scratch insertion launch cannot identify one running TextEdit process or its scratch file identity is invalid
+- **THEN** the recipe observes a refusal and fails without waiting for the transcription timeout or replacing the last complete latency summary
+
 #### Scenario: Recipe terminates
 - **WHEN** `make bench-latency LATENCY_REPEAT=1 LATENCY_INSERT=NO` runs with no Halo instance from this build running
 - **THEN** it returns with exit 0 and no instance of this build remains

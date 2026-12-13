@@ -187,7 +187,7 @@ LATENCY_INSERT ?= YES
 LATENCY_DIR := build/bench/latency
 LATENCY_OUT = $(if $(filter YES,$(LATENCY_INSERT)),build/bench/latency.json,build/bench/latency-diagnostic.json)
 LATENCY_LOG_CHECK = $(if $(filter YES,$(LATENCY_INSERT)),--expect-trials $(LATENCY_REPEAT))
-LATENCY_EXE = $(CURDIR)/$(APP)/Contents/MacOS/Halo
+LATENCY_EXE = $(abspath $(APP))/Contents/MacOS/Halo
 bench-latency:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: bench-latency is Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@if pgrep -f "$(LATENCY_EXE)" >/dev/null; then echo "error: Halo from this build is running; quit it" >&2; exit 1; fi
@@ -203,21 +203,32 @@ bench-latency:
 	for name in latency-3s latency-6s latency-10s; do \
 		afconvert -f WAVE -d LEI16@16000 -c 1 $(LATENCY_DIR)/$$name.aiff $(LATENCY_DIR)/$$name.wav || exit 1; \
 	done
-	$(if $(filter YES,$(LATENCY_INSERT)),touch $(LATENCY_DIR)/scratch.txt && open -a TextEdit $(LATENCY_DIR)/scratch.txt)
 	set -o pipefail; staged="$$(mktemp "$(LATENCY_OUT).XXXXXXXX")" || exit 1; \
-	trap 'rm -f "$$staged"' EXIT; trap 'exit 1' HUP INT TERM; \
+	scratch_dir=""; refusal=""; \
+	trap 'rm -f "$$staged"; if [ -n "$$refusal" ]; then rm -f "$$refusal"; fi; if [ -n "$$scratch_dir" ]; then rm -f "$$scratch_dir/scratch.txt"; rmdir "$$scratch_dir"; fi' EXIT; \
+	trap 'exit 1' HUP INT TERM; \
+	$(if $(filter YES,$(LATENCY_INSERT)),scratch_dir="$$(mktemp -d "$(LATENCY_DIR)/scratch.XXXXXXXX")" || exit 1; \
+		scratch="$$(cd "$$scratch_dir" && pwd -P)/scratch.txt" || exit 1; \
+		(umask 077; : > "$$scratch") || exit 1; \
+		scratch_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch")" || exit 1; \
+		open -a TextEdit "$$scratch" || exit 1;) \
 	echo '{"fixtures":[]}' > "$$staged" || exit 1; \
 	for name in latency-3s latency-6s latency-10s; do \
 		wav="$(CURDIR)/$(LATENCY_DIR)/$$name.wav"; start="$$(date '+%Y-%m-%d %H:%M:%S')"; load="$$(sysctl -n vm.loadavg)"; \
-		open -g -n $(APP) --args -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
-			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit || exit 1; \
+		$(if $(filter YES,$(LATENCY_INSERT)),refusal="$$wav.refused"; rm -f "$$refusal" || exit 1;) \
+		open -g -n "$(APP)" --args -HaloTranscribeFile "$$wav" -HaloTranscribeRepeat $(LATENCY_REPEAT) \
+			-HaloTranscribeInsert $(LATENCY_INSERT) -HaloTranscribeInsertBundle com.apple.TextEdit \
+			$(if $(filter YES,$(LATENCY_INSERT)),-HaloTranscribeInsertDocument "$$scratch" \
+				-HaloTranscribeInsertDocumentIdentity "$$scratch_identity") || exit 1; \
 		pid=""; tries=0; while [ -z "$$pid" ] && [ $$tries -lt 30 ]; do \
 			sleep 1; tries=$$((tries + 1)); pid="$$(pgrep -n -f "$(LATENCY_EXE)")"; done; \
 		if [ -z "$$pid" ]; then echo "error: $$name: Halo did not start" >&2; exit 1; fi; \
-		waited=0; while [ ! -f "$$wav.txt" ] && [ $$waited -lt 1800 ] && kill -0 $$pid 2>/dev/null; do \
+		waited=0; while [ ! -f "$$wav.txt" ] $(if $(filter YES,$(LATENCY_INSERT)),&& [ ! -f "$$refusal" ]) \
+			&& [ $$waited -lt 1800 ] && kill -0 $$pid 2>/dev/null; do \
 			sleep 1; waited=$$((waited + 1)); done; \
 		kill $$pid 2>/dev/null; tries=0; while kill -0 $$pid 2>/dev/null && [ $$tries -lt 30 ]; do \
 			sleep 1; tries=$$((tries + 1)); done; \
+		$(if $(filter YES,$(LATENCY_INSERT)),if [ -f "$$refusal" ]; then echo "error: $$name: Halo refused the TextEdit scratch target" >&2; exit 1; fi;) \
 		if [ ! -f "$$wav.txt" ]; then echo "error: $$name: no transcript (Halo quit or 30 minutes passed)" >&2; exit 1; fi; \
 		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
 			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" \

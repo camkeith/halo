@@ -1,4 +1,5 @@
 #if DEBUG
+    import AppKit
     import AVFoundation
     import HaloCore
     import HaloPlatform
@@ -13,6 +14,7 @@
     /// the frontmost app and logs the D15 `dictation done` line, with `endToInsertMs` from `finishSession` to the
     /// verified insertion (add-dictation D16); cleanup is then routed for the frontmost app. `-HaloTranscribeInsertBundle <bundle id>` names the only app it may
     /// type into; any other frontmost app, and Halo itself, log `outcome=failed reason=wrongTarget` and get nothing.
+    /// The latency recipe also passes its private scratch path and file identity. This selects the AX-only route.
     enum SpeechDebugTrigger {
         static func runIfRequested(client: SpeechServiceClient, dictation: DictationWiring) async {
             let arguments = ProcessInfo.processInfo.arguments
@@ -33,6 +35,30 @@
             }
             let insert = value("-HaloTranscribeInsert") == "YES"
             let insertBundle = value("-HaloTranscribeInsertBundle")
+            let scratch: (document: DebugScratchDocument, pid: pid_t)?
+            if insert,
+                arguments.contains("-HaloTranscribeInsertDocument")
+                    || arguments.contains("-HaloTranscribeInsertDocumentIdentity")
+            {
+                let editors = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit")
+                guard insertBundle == "com.apple.TextEdit", editors.count == 1, let editor = editors.first,
+                    let scratchPath = value("-HaloTranscribeInsertDocument"),
+                    let identity = value("-HaloTranscribeInsertDocumentIdentity"),
+                    let document = DebugScratchDocument(path: scratchPath, identity: identity)
+                else {
+                    HaloLog.speech.notice("debug transcribe failed: wrongTarget")
+                    do {
+                        try DebugScratchDocument.reportRefusal(forInputPath: path)
+                    } catch {
+                        HaloLog.speech.notice(
+                            "debug transcribe refusal write failed: \(caseName(error), privacy: .public)")
+                    }
+                    return
+                }
+                scratch = (document, editor.processIdentifier)
+            } else {
+                scratch = nil
+            }
 
             // Wait for a loading Parakeet model, so the run is not routed past it to a fallback, and for a loading
             // cleanup model, so cleanup is not routed to the rules. Each `prepare` retries a missing model and reports
@@ -81,7 +107,7 @@
                     if insert {
                         await self.insert(
                             transcript, cleaned: cleaned, target: target, finishStart: finishStart,
-                            bundle: insertBundle, through: dictation)
+                            bundle: insertBundle, scratch: scratch, through: dictation)
                     }
                 } catch {
                     HaloLog.speech.notice(
@@ -108,7 +134,9 @@
         /// `dictation done` line.
         private static func insert(
             _ transcript: Transcript, cleaned: CleanedTranscript, target app: FrontmostApp?,
-            finishStart: ContinuousClock.Instant, bundle: String?, through dictation: DictationWiring
+            finishStart: ContinuousClock.Instant, bundle: String?,
+            scratch: (document: DebugScratchDocument, pid: pid_t)?,
+            through dictation: DictationWiring
         ) async {
             func log(_ outcome: (outcome: String, reason: String), _ insertion: InsertionResult?, _ end: Int?) {
                 let line = DictationController.doneLine(
@@ -124,6 +152,21 @@
             guard !words.isEmpty else { return log(DictationController.codes(.failed(.nothingHeard)), nil, nil) }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: DictationWiring.typingAllowed(app), accessibility: dictation.accessibility)
+            if let scratch {
+                guard app.pid == scratch.pid else { return log(("failed", "wrongTarget"), nil, nil) }
+                let result = await dictation.inserter.insertInScratch(words, target: target) { token in
+                    await dictation.accessibility.writeToScratch(
+                        words, token: token, pid: app.pid, document: scratch.document)
+                }
+                switch result {
+                case .wrongTarget: log(("failed", "wrongTarget"), nil, nil)
+                case .failed: log(("failed", "scratchWriteFailed"), nil, nil)
+                case .completed(let insertion):
+                    let end = milliseconds(finishStart.duration(to: .now))
+                    log(DictationController.codes(insertion.outcome), insertion, end)
+                }
+                return
+            }
             var landedAt: ContinuousClock.Instant?
             let result = await dictation.inserter.insert(words, into: target) { _ in landedAt = .now }
             let end = landedAt.map { milliseconds(finishStart.duration(to: $0)) }

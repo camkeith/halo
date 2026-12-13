@@ -1,9 +1,11 @@
 import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
-import HaloPlatform
+import Darwin
 import Synchronization
 import Testing
+
+@testable import HaloPlatform
 
 @MainActor
 struct TextInserterTests {
@@ -50,6 +52,156 @@ struct TextInserterTests {
         #expect(snapshotter.startCount == 0)
         #expect(world.snapshot.value.value == "Hi " + Self.text)
     }
+
+    #if DEBUG
+        enum ScratchFocusChange: CaseIterable {
+            case anotherTextEditDocument, noDocument, nonFileURL, replacedInode
+        }
+
+        @Test(arguments: ScratchFocusChange.allCases)
+        func rejectsUnownedScratchWrite(change: ScratchFocusChange) async throws {
+            let fixture = try ScratchFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let target = Self.textEditTarget()
+            var focused: String? = fixture.scratch.absoluteString
+            if change == .noDocument { focused = nil }
+            if change == .nonFileURL { focused = "https://example.invalid/scratch.txt" }
+            var baselineReads = 0
+
+            let result = await inserter().insertInScratch(Self.text, target: target) { token in
+                #expect(token == target.element?.token)
+                return fixture.document.writeIfFocused {
+                    focused
+                } readBack: {
+                    baselineReads += 1
+                    // The captured editable element is already being read. TextEdit keeps its PID.
+                    if change == .anotherTextEditDocument { focused = fixture.other.absoluteString }
+                    if change == .replacedInode {
+                        #expect(rename(fixture.replacement.path, fixture.scratch.path) == 0)
+                    }
+                    return world.snapshot.value
+                } write: {
+                    world.update { $0.axWrites += 1 }
+                    return true
+                }
+            }
+
+            guard case .wrongTarget = result else {
+                Issue.record("Expected refusal")
+                return
+            }
+            #expect(baselineReads == (change == .noDocument || change == .nonFileURL ? 0 : 1))
+            #expect(world.snapshot.axWrites == 0)
+            #expect(world.snapshot.value.value == "Hi ")
+            #expect(world.snapshot.events.isEmpty)
+            #expect(world.snapshot.clip == .user)
+            #expect(try String(contentsOf: fixture.other, encoding: .utf8) == "Other TextEdit document")
+        }
+
+        @Test func verifiesOnlyAnOwnedScratchAXWrite() async throws {
+            let fixture = try ScratchFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let result = await inserter().insertInScratch(Self.text, target: Self.textEditTarget()) { _ in
+                fixture.document.writeIfFocused {
+                    fixture.scratch.absoluteString
+                } readBack: {
+                    world.snapshot.value
+                } write: {
+                    world.update { state in
+                        state.axWrites += 1
+                        state.value = TextState(value: "Hi " + Self.text, caret: 3 + Self.text.utf16.count)
+                    }
+                    return true
+                }
+            }
+
+            guard case .completed(let insertion) = result else {
+                Issue.record("Expected insertion")
+                return
+            }
+            #expect(insertion.route.code == "axWrite")
+            #expect(insertion.outcome == .inserted(.verified))
+            #expect(insertion.verifiedAt != nil)
+            #expect(world.snapshot.axWrites == 1)
+            #expect(world.snapshot.events.isEmpty)
+            #expect(world.snapshot.clip == .user)
+        }
+
+        @Test(arguments: [false, true])
+        func guardedAXRejectionOrNoOpDoesNotFallBack(setterReturnsSuccess: Bool) async throws {
+            let fixture = try ScratchFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let result = await inserter().insertInScratch(Self.text, target: Self.textEditTarget()) { _ in
+                fixture.document.writeIfFocused {
+                    fixture.scratch.absoluteString
+                } readBack: {
+                    world.snapshot.value
+                } write: {
+                    world.update { $0.axWrites += 1 }
+                    return setterReturnsSuccess
+                }
+            }
+
+            guard case .failed = result else {
+                Issue.record("Expected a failed write")
+                return
+            }
+            #expect(world.snapshot.axWrites == 1)
+            #expect(world.snapshot.value.value == "Hi ")
+            #expect(world.snapshot.events.isEmpty)
+            #expect(world.snapshot.clip == .user)
+        }
+
+        @Test func scratchAdmissionRefusalLeavesExistingTranscriptUntouched() throws {
+            let fixture = try ScratchFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            let input = fixture.root.appending(path: "test.wav").path
+            let transcript = URL(filePath: input + ".txt")
+            try Data("Prior transcript".utf8).write(to: transcript)
+
+            try DebugScratchDocument.reportRefusal(forInputPath: input)
+
+            #expect(try String(contentsOf: URL(filePath: input + ".refused"), encoding: .utf8) == "wrongTarget\n")
+            #expect(try String(contentsOf: transcript, encoding: .utf8) == "Prior transcript")
+        }
+
+        private static func textEditTarget() -> InsertionTarget {
+            var target = fakeTarget(.native)
+            target.app.bundleID = "com.apple.TextEdit"
+            return target
+        }
+
+        private struct ScratchFixture {
+            let root: URL
+            let scratch: URL
+            let other: URL
+            let replacement: URL
+            let document: DebugScratchDocument
+
+            init() throws {
+                let files = FileManager.default
+                root = files.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+                scratch = root.appending(path: "scratch space.txt")
+                other = root.appending(path: "other/scratch space.txt")
+                replacement = root.appending(path: "replacement.txt")
+                try files.createDirectory(
+                    at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                do {
+                    try files.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: false)
+                    try Data("Scratch document".utf8).write(to: scratch)
+                    try Data("Other TextEdit document".utf8).write(to: other)
+                    try Data("Replacement document".utf8).write(to: replacement)
+                    var info = stat()
+                    try #require(lstat(scratch.path, &info) == 0)
+                    document = try #require(
+                        DebugScratchDocument(path: scratch.path, identity: "\(info.st_dev):\(info.st_ino)"))
+                } catch {
+                    try? files.removeItem(at: root)
+                    throw error
+                }
+            }
+        }
+    #endif
 
     @Test func axUnchangedPastesOnce() async {
         world.update { $0.writeLanding = .ignores }
