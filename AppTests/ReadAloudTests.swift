@@ -69,10 +69,17 @@ import Testing
         window.contentView = view
         defer { window.close() }
 
-        func menu(_ session: AskSession) async throws -> NSMenu {
-            let transcript = AskSession.Transcript(
-                thread: try #require(try await store.conversation(id: chat.id)),
-                replies: try await store.replyDetails(conversationID: chat.id), blobs: [:])
+        let watchers = [Task { await main.watchChat(chat.id) }, Task { await quick.watchChat(chat.id) }]
+        defer {
+            for watcher in watchers { watcher.cancel() }
+        }
+
+        func menu(_ session: AskSession, replyState: AskReplyState = .done) async throws -> NSMenu {
+            let ready = await eventually {
+                session.transcript(in: chat.id)?.thread.version(id: version.id)?.reply?.state == replyState
+            }
+            try #require(ready, Comment(rawValue: "The session did not observe reply state " + replyState.rawValue))
+            let transcript = try #require(session.transcript(in: chat.id))
             let appearance = AskAppearance(reduceMotion: true)
             view.update(
                 rows: AskViewInputs.rows(
@@ -90,7 +97,7 @@ import Testing
             return menu
         }
 
-        #expect(try await menu(main).item(withTitle: "Read Aloud") == nil)
+        #expect(try await menu(main, replyState: .waiting).item(withTitle: "Read Aloud") == nil)
         try await store.finishReply(
             id: id, state: .done, text: body, modelID: HardwareModelTiers.qwen4B, durationMs: 1,
             sources: [.init(number: 7, kind: "dictation", itemID: "old", excerpt: "Private source")], at: now)
@@ -106,6 +113,8 @@ import Testing
         voices.languages.removeAll()
         #expect(try await menu(quick).item(withTitle: "Read Aloud") == nil)
         #expect(!window.isVisible)
+        for watcher in watchers { watcher.cancel() }
+        for watcher in watchers { await watcher.value }
     }
 
     private actor NoGeneration: AskStreamingService {
