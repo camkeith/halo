@@ -5,6 +5,12 @@ import HaloPlatform
 import HaloUI
 import Observation
 
+@MainActor protocol OnboardingMicrophoneCapture: MicrophoneCapturing {
+    var inputSample: CaptureInputSample? { get }
+}
+
+extension CaptureClient: OnboardingMicrophoneCapture {}
+
 /// The onboarding flow's live state (design.md D5, D8, D10, D12): which step shows, the permission requests, live
 /// grant detection with the injected delays, the microphone proof, the model downloads and the ledger, Parakeet
 /// Ultra's engine readiness, Try it, skips and progress. Everything that touches the system is injected, so tests
@@ -45,7 +51,7 @@ import Observation
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let effects: OnboardingEffects
     @ObservationIgnored private let guide: GuidePresenter
-    @ObservationIgnored private let makeCapture: () -> any MicrophoneCapturing
+    @ObservationIgnored private let makeCapture: () -> any OnboardingMicrophoneCapture
     @ObservationIgnored private let installs: OnboardingInstalls
     @ObservationIgnored private let choice: DownloadChoice
     /// Bumped when a check changes so the plate re-reads the selection.
@@ -78,8 +84,8 @@ import Observation
     @ObservationIgnored private var awaitingReturn = false
     /// The typing prompt runs once per process (D5).
     @ObservationIgnored private var typingRequested = false
-    @ObservationIgnored private var capture: (any MicrophoneCapturing)?
-    @ObservationIgnored private var captureDeviceUID: String?
+    @ObservationIgnored private var capture: (any OnboardingMicrophoneCapture)?
+    @ObservationIgnored private var proofGeneration: UInt64?
     @ObservationIgnored private var check = MicrophoneCheck()
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -100,7 +106,7 @@ import Observation
         monitor: HealthMonitor,
         effects: OnboardingEffects,
         guide: GuidePresenter,
-        makeCapture: @escaping () -> any MicrophoneCapturing,
+        makeCapture: @escaping () -> any OnboardingMicrophoneCapture,
         installs: OnboardingInstalls,
         prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
         transcriber: DictationTranscriber,
@@ -780,8 +786,7 @@ import Observation
     private func startCapture() {
         stopCapture()
         let capture = makeCapture()
-        let device = resolvedDevice(in: environment)
-        capture.select(deviceUID: device)
+        capture.select(deviceUID: resolvedDevice(in: environment))
         do {
             try capture.start()
         } catch {
@@ -793,7 +798,6 @@ import Observation
         captureHasNoDevice = false
         captureFailed = false
         self.capture = capture
-        captureDeviceUID = device
         let events = capture.events
         eventsTask = Task { [weak self] in
             for await event in events {
@@ -819,7 +823,6 @@ import Observation
         eventsTask = nil
         capture?.stop()
         capture = nil
-        captureDeviceUID = nil
         level = MicrophoneCapture.floor
         resetMicrophoneProof()
     }
@@ -851,11 +854,7 @@ import Observation
         case .deviceChanged:
             guard step == .microphone else { return }
             environment = dictation.environment()
-            if resolvedDevice(in: environment) != captureDeviceUID {
-                startCapture()
-            } else {
-                resetMicrophoneProof()
-            }
+            resetMicrophoneProof()
         case .noInputDevice:
             stopCapture()
             captureHasNoDevice = true
@@ -867,30 +866,45 @@ import Observation
         guard step == .microphone else { return }
         advanceTask?.cancel()
         advanceTask = nil
+        proofGeneration = nil
         check = MicrophoneCheck()
         microphoneCheck = .listening
     }
 
-    /// Recheck the effective input and grant, which may change between health polls.
+    /// Recheck the grant and the running input, which may change before their notifications arrive.
     private func microphoneProofIsCurrent() -> Bool {
         monitor.refresh()
         guard isGranted(.microphone) else {
             stopCapture()
             return false
         }
-        let devices = dictation.environment()
-        // A health poll can update the picker before the capture switches to the new input.
-        guard resolvedDevice(in: devices) == captureDeviceUID else {
-            environment = devices
-            startCapture()
+        environment = dictation.environment()
+        guard let sample = microphoneSample(), sample.generation == proofGeneration else {
+            resetMicrophoneProof()
             return false
         }
         return true
     }
 
+    private func microphoneSample() -> CaptureInputSample? {
+        // Dictation owns the shared input. A selected device can differ from the one delivering samples.
+        guard let expectedUID = resolvedDevice(in: environment), let sample = capture?.inputSample,
+            sample.deviceUID == expectedUID
+        else { return nil }
+        return sample
+    }
+
     private func sampleLevel() {
-        guard let capture else { return }
-        let now = capture.level
+        guard let sample = microphoneSample() else {
+            level = MicrophoneCapture.floor
+            if proofGeneration != nil { resetMicrophoneProof() }
+            return
+        }
+        if sample.generation != proofGeneration {
+            resetMicrophoneProof()
+            proofGeneration = sample.generation
+        }
+        let now = sample.level
         if abs(now - level) >= 0.1 { level = now }
         let result = check.update(level: now, at: instant())
         guard result != microphoneCheck else { return }

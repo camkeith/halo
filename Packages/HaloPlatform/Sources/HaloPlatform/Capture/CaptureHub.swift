@@ -134,6 +134,7 @@ public final class CaptureHub: Sendable {
         var converter: AVAudioConverter
         /// The device the input was built on: the pinned one, or the default input at build time.
         var device: AudioObjectID?
+        /// Proof requires a device the audio unit was explicitly pinned to.
         var deviceUID: String?
     }
 
@@ -762,9 +763,9 @@ public final class CaptureHub: Sendable {
             input.tearDown()
             throw MicrophoneCaptureError.noInputDevice
         }
-        let device = pinned ?? devices.defaultInput()
         state.live = Live(
-            format: format, ring: ring, converter: converter, device: device, deviceUID: device.flatMap(devices.uid))
+            format: format, ring: ring, converter: converter, device: pinned ?? devices.defaultInput(),
+            deviceUID: pinned.flatMap(devices.uid))
         state.anchorBase = state.history.endIndex
         state.inputFrames = 0
         state.overrunsSeen = 0

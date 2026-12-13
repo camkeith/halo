@@ -169,6 +169,10 @@ After the Microphone is granted, the step SHALL show a live input level meter fr
 - **THEN** Halo clears the proof and cancels its pending advance
 - **AND** further automatic advancement requires fresh microphone proof
 
+#### Scenario: The shared input has not switched yet
+- **WHEN** onboarding selects an input while dictation still owns a different running input, or that input restarts before the pending advance
+- **THEN** the old input's samples cannot complete the check, and automatic advancement waits for fresh proof from the selected running input
+
 #### Scenario: No sound
 - **WHEN** no level above -60 dBFS arrives within 5 seconds of the grant
 - **THEN** the headline reads "Halo can't hear anything yet." above the no-sound line, with Open Sound Settings and Continue

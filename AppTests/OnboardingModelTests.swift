@@ -42,7 +42,7 @@ import Testing
     /// A capture whose recordings yield 1 s of zeros (ten 100 ms chunks) and end on `endRecording`. `start()`
     /// throws `startError` while it is set; each successful start after a `stop()` opens a new events stream that
     /// `emit` feeds, like a new capture client.
-    @MainActor final class FakeCapture: MicrophoneCapturing {
+    @MainActor final class FakeCapture: OnboardingMicrophoneCapture {
         var level = -30.0
         var meterReading = CaptureMeterReading(
             lowDBFS: MicrophoneCapture.floor, highDBFS: MicrophoneCapture.floor, gateOpened: false,
@@ -67,6 +67,18 @@ import Testing
 
         /// Whether the capture holds a start that no `stop()` ended.
         private var running = false
+        private var activeDeviceUID: String?
+        private var inputGeneration: UInt64 = 0
+
+        var inputSample: CaptureInputSample? {
+            guard running, let activeDeviceUID else { return nil }
+            return CaptureInputSample(deviceUID: activeDeviceUID, generation: inputGeneration, level: level)
+        }
+
+        func route(to uid: String?) {
+            activeDeviceUID = uid
+            inputGeneration += 1
+        }
 
         func start() throws {
             startAttempts += 1
@@ -75,6 +87,7 @@ import Testing
             // A start on a running capture keeps its events, as a hub client's does (a Try it press).
             guard !running else { return }
             running = true
+            route(to: selected.last ?? nil)
             (events, eventContinuation) = AsyncStream.makeStream(of: MicrophoneCaptureEvent.self)
         }
 
@@ -916,7 +929,7 @@ import Testing
         #expect(await run(clock) { harness.model.state.currentStep == .typing })
     }
 
-    @Test(arguments: ["permission", "default input", "unrelated default input"])
+    @Test(arguments: ["permission", "default input", "unrelated default input", "same input restart"])
     func microphoneAdvanceRechecksInputBeforeTheNextPoll(change: String) async throws {
         let clock = TestClock()
         let manualSelection = change == "unrelated default input"
@@ -936,6 +949,8 @@ import Testing
         if change == "permission" {
             harness.system.microphone = .denied
             #expect(harness.monitor.report.microphone == .granted)
+        } else if change == "same input restart" {
+            harness.capture.route(to: Self.builtIn.uid)
         } else {
             harness.system.device = Self.shure
             harness.dictation.environment = InputEnvironment(
@@ -943,17 +958,17 @@ import Testing
         }
 
         clock.advance(by: .seconds(1))
-        try #require(await eventually { harness.capture.stops >= 1 })
-
         if manualSelection {
+            try #require(await eventually { harness.capture.stops >= 1 })
             #expect(harness.model.state.currentStep == .typing)
             #expect(harness.capture.selected.last == Self.builtIn.uid)
         } else {
+            try #require(await eventually { harness.model.state.proofLine != "Heard you" })
             #expect(harness.model.state.currentStep == .microphone)
-            #expect(harness.model.state.proofLine != "Heard you")
             if change == "default input" {
-                #expect(harness.capture.started == 2)
-                #expect(harness.capture.selected.last == Self.shure.uid)
+                #expect(harness.capture.inputSample?.deviceUID == Self.builtIn.uid)
+            } else if change == "permission" {
+                #expect(harness.capture.stops == 1)
             }
         }
     }
@@ -976,16 +991,18 @@ import Testing
         harness.monitor.refresh()
         try #require(await eventually { harness.model.inputs.environment?.defaultInput == Self.shure })
 
-        // The poll updates the picker before the original capture hears anything.
+        // The poll updates the picker before the shared input owner acknowledges the change.
         harness.capture.level = -30
-        try #require(await run(clock) { harness.model.state.microphonePhase == .heard })
-        try #require(await eventually { clock.sleepers >= 2 })
-        harness.capture.level = MicrophoneCapture.floor
-        clock.advance(by: .seconds(1))
-        try #require(await eventually { harness.capture.stops >= 1 })
+        try #require(await run(clock) { clock.now.offset >= .seconds(2) })
         #expect(harness.model.state.currentStep == .microphone)
         #expect(harness.model.state.proofLine != "Heard you")
-        #expect(harness.capture.selected.last == Self.shure.uid)
+        #expect(harness.capture.inputSample?.deviceUID == Self.builtIn.uid)
+
+        harness.capture.route(to: Self.shure.uid)
+        harness.capture.level = MicrophoneCapture.floor
+        try #require(await run(clock) { clock.now.offset >= .seconds(3) })
+        #expect(harness.model.state.currentStep == .microphone)
+        #expect(harness.model.state.proofLine != "Heard you")
         harness.capture.level = -30
         #expect(await run(clock) { harness.model.state.currentStep == .typing })
     }
