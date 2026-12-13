@@ -97,7 +97,9 @@ import Testing
         defer { rig.library.remove() }
         #expect(await rig.model.add("pgvector", aliases: []))
 
-        rig.model.importData(Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8))
+        let url = rig.library.support.appending(path: "dictionary.csv")
+        try Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8).write(to: url)
+        rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
         #expect(summary.title == "Import 2 words.")
         #expect(summary.message == "1 is already in your dictionary.")
@@ -120,9 +122,14 @@ import Testing
         defer { rig.library.remove() }
         let plist = try PropertyListSerialization.data(
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
-        rig.model.importData(plist)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
+        rig.model.importFile(at: url)
         #expect(rig.model.state.importRefusal == "Halo can import plain text, CSV or TSV files.")
         #expect(rig.model.state.pendingImport == nil)
+        await rig.model.confirmImport()
+        #expect(try await rig.entries().isEmpty)
+        #expect(!rig.undo.canUndo)
         rig.model.cancelImport()
         #expect(rig.model.state.importRefusal == nil)
     }

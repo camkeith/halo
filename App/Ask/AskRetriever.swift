@@ -22,7 +22,7 @@ nonisolated struct AskRetriever: Sendable {
         async throws -> [String]
     {
         guard !recentDictationIDs.isEmpty else { return [] }
-        let texts = try await store.dictationTexts(ids: recentDictationIDs, shown: true)
+        let texts = try await store.dictationTexts(ids: recentDictationIDs)
         let recent = recentDictationIDs.compactMap { texts[$0] }.filter {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -136,7 +136,7 @@ nonisolated struct AskRetriever: Sendable {
     ) async throws {
         guard !hits.isEmpty, result.passages.count < passageLimit else { return }
         let dictationIDs = hits.filter { $0.kind == .dictation }.map(\.id)
-        let dictations = dictationIDs.isEmpty ? [:] : try await store.dictationTexts(ids: dictationIDs, shown: true)
+        let dictations = dictationIDs.isEmpty ? [:] : try await store.dictationTexts(ids: dictationIDs)
         for hit in hits where result.passages.count < passageLimit {
             try Task.checkCancellation()
             let text: String?
