@@ -52,8 +52,9 @@ private final class ToastPanel: NSPanel {
     init() {
         super.init(
             contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = .statusBar
         isFloatingPanel = true
+        // AppKit resets the window level when it starts floating.
+        level = .statusBar
         hidesOnDeactivate = false
         isMovable = false
         isReleasedWhenClosed = false
