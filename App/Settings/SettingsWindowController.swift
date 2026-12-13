@@ -228,6 +228,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        dictionary.discardImport()
+        snippets.discardImport()
         isKey = false
         live.selectedLanguageModel = nil
         updateMeter()
