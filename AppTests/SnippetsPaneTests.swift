@@ -175,7 +175,9 @@ import Testing
         defer { rig.library.remove() }
         let plist = try PropertyListSerialization.data(
             fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
-        rig.model.importData(plist)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
+        rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
         #expect(summary.title == "Import 1 snippet.")
         #expect(try await rig.snippets().isEmpty)

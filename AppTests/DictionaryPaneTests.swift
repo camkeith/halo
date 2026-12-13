@@ -173,7 +173,9 @@ import Testing
         defer { rig.library.remove() }
         #expect(await rig.model.add("pgvector", aliases: []))
 
-        rig.model.importData(Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8))
+        let url = rig.library.support.appending(path: "dictionary.csv")
+        try Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8).write(to: url)
+        rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
         #expect(summary.title == "Import 2 words.")
         #expect(summary.message == "1 is already in your dictionary.")
@@ -203,6 +205,22 @@ import Testing
         #expect(!rig.undo.canUndo)
         #expect(notices.map(\.detail) == ["1 is already in your dictionary."])
         #expect(try await rig.library.store.aliases().count == 1)
+    }
+
+    @Test func aRefusedFileSaysWhichFormatsWork() async throws {
+        var notices: [HaloNotice] = []
+        let rig = try await rig(post: { notices.append($0.notice) })
+        defer { rig.library.remove() }
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: [["shortcut": "omw", "phrase": "On my way!"]], format: .xml, options: 0)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
+        rig.model.importFile(at: url)
+        #expect(notices.map(\.detail) == ["Halo can import plain text, CSV or TSV files."])
+        #expect(rig.model.state.pendingImport == nil)
+        await rig.model.confirmImport()?.value
+        #expect(try await rig.entries().isEmpty)
+        #expect(!rig.undo.canUndo)
     }
 
     @Test func aSuggestionIsAddedOrDismissed() async throws {
