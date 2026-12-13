@@ -48,9 +48,8 @@ struct DiagnosticsInputs: Equatable {
     /// hotkey only, offered Quit and Reopen.
     var stale: Set<SystemSettingsPane> = []
     var checkedAt: Date
-    /// The key Halo tells the user to press (add-onboarding-shortcuts D19, D20), named in the hotkey and Secure input
-    /// rows; the Globe key needs attention only while it is Fn.
-    var key: DictationKey = .fn
+    /// The available key, named in the hotkey and Secure Input rows. Nil means VoiceOver reserves the selected chord.
+    var key: DictationKey? = .fn
     /// The key listener's own state (add-dictation D13).
     var listener: ListenerState = .off
 
@@ -127,7 +126,13 @@ struct DiagnosticsInputs: Equatable {
 
     /// "Fn key listening", "Right Option key listening" or "Control and Option keys listening" (D19).
     private var hotkeyName: String {
-        key == .controlOption ? "\(key.displayName) keys listening" : "\(key.displayName) key listening"
+        guard let key else { return "Dictation shortcut listener" }
+        return key == .controlOption ? "\(key.displayName) keys listening" : "\(key.displayName) key listening"
+    }
+
+    private var shortcutConflict: String? {
+        guard key == nil else { return nil }
+        return "VoiceOver uses Control and Option. Choose another key in Halo Settings › Dictation."
     }
 
     /// The permission, then the listener's own state: listening, off, or a tap macOS refused while the permission
@@ -135,22 +140,29 @@ struct DiagnosticsInputs: Equatable {
     private var hotkeyRow: Row {
         guard !report.hotkeyReady else {
             let source = report.inputMonitoring ? "Input Monitoring" : report.regime.typingListName
+            let status: HealthStatus = key == nil ? .attention : .ready
             switch listener {
             case .listening:
                 return Row(
-                    id: "hotkey", name: hotkeyName, status: .ready, words: "Ready · \(source) · Listening")
+                    id: "hotkey", name: hotkeyName, status: status, words: "Ready · \(source) · Listening",
+                    consequence: shortcutConflict)
             case .off:
-                return Row(id: "hotkey", name: hotkeyName, status: .ready, words: "Ready · \(source) · Off")
+                return Row(
+                    id: "hotkey", name: hotkeyName, status: status, words: "Ready · \(source) · Off",
+                    consequence: shortcutConflict)
             case .failed:
                 return Row(
                     id: "hotkey", name: hotkeyName, status: .problem, words: "Ready · \(source)",
-                    consequence: "Halo couldn't start its key listener.",
+                    consequence: ["Halo couldn't start its key listener.", shortcutConflict].compactMap { $0 }
+                        .joined(separator: " "),
                     fix: Self.fix(.quitAndReopen, "Quit and Reopen"))
             }
         }
+        let consequence =
+            key.map { "Holding \($0.displayName) in other apps won't start dictation." }
+            ?? shortcutConflict
         return Row(
-            id: "hotkey", name: hotkeyName, status: .attention, words: "Off",
-            consequence: "Holding \(key.displayName) in other apps won't start dictation.",
+            id: "hotkey", name: hotkeyName, status: .attention, words: "Off", consequence: consequence,
             fix: settingsFix(.inputMonitoring))
     }
 
@@ -185,10 +197,10 @@ struct DiagnosticsInputs: Equatable {
         // Holding the key still works under Secure Input: it is a modifier change, and the session keys are Carbon
         // hotkeys. Only the focused password field is refused (add-dictation D13).
         let holder = report.secureInputApp ?? "An app"
+        let holding = key.map { "Holding \($0.displayName) still works; " } ?? ""
         return Row(
             id: "secureInput", name: "Secure input", status: .attention, words: "On",
-            consequence: "\(holder) has secure input on. Holding \(key.displayName) still works; "
-                + "Halo won't type into password fields.")
+            consequence: "\(holder) has secure input on. \(holding)Halo won't type into password fields.")
     }
 
     private func modelRow(_ spec: ModelSpec) -> Row {

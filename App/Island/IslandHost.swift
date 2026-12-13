@@ -306,7 +306,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         }
     }
 
-    private func refresh() {
+    func refresh() {
         let preference = HaloSurfacePreference(rawValue: settings.showHaloIn) ?? .automatic
         let staged = IslandSettings(
             showHaloIn: preference, showLatency: settings.showLatency, showLastDictation: settings.showLastDictation)
@@ -584,10 +584,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let capturing =
             Self.capturing(dictation.state) || machine.capture == .listening || machine.capture == .paused
             || machine.capture == .warming || machine.capture == .processing
+        let key = settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
         return DialModel(
             layout: capturing ? .capturing : .rest, showLastDictation: live.showLastDictation,
             hasLastDictation: dictation.lastTranscript != nil, increaseContrast: increaseContrast,
-            chord: Self.chord(settings.instructedKey), stateLabel: machine.accessibilityValue,
+            chord: key?.displayName, stateLabel: machine.accessibilityValue,
             accessibilityValue: machine.accessibilityValue, lastText: dictation.lastTranscript?.text ?? "",
             hallmark: hallmarkText(), paused: machine.capture == .paused)
     }
@@ -932,15 +933,6 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         switch state {
         case .listening, .paused, .finalizing: true
         case .idle, .inserted, .failed: false
-        }
-    }
-
-    private static func chord(_ key: DictationKey) -> String {
-        switch key {
-        case .fn: "Fn"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        case .controlOption: "Control and Option"
         }
     }
 

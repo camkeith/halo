@@ -172,7 +172,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         var actions: Actions?
         /// The dictation key's name, used for the Start dictation accessibility label.
-        var chord = "Fn"
+        var chord: String? = "Fn"
         /// How to start dictating with the instructed key, under Start or Stop Dictation, from the shortcut sheet
         /// (add-onboarding-shortcuts D13); nil shows none.
         var subtitle: String?
@@ -238,8 +238,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             noticeItem.title = content.notice ?? ""
             noticeItem.isHidden = !dictation || content.notice == nil
             for item in [pasteItem, pasteSpokenItem, copyItem, copySpokenItem, teachItem] { item.isHidden = !dictation }
-            dictationItem.setAccessibilityLabel(
-                content.sessionActive ? content.dictationTitle : "Start dictation, \(chord)")
+            let startLabel =
+                chord.map { "Start dictation, \($0)" }
+                ?? "Start dictation. VoiceOver uses Control and Option."
+            dictationItem.setAccessibilityLabel(content.sessionActive ? content.dictationTitle : startLabel)
             pauseItem.setAccessibilityLabel(
                 content.pauseTitle == "Resume Dictation" ? "Resume dictation" : "Pause dictation")
             for item in [recordItem, modeItem, hideItem, insertItem, cancelItem] { item.isHidden = !dictation }

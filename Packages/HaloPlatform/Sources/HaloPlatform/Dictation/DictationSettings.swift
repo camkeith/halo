@@ -57,6 +57,14 @@ import Observation
     /// The instructed key with the Globe key's current action (the library, the island, Diagnostics).
     public var instructedKey: DictationKey { instructedKey(globeActs: globe() != .doNothing) }
 
+    /// The key to advertise. VoiceOver reserves Control and Option, including when it is the optional Fn fallback.
+    /// The configured key remains unchanged and Fn still has its own route.
+    public func availableInstructionKey(voiceOverRunning: Bool) -> DictationKey? {
+        let instructed = instructedKey
+        guard voiceOverRunning else { return instructed }
+        return key == .controlOption ? nil : key
+    }
+
     /// Hold to talk (default) or tap to toggle.
     public var keyBehavior: DictationKeyBehavior {
         didSet { defaults.set(keyBehavior.rawValue, forKey: Key.keyBehavior) }

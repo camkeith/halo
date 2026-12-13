@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindowController: SettingsWindowController?
     /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show.
     private var shortcutSheetController: ShortcutSheetWindowController?
+    private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
@@ -429,14 +430,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func libraryInputs() -> (modelName: String?, keyName: String, hasLast: Bool, copyHint: String?) {
+    private func libraryInputs() -> (modelName: String?, keyName: String?, hasLast: Bool, copyHint: String?) {
         let modelName = LibraryWindowModel.speechModelName(readiness: resourceCoordinator?.readiness ?? [:])
-        guard let dictation else { return (modelName, Self.chordName(.fn), false, nil) }
+        guard let dictation else { return (modelName, DictationKey.fn.displayName, false, nil) }
         let hint = DictationShortcuts.live.lookup.menuKey(.copyLastTranscript).map(Self.chordDisplay)
-        return (
-            modelName, Self.chordName(dictation.settings.instructedKey), dictation.controller.lastTranscript != nil,
-            hint
-        )
+        let key = dictation.settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        return (modelName, key?.displayName, dictation.controller.lastTranscript != nil, hint)
     }
 
     /// A recorded shortcut as menus draw it ("⌃⌘C").
@@ -508,15 +507,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainWindow()
     }
 
-    private static func chordName(_ key: DictationKey) -> String {
-        switch key {
-        case .fn: "Fn"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        case .controlOption: "Control and Option"
-        }
-    }
-
     private static func stateName(_ state: SpeechEngineState) -> String {
         switch state {
         case .notInstalled: "notInstalled"
@@ -558,7 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let globe = healthMonitor?.report.globe ?? .doNothing
         return ShortcutSheetInputs.make(
             settings: dictation.settings, globeActs: globe != .doNothing, lookup: DictationShortcuts.live.lookup,
-            registry: .shipping)
+            registry: .shipping, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     private static let emptySheet = ShortcutSheet(dictation: [], window: [], menuSubtitle: "")
@@ -759,7 +749,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = wiring.controller
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
-        statusItemController?.menu.chord = Self.chordName(settings.instructedKey)
         statusItemController?.attach(
             StatusItemController.Actions(
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
@@ -785,6 +774,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.start()
         island.start()
         observeDictation()
+        voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.initial, .new]) {
+            [weak self] _, _ in
+            Task { @MainActor in
+                self?.shortcutsDidChange()
+                self?.island?.refresh()
+            }
+        }
     }
 
     /// Teach Halo over the live AX client, the shortcut's action and the Add to Halo Dictionary Service (D13).
@@ -823,7 +819,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateDictationStatus() {
         guard let dictation else { return }
-        statusItemController?.menu.chord = Self.chordName(dictation.settings.instructedKey)
+        let key = dictation.settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        statusItemController?.menu.chord = key?.displayName
         statusItemController?.menu.subtitle = shortcutSheet()?.menuSubtitle
         let controller = dictation.controller
         statusItemController?.update(

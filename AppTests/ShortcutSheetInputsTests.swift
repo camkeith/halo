@@ -27,11 +27,11 @@ import Testing
     private static func sheet(
         _ settings: DictationSettings, globeActs: Bool = false,
         menuKeys: [ShortcutAction: MenuKeyEquivalent] = defaults,
-        chords: [ShortcutAction: SessionHotkey] = [:]
+        chords: [ShortcutAction: SessionHotkey] = [:], voiceOverRunning: Bool = false
     ) -> ShortcutSheet {
         ShortcutSheetInputs.make(
             settings: settings, globeActs: globeActs, lookup: .fixed(menuKeys: menuKeys, chords: chords),
-            registry: .shipping)
+            registry: .shipping, voiceOverRunning: voiceOverRunning)
     }
 
     private static func row(_ sheet: ShortcutSheet, _ id: String) -> ShortcutSheet.Row? {
@@ -97,6 +97,31 @@ import Testing
         #expect(Self.labels(Self.row(sheet, "hold")?.caps ?? []) == [["control", "option"]])
         #expect(Self.labels(Self.row(sheet, "lock")?.caps ?? []) == [["control", "option", "×2"]])
         #expect(sheet.menuSubtitle == "Hold Control and Option\ndouble-tap to lock")
+    }
+
+    @Test(arguments: [DictationKeyBehavior.hold, .tap])
+    func voiceOverAnnotatesConfiguredCapsAndRestoresInstructions(_ behavior: DictationKeyBehavior) {
+        let settings = Self.settings()
+        settings.key = .controlOption
+        settings.keyBehavior = behavior
+        let ordinary = Self.sheet(settings)
+        let blocked = Self.sheet(settings, voiceOverRunning: true)
+        for id in ["hold", "lock"] {
+            #expect(Self.row(blocked, id)?.caps == Self.row(ordinary, id)?.caps)
+        }
+        #expect(Self.row(blocked, "hold")?.condition == "VoiceOver uses these keys")
+        #expect((Self.row(blocked, "lock")?.condition != nil) == (behavior == .hold))
+        #expect(blocked.menuSubtitle == "VoiceOver uses\nControl and Option")
+        #expect(Self.sheet(settings) == ordinary)
+        #expect(settings.key == .controlOption)
+    }
+
+    @Test func voiceOverLeavesFnAvailableWhenGlobeActs() {
+        let settings = Self.settings(globe: .emojiAndSymbols)
+        let sheet = Self.sheet(settings, globeActs: true, voiceOverRunning: true)
+        #expect(Self.labels(Self.row(sheet, "hold")?.caps ?? []) == [["fn"]])
+        #expect(Self.row(sheet, "hold")?.condition == nil)
+        #expect(sheet.menuSubtitle == "Hold Fn\ndouble-tap to lock")
     }
 
     @Test func tapBehaviorWithRightCommand() {

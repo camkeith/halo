@@ -191,6 +191,41 @@ import Testing
         #expect(Self.row("hotkey", inputs)?.name == "Right Option key listening")
     }
 
+    @Test func aReservedShortcutPreservesListenerAndPermissionFacts() {
+        var inputs = Self.inputs
+        inputs.key = nil
+        inputs.report.hotkeyReady = true
+        inputs.report.inputMonitoring = true
+        inputs.listener = .listening
+        inputs.report.secureInput = true
+        inputs.report.secureInputApp = "1Password"
+
+        let listening = Self.row("hotkey", inputs)
+        #expect(listening?.name == "Dictation shortcut listener")
+        #expect(listening?.words == "Ready · Input Monitoring · Listening")
+        #expect(listening?.status == .attention)
+        #expect(listening?.consequence?.contains("VoiceOver uses Control and Option") == true)
+        #expect(listening?.fix == nil)
+        #expect(DiagnosticsInputs.reportText(inputs).contains("hotkey=ready"))
+        #expect(
+            Self.row("secureInput", inputs)?.consequence
+                == "1Password has secure input on. Halo won't type into password fields.")
+
+        inputs.listener = .off
+        #expect(Self.row("hotkey", inputs)?.words == "Ready · Input Monitoring · Off")
+        inputs.listener = .failed
+        let failed = Self.row("hotkey", inputs)
+        #expect(failed?.status == .problem)
+        #expect(failed?.consequence?.hasPrefix("Halo couldn't start its key listener.") == true)
+        #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+        inputs.report.hotkeyReady = false
+        inputs.report.inputMonitoring = false
+        let off = Self.row("hotkey", inputs)
+        #expect(off?.words == "Off")
+        #expect(off?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .open(.inputMonitoring))
+        #expect(DiagnosticsInputs.reportText(inputs).contains("hotkey=off"))
+    }
+
     @Test func fixIdsRoundTrip() {
         for fix in [
             DiagnosticsFix.requestMicrophone, .quitAndReopen, .open(.inputMonitoring), .install("s1-mini-q4km"),

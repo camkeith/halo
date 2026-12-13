@@ -67,19 +67,22 @@ public struct ShortcutSheet: Sendable, Equatable {
         paste: KeyChord?,
         copy: KeyChord?,
         others: [Recorded] = [],
-        windowRows: [ShortcutEntry]
+        windowRows: [ShortcutEntry],
+        reservedByVoiceOver: Bool = false
     ) -> ShortcutSheet {
         func caps(_ chord: KeyChord?) -> [[KeyCap]] { chord.map { [KeyCap.caps(for: $0)] } ?? [] }
 
+        let condition = reservedByVoiceOver ? "VoiceOver uses these keys" : nil
         var rows: [Row] = []
         switch behavior {
         case .hold:
-            rows.append(Row(id: "hold", label: "Hold to talk", caps: [KeyCap.hold(key: key)]))
+            rows.append(Row(id: "hold", label: "Hold to talk", condition: condition, caps: [KeyCap.hold(key: key)]))
             var lock = [KeyCap.twice(key: key)]
             if keySpace, key == .fn { lock.append([.fn, .space]) }
-            rows.append(Row(id: "lock", label: "Lock hands-free", caps: lock))
+            rows.append(Row(id: "lock", label: "Lock hands-free", condition: condition, caps: lock))
         case .tap:
-            rows.append(Row(id: "hold", label: "Tap to start and stop", caps: [KeyCap.hold(key: key)]))
+            rows.append(
+                Row(id: "hold", label: "Tap to start and stop", condition: condition, caps: [KeyCap.hold(key: key)]))
         }
         if let toggle {
             rows.append(Row(id: "toggleDictation", label: "Start or stop", caps: caps(toggle)))
@@ -98,7 +101,9 @@ public struct ShortcutSheet: Sendable, Equatable {
             .filter { $0.status == .bound && $0.scope == .menu }
             .map { Row(id: "window.\($0.meaning)", label: $0.meaning, caps: caps($0.chord)) }
 
-        return ShortcutSheet(dictation: rows, window: window, menuSubtitle: menuSubtitle(key: key, behavior: behavior))
+        let subtitle =
+            reservedByVoiceOver ? "VoiceOver uses\nControl and Option" : menuSubtitle(key: key, behavior: behavior)
+        return ShortcutSheet(dictation: rows, window: window, menuSubtitle: subtitle)
     }
 
     /// "Hold Fn", then "double-tap to lock" on a second line, or "Tap Right Command", then "to start and stop", for

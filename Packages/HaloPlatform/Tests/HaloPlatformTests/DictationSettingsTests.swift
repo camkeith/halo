@@ -70,6 +70,30 @@ struct DictationSettingsTests {
         #expect(!settings(globe: .doNothing).controlOption)
     }
 
+    @Test func availableInstructionKeyPreservesTheConfiguredKeyWhileVoiceOverChanges() {
+        let settings = settings(globe: .emojiAndSymbols)
+        settings.key = .controlOption
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == .controlOption)
+        #expect(settings.availableInstructionKey(voiceOverRunning: true) == nil)
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == .controlOption)
+        #expect(suite.defaults.string(forKey: DictationSettings.Key.key) == "controlOption")
+
+        settings.key = .fn
+        settings.controlOption = true
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == .controlOption)
+        #expect(settings.availableInstructionKey(voiceOverRunning: true) == .fn)
+        #expect(settings.controlOption)
+        #expect(settings.key == .fn)
+    }
+
+    @Test(arguments: [DictationKey.fn, .rightOption, .rightCommand])
+    func availableInstructionKeyKeepsUnaffectedKeys(_ key: DictationKey) {
+        let settings = settings()
+        settings.key = key
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == key)
+        #expect(settings.availableInstructionKey(voiceOverRunning: true) == key)
+    }
+
     @Test func explicitControlOptionWinsOverTheGlobeDefault() {
         settings(globe: .emojiAndSymbols).controlOption = false
         #expect(!settings(globe: .emojiAndSymbols).controlOption)

@@ -15,9 +15,14 @@ enum ShortcutSheetInputs {
     /// current keyboard layout as the menu bar menu shows it; `lookup.chord` (positional) is never read here.
     @MainActor
     static func make(
-        settings: DictationSettings, globeActs: Bool, lookup: ShortcutLookup, registry: LibrarySectionRegistry
+        settings: DictationSettings, globeActs: Bool, lookup: ShortcutLookup, registry: LibrarySectionRegistry,
+        voiceOverRunning: Bool = false
     ) -> ShortcutSheet {
-        let key = settings.instructedKey(globeActs: globeActs)
+        let availableKey =
+            voiceOverRunning
+            ? settings.availableInstructionKey(voiceOverRunning: true)
+            : settings.instructedKey(globeActs: globeActs)
+        let key = availableKey ?? settings.key
         let others = ShortcutAction.allCases.filter { !named.contains($0) }.compactMap { action in
             lookup.menuKey(action).map {
                 ShortcutSheet.Recorded(id: action.rawValue, title: action.title, chord: chord($0))
@@ -32,7 +37,8 @@ enum ShortcutSheetInputs {
             paste: lookup.menuKey(.pasteLastTranscript).map(chord),
             copy: lookup.menuKey(.copyLastTranscript).map(chord),
             others: others,
-            windowRows: LibraryShortcuts.table(registry: registry))
+            windowRows: LibraryShortcuts.table(registry: registry),
+            reservedByVoiceOver: availableKey == nil)
     }
 
     /// A menu key equivalent as a `KeyChord`: the key string as is, the modifier flags mapped one to one.

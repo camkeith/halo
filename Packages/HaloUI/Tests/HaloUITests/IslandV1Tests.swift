@@ -463,6 +463,17 @@ enum IslandFixtures {
         #expect(!DialHover.showsGold(hovered: true))
     }
 
+    @Test func reservedDictationShortcutChangesTheHintAndKeepsTheDictateControl() {
+        var model = DialModel(chord: "Control and Option")
+        #expect(model.dictationInstruction == "Hold Control and Option to dictate")
+        model.chord = nil
+        #expect(model.dictationInstruction == "VoiceOver uses Control and Option.")
+        #expect(model.controls.first?.id == "dictate")
+        #expect(model.controls.first?.help == "Start dictation. VoiceOver uses Control and Option.")
+        model.chord = "Right Command"
+        #expect(model.controls.first?.help == "Start dictation, Right Command")
+    }
+
     @Test func contentDoesNotMoveOrRetruncate() {
         let words = ["alpha", "beta", "gamma", "delta", "epsilon"]
         let text = TranscriptBlock.headTruncate(words: words, maxWords: 3)

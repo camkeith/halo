@@ -278,6 +278,18 @@ Try it, the Shortcuts step's practice list, Any app, Complete, the menu bar menu
 
 When VoiceOver reserves the instructed chord, Any app SHALL explain the conflict and keep Skip available when ready. A missed key event alone SHALL NOT trigger Input Monitoring recovery. Actual permission and readiness requirements still apply. When the listener is ready, Complete SHALL show the conflict instead of Ready. Complete SHALL explain how to choose another key in Halo Settings. These steps SHALL preserve the stored key.
 
+#### Scenario: Home with a shortcut reserved by VoiceOver
+- **WHEN** Control and Option is selected and VoiceOver starts
+- **THEN** both empty and populated Home explain the conflict and identify Dictation Settings. Turning VoiceOver off restores the ordinary shortcut instructions.
+
+#### Scenario: VoiceOver reserves the shortcut while using Halo
+- **WHEN** Control and Option is selected and VoiceOver starts
+- **THEN** the menu and Island explain the reservation and keep Start Dictation and Dictate available. The Keyboard Shortcuts sheet shows the chosen caps with unavailable Hold, Tap or Lock guidance as applicable. Turning VoiceOver off restores the ordinary instructions without changing Settings.
+
+#### Scenario: Fn stays selected while VoiceOver owns the fallback
+- **WHEN** Fn is selected, the Globe key has a macOS action, and VoiceOver prevents the optional Control and Option fallback
+- **THEN** Home and Diagnostics name Fn, Diagnostics shows the Globe key's macOS action, and Halo preserves the selected key and fallback setting.
+
 #### Scenario: The user keeps a shortcut reserved by VoiceOver
 - **WHEN** VoiceOver is running and the user keeps Control and Option on the Shortcuts step
 - **THEN** Any app explains the conflict and can be skipped, Complete explains how to choose another key, and neither rewrites the preference

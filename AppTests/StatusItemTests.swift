@@ -385,6 +385,29 @@ import Testing
         #expect(menu.dictationItem.subtitle == "Hold Fn\ndouble-tap to lock")
     }
 
+    @Test func aReservedShortcutChangesTheMenuLabelAndPreservesStart() {
+        let menu = Self.menu(Dictation(speech: Self.ultraReady))
+        var starts = 0
+        menu.actions = StatusItemController.Actions(
+            start: { starts += 1 }, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
+        let layout = StatusItemController.Layout.make(attention: false, onboardingComplete: true)
+        let content = Content.make(Dictation(speech: Self.ultraReady), now: Self.now)
+
+        menu.chord = nil
+        menu.subtitle = "VoiceOver uses\nControl and Option"
+        menu.update(layout: layout, onboardingComplete: true, content: content, shortcuts: .fixed())
+        #expect(menu.dictationItem.subtitle == "VoiceOver uses\nControl and Option")
+        #expect(menu.dictationItem.accessibilityLabel() == "Start dictation. VoiceOver uses Control and Option.")
+        menu.menu.performActionForItem(at: menu.menu.index(of: menu.dictationItem))
+        #expect(starts == 1)
+
+        menu.chord = "Control and Option"
+        menu.subtitle = Self.subtitle(.controlOption)
+        menu.update(layout: layout, onboardingComplete: true, content: content, shortcuts: .fixed())
+        #expect(menu.dictationItem.accessibilityLabel() == "Start dictation, Control and Option")
+        #expect(menu.dictationItem.subtitle == "Hold Control and Option\ndouble-tap to lock")
+    }
+
     @Test func recordedToggleShowsOnStartAndStop() {
         var keys: [ShortcutAction: MenuKeyEquivalent] = [.toggleDictation: Self.toggle]
         let idle = Self.menu(Dictation(), shortcuts: .fixed(menuKeys: keys))

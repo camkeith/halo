@@ -44,11 +44,15 @@ While the key is Control and Option, the "also start dictation" fallback SHALL r
 
 ### Requirement: Diagnostics and the hotkey step follow the key
 
-Diagnostics' hotkey row and its consequence, and the onboarding hotkey step's headline, SHALL name the key Halo tells the user to press. Diagnostics SHALL show the Globe key as needing attention only while that key is Fn. While VoiceOver reserves the instructed Control and Option chord, the onboarding hotkey step SHALL describe listener permission without promising that the chord will start dictation.
+Diagnostics SHALL name the available key and identify the macOS Globe action when that key is Fn. When VoiceOver reserves selected Control and Option, Diagnostics SHALL distinguish the conflict from permission and listener status and omit Secure Input advice to press it. The onboarding hotkey step SHALL name the instructed key when available and describe listener permission while VoiceOver reserves it.
 
 #### Scenario: Diagnostics with Control and Option
-- **WHEN** the key is Control and Option and the Globe key opens Emoji & Symbols
+- **WHEN** the key is Control and Option, the Globe key opens Emoji & Symbols, and VoiceOver is off
 - **THEN** the hotkey row is named "Control and Option keys listening" and the Globe row reads ready with "Not used by Halo"
+
+#### Scenario: A ready listener with a shortcut reserved by VoiceOver
+- **WHEN** Control and Option is selected, VoiceOver is running, and the listener is permitted and listening
+- **THEN** Diagnostics reports the listener's real state and the VoiceOver conflict. Its Secure Input advice does not claim that the reserved chord works.
 
 #### Scenario: Hotkey step with Right Option
 - **WHEN** the key is Right Option and Input Monitoring is not granted
