@@ -100,3 +100,23 @@ Halo SHALL use predefined reasons and aggregate counts for passive outcomes. Whe
 
 - **WHEN** a Library operation is refused during Hide While Presenting
 - **THEN** Halo waits until presentation is eligible, then displays and announces the reason once without opening the notch, moving focus or displaying any file, folder or tag name
+
+### Requirement: Feature toasts through one presenter
+
+A feature outside the notice catalog, such as Ask or meetings, SHALL post transient feedback through the shared toast with a key, predefined copy and counts, and at most two actions. Each action SHALL run only from the live toast, at most once, and only while the feature accepts it. The toast SHALL follow the rules of Halo's own notices and SHALL never carry transcript text, a file path, clipboard contents or a raw error.
+
+#### Scenario: A stopped recording offers two choices
+
+- **WHEN** a feature posts a toast with Resume and Delete
+- **THEN** the toast shows both buttons, choosing one runs only that action once, and the toast closes
+
+#### Scenario: The target is gone
+
+- **WHEN** the owner chooses Open after the feature's item can no longer be opened
+- **THEN** nothing runs and the toast stays until it expires or is dismissed
+
+#### Scenario: A newer toast replaces it
+
+- **WHEN** the feature posts a newer toast with the same key
+- **THEN** the older toast's actions can no longer run
+
