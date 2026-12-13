@@ -7,6 +7,7 @@ The note-only Trash list can receive a physical Delete key from AppKit without d
 - Handle plain backward and forward Delete in the focused Trash list.
 - Open the existing confirmation for the one selected note.
 - Preserve modified shortcuts and text editing outside the list.
+- Check current Trash membership when the confirmed deletion executes.
 
 ## Capabilities
 
