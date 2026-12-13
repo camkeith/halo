@@ -98,9 +98,10 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         var end: Int?
     }
 
-    /// Each mic stream keeps its own cutoff after a new stream replaces it.
-    private final class MicInput {
+    /// Each input stream keeps its own cutoff after a new stream replaces it.
+    private final class Input {
         var cutoff: Int?
+        var gapReason: MeetingGapReason?
     }
 
     /// Smoothed dBFS per track for the bar (the dictation meter's smoothing).
@@ -115,19 +116,19 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
     @ObservationIgnored private(set) var timeline: TrackTimeline
     @ObservationIgnored private var system: (any SystemAudioSource)?
     @ObservationIgnored private var systemRunning = false
-    @ObservationIgnored private var consumedSource: ObjectIdentifier?
     @ObservationIgnored private var micTask: Task<Void, Never>?
-    @ObservationIgnored private var micInput: MicInput?
-    @ObservationIgnored private var pendingMicResumes = 0
-    @ObservationIgnored private var systemTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var micInput: Input?
+    @ObservationIgnored private var systemInput: Input?
+    @ObservationIgnored private var systemTask: Task<Void, Never>?
+    @ObservationIgnored private var systemEventTask: Task<Void, Never>?
+    @ObservationIgnored private var resumePlacement: Task<Void, Never>?
+    @ObservationIgnored private var pendingResumes = 0
     @ObservationIgnored private var writers: [MeetingTrack: Writer] = [:]
     /// Timeline index from which the Others track is not captured; nil while it is.
     @ObservationIgnored private var othersMissingSince: Int? = 0
     @ObservationIgnored private var pausedAt: Int?
     @ObservationIgnored private var mutes: [Mute] = []
     @ObservationIgnored private var activeDictations: Set<UUID> = []
-    /// The reason the next Others discontinuity is stored with.
-    @ObservationIgnored private var othersReason: MeetingGapReason?
     @ObservationIgnored private var zeros = ZerosSignal()
     @ObservationIgnored private var meSpeech = false
     @ObservationIgnored private var started = false
@@ -177,7 +178,7 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     /// Takes every whole second up to `hostTime` (never past a pause) and hands it to the sink and the captioner.
     public func process(through hostTime: UInt64) {
-        guard started, !stopping, pendingMicResumes == 0 else { return }
+        guard started, !stopping, resumePlacement == nil else { return }
         take(through: timeline.index(at: hostTime))
     }
 
@@ -189,26 +190,19 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         micInput?.cutoff = cutoff
         for track in MeetingTrack.allCases { timeline.trimPending(track, at: cutoff) }
         dependencies.mic.stopInput()
-        if systemRunning { system?.stop() }
+        retireSystem(at: cutoff)
     }
 
     /// Starts both inputs again. Throws when the microphone cannot start (the recorder stays paused).
     public func resume() throws {
         guard let pausedAt, !stopping else { return }
         try dependencies.mic.startInput()
-        if systemRunning, let system {
-            do {
-                try system.start()
-            } catch {
-                loseOthers(at: pausedAt, report: true)
-            }
-        }
+        let recording = systemRunning ? system.flatMap { openSystem($0, missingFrom: pausedAt) } : nil
         let index = max(pausedAt, timeline.index(at: dependencies.now()))
         self.pausedAt = nil
-        consumeMic(afterPause: (pausedAt, index))
-        if let gap = timeline.pad(.others, to: index, reason: .paused), journals(.others) {
-            onEvent?(.gap(gap))
-        }
+        let placement = placePause(from: pausedAt, to: index, includesOthers: journals(.others))
+        consumeMic(after: placement)
+        if let recording { consumeSystem(recording, after: placement) }
         if othersAtResume, let system {
             othersAtResume = false
             let journalStart = pausedAt / TrackTimeline.sampleRate * TrackTimeline.sampleRate
@@ -233,9 +227,10 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         guard !stopping else { return }
         othersAtResume = false
         guard systemRunning else { return }
-        system?.stop()
+        let cutoff = max(0, timeline.index(at: dependencies.now()))
+        retireSystem(at: cutoff)
         systemRunning = false
-        loseOthers(at: max(0, timeline.index(at: dependencies.now())), report: false)
+        loseOthers(at: cutoff, report: false)
     }
 
     /// Mutes the Me track for a dictation inside the meeting (D2).
@@ -261,9 +256,10 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         let end = (now + TrackTimeline.sampleRate - 1) / TrackTimeline.sampleRate * TrackTimeline.sampleRate
         micInput?.cutoff = now
         dependencies.mic.stopInput()
-        if systemRunning { system?.stop() }
+        retireSystem(at: now)
         closeDictation(at: now)
-        if pausedAt != nil || pendingMicResumes != 0 { await micTask?.value }
+        if pausedAt != nil || resumePlacement != nil { await micTask?.value }
+        await systemTask?.value
         if writers[.others] != nil, let since = othersMissingSince, now > since {
             onEvent?(.gap(MeetingGap(track: .others, start: since, end: now, reason: .othersUnavailable)))
         }
@@ -275,7 +271,6 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         take(through: end)
         stopped = true
         micTask?.cancel()
-        for task in systemTasks { task.cancel() }
         let open = Array(writers.values)
         for writer in open {
             writer.journal.finish()
@@ -294,37 +289,53 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
 
     // MARK: Placement
 
-    private func consumeMic(afterPause pause: (start: Int, end: Int)? = nil) {
-        let previous = micTask
-        let input = MicInput()
+    private func consumeMic(after placement: Task<Void, Never>? = nil) {
+        let input = Input()
         micInput = input
         let chunks = dependencies.mic.timedChunks()
-        if pause != nil { pendingMicResumes += 1 }
         micTask = Task { [weak self] in
-            if let pause {
-                // Keep the closing stream's pre-pause tail before padding or placing resumed samples.
-                await previous?.value
-                self?.fillMicPause(from: pause.start, to: pause.end)
-            }
+            await placement?.value
             for await chunk in chunks {
                 guard let self else { return }
-                self.place(chunk, on: .me, before: input.cutoff)
+                self.place(chunk, on: .me, from: input)
             }
         }
     }
 
-    private func fillMicPause(from start: Int, to end: Int) {
-        take(through: start)
-        if let gap = timeline.pad(.me, to: end, reason: .paused) { onEvent?(.gap(gap)) }
-        pendingMicResumes -= 1
+    private func placePause(from start: Int, to end: Int, includesOthers: Bool) -> Task<Void, Never> {
+        let previousMic = micTask
+        let previousSystem = systemTask
+        pendingResumes += 1
+        let placement = Task { [weak self] in
+            // The stopped inputs finish their streams synchronously. Keep their valid prefixes before padding.
+            await previousMic?.value
+            await previousSystem?.value
+            guard let self else { return }
+            self.take(through: start)
+            for gap in self.timeline.padAll(to: end, reason: .paused) where gap.track == .me || includesOthers {
+                self.onEvent?(.gap(gap))
+            }
+            self.pendingResumes -= 1
+            if self.pendingResumes == 0 { self.resumePlacement = nil }
+        }
+        resumePlacement = placement
+        return placement
     }
 
     private func startSystem(_ source: any SystemAudioSource, journalStart: Int? = nil) {
+        guard let recording = openSystem(source, journalStart: journalStart) else { return }
+        consumeSystem(recording, after: resumePlacement)
+    }
+
+    private func openSystem(
+        _ source: any SystemAudioSource, journalStart: Int? = nil, missingFrom: Int = 0
+    ) -> SystemAudioRecording? {
+        let recording: SystemAudioRecording
         do {
-            try source.start()
+            recording = try source.start()
         } catch {
-            loseOthers(at: othersMissingSince ?? 0, report: true)
-            return
+            loseOthers(at: othersMissingSince ?? missingFrom, report: true)
+            return nil
         }
         systemRunning = true
         let index = max(0, timeline.index(at: dependencies.now()))
@@ -335,36 +346,47 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
             onEvent?(.gap(MeetingGap(track: .others, start: since, end: index, reason: .othersUnavailable)))
         }
         othersMissingSince = nil
-        guard consumedSource != ObjectIdentifier(source) else { return }
-        consumedSource = ObjectIdentifier(source)
-        for task in systemTasks { task.cancel() }
-        let chunks = source.chunks
-        let events = source.events
-        systemTasks = [
-            Task { [weak self] in
-                for await chunk in chunks {
-                    guard let self else { return }
-                    self.place(chunk, on: .others, before: self.pausedAt)
-                }
-            },
-            Task { [weak self] in
-                for await event in events {
-                    guard let self else { return }
-                    self.handle(event)
-                }
-            },
-        ]
+        return recording
     }
 
-    private func handle(_ event: SystemAudioEvent) {
+    private func consumeSystem(_ recording: SystemAudioRecording, after placement: Task<Void, Never>?) {
+        let previous = systemTask
+        let input = Input()
+        systemInput = input
+        systemTask = Task { [weak self] in
+            await previous?.value
+            await placement?.value
+            for await chunk in recording.chunks {
+                guard let self else { return }
+                self.place(chunk, on: .others, from: input)
+            }
+        }
+        systemEventTask = Task { [weak self] in
+            for await event in recording.events {
+                guard let self, self.systemInput === input else { return }
+                self.handle(event, from: input)
+            }
+        }
+    }
+
+    private func retireSystem(at cutoff: Int) {
+        guard let systemInput else { return }
+        systemInput.cutoff = cutoff
+        self.systemInput = nil
+        systemEventTask?.cancel()
+        systemEventTask = nil
+        system?.stop()
+    }
+
+    private func handle(_ event: SystemAudioEvent, from input: Input) {
         switch event {
         case .rebuilt(let reason):
-            othersReason = reason == .stalled ? .stall : .rebuild
+            input.gapReason = reason == .stalled ? .stall : .rebuild
         case .unavailable:
-            guard othersRecording else { return }
-            system?.stop()
+            let cutoff = max(0, timeline.index(at: dependencies.now()))
+            retireSystem(at: cutoff)
             systemRunning = false
-            loseOthers(at: max(0, timeline.index(at: dependencies.now())), report: true)
+            loseOthers(at: cutoff, report: true)
         }
     }
 
@@ -373,22 +395,19 @@ public enum MeetingRecorderEvent: Sendable, Equatable {
         if report { onEvent?(.othersUnavailable) }
     }
 
-    private func place(_ received: TimedChunk, on track: MeetingTrack, before cutoff: Int?) {
+    private func place(_ received: TimedChunk, on track: MeetingTrack, from input: Input) {
         guard !stopped else { return }
-        if track == .others {
-            guard othersRecording, !stopping else { return }
-        }
         var chunk = received
-        if let cutoff {
+        if let cutoff = input.cutoff {
             let keep = cutoff - timeline.index(at: chunk.hostTime)
             guard keep > 0 else { return }
             if keep < chunk.samples.count { chunk.samples.removeLast(chunk.samples.count - keep) }
         }
         var reason: MeetingGapReason?
         if chunk.discontinuity {
-            reason = track == .others ? (othersReason ?? .rebuild) : .rebuild
+            reason = input.gapReason ?? .rebuild
         }
-        if track == .others { othersReason = nil }
+        input.gapReason = nil
         if let gap = timeline.place(chunk, on: track, reason: reason) { onEvent?(.gap(gap)) }
         let seconds = Double(chunk.samples.count) / Double(TrackTimeline.sampleRate)
         let target = MicrophoneCapture.dBFS(rms: MicrophoneCapture.rms(chunk.samples))

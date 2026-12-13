@@ -189,39 +189,31 @@
 
     /// The Others track: g0's fixture on a loop, a Debug-only stand-in for the process tap.
     nonisolated final class LoopingFixtureOthers: SystemAudioSource {
-        let chunks: AsyncStream<TimedChunk>
-        let events: AsyncStream<SystemAudioEvent>
-        private let input: AsyncStream<TimedChunk>.Continuation
-        private let eventInput: AsyncStream<SystemAudioEvent>.Continuation
         private let samples: [Float]
         private let timebase: MachTimebase
-        private let task = Mutex<Task<Void, Never>?>(nil)
+        private let playing = Mutex<(task: Task<Void, Never>, sender: SystemAudioRecording.Sender)?>(nil)
 
         init(samples: [Float], timebase: MachTimebase) {
             self.samples = samples
             self.timebase = timebase
-            (chunks, input) = AsyncStream.makeStream(of: TimedChunk.self)
-            (events, eventInput) = AsyncStream.makeStream(of: SystemAudioEvent.self)
         }
 
-        deinit {
-            task.withLock { $0?.cancel() }
-            input.finish()
-            eventInput.finish()
-        }
+        deinit { stop() }
 
-        func start() throws {
-            let next = playLoop(samples, timebase: timebase, into: input)
-            task.withLock { task in
-                task?.cancel()
-                task = next
+        func start() throws -> SystemAudioRecording {
+            playing.withLock { active in
+                if let active { return active.sender.recording }
+                let sender = SystemAudioRecording.Sender()
+                active = (playLoop(samples, timebase: timebase, into: sender.chunks), sender)
+                return sender.recording
             }
         }
 
         func stop() {
-            task.withLock { task in
-                task?.cancel()
-                task = nil
+            playing.withLock {
+                $0?.task.cancel()
+                $0?.sender.finish()
+                $0 = nil
             }
         }
     }

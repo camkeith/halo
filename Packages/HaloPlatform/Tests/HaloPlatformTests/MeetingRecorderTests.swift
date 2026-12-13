@@ -40,7 +40,7 @@ final class FailingSink: MeetingTrackSink {
 
 /// Answers every Me second with one speech flag; counts the updates per track.
 final class FlagCaptioner: MeetingCaptioner {
-    private let counts = Mutex<[MeetingTrack: Int]>([:])
+    private let indices = Mutex<[MeetingTrack: [Int]]>([:])
     let meSpeech: Bool
 
     init(meSpeech: Bool = false) {
@@ -48,11 +48,12 @@ final class FlagCaptioner: MeetingCaptioner {
     }
 
     func update(_ track: MeetingTrack, samples: [Float], at index: Int) async -> LiveTranscriptUpdate? {
-        counts.withLock { $0[track, default: 0] += 1 }
+        indices.withLock { $0[track, default: []].append(index) }
         return LiveTranscriptUpdate(confirmed: [], volatile: "", speech: track == .me ? [meSpeech] : [false])
     }
 
-    func count(_ track: MeetingTrack) -> Int { counts.withLock { $0[track] ?? 0 } }
+    func positions(_ track: MeetingTrack) -> [Int] { indices.withLock { $0[track] ?? [] } }
+    func count(_ track: MeetingTrack) -> Int { positions(track).count }
 }
 
 /// A captioner that does not answer until `release()`, as a hung speech service would.
@@ -357,6 +358,77 @@ final class FixtureMic: MeetingMicSource {
         #expect(me[800...].allSatisfy { $0 == 0 })
     }
 
+    @Test(arguments: [false, true])
+    func rapidResumeKeepsTheQueuedCallTailBeforePause(crossesResume: Bool) async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let chunkSize = crossesResume ? 1_600 : 800
+        let fixture =
+            [Float](repeating: 0.5, count: 80_000) + [Float](repeating: 0.375, count: 800)
+            + [Float](repeating: -0.875, count: chunkSize - 800) + [Float](repeating: 0.75, count: 80_000 - chunkSize)
+        let system = SyntheticSystemAudio(fixture: fixture, startHostTime: base, chunkSize: chunkSize)
+        let rig = Rig(mic: mic, system: system, base: base)
+        try rig.recorder.start()
+        mic.deliver(0.5, from: 0, to: 5, base: base)
+        system.step(80_000 / chunkSize)
+        try #require(await rig.placed(80_000))
+
+        // Keep the last pre-pause system chunk queued until after both commands return.
+        system.step()
+        rig.setNow(5.05)
+        rig.recorder.pause()
+        if !crossesResume { system.step(59) }
+        let resumeSample = crossesResume ? 81_200 : 128_000
+        let freshStart = system.position
+        rig.setNow(Double(resumeSample) / 16_000)
+        try rig.recorder.resume()
+        mic.deliver(0.25, from: Double(freshStart) / 16_000, to: 10, base: base)
+        system.step((160_000 - freshStart) / chunkSize)
+        try #require(await rig.placed(160_000))
+        rig.setNow(10)
+        rig.recorder.process(through: rig.at(10))
+        await rig.recorder.stop()
+
+        let others = try #require(rig.sink.snapshot.samples[.others])
+        try #require(others.count == 160_000)
+        #expect(others[80_000..<80_800].allSatisfy { $0 == 0.375 }, "The queued call tail was replaced with silence")
+        #expect(others[80_800..<freshStart].allSatisfy { $0 == 0 })
+        #expect(others[freshStart...].allSatisfy { $0 == 0.75 })
+        #expect(rig.gaps.contains(MeetingGap(track: .others, start: 80_800, end: resumeSample, reason: .paused)))
+    }
+
+    @Test func aQueuedFailureCannotStopTheResumedCallTap() async throws {
+        let base = Self.base()
+        let mic = FixtureMic()
+        let system = SyntheticSystemAudio(startHostTime: base)
+        let rig = Rig(mic: mic, system: system, base: base)
+        try rig.recorder.start()
+        system.step(10)
+        try #require(await rig.placed(16_000, on: [.others]))
+
+        system.post(.unavailable)
+        rig.setNow(1)
+        rig.recorder.pause()
+        system.step(10)
+        rig.setNow(2)
+        try rig.recorder.resume()
+        try #require(await rig.placed(32_000, on: [.me]))
+        system.step(10)
+        let placed = await eventually {
+            rig.recorder.timeline.position(of: .others) >= 48_000 || rig.events.value.contains(.othersUnavailable)
+        }
+        try #require(placed)
+        #expect(rig.recorder.timeline.position(of: .others) == 48_000)
+        #expect(rig.recorder.othersRecording)
+        #expect(!rig.events.value.contains(.othersUnavailable))
+        // The identical event from the current capture still ends the Others track.
+        system.post(.unavailable)
+        try #require(await eventually { rig.events.value.contains(.othersUnavailable) })
+        #expect(!rig.recorder.othersRecording)
+        rig.setNow(3)
+        await rig.recorder.stop()
+    }
+
     @Test func losingTheOthersTrackKeepsMeRecording() async throws {
         let base = Self.base()
         let mic = FixtureMic()
@@ -445,6 +517,7 @@ final class FixtureMic: MeetingMicSource {
         try #require(others.count == 80_000)
         #expect(others[..<48_000].allSatisfy { $0 == 0 })
         #expect(Array(others[48_000...]) == SyntheticSystemAudio.tone + SyntheticSystemAudio.tone)
+        #expect(rig.captioner.positions(.others).first == begin)
         #expect(rig.gaps.allSatisfy { !($0.track == .others && $0.reason == .paused) })
     }
 

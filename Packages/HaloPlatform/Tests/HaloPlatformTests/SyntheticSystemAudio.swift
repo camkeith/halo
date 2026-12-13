@@ -12,7 +12,7 @@ import Synchronization
 /// steps one chunk per chunk duration in real time until `stop()`.
 final class SyntheticSystemAudio: SystemAudioSource {
     private struct State {
-        var running = false
+        var recording: SystemAudioRecording.Sender?
         var stalled = false
         var zeros = false
         var position = 0
@@ -23,14 +23,10 @@ final class SyntheticSystemAudio: SystemAudioSource {
         var startError: (any Error)?
     }
 
-    let chunks: AsyncStream<TimedChunk>
-    let events: AsyncStream<SystemAudioEvent>
     let startHostTime: UInt64
     let chunkSize: Int
     private let fixture: [Float]
     private let paced: Bool
-    private let chunkContinuation: AsyncStream<TimedChunk>.Continuation
-    private let eventContinuation: AsyncStream<SystemAudioEvent>.Continuation
     private let state = Mutex(State())
 
     init(
@@ -41,13 +37,10 @@ final class SyntheticSystemAudio: SystemAudioSource {
         self.startHostTime = startHostTime
         self.chunkSize = chunkSize
         self.paced = paced
-        (chunks, chunkContinuation) = AsyncStream.makeStream(of: TimedChunk.self)
-        (events, eventContinuation) = AsyncStream.makeStream(of: SystemAudioEvent.self)
     }
 
     deinit {
-        chunkContinuation.finish()
-        eventContinuation.finish()
+        state.withLock { $0.recording?.finish() }
     }
 
     /// 1 s of a 440 Hz tone at 16 kHz.
@@ -55,24 +48,29 @@ final class SyntheticSystemAudio: SystemAudioSource {
 
     // MARK: SystemAudioSource
 
-    func start() throws {
-        let generation = try state.withLock { state -> Int in
+    func start() throws -> SystemAudioRecording {
+        let (recording, generation) = try state.withLock { state -> (SystemAudioRecording.Sender, Int?) in
+            if let recording = state.recording { return (recording, nil) }
             state.starts += 1
             if let error = state.startError {
                 state.startError = nil
                 throw error
             }
-            state.running = true
+            let recording = SystemAudioRecording.Sender()
+            state.recording = recording
+            state.discontinuityNext = false
             state.generation += 1
-            return state.generation
+            return (recording, state.generation)
         }
-        if paced { runPaced(generation: generation) }
+        if paced, let generation { runPaced(generation: generation) }
+        return recording.recording
     }
 
     func stop() {
         state.withLock { state in
             state.stops += 1
-            state.running = false
+            state.recording?.finish()
+            state.recording = nil
             state.generation += 1
         }
     }
@@ -83,11 +81,16 @@ final class SyntheticSystemAudio: SystemAudioSource {
     /// delivered.
     @discardableResult
     func step(_ count: Int = 1) -> Int {
+        step(count, generation: nil)
+    }
+
+    private func step(_ count: Int, generation: Int?) -> Int {
         var delivered = 0
         for _ in 0..<count {
-            let chunk = state.withLock { state -> TimedChunk? in
+            let sent = state.withLock { state -> Bool in
+                if let generation, generation != state.generation { return false }
                 defer { state.position += chunkSize }
-                guard state.running, !state.stalled else { return nil }
+                guard let recording = state.recording, !state.stalled else { return false }
                 let samples =
                     state.zeros
                     ? [Float](repeating: 0, count: chunkSize)
@@ -96,12 +99,10 @@ final class SyntheticSystemAudio: SystemAudioSource {
                     samples: samples, hostTime: hostTime(atSample: state.position),
                     discontinuity: state.discontinuityNext)
                 state.discontinuityNext = false
-                return chunk
+                recording.chunks.yield(chunk)
+                return true
             }
-            if let chunk {
-                chunkContinuation.yield(chunk)
-                delivered += 1
-            }
+            if sent { delivered += 1 }
         }
         return delivered
     }
@@ -123,20 +124,31 @@ final class SyntheticSystemAudio: SystemAudioSource {
     func resume(rebuilt reason: SystemAudioRebuildReason? = nil) {
         state.withLock { state in
             state.stalled = false
-            if reason != nil { state.discontinuityNext = true }
+            if let reason {
+                state.discontinuityNext = true
+                state.recording?.events.yield(.rebuilt(reason))
+            }
         }
-        if let reason { eventContinuation.yield(.rebuilt(reason)) }
     }
 
     /// A format change: the source rebuilds, posts `rebuilt(.format)`, and the next chunk is a discontinuity.
     func changeFormat() {
-        state.withLock { $0.discontinuityNext = true }
-        eventContinuation.yield(.rebuilt(.format))
+        state.withLock {
+            $0.discontinuityNext = true
+            $0.recording?.events.yield(.rebuilt(.format))
+        }
     }
 
     /// Posts an event as the live source would.
     func post(_ event: SystemAudioEvent) {
-        eventContinuation.yield(event)
+        state.withLock { state in
+            state.recording?.events.yield(event)
+            if event == .unavailable {
+                state.recording?.finish()
+                state.recording = nil
+                state.generation += 1
+            }
+        }
     }
 
     /// The next `start()` throws `error` once.
@@ -144,7 +156,7 @@ final class SyntheticSystemAudio: SystemAudioSource {
         state.withLock { $0.startError = error }
     }
 
-    var isRunning: Bool { state.withLock { $0.running } }
+    var isRunning: Bool { state.withLock { $0.recording != nil } }
     var starts: Int { state.withLock { $0.starts } }
     var stops: Int { state.withLock { $0.stops } }
     /// Samples of clock time since `startHostTime`.
@@ -160,7 +172,7 @@ final class SyntheticSystemAudio: SystemAudioSource {
             while true {
                 try? await Task.sleep(for: period)
                 guard let self, self.state.withLock({ $0.generation == generation }) else { return }
-                self.step()
+                _ = self.step(1, generation: generation)
             }
         }
     }

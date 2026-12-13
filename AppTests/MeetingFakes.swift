@@ -178,30 +178,38 @@ final class NullMic: MeetingMicSource {
 
 /// A system audio source that never touches Core Audio; the test yields chunks and posts events.
 final class FakeSystemAudio: SystemAudioSource {
-    let chunks: AsyncStream<TimedChunk>
-    let events: AsyncStream<SystemAudioEvent>
-    private let chunkInput: AsyncStream<TimedChunk>.Continuation
-    private let eventInput: AsyncStream<SystemAudioEvent>.Continuation
-    private let counts = Mutex((starts: 0, stops: 0))
+    private struct State {
+        var sender: SystemAudioRecording.Sender?
+        var starts = 0
+        var stops = 0
+    }
+    private let state = Mutex(State())
 
-    init() {
-        (chunks, chunkInput) = AsyncStream.makeStream(of: TimedChunk.self)
-        (events, eventInput) = AsyncStream.makeStream(of: SystemAudioEvent.self)
+    deinit { state.withLock { $0.sender?.finish() } }
+
+    func start() throws -> SystemAudioRecording {
+        state.withLock { state in
+            if let sender = state.sender { return sender.recording }
+            let sender = SystemAudioRecording.Sender()
+            state.sender = sender
+            state.starts += 1
+            return sender.recording
+        }
     }
 
-    deinit {
-        chunkInput.finish()
-        eventInput.finish()
+    func stop() {
+        state.withLock {
+            $0.stops += 1
+            $0.sender?.finish()
+            $0.sender = nil
+        }
     }
 
-    func start() throws { counts.withLock { $0.starts += 1 } }
-    func stop() { counts.withLock { $0.stops += 1 } }
+    func yield(_ chunk: TimedChunk) { state.withLock { _ = $0.sender?.chunks.yield(chunk) } }
+    func post(_ event: SystemAudioEvent) { state.withLock { _ = $0.sender?.events.yield(event) } }
 
-    func yield(_ chunk: TimedChunk) { chunkInput.yield(chunk) }
-    func post(_ event: SystemAudioEvent) { eventInput.yield(event) }
-
-    var starts: Int { counts.withLock { $0.starts } }
-    var stops: Int { counts.withLock { $0.stops } }
+    var starts: Int { state.withLock { $0.starts } }
+    var stops: Int { state.withLock { $0.stops } }
 }
 
 /// Records each power assertion call in order.

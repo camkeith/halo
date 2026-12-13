@@ -20,14 +20,37 @@ public enum SystemAudioEvent: Sendable, Equatable {
     case unavailable
 }
 
-/// The meeting's Others track (add-meeting-capture D3): `SystemAudioTap` is the live source, tests use a
-/// synthetic one. One source per meeting; `chunks` and `events` stay open across `stop()` and `start()` and end
-/// when the source is released.
-public protocol SystemAudioSource: AnyObject, Sendable {
+/// One start of the Others track. Both streams end when this capture stops, even if the same source starts again.
+public struct SystemAudioRecording: Sendable {
     /// 16 kHz mono chunks with the host time of their first sample.
-    var chunks: AsyncStream<TimedChunk> { get }
-    var events: AsyncStream<SystemAudioEvent> { get }
-    /// Starts capturing every process's output except Halo's. Throws when the tap cannot be built.
-    func start() throws
+    public let chunks: AsyncStream<TimedChunk>
+    public let events: AsyncStream<SystemAudioEvent>
+
+    /// The source's ends of the streams, retained until all queued PCM and events have been sent.
+    public struct Sender: Sendable {
+        public let recording: SystemAudioRecording
+        public let chunks: AsyncStream<TimedChunk>.Continuation
+        public let events: AsyncStream<SystemAudioEvent>.Continuation
+
+        public init() {
+            let (chunks, chunkSender) = AsyncStream.makeStream(of: TimedChunk.self)
+            let (events, eventSender) = AsyncStream.makeStream(of: SystemAudioEvent.self)
+            recording = SystemAudioRecording(chunks: chunks, events: events)
+            self.chunks = chunkSender
+            self.events = eventSender
+        }
+
+        public func finish() {
+            chunks.finish()
+            events.finish()
+        }
+    }
+}
+
+/// The meeting's Others track (add-meeting-capture D3). The live source is `SystemAudioTap`.
+public protocol SystemAudioSource: AnyObject, Sendable {
+    /// Starts capturing every process's output except Halo's. Returns the existing recording if already running.
+    func start() throws -> SystemAudioRecording
+    /// Stops capture, sends its already-staged tail, and finishes both streams before returning.
     func stop()
 }

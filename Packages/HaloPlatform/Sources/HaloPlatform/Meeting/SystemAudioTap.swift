@@ -41,6 +41,11 @@ public final class SystemAudioTap: SystemAudioSource {
         case service = 4
     }
 
+    private final class Recording: Sendable {
+        let sender = SystemAudioRecording.Sender()
+        let changes = Atomic(0)
+    }
+
     /// Everything one build made; torn down as a whole.
     private struct Parts {
         var tapID: AudioObjectID
@@ -60,6 +65,7 @@ public final class SystemAudioTap: SystemAudioSource {
     }
 
     private struct State {
+        var recording: Recording?
         var parts: Parts?
         var running = false
         var watchdog = TapWatchdog(now: 0)
@@ -72,10 +78,6 @@ public final class SystemAudioTap: SystemAudioSource {
         var systemListeners: [(AudioObjectPropertySelector, AudioObjectPropertyListenerBlock)] = []
     }
 
-    public let chunks: AsyncStream<TimedChunk>
-    public let events: AsyncStream<SystemAudioEvent>
-    private let chunkContinuation: AsyncStream<TimedChunk>.Continuation
-    private let eventContinuation: AsyncStream<SystemAudioEvent>.Continuation
     private let processList: any AudioProcessList
     private let timebase = MachTimebase.live
     private let signal = CaptureDrainSignal()
@@ -85,8 +87,6 @@ public final class SystemAudioTap: SystemAudioSource {
 
     public init(processList: any AudioProcessList = CoreAudioProcessList()) {
         self.processList = processList
-        (chunks, chunkContinuation) = AsyncStream.makeStream(of: TimedChunk.self)
-        (events, eventContinuation) = AsyncStream.makeStream(of: SystemAudioEvent.self)
         Self.startDrain(tap: self, signal: signal)
     }
 
@@ -95,9 +95,8 @@ public final class SystemAudioTap: SystemAudioSource {
             removeSystemListeners(&state)
             if let parts = state.parts { tearDown(parts) }
             state.parts = nil
+            state.recording?.sender.finish()
         }
-        chunkContinuation.finish()
-        eventContinuation.finish()
         signal.released.store(true, ordering: .sequentiallyConsistent)
         signal.signal()
     }
@@ -114,24 +113,32 @@ public final class SystemAudioTap: SystemAudioSource {
 
     // MARK: SystemAudioSource
 
-    public func start() throws {
-        try state.withLock { state in
-            guard !state.running else { return }
-            state.parts = try build()
-            addSystemListeners(&state)
+    public func start() throws -> SystemAudioRecording {
+        let recording = try state.withLock { state -> Recording in
+            if let recording = state.recording { return recording }
+            let recording = Recording()
+            state.parts = try build(recording)
+            state.recording = recording
+            addSystemListeners(&state, recording: recording)
             state.running = true
             state.watchdog = TapWatchdog(now: now())
             state.discontinuityNext = true
             state.run = nil
+            return recording
         }
         signal.signal()
+        return recording.sender.recording
     }
 
     public func stop() {
         state.withLock { state in
-            guard state.running else { return }
-            halt(&state)
+            guard let recording = state.recording else { return }
+            var chunks: [TimedChunk] = []
+            halt(&state, chunks: &chunks)
             removeSystemListeners(&state)
+            for chunk in chunks { recording.sender.chunks.yield(chunk) }
+            recording.sender.finish()
+            state.recording = nil
         }
         signal.signal()
     }
@@ -139,7 +146,7 @@ public final class SystemAudioTap: SystemAudioSource {
     // MARK: Build and tear down
 
     /// A tap, its aggregate device on the default output and a running IO proc.
-    private func build() throws -> Parts {
+    private func build(_ recording: Recording) throws -> Parts {
         guard let process = CoreAudioProcessList.ownProcessObject() else { throw SystemAudioTapError.noProcessObject }
         guard let outputUID = Self.defaultOutputUID() else { throw SystemAudioTapError.noOutputDevice }
         let description = Self.tapDescription(excluding: process)
@@ -177,7 +184,8 @@ public final class SystemAudioTap: SystemAudioSource {
         }
         var parts = Parts(
             tapID: tapID, aggregateID: aggregateID, ioProcID: nil, ring: StagingRing(sampleRate: format.mSampleRate),
-            converter: converter, sampleRate: format.mSampleRate, formatListener: listener(for: .format))
+            converter: converter, sampleRate: format.mSampleRate,
+            formatListener: listener(for: .format, recording: recording))
         do {
             var address = Self.address(kAudioTapPropertyFormat)
             try Self.check(AudioObjectAddPropertyListenerBlock(tapID, &address, listenerQueue, parts.formatListener))
@@ -200,11 +208,11 @@ public final class SystemAudioTap: SystemAudioSource {
 
     /// Stops the IO proc and destroys everything a build made. Once `AudioDeviceDestroyIOProcID` returns, the IO
     /// block is not called again, so the ring is reset only then.
-    private func tearDown(_ parts: Parts) {
+    private func tearDown(_ parts: Parts, stopIO: Bool = true) {
         var address = Self.address(kAudioTapPropertyFormat)
         AudioObjectRemovePropertyListenerBlock(parts.tapID, &address, listenerQueue, parts.formatListener)
         if let procID = parts.ioProcID {
-            AudioDeviceStop(parts.aggregateID, procID)
+            if stopIO { AudioDeviceStop(parts.aggregateID, procID) }
             AudioDeviceDestroyIOProcID(parts.aggregateID, procID)
         }
         AudioHardwareDestroyAggregateDevice(parts.aggregateID)
@@ -247,20 +255,20 @@ public final class SystemAudioTap: SystemAudioSource {
 
     // MARK: Listeners
 
-    private func listener(for change: Change) -> AudioObjectPropertyListenerBlock {
+    private func listener(for change: Change, recording: Recording) -> AudioObjectPropertyListenerBlock {
         { [signal] _, _ in
-            signal.changes.bitwiseOr(change.rawValue, ordering: .sequentiallyConsistent)
+            recording.changes.bitwiseOr(change.rawValue, ordering: .sequentiallyConsistent)
             signal.signal()
         }
     }
 
-    private func addSystemListeners(_ state: inout State) {
+    private func addSystemListeners(_ state: inout State, recording: Recording) {
         let system = AudioObjectID(kAudioObjectSystemObject)
         for (selector, change) in [
             (kAudioHardwarePropertyDefaultOutputDevice, Change.output),
             (kAudioHardwarePropertyServiceRestarted, Change.service),
         ] {
-            let block = listener(for: change)
+            let block = listener(for: change, recording: recording)
             var address = Self.address(selector)
             if AudioObjectAddPropertyListenerBlock(system, &address, listenerQueue, block) == noErr {
                 state.systemListeners.append((selector, block))
@@ -303,17 +311,26 @@ public final class SystemAudioTap: SystemAudioSource {
     private var isRunning: Bool { state.withLock { $0.running } }
 
     private func drainPass() {
-        let changed = signal.changes.exchange(0, ordering: .sequentiallyConsistent)
-        var events: [SystemAudioEvent] = []
-        var chunks: [TimedChunk] = []
         state.withLock { state in
-            guard state.running else { return }
+            guard state.running, let recording = state.recording else { return }
+            let changed = recording.changes.exchange(0, ordering: .sequentiallyConsistent)
+            var events: [SystemAudioEvent] = []
+            var chunks: [TimedChunk] = []
+            defer {
+                // Serialize publication with stop, so the stop tail cannot overtake an earlier drained batch.
+                for chunk in chunks { recording.sender.chunks.yield(chunk) }
+                for event in events { recording.sender.events.yield(event) }
+                if !state.running {
+                    recording.sender.finish()
+                    state.recording = nil
+                }
+            }
             if changed & Change.service.rawValue != 0 {
-                rebuild(&state, reason: .service, events: &events, chunks: &chunks)
+                rebuild(&state, recording: recording, reason: .service, events: &events, chunks: &chunks)
             } else if changed & Change.output.rawValue != 0 {
-                rebuild(&state, reason: .output, events: &events, chunks: &chunks)
+                rebuild(&state, recording: recording, reason: .output, events: &events, chunks: &chunks)
             } else if changed & Change.format.rawValue != 0 {
-                rebuild(&state, reason: .format, events: &events, chunks: &chunks)
+                rebuild(&state, recording: recording, reason: .format, events: &events, chunks: &chunks)
             }
             guard state.running else { return }
             if drain(&state, chunks: &chunks) > 0 { state.watchdog.cycle(at: now()) }
@@ -322,16 +339,14 @@ public final class SystemAudioTap: SystemAudioSource {
                 break
             case .rebuild:
                 HaloLog.app.notice("meeting tap stall")
-                rebuild(&state, reason: .stalled, events: &events, chunks: &chunks)
+                rebuild(&state, recording: recording, reason: .stalled, events: &events, chunks: &chunks)
             case .unavailable:
                 HaloLog.app.notice("meeting tap stall")
                 events.append(.unavailable)
-                halt(&state)
+                halt(&state, chunks: &chunks)
                 removeSystemListeners(&state)
             }
         }
-        for chunk in chunks { chunkContinuation.yield(chunk) }
-        for event in events { eventContinuation.yield(event) }
     }
 
     /// Reads every staged cycle, converts it to 16 kHz and collects 100 ms chunks. Returns the cycles read.
@@ -397,7 +412,7 @@ public final class SystemAudioTap: SystemAudioSource {
     /// Tears the tap down and builds it again on the current default output; the next chunk is a discontinuity. A
     /// failed build stops the source and reports it unavailable.
     private func rebuild(
-        _ state: inout State, reason: SystemAudioRebuildReason, events: inout [SystemAudioEvent],
+        _ state: inout State, recording: Recording, reason: SystemAudioRebuildReason, events: inout [SystemAudioEvent],
         chunks: inout [TimedChunk]
     ) {
         HaloLog.app.notice("meeting tap rebuild reason=\(reason.rawValue, privacy: .public)")
@@ -409,7 +424,7 @@ public final class SystemAudioTap: SystemAudioSource {
         state.overrunsSeen = 0
         state.discontinuityNext = true
         do {
-            state.parts = try build()
+            state.parts = try build(recording)
             state.watchdog.cycle(at: now())
             events.append(.rebuilt(reason))
         } catch {
@@ -421,12 +436,13 @@ public final class SystemAudioTap: SystemAudioSource {
     }
 
     /// Stops the IO, emits what is staged and tears the tap down.
-    private func halt(_ state: inout State) {
-        var chunks: [TimedChunk] = []
+    private func halt(_ state: inout State, chunks: inout [TimedChunk]) {
+        if let parts = state.parts, let procID = parts.ioProcID {
+            AudioDeviceStop(parts.aggregateID, procID)
+        }
         _ = drain(&state, chunks: &chunks)
         flush(&state, chunks: &chunks)
-        for chunk in chunks { chunkContinuation.yield(chunk) }
-        if let parts = state.parts { tearDown(parts) }
+        if let parts = state.parts { tearDown(parts, stopIO: false) }
         state.parts = nil
         state.run = nil
         state.overrunsSeen = 0
