@@ -114,6 +114,13 @@ SUITES = {
         "HaloDataTests.ShippingRelocationTests/refusesGapInMigrationHistory()",
         "HaloDataTests.ShippingRelocationTests/refusesReorderedMigrationHistory()",
         "HaloDataTests.ShippingRelocationTests/refusesEmptyMigrationHistory()",
+        "HaloDataTests.ShippingRelocationTests/inventoriesAudioAndRecoveryWithWALWhileSkippingTransientFiles()",
+        "HaloDataTests.ShippingRelocationTests/ignoresDebugLibraryWhenProductionIsAbsent()",
+        "HaloDataTests.ShippingRelocationTests/refusesIncompleteProductionLibrary()",
+        "HaloDataTests.ShippingRelocationTests/refusesSymlinkedProductionComponents()",
+        "HaloDataTests.ShippingRelocationTests/refusesUnexpectedLibraryAndJournalNames()",
+        "HaloDataTests.ShippingRelocationTests/refusesNonregularAndLinkedItems()",
+        "HaloDataTests.ShippingRelocationTests/databaseCopyUsesTheInventoriedDirectoryAfterRename()",
     ),
     "peers": (
         "HaloCoreTests.PeerSigningPolicyTests/rejectsMalformedTeam(_:)",

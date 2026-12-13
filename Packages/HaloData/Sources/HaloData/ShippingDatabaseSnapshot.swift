@@ -6,14 +6,16 @@ import GRDB
 /// an unused stage path under a trusted, stable destination parent. This never activates storage.
 enum ShippingDatabaseSnapshot {
     static func stage(
-        from source: URL, in directory: URL, key: Data, afterCopy: () throws -> Void = {}
+        from source: ShippingRelocationSource, in directory: URL, key: Data, afterCopy: () throws -> Void = {}
     ) throws -> URL {
         // mkdir with no intermediate creation also refuses an existing stage or symlink.
         guard mkdir(directory.path, 0o700) == 0 else { throw StoreError.fileSystem }
         let snapshot = directory.appending(path: "halo.db")
         do {
-            try copyFile(from: source, to: snapshot, optional: false)
-            try copyFile(from: wal(for: source), to: wal(for: snapshot), optional: true)
+            try copyFile(from: source.openDatabaseFile("halo.db"), to: snapshot)
+            if source.files.contains("halo.db-wal") {
+                try copyFile(from: source.openDatabaseFile("halo.db-wal"), to: directory.appending(path: "halo.db-wal"))
+            }
             // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
             try afterCopy()
             try verifyAndConsolidate(snapshot, key: key)
@@ -24,17 +26,7 @@ enum ShippingDatabaseSnapshot {
         }
     }
 
-    private static func wal(for database: URL) -> URL {
-        URL(filePath: database.path + "-wal")
-    }
-
-    private static func copyFile(from source: URL, to destination: URL, optional: Bool) throws {
-        let fd = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        if fd < 0, optional, errno == ENOENT { return }
-        guard fd >= 0 else { throw StoreError.fileSystem }
-        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw StoreError.fileSystem }
+    private static func copyFile(from input: FileHandle, to destination: URL) throws {
         let outputFD = open(destination.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard outputFD >= 0 else { throw StoreError.fileSystem }
         let output = FileHandle(fileDescriptor: outputFD, closeOnDealloc: true)

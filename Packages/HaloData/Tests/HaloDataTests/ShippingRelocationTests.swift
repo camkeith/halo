@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GRDB
 import Testing
@@ -5,12 +6,18 @@ import Testing
 @testable import HaloData
 
 @Suite struct ShippingRelocationTests {
+    private static let productionID = "io.github.camkeith.halo"
     private struct Stop: Error {}
+
+    private func relocationSource(_ fixture: StoreFixture) throws -> ShippingRelocationSource {
+        let source = try ShippingRelocationSource.open(in: fixture.support)
+        return try #require(source)
+    }
 
     @Test func snapshotKeepsCommittedWALRowsWithoutChangingSource() async throws {
         try await withCommittedWAL { fixture, key, id, stage in
             let before = try sourceState(fixture.root)
-            let snapshot = try ShippingDatabaseSnapshot.stage(from: fixture.databaseURL, in: stage, key: key)
+            let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
             #expect(snapshot == stage.appending(path: "halo.db"))
             #expect(mode(of: stage) == 0o700)
             #expect(mode(of: snapshot) == 0o600)
@@ -30,14 +37,14 @@ import Testing
         try await withCommittedWAL { fixture, key, _, stage in
             let before = try sourceState(fixture.root)
             #expect(throws: Stop.self) {
-                try ShippingDatabaseSnapshot.stage(from: fixture.databaseURL, in: stage, key: key) {
+                try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key) {
                     #expect(fileSize(stage.appending(path: "halo.db-wal")) > 32)
                     throw Stop()
                 }
             }
             #expect(!FileManager.default.fileExists(atPath: stage.path))
             #expect(try sourceState(fixture.root) == before)
-            let snapshot = try ShippingDatabaseSnapshot.stage(from: fixture.databaseURL, in: stage, key: key)
+            let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
             #expect(FileManager.default.fileExists(atPath: snapshot.path))
             #expect(try sourceState(fixture.root) == before)
         }
@@ -49,7 +56,7 @@ import Testing
             let wrongKey = Data(key.map { $0 ^ 0xFF })
             #expect(throws: StoreError.wrongKey) {
                 try ShippingDatabaseSnapshot.stage(
-                    from: fixture.databaseURL, in: stage, key: wrongKey)
+                    from: relocationSource(fixture), in: stage, key: wrongKey)
             }
             #expect(!FileManager.default.fileExists(atPath: stage.path))
             #expect(try sourceState(fixture.root) == before)
@@ -57,7 +64,7 @@ import Testing
     }
 
     @Test func snapshotAcceptsOlderRegisteredPrefixWithoutMigratingIt() async throws {
-        let fixture = StoreFixture()
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let store = LocalStore(root: fixture.root, keys: fixture.keys, migrationTarget: "v4-library-views")
         try await store.open()
@@ -65,7 +72,7 @@ import Testing
         await store.close()
         let before = try sourceState(fixture.root)
         let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
-        let snapshot = try ShippingDatabaseSnapshot.stage(from: fixture.databaseURL, in: stage, key: key)
+        let snapshot = try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
         let db = try connection(snapshot, key: key)
         let migrations = try await db.read {
             try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
@@ -92,7 +99,7 @@ import Testing
             try #require(fileSize(wal) > walSize)
             let before = try sourceState(fixture.root)
             #expect(throws: StoreError.cipherMismatch) {
-                try ShippingDatabaseSnapshot.stage(from: fixture.databaseURL, in: stage, key: key)
+                try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
             }
             #expect(!FileManager.default.fileExists(atPath: stage.path))
             #expect(!FileManager.default.fileExists(atPath: fixture.support.appending(path: "storage-layout-v1").path))
@@ -112,8 +119,146 @@ import Testing
         try await expectRefusal([])
     }
 
+    @Test func inventoriesAudioAndRecoveryWithWALWhileSkippingTransientFiles() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let audio = "00000000-0000-0000-0000-000000000001.haloaudio"
+            let journal = "00000000-0000-0000-0000-000000000002.haloaudio"
+            let audioPath = fixture.root.appending(path: "Audio/\(audio)")
+            let journalPath = fixture.root.appending(path: "Staging/\(journal)")
+            let export = fixture.root.appending(path: "Exports.tmp/unfinished")
+            let marker = Data([0x41, 0x42])
+            for file in [audioPath, journalPath, export] { try marker.write(to: file) }
+            let before = try sourceState(fixture.root)
+            let source = try relocationSource(fixture)
+            #expect(source.files == ["Audio/\(audio)", "Staging/\(journal)", "halo.db", "halo.db-wal", "recovery.bin"])
+            _ = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: stage.path) == ["halo.db"])
+            #expect(try sourceState(fixture.root) == before)
+            for file in [audioPath, journalPath, export] {
+                #expect(try Data(contentsOf: file) == marker)
+            }
+        }
+    }
+
+    @Test func ignoresDebugLibraryWhenProductionIsAbsent() throws {
+        let debug = StoreFixture()
+        defer { debug.remove() }
+        try makeInventoryFixture(debug)
+        let before = try sourceState(debug.root)
+        #expect(try ShippingRelocationSource.open(in: debug.support) == nil)
+        #expect(try sourceState(debug.root) == before)
+    }
+
+    @Test func refusesIncompleteProductionLibrary() throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
+        #expect(throws: StoreError.invalidPath) {
+            try ShippingRelocationSource.open(in: fixture.support)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).isEmpty)
+    }
+
+    @Test func refusesSymlinkedProductionComponents() throws {
+        for redirectParent in [true, false] {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            let target = StoreLocation.root(applicationSupport: fixture.support, bundleIdentifier: "other")
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            let file = target.appending(path: "halo.db")
+            let marker = Data([0x41])
+            try marker.write(to: file)
+            let link = redirectParent ? fixture.root.deletingLastPathComponent() : fixture.root
+            let destination = redirectParent ? target.deletingLastPathComponent() : target
+            try FileManager.default.createDirectory(
+                at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: destination)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingRelocationSource.open(in: fixture.support)
+            }
+            #expect(try Data(contentsOf: file) == marker)
+        }
+    }
+
+    @Test func refusesUnexpectedLibraryAndJournalNames() throws {
+        for path in [
+            "Attachments", "Audio/not-a-recording.haloaudio", "Staging/FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF.haloaudio",
+        ] {
+            let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+            defer { fixture.remove() }
+            try makeInventoryFixture(fixture)
+            let item = fixture.root.appending(path: path)
+            try FileManager.default.createDirectory(
+                at: item.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: item)
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingRelocationSource.open(in: fixture.support)
+            }
+            #expect(try Data(contentsOf: item).isEmpty)
+        }
+    }
+
+    @Test func refusesNonregularAndLinkedItems() throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        try makeInventoryFixture(fixture)
+        let manager = FileManager.default
+        let sidecar = fixture.root.appending(path: "halo.db-wal")
+        let marker = Data([0x41])
+        let other = fixture.support.appending(path: "other.db")
+        try marker.write(to: other)
+        try manager.linkItem(at: other, to: sidecar)
+        try expectUnsafeInventory(fixture)
+        try manager.removeItem(at: sidecar)
+        guard mkfifo(sidecar.path, 0o600) == 0 else { throw StoreError.fileSystem }
+        try expectUnsafeInventory(fixture)
+        try manager.removeItem(at: sidecar)
+        try manager.createSymbolicLink(at: sidecar, withDestinationURL: fixture.support.appending(path: "missing"))
+        try expectUnsafeInventory(fixture)
+        try manager.removeItem(at: sidecar)
+        let exports = fixture.root.appending(path: "Exports.tmp")
+        try manager.createSymbolicLink(at: exports, withDestinationURL: fixture.support)
+        try expectUnsafeInventory(fixture)
+        #expect(try Data(contentsOf: other) == marker)
+    }
+
+    @Test func databaseCopyUsesTheInventoriedDirectoryAfterRename() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.insertDictation(
+            rawText: "original library", cleanedText: nil, bundleID: nil, createdAt: Date())
+        let key = try #require(await fixture.keys.databaseKey())
+        await store.close()
+        let source = try relocationSource(fixture)
+        let original = fixture.support.appending(path: "original", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: fixture.root, to: original)
+        try makeInventoryFixture(fixture)
+        let before = try sourceState(fixture.root)
+        let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
+        let snapshot = try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key)
+        let db = try connection(snapshot, key: key)
+        let text = try await db.read {
+            try String.fetchOne($0, sql: "SELECT raw_text FROM dictation WHERE id = ?", arguments: [id])
+        }
+        #expect(text == "original library")
+        #expect(try sourceState(fixture.root) == before)
+    }
+
+    private func makeInventoryFixture(_ fixture: StoreFixture) throws {
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
+        try Data("fixture database".utf8).write(to: fixture.databaseURL)
+    }
+
+    private func expectUnsafeInventory(_ fixture: StoreFixture) throws {
+        #expect(throws: StoreError.invalidPath) {
+            try ShippingRelocationSource.open(in: fixture.support)
+        }
+    }
+
     private func expectRefusal(_ identifiers: [String]) async throws {
-        let fixture = StoreFixture()
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.open()
@@ -130,7 +275,7 @@ import Testing
         let before = try sourceState(fixture.root)
         let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
         #expect(throws: StoreError.cipherMismatch) {
-            try ShippingDatabaseSnapshot.stage(from: fixture.databaseURL, in: stage, key: key)
+            try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
         }
         #expect(!FileManager.default.fileExists(atPath: stage.path))
         #expect(try sourceState(fixture.root) == before)
@@ -139,7 +284,7 @@ import Testing
     private func withCommittedWAL(
         _ body: (StoreFixture, Data, String, URL) throws -> Void
     ) async throws {
-        let fixture = StoreFixture()
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let store = fixture.store()
         try await store.open()
