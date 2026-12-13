@@ -475,13 +475,12 @@ class HostedLocationGateTests(unittest.TestCase):
     def report():
         suites = {
             "DistributionLaunchTests": {
-                "shippingStartupRequiresPreparation(authorized:)": ("authorized: false", "true"),
                 "liveShippingProviderRemainsUnavailable()": (),
-                "developmentEntersAppKitStartup()": (),
+                "startsWithAnOpenCommittedWriter()": (),
+                "deniesStartupWithoutCommittedWriter(denial:)": ("denial: .lockedKeys", ".missingReceipt"),
             },
             "ShippingLocationTests": {
-                "deniesStartupBeforeComposition(_:)": (".privateContainer", ".modelContainer", ".keychainLocked"),
-                "passesOnlyTheResolvedRootsAfterKeyAccessSucceeds()": (),
+                "deniesStartupBeforeStoreAdmission(denial:)": (".peerPolicy", ".privateContainer", ".modelRoot"),
             },
             "ReleaseTestHostStartupTests": {"hostedLaunchDoesNotStartLiveWork()": ()},
         }
@@ -529,7 +528,7 @@ class HostedLocationGateTests(unittest.TestCase):
                         self.assertEqual(problems(), [f"{key}: failed"])
                     case["children"] = arms
         app["name"] = "HaloLLMEngineTests"
-        self.assertEqual(len(problems()), 6)
+        self.assertEqual(len(problems()), len(release_fixtures.HOSTED_LOCATION_CASES))
 
     def test_runs_exact_selection_from_a_verified_build(self):
         with tempfile.TemporaryDirectory() as folder:

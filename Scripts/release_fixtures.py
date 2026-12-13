@@ -31,11 +31,10 @@ ENGINE_PEER_CASES = (
 XCODE_PEER_CASES = {"HaloAppTests": HOSTED_PEER_CASES, "HaloLLMEngineTests": ENGINE_PEER_CASES}
 BOOL_ARMS = {"true", "false"}
 HOSTED_LOCATION_CASES = {
-    "DistributionLaunchTests/shippingStartupRequiresPreparation(authorized:)": BOOL_ARMS,
     "DistributionLaunchTests/liveShippingProviderRemainsUnavailable()": set(),
-    "DistributionLaunchTests/developmentEntersAppKitStartup()": set(),
-    "ShippingLocationTests/deniesStartupBeforeComposition(_:)": {".privateContainer", ".modelContainer", ".keychainLocked"},
-    "ShippingLocationTests/passesOnlyTheResolvedRootsAfterKeyAccessSucceeds()": set(),
+    "DistributionLaunchTests/startsWithAnOpenCommittedWriter()": set(),
+    "DistributionLaunchTests/deniesStartupWithoutCommittedWriter(denial:)": {".lockedKeys", ".missingReceipt"},
+    "ShippingLocationTests/deniesStartupBeforeStoreAdmission(denial:)": {".peerPolicy", ".privateContainer", ".modelRoot"},
     "ReleaseTestHostStartupTests/hostedLaunchDoesNotStartLiveWork()": set(),
 }
 XCODE_LOCATION_CASES = {"HaloAppTests": HOSTED_LOCATION_CASES}
@@ -472,7 +471,7 @@ def hosted_peer_statuses(report):
 
 def hosted_location_statuses(report):
     return hosted_case_statuses(report, XCODE_LOCATION_CASES, HOSTED_LOCATION_CASES.__getitem__,
-                                ("authorized: ", "denial: "))
+                                ("denial: ",))
 
 
 def hosted_case_statuses(report, cases_by_bundle, arms_for, argument_prefixes):

@@ -2,96 +2,185 @@ import Foundation
 import Testing
 
 @testable import Halo
+@testable import HaloCore
+@testable import HaloData
 
 @Suite @MainActor struct DistributionLaunchTests {
-    @Test(arguments: [false, true]) func shippingStartupRequiresPreparation(authorized: Bool) {
-        var events: [String] = []
-        let launch = AppLaunch.distribution {
-            events.append("prepare")
-            guard authorized else { return .unavailable }
-            return .ready { events += ["library", "models", "capture", "network"] }
-        }
-
-        #expect(launch.run() == authorized)
-        #expect(events == (authorized ? ["prepare", "library", "models", "capture", "network"] : ["prepare"]))
+    enum Denial: CaseIterable {
+        case lockedKeys, missingReceipt
     }
 
-    @Test func liveShippingProviderRemainsUnavailable() {
-        #expect(!AppLaunch.distribution(prepare: AppLaunch.prepareShipping).run())
+    @Test func liveShippingProviderRemainsUnavailable() async {
+        #expect(!(await AppLaunch.runShipping()))
     }
 
-    @Test func developmentEntersAppKitStartup() {
+    @Test func startsWithAnOpenCommittedWriter() async throws {
+        let support = Self.temporarySupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let fixture = try await Self.makeCommittedLibrary(in: support)
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCD123456"))
+        let modelRoot = support.appending(path: "Models", directoryHint: .isDirectory)
         var startupCalls = 0
-        let launch = AppLaunch.development { startupCalls += 1 }
+        var startupStore: LocalStore?
+        var newNote: String?
 
-        #expect(launch.run())
+        let didStart = await AppLaunch.runShipping(
+            composition: .init(
+                privateContainer: { fixture.destination },
+                modelRoot: { modelRoot },
+                openCommittedStore: { try await fixture.open(in: $0) },
+                start: { startup in
+                    startupCalls += 1
+                    startupStore = startup.store
+                    #expect(startup.store.storageDirectory.path == fixture.library.path)
+                    #expect(startup.modelRoot == modelRoot)
+                    #expect(startup.peerPolicy.appRequirement == policy.appRequirement)
+                    #expect(throws: POSIXError(.EWOULDBLOCK)) { _ = try ShippingLibraryLease.open(at: fixture.library) }
+                    do {
+                        #expect(try await startup.store.noteBody(id: fixture.noteID) == "Preserved note")
+                        newNote = try await startup.store.insertNote(
+                            title: "Startup write", body: "Written with the admitted lease", createdAt: .now)
+                    } catch {
+                        Issue.record(error)
+                    }
+                }),
+            resolvePeerPolicy: { policy })
+
+        #expect(didStart)
         #expect(startupCalls == 1)
+        let store = try #require(startupStore)
+        await store.close()
+        _ = try ShippingLibraryLease.open(at: fixture.library)
+        let note = try #require(newNote)
+        let reopened = try await fixture.open(in: fixture.destination)
+        let savedBody = try? await reopened.noteBody(id: note)
+        await reopened.close()
+        #expect(savedBody == "Written with the admitted lease")
+    }
+
+    @Test(arguments: Denial.allCases) func deniesStartupWithoutCommittedWriter(denial: Denial) async throws {
+        let support = Self.temporarySupport()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let fixture = try await Self.makeCommittedLibrary(in: support)
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCD123456"))
+        let receipt = fixture.destination.appending(path: ShippingActivationReceipt.name)
+        let database = fixture.library.appending(path: "halo.db")
+        let originalDatabase = try Data(contentsOf: database)
+        let originalReceipt = try Data(contentsOf: receipt)
+        let modelRoot = support.appending(path: "Models", directoryHint: .isDirectory)
+        switch denial {
+        case .lockedKeys: try fixture.authority.setLocked(true)
+        case .missingReceipt: try FileManager.default.removeItem(at: receipt)
+        }
+        var openCalls = 0
+
+        let didStart = await AppLaunch.runShipping(
+            composition: .init(
+                privateContainer: { fixture.destination },
+                modelRoot: { modelRoot },
+                openCommittedStore: { destination in
+                    openCalls += 1
+                    return try await fixture.open(in: destination)
+                },
+                start: { _ in Issue.record("Startup ran without an admitted writer") }),
+            resolvePeerPolicy: { policy })
+
+        #expect(!didStart)
+        #expect(openCalls == 1)
+        #expect(try Data(contentsOf: database) == originalDatabase)
+        switch denial {
+        case .lockedKeys: #expect(try Data(contentsOf: receipt) == originalReceipt)
+        case .missingReceipt: #expect(!FileManager.default.fileExists(atPath: receipt.path))
+        }
+        _ = try ShippingLibraryLease.open(at: fixture.library)
+    }
+
+    private struct CommittedLibrary: Sendable {
+        let destination: URL
+        let library: URL
+        let noteID: String
+        let authority: ShippingKeyPairAuthority
+        let access: ShippingKeyPairAuthority.Access
+
+        func open(in container: URL) async throws -> LocalStore {
+            try await ShippingStagingWorkspace.openCommittedStore(in: container, access: access, includesAsk: false)
+        }
+    }
+
+    private static func temporarySupport() -> URL {
+        FileManager.default.temporaryDirectory.appending(
+            path: "halo-distribution-startup-\(UUID().uuidString)", directoryHint: .isDirectory)
+    }
+
+    private nonisolated static func makeCommittedLibrary(in support: URL) async throws -> CommittedLibrary {
+        let manager = FileManager.default
+        let root = StoreLocation.root(applicationSupport: support, bundleIdentifier: "io.github.camkeith.halo")
+        let keys = MemoryKeyStore()
+        let source = LocalStore(root: root, keys: keys)
+        try await source.open()
+        let note: String
+        do {
+            note = try await source.insertNote(title: "Fixture", body: "Preserved note", createdAt: .now)
+        } catch {
+            await source.close()
+            throw error
+        }
+        await source.close()
+        let pair = try ShippingKeyPairAuthority.Pair(
+            database: #require(await keys.databaseKey()), audio: #require(await keys.audioKey()))
+        let authority = ShippingKeyPairAuthority()
+        try authority.replace { pair }
+        let access = try authority.access()
+        let destination = support.appending(path: "relocation-destination", directoryHint: .isDirectory)
+        let workspace = destination.appending(path: "relocation-workspace", directoryHint: .isDirectory)
+        for directory in [destination, workspace] {
+            try manager.createDirectory(
+                at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        let relocation = try #require(try ShippingRelocationSource.open(in: support))
+        _ = try ShippingStagingWorkspace.stage(from: relocation, in: workspace, key: pair.database)
+        let database = try await ShippingStagingWorkspace.activate(
+            in: destination, access: access, recoverySecret: { await keys.recoverySecret() }, source: { relocation })
+        try manager.moveItem(at: root, to: support.appending(path: "retired-fixture-source"))
+        return CommittedLibrary(
+            destination: destination, library: database.deletingLastPathComponent(), noteID: note,
+            authority: authority, access: access)
     }
 }
 
 @Suite @MainActor struct ShippingLocationTests {
     enum Denial: CaseIterable {
-        case privateContainer, modelContainer, keychainLocked
+        case peerPolicy, privateContainer, modelRoot
     }
 
-    enum KeychainFailure: Error {
-        case locked
-    }
-
-    private let libraryRoot = URL(filePath: "/fixture/private/HaloData.noindex", directoryHint: .isDirectory)
-    private let modelRoot = URL(filePath: "/fixture/model-group/Models", directoryHint: .isDirectory)
-
-    @Test(arguments: Denial.allCases) func deniesStartupBeforeComposition(_ denial: Denial) {
+    @Test(arguments: Denial.allCases) func deniesStartupBeforeStoreAdmission(denial: Denial) async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCD123456"))
         var lookups: [Denial] = []
-        let launch = AppLaunch.distribution {
-            AppLaunch.prepareShipping(
-                access: .init(
-                    libraryRoot: {
-                        lookups.append(.privateContainer)
-                        return denial == .privateContainer ? nil : libraryRoot
-                    },
-                    modelRoot: {
-                        lookups.append(.modelContainer)
-                        return denial == .modelContainer ? nil : modelRoot
-                    },
-                    checkLibraryKeyAccess: {
-                        lookups.append(.keychainLocked)
-                        throw KeychainFailure.locked
-                    }
-                )
-            ) { _ in
-                Issue.record("Denied protected access must not construct interim roots or writers")
-                return .ready { Issue.record("Denied protected access must not start writers") }
-            }
-        }
+        let didStart = await AppLaunch.runShipping(
+            composition: .init(
+                privateContainer: {
+                    lookups.append(.privateContainer)
+                    return denial == .privateContainer ? nil : URL(filePath: "/fixture/private")
+                },
+                modelRoot: {
+                    lookups.append(.modelRoot)
+                    return nil
+                },
+                openCommittedStore: { _ in
+                    Issue.record("Store opener ran before resolving peer policy and roots")
+                    throw StoreError.invalidPath
+                },
+                start: { _ in Issue.record("Startup ran before resolving peer policy and roots") }),
+            resolvePeerPolicy: {
+                lookups.append(.peerPolicy)
+                return denial == .peerPolicy ? nil : policy
+            })
 
-        #expect(!launch.run())
+        #expect(!didStart)
         switch denial {
-        case .privateContainer: #expect(lookups == [.privateContainer])
-        case .modelContainer: #expect(lookups == [.privateContainer, .modelContainer])
-        case .keychainLocked: #expect(lookups == [.privateContainer, .modelContainer, .keychainLocked])
+        case .peerPolicy: #expect(lookups == [.peerPolicy])
+        case .privateContainer: #expect(lookups == [.peerPolicy, .privateContainer])
+        case .modelRoot: #expect(lookups == [.peerPolicy, .privateContainer, .modelRoot])
         }
-    }
-
-    @Test func passesOnlyTheResolvedRootsAfterKeyAccessSucceeds() {
-        var keyAccessChecked = false
-        var didStart = false
-        let launch = AppLaunch.distribution {
-            AppLaunch.prepareShipping(
-                access: .init(
-                    libraryRoot: { libraryRoot },
-                    modelRoot: { modelRoot },
-                    checkLibraryKeyAccess: { keyAccessChecked = true }
-                )
-            ) { storage in
-                #expect(keyAccessChecked)
-                #expect(storage.libraryRoot == libraryRoot)
-                #expect(storage.modelRoot == modelRoot)
-                return .ready { didStart = true }
-            }
-        }
-
-        #expect(launch.run())
-        #expect(didStart)
     }
 }
