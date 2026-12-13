@@ -1294,7 +1294,13 @@ import Testing
         #expect(harness.installer.installed.count == ModelRegistry.onboarding.count + 1)
     }
 
-    @Test func voiceOverConflictKeepsAccessiblePracticeAndLetsTheUserChooseAnotherKey() async throws {
+    @Test(arguments: [
+        (key: DictationSettingsViewState.Key.rightOption, instruction: "Hold Right Option"),
+        (key: DictationSettingsViewState.Key.rightCommand, instruction: "Hold Right Command"),
+    ])
+    func voiceOverConflictKeepsAccessiblePracticeAndLetsTheUserChooseAnotherKey(
+        replacement: (key: DictationSettingsViewState.Key, instruction: String)
+    ) async throws {
         let harness = Harness(
             step: .tryIt, configure: { $0.trusted = true },
             prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) },
@@ -1321,11 +1327,11 @@ import Testing
         #expect(harness.model.state.currentStep == .shortcuts)
         #expect(try #require(harness.model.state.shortcuts).keyConflict == .voiceOver)
         #expect(harness.settings.key == .controlOption)
-        harness.model.actions.shortcuts.chooseKey(.rightOption)
+        harness.model.actions.shortcuts.chooseKey(replacement.key)
         harness.model.actions.primary()
-        #expect(harness.settings.key == .rightOption)
+        #expect(harness.settings.key.rawValue == replacement.key.rawValue)
         #expect(harness.model.state.currentStep == .anywhere)
-        #expect(harness.model.state.paragraph?.contains("Hold Right Option") == true)
+        #expect(harness.model.state.paragraph?.contains(replacement.instruction) == true)
     }
 
     // MARK: Language and suspension (add-dictation D12, task 11.3)
