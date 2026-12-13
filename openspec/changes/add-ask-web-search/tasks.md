@@ -96,3 +96,7 @@ Signed `ab01612f` passed 26 App methods in four suites. Both mounted native host
 Signed `843770e6` passed 15 methods with zero failures or skips. All eight Main Ask and Quick Ask combinations covered successful and timed-out SearXNG and Exa responses. The transport tests asserted the 8-second request and 12-second resource timeout settings and injected `URLError.timedOut` through the URLSession delegate path. Each mounted timeout sent one request and showed the local fallback notice. Reopening the store preserved the searchable local reply and its citation, with no Web overlay.
 
 The elapsed timeout cases held an intercepted request open and shortened the request and resource timers independently. The byte-identical transport and test sources passed all ten methods in a network-free Swift package. Both elapsed cases passed three times and rejected the longer deadlines in a temporary control. Approved requests to real providers remain open.
+
+## 9. Provider rate limits
+
+- [x] 9.1 Show a provider-specific rate-limit notice on HTTP 429 and verify one request, local fallback and reopened local citations for both providers in Main Ask and Quick Ask.

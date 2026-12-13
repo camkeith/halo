@@ -57,6 +57,12 @@ Halo SHALL let the owner choose None, SearXNG or Exa in Settings. SearXNG SHALL 
 - **WHEN** the configured instance rejects JSON, Exa rejects the key, a request times out, or the selected provider has incomplete settings
 - **THEN** Halo explains the problem, keeps local Ask usable, and makes no request to another provider.
 
+#### Scenario: Provider rate limit
+
+- **WHEN** an approved Main Ask or Quick Ask search receives HTTP 429 from SearXNG or Exa
+- **THEN** Halo names the provider limiting search requests and continues with local sources
+- **AND** the local reply and its local citations survive reopening without a Web result or an automatic retry.
+
 ### Requirement: Local long-paste authoring
 
 Main Ask and Quick Ask SHALL stage a Pasted text card when plain-text paste exceeds 1,000 characters or 20 lines. Ordinary paste SHALL retain its existing behavior. Long-paste authoring SHALL preserve the composer text and caret and issue zero provider requests or store writes before a separate send. Cards SHALL share the existing attachment count and byte limits.

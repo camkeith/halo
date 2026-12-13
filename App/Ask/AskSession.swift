@@ -392,6 +392,10 @@ import Observation
         guard webRun?.versionID == versionID, webConfigurationRevision == revision else { return }
         #if DEBUG
             if case .rejected(let status) = error as? AskWebHTTPTransport.Failure {
+                if status == 429 {
+                    notice = "\(provider) is limiting search requests. Continuing with local sources."
+                    return
+                }
                 if provider == "Exa" && (status == 401 || status == 403) {
                     notice = "Exa couldn’t authenticate this search. Check the API key in Settings."
                     return

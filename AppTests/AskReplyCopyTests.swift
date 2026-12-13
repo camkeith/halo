@@ -130,13 +130,13 @@ import Testing
             }
         }
 
-        enum ProviderHTTPOutcome: String, Sendable { case results, timeout }
+        enum ProviderHTTPOutcome: String, Sendable { case results, timeout, rateLimited }
 
         @Test(
             .timeLimit(.minutes(1)), arguments: [false, true],
             [
                 (AskWebProviderSettings.Provider.searxng, ProviderHTTPOutcome.results), (.exa, .results),
-                (.searxng, .timeout), (.exa, .timeout),
+                (.searxng, .timeout), (.exa, .timeout), (.searxng, .rateLimited), (.exa, .rateLimited),
             ]
         )
         func approvedSavedProvidersUseHTTPInBothHosts(
@@ -160,7 +160,7 @@ import Testing
             let prepared = Mutex<[URLRequest]>([])
             let egress = ModelEgressSettings(defaults: defaults).policy
             let localAnswer = "privatefallbackcanary [1]"
-            let service = WebAnswerService(answer: outcome == .timeout ? localAnswer : WebAnswerService.answer)
+            let service = WebAnswerService(answer: outcome == .results ? WebAnswerService.answer : localAnswer)
             let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
             let configuration = AskLiveWebConfiguration(
                 runner: runner, egress: egress, openSettings: {}, openCitation: { _ in })
@@ -194,7 +194,7 @@ import Testing
             let privateAttachment = "privateattachmentcanary"
             let privateExcerpt = "privatefallbackevidence"
             let localDictation: String?
-            if outcome == .timeout {
+            if outcome != .results {
                 localDictation = try await fixture.store.insertDictation(
                     rawText: "\(privateQuestion) \(privateExcerpt)", cleanedText: nil, bundleID: nil, createdAt: .now)
             } else {
@@ -257,8 +257,12 @@ import Testing
             let reopened = try await fixture.reopened()
             let stored = try #require(try await reopened.conversation(id: id)?.selectedPath().first)
             let details = try #require(try await reopened.replyDetails(conversationID: id)[stored.id])
-            if outcome == .timeout {
-                #expect(session.notice == "Public search timed out. Continuing with local sources.")
+            if outcome != .results {
+                let notice =
+                    outcome == .rateLimited
+                    ? "\(provider.title) is limiting search requests. Continuing with local sources."
+                    : "Public search timed out. Continuing with local sources."
+                #expect(session.notice == notice)
                 #expect(webReplies.isEmpty)
                 #expect(stored.reply?.state == .done && stored.reply?.text == localAnswer)
                 #expect(stored.reply?.modelID == HardwareModelTiers.qwen4B)
@@ -305,7 +309,9 @@ import Testing
                 let probe = Self.probe.withLock { $0 }
                 probe?.requests.withLock { $0.append(request) }
                 guard let probe, let url = request.url, url == probe.endpoint,
-                    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                    let response = HTTPURLResponse(
+                        url: url, statusCode: probe.outcome == .rateLimited ? 429 : 200, httpVersion: nil,
+                        headerFields: nil)
                 else {
                     client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
                     return
