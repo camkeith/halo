@@ -234,10 +234,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""),
             settings: historySettings,
             environment: DictationsModel.Environment(
-                chord: { [weak monitor] in
+                chord: { [weak monitor] voiceOverRunning in
                     DictationsModel.chordName(
                         key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
-                        controlOption: settings.controlOption, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+                        controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
                 },
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
