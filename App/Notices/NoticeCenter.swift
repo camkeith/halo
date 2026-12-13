@@ -463,7 +463,6 @@ import QuartzCore
     /// Hands the state out: announcements once each, the bar's notice, the menu line, the tip flag and the timers.
     private func sync() {
         let announcements = queue.takeAnnouncements()
-        let now = deps.clock()
         if let personal, !queue.containsPersonalNotice(personal.id) { self.personal = nil }
         toast?.setNotice(queue.visible, center: self)
         for announcement in announcements { deps.announce(announcement) }
@@ -476,7 +475,7 @@ import QuartzCore
         if queue.tipShown, !deps.defaults.bool(forKey: Self.tipShownKey) {
             deps.defaults.set(true, forKey: Self.tipShownKey)
         }
-        armTimer(now: now)
+        armTimer()
         armIdlePoll()
     }
 
@@ -484,15 +483,16 @@ import QuartzCore
         status?.setNoticeLine(usesToasts ? nil : queue.menuLine(at: deps.clock()), center: self)
     }
 
-    private func armTimer(now: TimeInterval) {
+    private func armTimer() {
         noticeTask?.cancel()
         noticeTask = nil
         guard let deadline = queue.nextDeadline else { return }
-        let delay = max(0, deadline - now)
-        noticeTask = Task { @MainActor [weak self, sleep = deps.sleep] in
-            try? await sleep(.seconds(delay))
+        noticeTask = Task { @MainActor [weak self, clock = deps.clock, sleep = deps.sleep] in
+            guard !Task.isCancelled else { return }
+            let remaining = deadline - clock()
+            if remaining > 0 { try? await sleep(.seconds(remaining)) }
             guard let self, !Task.isCancelled else { return }
-            let now = self.deps.clock()
+            let now = clock()
             let idleSeconds = self.queue.needsIdlePolling ? self.deps.idleSeconds() : 0
             self.queue.tick(at: now, idleSeconds: idleSeconds)
             self.changed()

@@ -201,6 +201,40 @@ import Testing
         #expect(effects.calls.isEmpty)
     }
 
+    @Test func overdueToastAdvancesTheQueueWhenTheTimerStarts() async throws {
+        let clock = TestClock()
+        let start = clock.now
+        let suite = "HaloTests.OverdueToast.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var announcements: [HaloNotice.Announcement] = []
+        let center = NoticeCenter(
+            .init(
+                clock: {
+                    let parts = start.duration(to: clock.now).components
+                    return 10 + Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+                },
+                announce: { announcements.append($0) }, idleSeconds: { 0 },
+                sleep: { try await clock.sleep(for: $0) }, defaults: defaults))
+        let toast = FakeToast()
+        center.toast = toast
+        let first = NoticeCatalog.b1()
+        let next = NoticeCatalog.d12()
+        defer {
+            center.resolve(key: next.key)
+            center.resolve(key: first.key)
+        }
+        center.post(first)
+        center.post(next)
+        try #require(toast.shown?.notice == first)
+
+        // Move past the first expiry before the main actor can start the queued timer.
+        clock.advance(by: .seconds(first.life + 1))
+        try #require(await eventually { toast.shown?.notice == next })
+
+        #expect(announcements == [first.announce, next.announce])
+    }
+
     @Test(arguments: [false, true])
     func personalToastOnlyRunsItsLiveActionOnce(confirmation: Bool) throws {
         let rig = NotchRig(clock: { 10 })
