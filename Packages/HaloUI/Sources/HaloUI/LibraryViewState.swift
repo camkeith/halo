@@ -11,6 +11,7 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
     public var kind: ItemKind
     public var folderID: String?
     public var tagIDs: [String]
+    public var hasCopyText: Bool
     public var preview: String?
     public var appName: String?
     public var audioMilliseconds: Int?
@@ -22,7 +23,8 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
 
     public init(
         id: String, title: String, createdAt: Date, kind: ItemKind = .note, folderID: String? = nil,
-        tagIDs: [String] = [], preview: String? = nil, appName: String? = nil, audioMilliseconds: Int? = nil,
+        tagIDs: [String] = [], preview: String? = nil, hasCopyText: Bool = false, appName: String? = nil,
+        audioMilliseconds: Int? = nil,
         status: DictationItemStatus = .done, outcome: DictationItemOutcome? = nil, recovered: Bool = false,
         fineness: DictationFineness? = nil
     ) {
@@ -32,6 +34,7 @@ public struct LibraryItem: Equatable, Sendable, Identifiable {
         self.kind = kind
         self.folderID = folderID
         self.tagIDs = tagIDs
+        self.hasCopyText = hasCopyText
         self.preview = preview
         self.appName = appName
         self.audioMilliseconds = audioMilliseconds

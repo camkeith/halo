@@ -618,8 +618,14 @@ private struct DictationDetailFooter: View {
                 }
             }
             if state.copy {
-                Button(state.copyTitle) { actions.copy(id) }
-                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                Button {
+                    actions.copy(id)
+                } label: {
+                    DictationCopyGlyph(copied: state.copyTitle == DictationsCopy.copied)
+                }
+                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .accessibilityLabel(state.copyTitle)
+                .help(DictationsCopy.copy)
             }
             if state.correct {
                 // ⌘E is Edit › Correct Dictation…, which opens this sheet too.

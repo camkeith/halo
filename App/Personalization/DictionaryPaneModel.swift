@@ -201,18 +201,11 @@ import Observation
         importFile(at: url)
     }
 
-    /// Reads a chosen file, refusing one over the size limit before reading it (D15).
     func importFile(at url: URL) {
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= VocabularyImport.maximumBytes else {
-            importRefusal = ImportResult.Refusal.tooLarge.message(for: .dictionary)
-            return
+        switch VocabularyImport.readFile(at: url) {
+        case .success(let data): importData(data)
+        case .failure(let reason): importRefusal = reason.message(for: .dictionary)
         }
-        guard let data = try? Data(contentsOf: url) else {
-            importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .dictionary)
-            return
-        }
-        importData(data)
     }
 
     func importData(_ data: Data) {

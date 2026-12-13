@@ -106,16 +106,10 @@ import Observation
     }
 
     func importFile(at url: URL) {
-        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size <= VocabularyImport.maximumBytes else {
-            importRefusal = ImportResult.Refusal.tooLarge.message(for: .snippets)
-            return
+        switch VocabularyImport.readFile(at: url) {
+        case .success(let data): importData(data)
+        case .failure(let reason): importRefusal = reason.message(for: .snippets)
         }
-        guard let data = try? Data(contentsOf: url) else {
-            importRefusal = ImportResult.Refusal.unsupportedFormat.message(for: .snippets)
-            return
-        }
-        importData(data)
     }
 
     func importData(_ data: Data) {
