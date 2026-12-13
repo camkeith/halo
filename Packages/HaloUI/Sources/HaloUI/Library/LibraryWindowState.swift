@@ -118,6 +118,8 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case undoUnavailable(String)
     /// Undo kept a field that changed after the change.
     case undoKeptLaterChange
+    /// An Undo or Redo write failed, possibly after another member of the group committed.
+    case revertFailed(isRedo: Bool, hasInverse: Bool)
     /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
     /// sentence says why.
     case changeNotMade(String)
@@ -127,7 +129,7 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
     public var isNotice: Bool {
         switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade: true
+        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade: true
         case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
         }
     }
@@ -607,6 +609,14 @@ public struct LibraryWindowState: Equatable, Sendable {
                 title: "Part of this change was kept",
                 message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
                 isDestructive: false)
+        case .revertFailed(let isRedo, let hasInverse):
+            let inverse = isRedo ? "Undo" : "Redo"
+            let message =
+                hasInverse
+                ? "\(inverse) is available for the steps Halo completed."
+                : "This attempt added no \(inverse) command."
+            return LibraryAlertCopy(
+                title: isRedo ? "Redo stopped" : "Undo stopped", message: message, confirm: "OK", isDestructive: false)
         case .changeNotMade(let reason):
             return LibraryAlertCopy(
                 title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)

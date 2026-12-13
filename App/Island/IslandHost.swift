@@ -12,11 +12,12 @@ final class IslandPanel: NSPanel {
 
     init(frame: NSRect) {
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         collectionBehavior = [
             .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle,
         ]
         isFloatingPanel = true
+        // AppKit resets the window level when it starts floating.
+        level = NSWindow.Level(rawValue: IslandPanelSpec.level)
         hidesOnDeactivate = false
         hasShadow = false
         isOpaque = false

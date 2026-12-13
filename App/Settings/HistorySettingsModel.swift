@@ -5,7 +5,7 @@ import HaloUI
 import Observation
 
 /// The counts the Privacy pane needs before a shorter window applies. `LocalStore` conforms; tests pass a fake.
-nonisolated protocol HistorySettingsStore: Sendable {
+nonisolated protocol HistorySettingsStore: AnyObject, Sendable {
     func dictationCount(createdBefore date: Date) async throws -> Int
     func dictationAudioCount(createdBefore date: Date) async throws -> Int
 }
@@ -17,7 +17,8 @@ extension LocalStore: HistorySettingsStore {}
 /// answers "Delete N dictations older than 7 days now?": the retention scheduler applies a written window within
 /// 500 ms, so the stored value changes only on Delete Now, and Cancel leaves the previous value in place.
 @MainActor @Observable final class HistorySettingsModel {
-    private struct Pending: Equatable {
+    private struct Pending {
+        let id = UUID()
         var keep: DictationKeep?
         var audio: DictationAudioKeep?
         /// Nil while the count is read.
@@ -25,7 +26,11 @@ extension LocalStore: HistorySettingsStore {}
     }
 
     /// The open library, or nil before it opens or when it cannot (then nothing older can be deleted).
-    var store: (any HistorySettingsStore)?
+    var store: (any HistorySettingsStore)? {
+        didSet {
+            if oldValue !== store { pending = nil }
+        }
+    }
     private var pending: Pending?
     /// True after the last Delete All Dictations failed.
     private var deleteAllFailed = false
@@ -69,8 +74,8 @@ extension LocalStore: HistorySettingsStore {}
         }
         let held = Pending(keep: keep)
         pending = held
-        let count = (try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))) ?? 0
-        guard pending == held else { return }
+        let count = try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))
+        guard let count = resolvedCount(count, for: held.id) else { return }
         guard count > 0 else {
             pending = nil
             settings.keep = keep
@@ -89,8 +94,8 @@ extension LocalStore: HistorySettingsStore {}
         }
         let held = Pending(audio: audio)
         pending = held
-        let count = (try? await store.dictationAudioCount(createdBefore: now().addingTimeInterval(-seconds))) ?? 0
-        guard pending == held else { return }
+        let count = try? await store.dictationAudioCount(createdBefore: now().addingTimeInterval(-seconds))
+        guard let count = resolvedCount(count, for: held.id) else { return }
         guard count > 0 else {
             pending = nil
             settings.audio = audio
@@ -117,8 +122,8 @@ extension LocalStore: HistorySettingsStore {}
         }
         let held = Pending(keep: keep, audio: audio)
         pending = held
-        let count = (try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))) ?? 0
-        guard pending == held else { return }
+        let count = try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))
+        guard let count = resolvedCount(count, for: held.id) else { return }
         guard count > 0 else {
             pending = nil
             settings.keep = keep
@@ -126,6 +131,13 @@ extension LocalStore: HistorySettingsStore {}
             return
         }
         pending?.question = PrivacySettingsViewState.shortenDictations(count: count, window: Self.words(keep))
+    }
+
+    /// A failed count ends only its own request. A successful zero count allows the caller to save the choice.
+    private func resolvedCount(_ count: Int?, for id: UUID) -> Int? {
+        guard pending?.id == id else { return nil }
+        if count == nil { pending = nil }
+        return count
     }
 
     /// Delete Now: writes the held choice; the retention scheduler deletes what it no longer keeps.

@@ -109,6 +109,18 @@ Import SHALL recognize an optional header row, treat two dictionary columns as a
 - **WHEN** the user imports a two-column CSV row "c thirty, calendly.com/call/30-mins"
 - **THEN** "calendly.com/call/30-mins" is an entry with the alias "c thirty"
 
+#### Scenario: An import preview is replaced or its window closes
+- **WHEN** an old Dictionary or Snippets import confirmation is handled after its preview was replaced or the Settings window closed
+- **THEN** the old action neither writes rows nor dismisses a replacement preview, and only the current preview can confirm its own rows
+
+#### Scenario: A file picker finishes after its import request is stale
+- **WHEN** a Dictionary or Snippets file picker returns after Settings closes or after a newer picker starts in the same pane
+- **THEN** the old picker cannot create or replace a preview
+
+#### Scenario: A refusal replaces an earlier refusal
+- **WHEN** an earlier import refusal is dismissed after a replacement refusal is presented, even with the same text
+- **THEN** the replacement refusal remains visible until its own dismissal
+
 ### Requirement: Every edit in the panes can be undone
 Each committed change in the Dictionary and Snippets panes SHALL register an action with the window's undo manager that undoes its change set through the journal, named by the change ("Undo Add Word", "Undo Import Words", "Undo Edit Snippet").
 

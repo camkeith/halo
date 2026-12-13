@@ -166,6 +166,21 @@ The Trash view SHALL list trashed notes, newest trash first, with the title, the
 
 The Trash view SHALL offer Restore, Delete Now and Empty Trash: Restore and Empty Trash in the toolbar (Empty Trash as a text button), and Delete Now in the row menu and on the Delete key, so no two trash glyphs sit side by side. Delete Now and Empty Trash SHALL ask for confirmation with a destructive button and SHALL state that they cannot be undone.
 
+#### Scenario: Confirm deletion from the focused list
+
+- **WHEN** the Trash list has keyboard focus and the owner presses plain backward or forward Delete with one selected note
+- **THEN** Halo opens the Delete Now confirmation for that note and waits for confirmation.
+
+#### Scenario: Preserve the active control
+
+- **WHEN** the owner presses a modified Delete shortcut, has an editor focused, has an active alert, or has no single Trash note selected
+- **THEN** the focused-list Delete handler leaves the keystroke to the existing responder and leaves Trash confirmation state alone.
+
+#### Scenario: Restore while a confirmation is open
+
+- **WHEN** another library window restores the note before the owner confirms Delete Now
+- **THEN** confirmation leaves that note and its versions in the library and refreshes the Trash view.
+
 #### Scenario: Empty Trash
 - **WHEN** Empty Trash is confirmed with four notes in Trash
 - **THEN** all four are purged, the purge scan finds none of their tokens, and Trash shows its empty state
@@ -189,3 +204,23 @@ Restore SHALL return a note to its folder when that folder exists, otherwise to 
 #### Scenario: Undo Restore
 - **WHEN** a note is restored from Trash and Edit › Undo is chosen
 - **THEN** the note is in Trash again
+
+### Requirement: Grouped Undo and Redo retain committed changes after a write failure
+
+When a write throws while the Library reverts a grouped Undo or Redo, the Library SHALL stop the group, refresh its state and report the result in a dismissible alert. The reciprocal command SHALL include only the inverses that committed. If none committed, the Library SHALL remove the empty reciprocal command.
+
+#### Scenario: A later write fails after a member commits
+
+- **WHEN** one member of a grouped Undo or Redo commits and a later member's write throws
+- **THEN** the Library shows the committed change, leaves the failed member and subsequent members untouched, and reports that the requested action stopped with the reciprocal command available
+- **AND** the reciprocal command reverts only the completed member
+
+#### Scenario: The first write fails
+
+- **WHEN** the first write of a grouped Undo or Redo throws
+- **THEN** the Library reports that the action stopped and added no reciprocal command
+
+#### Scenario: A completed member keeps a newer value
+
+- **WHEN** a member records an inverse while keeping a newer field value and a later member's write throws
+- **THEN** the Library preserves the newer value and reports the reciprocal command's availability
