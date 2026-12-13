@@ -47,7 +47,9 @@ import HaloPlatform
 
     /// Pops the menu up at `point` (global). The pop-up tracks synchronously, so this object outlives it.
     func popUp(at point: CGPoint) {
-        make().popUp(positioning: nil, at: point, in: nil)
+        _ = withExtendedLifetime(self) {
+            make().popUp(positioning: nil, at: point, in: nil)
+        }
     }
 
     @objc private func choose(_ item: NSMenuItem) {
