@@ -34,8 +34,8 @@ extension LocalStore: DictationsStore {}
 @MainActor @Observable final class DictationsModel {
     /// What the model reads from the rest of the app. Tests pass fixed values.
     struct Environment {
-        /// The active dictation chord's spoken name ("Fn", "Control and Option").
-        var chord: @MainActor () -> String = { "Fn" }
+        /// The active dictation chord's spoken name for the current VoiceOver state.
+        var chord: @MainActor (Bool) -> String = { _ in "Fn" }
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
@@ -278,6 +278,10 @@ extension LocalStore: DictationsStore {}
 
     /// The section, ready to draw.
     var state: DictationsViewState {
+        state(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+    }
+
+    func state(voiceOverRunning: Bool) -> DictationsViewState {
         let clock = environment.clock()
         let availability: DictationsAvailability =
             if !loaded { .loading } else if store == nil { .libraryLocked } else if settings.keep == .off {
@@ -286,7 +290,7 @@ extension LocalStore: DictationsStore {}
         let rows = summaries.map(rowInput)
         return DictationsViewState.build(
             rows: rows, selection: selection, detail: record.map(detailInput), availability: availability,
-            chord: environment.chord(),
+            chord: environment.chord(voiceOverRunning),
             keepWindow: settings.keep.seconds == nil ? nil : settings.keep.title,
             showFineness: settings.showFineness, clock: clock, copiedID: copiedID, copiedIDs: copiedIDs)
     }
@@ -921,13 +925,9 @@ extension LocalStore: DictationsStore {}
         "\(language ?? "")|\(engine ?? "")"
     }
 
-    /// The chord the empty state names, by onboarding's rule: Fn when the Globe key is free, Control and Option
-    /// otherwise; a remapped key by its own name.
-    nonisolated static func chordName(key: DictationKey, globeFree: Bool) -> String {
-        switch key {
-        case .fn: globeFree ? "Fn" : "Control and Option"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        }
+    nonisolated static func chordName(
+        key: DictationKey, globeFree: Bool, controlOption: Bool, voiceOverRunning: Bool
+    ) -> String {
+        key == .fn && !globeFree && controlOption && !voiceOverRunning ? "Control and Option" : key.displayName
     }
 }
