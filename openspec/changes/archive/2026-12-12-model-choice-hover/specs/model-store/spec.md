@@ -1,3 +1,7 @@
+## Purpose
+
+Defines pointer feedback and selection behavior for downloadable model rows in onboarding and Settings.
+
 ## ADDED Requirements
 
 ### Requirement: Hover feedback for model selection
