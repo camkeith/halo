@@ -15,13 +15,13 @@ import Observation
     /// Meetings whose pass asked for echo removal while the canceller was not installed (D10).
     private(set) var echoNotRemoved: Set<String> = []
 
-    /// Called on the main actor after each pass with the meeting id and whether the final transcript was written.
+    /// Reports the result when a meeting has no replacement pass waiting.
     @ObservationIgnored var onFinished: (@MainActor (String, Bool) -> Void)?
     @ObservationIgnored private let store: any MeetingStore
     @ObservationIgnored private let speech: any MeetingSpeech
     @ObservationIgnored private var queue: [String] = []
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var waiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
+    @ObservationIgnored private var task: Task<Bool, Never>?
+    @ObservationIgnored private var queuedWaiters: [String: [CheckedContinuation<Bool, Never>]] = [:]
 
     init(store: any MeetingStore, speech: any MeetingSpeech) {
         self.store = store
@@ -33,7 +33,8 @@ import Observation
 
     /// Queues `id` once; the pass starts when the ones before it end.
     func enqueue(_ id: String) {
-        guard running != id, !queue.contains(id) else { return }
+        if running == id, task?.isCancelled == false { return }
+        guard !queue.contains(id) else { return }
         queue.append(id)
         pump()
     }
@@ -41,7 +42,8 @@ import Observation
     /// Queues `id` and returns when its pass ends: true when the final transcript was written.
     func finished(_ id: String) async -> Bool {
         enqueue(id)
-        return await withCheckedContinuation { waiters[id, default: []].append($0) }
+        if running == id, let task, !task.isCancelled { return await task.value }
+        return await withCheckedContinuation { queuedWaiters[id, default: []].append($0) }
     }
 
     /// Drops a queued pass and stops a running one (the meeting resumed recording, or was deleted).
@@ -49,25 +51,26 @@ import Observation
         if running == id { task?.cancel() }
         guard queue.contains(id) else { return }
         queue.removeAll { $0 == id }
-        resumeWaiters(id, written: false)
-    }
-
-    private func resumeWaiters(_ id: String, written: Bool) {
-        for waiter in waiters.removeValue(forKey: id) ?? [] { waiter.resume(returning: written) }
+        for waiter in queuedWaiters.removeValue(forKey: id) ?? [] { waiter.resume(returning: false) }
     }
 
     private func pump() {
         guard task == nil, !queue.isEmpty else { return }
         let id = queue.removeFirst()
+        let waiters = queuedWaiters.removeValue(forKey: id) ?? []
         running = id
         task = Task { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                for waiter in waiters { waiter.resume(returning: false) }
+                return false
+            }
             let written = await self.run(id)
             self.running = nil
             self.task = nil
-            self.onFinished?(id, written)
-            self.resumeWaiters(id, written: written)
+            if !self.queue.contains(id) { self.onFinished?(id, written) }
+            for waiter in waiters { waiter.resume(returning: written) }
             self.pump()
+            return written
         }
     }
 

@@ -388,6 +388,45 @@ import Testing
         #expect(try await rig.meeting(id)?.state == .done)
     }
 
+    /// Resume cancels the running final pass; a microphone that cannot restart queues a new pass behind the
+    /// cancelled one, and only the replacement's result is published.
+    @Test func aFailedMicrophoneRestartQueuesAFinalPassBehindTheCancelledPass() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        let id = try await startManual(rig)
+        let mic = try #require(rig.mics.first)
+        mic.yield(TimedChunk(samples: Array(repeating: 0.25, count: 32_000), hostTime: rig.host.value))
+        try #require(await rig.until { rig.coordinator.level > MicrophoneCapture.floor })
+        await rig.tick(2)
+        rig.speech.holdRepass()
+        defer { rig.speech.releaseRepass() }
+        await rig.coordinator.stop(reason: .silence)
+        try #require(await rig.until { rig.speech.heldRepasses == 1 })
+
+        let pass = rig.coordinator.postPass
+        let didFinish = pass.onFinished
+        var published: [Bool] = []
+        pass.onFinished = { meetingID, written in
+            published.append(written)
+            didFinish?(meetingID, written)
+        }
+        let original = Task.immediate { await pass.finished(id) }
+        rig.micFails = true
+        rig.advanceDate(1)
+        await rig.coordinator.resume()
+        #expect(rig.coordinator.currentMeetingID == nil)
+        let replacement = Task.immediate { await pass.finished(id) }
+        let sameReplacement = Task.immediate { await pass.finished(id) }
+
+        rig.speech.releaseRepass()
+        #expect(await original.value == false)
+        #expect(await replacement.value)
+        #expect(await sameReplacement.value)
+        #expect(published == [true])
+        #expect(try await rig.meeting(id)?.state == .done)
+        #expect(rig.speech.snapshot.begins.filter { $0.kind == .meetingRepass }.count == 2)
+    }
+
     @Test func everyStopNoticeHasItsTextAndActions() {
         let cases: [(MeetingNotice, String, [MeetingNoticeAction])] = [
             (.stopped(.callEnded, nobodySpoke: false), "Recording stopped: the call ended.", [.resume]),
