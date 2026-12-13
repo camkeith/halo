@@ -205,9 +205,11 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 - **WHEN** a plan sets `variant` to `split2` and a clip is 22 s long
 - **THEN** the clip is cut once at the centre of the quietest 200 ms window between 7 s and 15 s and transcribed as two batch sessions joined with a space, while clips of 15 s or less run as in the default variant
 
-#### Scenario: Product code untouched
-- **WHEN** the change's diff against `develop` is listed for `App`, `Services`, `Packages/*/Sources` and `project.yml`
-- **THEN** it lists nothing
+#### Scenario: Latency harness source confinement
+- **WHEN** the change's diff against the current `develop` base is listed for `App`, `Services`, all package source files and `project.yml`
+- **THEN** it lists exactly `App/SpeechDebugTrigger.swift` and `AccessibilityClient.swift`, `DebugScratchDocument.swift` and `TextInserter.swift` under `Packages/HaloPlatform/Sources/HaloPlatform/Insertion/`
+- **AND** the file-transcription entry point and scratch helpers compile only with `DEBUG`, and Release compiles the shared direct AX read-back used by ordinary insertion
+- **AND** ordinary direct AX insertion still verifies a matching write, takes its configured fallback once for an unchanged field, and ends without a second write when the field changes without verification
 
 ### Requirement: End-to-end latency protocol
 `make bench-latency` SHALL measure end of speech to inserted text through Halo's speech service, cleanup and insertion into TextEdit with the add-dictation file harness for 3 s, 6 s and 10 s spoken fixtures, at least 30 trials each, SHALL end each launch by quitting the instance it started after the harness writes its output file, a timeout or interruption, and SHALL refuse to start when this build's Halo is already running.

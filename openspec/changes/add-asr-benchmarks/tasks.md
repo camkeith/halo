@@ -9,7 +9,7 @@ Conventions for every task:
 - When a script fails it exits 1, and `make` then exits 2; verifies through `make` expect 2.
 - `rg -c` counts matching lines and prints nothing on no match; the built HTML is one line per page. Count matches with `rg -o PATTERN FILE | wc -l`, and check absence with `rg -q PATTERN FILE && echo found || echo none` (expect `none`).
 - No em dashes anywhere. Commits: Conventional Commits, lowercase, under 72 characters, explicit paths only, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- This change edits no product code (`App/`, `Services/`, `Packages/*/Sources`, `project.yml`).
+- Limit source changes to the Debug latency entry point and scratch helpers and the shared AX read-back extraction listed in task 10.7.
 - A task that drives another app's window is deferred: leave it unchecked with the line `  Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.`
 
 ## 1. Preparation
@@ -178,4 +178,6 @@ Conventions for every task:
   - `git diff --name-only develop... -- . ':!Evals/asr-bench/vendor' | xargs rg -l $'\u2014'` prints nothing (no em dash in any changed file; the vendored upstream files are exempt because they must stay byte-identical);
   - `git ls-files '*.wav' '*.flac' '*.mp3' '*.aiff' '*.parquet' | wc -l` prints `0`;
   - `git diff develop... --stat` lists no file under `build/`;
-  - `git diff --name-only develop... -- App Services 'Packages/*/Sources' project.yml` prints nothing (no product code changed; `AsrBenchTests` is under `Packages/HaloML/Tests`).
+  - `git diff --name-only origin/develop...HEAD -- App Services ':(glob)Packages/*/Sources/**' project.yml` lists exactly `App/SpeechDebugTrigger.swift` and `AccessibilityClient.swift`, `DebugScratchDocument.swift` and `TextInserter.swift` under `Packages/HaloPlatform/Sources/HaloPlatform/Insertion/`.
+  - Build `HaloPlatform` with `swift build --package-path Packages/HaloPlatform -c release --target HaloPlatform` and compile `App/SpeechDebugTrigger.swift` with `swiftc -O` without defining `DEBUG`. The Release objects contain ordinary `TextInserter.insert` and omit symbols for the Debug entry point and scratch types or methods. Run `TextInserterTests` and `InsertionPlannerTests` for ordinary and scratch route behavior.
+  - At `dfdd7daa` against `dde35043`, source inspection confirmed the four-file list and Debug boundaries. The optimized app entry object and network-denied HaloPlatform Release build passed the symbol check. All 50 focused tests passed with networking denied. The ordinary cases exercise a verified direct write, one fallback for an unchanged field and no second write for a changed but unverified field.
