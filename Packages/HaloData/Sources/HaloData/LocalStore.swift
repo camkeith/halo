@@ -148,8 +148,9 @@ public actor LocalStore {
     var synchronousLevels: [Int] = []
     /// What crash recovery found at the last open.
     public internal(set) var lastRecoveryCounts = DictationRecoveryCounts(recovered: 0, empty: 0)
-    /// Meetings that the last open found journaling and set `interrupted` (add-meeting-capture D6).
-    public internal(set) var lastMeetingRecoveryCount = 0
+    /// Meetings recovered by this open, with the newest in creation order (add-meeting-capture D6).
+    public private(set) var lastMeetingRecoveryBatch: MeetingRecoveryBatch?
+    public var lastMeetingRecoveryCount: Int { lastMeetingRecoveryBatch?.count ?? 0 }
     var derivedHandlers: [any DerivedDataHandler] = []
     private var journalHandlerReady = false
     private var operationInFlight = false
@@ -195,6 +196,7 @@ public actor LocalStore {
         pool = nil
         databaseKey = nil
         audioKey = nil
+        lastMeetingRecoveryBatch = nil
     }
 
     public func close() async {
@@ -206,6 +208,7 @@ public actor LocalStore {
         pool = nil
         databaseKey = nil
         audioKey = nil
+        lastMeetingRecoveryBatch = nil
         release()
     }
 
@@ -1303,8 +1306,7 @@ public actor LocalStore {
         lastRecoveryCounts = try await recoverDictationsNow()
         let recovery = "history recovered count=\(lastRecoveryCounts.recovered) empty=\(lastRecoveryCounts.empty)"
         HaloLog.store.notice("\(recovery, privacy: .public)")
-        lastMeetingRecoveryCount = try await recoverMeetingsNow()
-        HaloLog.store.notice("meeting recovered count=\(self.lastMeetingRecoveryCount, privacy: .public)")
+        let meetingRecoveryBatch = try await recoverMeetingsNow()
         try await retainNow(at: Date())
         _ = try await thinNow(at: Date(), capBytes: nil)
         try await requireFullTruncate()
@@ -1329,6 +1331,8 @@ public actor LocalStore {
         HaloLog.store.notice("\(line, privacy: .public)")
         let vault = Self.fileVaultState()
         HaloLog.store.notice("filevault=\(vault, privacy: .public)")
+        lastMeetingRecoveryBatch = meetingRecoveryBatch
+        HaloLog.store.notice("meeting recovered count=\(self.lastMeetingRecoveryCount, privacy: .public)")
     }
 
     private func openPool(key: Data, databaseExisted: Bool) throws {

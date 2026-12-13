@@ -8,6 +8,7 @@ import HaloData
 @MainActor final class MeetingRecovery {
     private let store: any MeetingStore
     private let postPass: MeetingPostPass
+    private var announcedRecovery = false
     /// Shows the recovered notice for `count` meetings; Open selects `newestID`.
     private let announce: @MainActor (_ count: Int, _ newestID: String) -> Void
 
@@ -22,12 +23,12 @@ import HaloData
 
     /// Runs the waiting passes in creation order. Returns when they have all ended.
     func run() async {
-        let recovered = await store.lastMeetingRecoveryCount
-        let interrupted = (try? await store.meetingIDs(in: [.interrupted])) ?? []
+        let recovered = await store.lastMeetingRecoveryBatch
         let waiting = (try? await store.meetingIDs(in: [.interrupted, .processing])) ?? []
         // One at a time: each pass queues behind any the coordinator already queued.
         for id in waiting { _ = await postPass.finished(id) }
-        guard recovered > 0, let newest = interrupted.last else { return }
-        announce(recovered, newest)
+        guard !announcedRecovery, let recovered else { return }
+        announcedRecovery = true
+        announce(recovered.count, recovered.newestID)
     }
 }

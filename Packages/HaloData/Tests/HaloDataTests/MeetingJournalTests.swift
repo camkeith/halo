@@ -139,6 +139,42 @@ import Testing
         }
     }
 
+    @Test func resumeRollsBackItsStateWhenTheGapCannotBeWritten() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await startMeeting(store)
+        try await store.setMeetingState(id: id, .processing, endedAt: .now, durationMs: 1_000, autoStopReason: "sleep")
+        let stopped = try #require(try await store.meeting(id: id))
+        try await store.withWrite { db in
+            try db.execute(
+                sql: """
+                    CREATE TRIGGER reject_resume_gap BEFORE INSERT ON meeting_span
+                    WHEN NEW.reason = 'paused'
+                    BEGIN SELECT RAISE(ABORT, 'test gap failure'); END
+                    """)
+        }
+
+        await #expect(throws: DatabaseError.self) {
+            try await store.resumeMeeting(id: id, gapStartMs: 1_000, gapEndMs: 2_000)
+        }
+        let afterFailure = try #require(try await store.meeting(id: id))
+        #expect(afterFailure.state == .processing)
+        #expect(afterFailure.endedAt == stopped.endedAt)
+        #expect(afterFailure.durationMs == stopped.durationMs)
+        #expect(afterFailure.autoStopReason == stopped.autoStopReason)
+        #expect(afterFailure.spans.isEmpty)
+        #expect(try await store.meetingIDs(in: [.recording, .paused]).isEmpty)
+
+        try await store.withWrite { db in try db.execute(sql: "DROP TRIGGER reject_resume_gap") }
+        try await store.resumeMeeting(id: id, gapStartMs: 1_000, gapEndMs: 2_000)
+        let resumed = try #require(try await store.meeting(id: id))
+        #expect(resumed.state == .recording)
+        #expect(resumed.endedAt == nil && resumed.durationMs == nil && resumed.autoStopReason == nil)
+        #expect(resumed.spans == [MeetingSpan(track: nil, startMs: 1_000, endMs: 2_000, reason: .paused)])
+    }
+
     @Test func aJournalNeedsARecordingMeetingAndATrackWithNoAudioKeepsNoRecording() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -295,6 +331,7 @@ import Testing
         let again = fixture.store()
         try await again.open()
         #expect(await again.lastMeetingRecoveryCount == 0)
+        #expect(await again.lastMeetingRecoveryBatch == nil)
         #expect(try await again.meeting(id: id)?.state == .interrupted)
     }
 
@@ -328,13 +365,14 @@ import Testing
         let dictation = UUID()
         try await beginJournal(store, id: dictation)
         try await appendInChunks(store, id: dictation, samples: sineSamples(32_000))
-        let meeting = try await startMeeting(store)
+        let meetingStart = Date()
+        let meeting = try await startMeeting(store, at: meetingStart)
         try await store.beginMeetingJournal(
             id: meeting, track: .me, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
         try await appendMeetingInChunks(store, id: meeting, track: .me, samples: sineSamples(32_000))
         try await store.setMeetingState(id: meeting, .paused)
         // An empty meeting journal leaves no recording, and the meeting still recovers.
-        let empty = try await startMeeting(store)
+        let empty = try await startMeeting(store, at: meetingStart)
         try await store.beginMeetingJournal(
             id: empty, track: .others, startOffsetMs: 0, createdAt: Date(), audioExpiresAt: nil)
         await store.close()
@@ -342,7 +380,8 @@ import Testing
         let reopened = fixture.store()
         try await reopened.open()
         #expect(await reopened.lastRecoveryCounts == DictationRecoveryCounts(recovered: 1, empty: 0))
-        #expect(await reopened.lastMeetingRecoveryCount == 2)
+        let newestID = max(meeting, empty)
+        #expect(await reopened.lastMeetingRecoveryBatch == MeetingRecoveryBatch(count: 2, newestID: newestID))
         #expect(try await reopened.dictation(id: LocalStore.key(dictation))?.state == .untranscribed)
         let recovered = try #require(try await reopened.meeting(id: meeting))
         #expect(recovered.state == .interrupted)

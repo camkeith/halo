@@ -6,7 +6,7 @@ import Synchronization
 
 /// The store calls meetings make (add-meeting-capture D6). `LocalStore` conforms; tests wrap a temporary one.
 protocol MeetingStore: Sendable {
-    var lastMeetingRecoveryCount: Int { get async }
+    var lastMeetingRecoveryBatch: MeetingRecoveryBatch? { get async }
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
         calendarSeriesKey: String?, occurrenceDate: Date?
@@ -18,6 +18,7 @@ protocol MeetingStore: Sendable {
     func insertLiveSegments(
         meetingID: String, track: MeetingTrack, segments: [MeetingSegmentDraft], onSpeakers: Bool) async throws
     func addSpan(meetingID: String, _ span: MeetingSpan) async throws
+    func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws
     func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date?, durationMs: Int?, autoStopReason: String?) async throws
     func setMeetingLanguage(id: String, language: String?) async throws

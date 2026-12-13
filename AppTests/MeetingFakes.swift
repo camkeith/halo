@@ -280,12 +280,23 @@ final class GatedMeetingStore: MeetingStore {
     let base: LocalStore
     private let gate = Mutex(Gate())
     private let journalsFail = Mutex(false)
+    private let resumeFails = Mutex(false)
+    private let sleepStopWriteFails = Mutex(false)
+    private let recoveryFailures = Mutex<Int?>(nil)
     @MainActor var onCreate: (@MainActor @Sendable () -> Void)?
 
     init(_ base: LocalStore) { self.base = base }
 
     /// Every later `beginMeetingJournal` throws, as a full or failing store would.
     func failJournals() { journalsFail.withLock { $0 = true } }
+
+    func failResume() { resumeFails.withLock { $0 = true } }
+
+    func failSleepStopWrite() { sleepStopWriteFails.withLock { $0 = true } }
+
+    func failRecovery() { recoveryFailures.withLock { $0 = 0 } }
+
+    var failedRecoveries: Int { recoveryFailures.withLock { $0 ?? 0 } }
 
     func holdFinishes() { gate.withLock { $0.held = true } }
 
@@ -301,7 +312,7 @@ final class GatedMeetingStore: MeetingStore {
     /// Finishes that reached the gate while it was held.
     var heldFinishes: Int { gate.withLock { $0.arrived } }
 
-    var lastMeetingRecoveryCount: Int { get async { await base.lastMeetingRecoveryCount } }
+    var lastMeetingRecoveryBatch: MeetingRecoveryBatch? { get async { await base.lastMeetingRecoveryBatch } }
 
     func createMeeting(
         createdAt: Date, title: String?, sourceApp: String?, inPerson: Bool, language: String?,
@@ -349,9 +360,19 @@ final class GatedMeetingStore: MeetingStore {
         try await base.addSpan(meetingID: meetingID, span)
     }
 
+    func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws {
+        if resumeFails.withLock({ $0 }) { throw CocoaError(.fileWriteUnknown) }
+        try await base.resumeMeeting(id: id, gapStartMs: gapStartMs, gapEndMs: gapEndMs)
+    }
+
     func setMeetingState(
         id: String, _ state: MeetingState, endedAt: Date?, durationMs: Int?, autoStopReason: String?
     ) async throws {
+        if state == .processing, autoStopReason == MeetingStopReason.sleep.rawValue,
+            sleepStopWriteFails.withLock({ $0 })
+        {
+            throw CocoaError(.fileWriteUnknown)
+        }
         try await base.setMeetingState(
             id: id, state, endedAt: endedAt, durationMs: durationMs, autoStopReason: autoStopReason)
     }
@@ -389,7 +410,13 @@ final class GatedMeetingStore: MeetingStore {
     }
 
     func recoverMeeting(id: String) async throws -> Bool {
-        try await base.recoverMeeting(id: id)
+        let shouldFail = recoveryFailures.withLock { count in
+            guard let previous = count else { return false }
+            count = previous + 1
+            return true
+        }
+        if shouldFail { throw CocoaError(.fileWriteUnknown) }
+        return try await base.recoverMeeting(id: id)
     }
 
     func meeting(id: String) async throws -> MeetingRecord? {

@@ -27,6 +27,46 @@ import Testing
         return (try await rig.temporary.reopened(), id)
     }
 
+    /// Open selects the meeting this launch recovered, not a newer one left interrupted by an earlier launch.
+    @Test func recoveryOpensTheNewBatchEvenWhenAnOlderBatchHasANewerMeeting() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let prior = fixture.store
+        let now = Date.now
+        let recovered = try await prior.createMeeting(
+            createdAt: now.addingTimeInterval(-120), title: "Recovered from this open", sourceApp: nil,
+            inPerson: true, language: nil, calendarSeriesKey: nil, occurrenceDate: nil)
+        let interrupted = try await prior.createMeeting(
+            createdAt: now.addingTimeInterval(-60), title: "Already interrupted", sourceApp: nil,
+            inPerson: true, language: nil, calendarSeriesKey: nil, occurrenceDate: nil)
+        let processing = try await prior.createMeeting(
+            createdAt: now, title: "Already processing", sourceApp: nil,
+            inPerson: true, language: nil, calendarSeriesKey: nil, occurrenceDate: nil)
+        try await prior.setMeetingState(id: interrupted, .interrupted)
+        try await prior.setMeetingState(id: processing, .processing)
+        await prior.close()
+
+        let store = try await fixture.reopened()
+        try #require(try await store.meetingIDs(in: [.interrupted]) == [recovered, interrupted])
+        #expect(await store.lastMeetingRecoveryBatch == MeetingRecoveryBatch(count: 1, newestID: recovered))
+        let postPass = MeetingPostPass(store: store, speech: FakeMeetingSpeech())
+        var announced: [(Int, String)] = []
+        let recovery = MeetingRecovery(store: store, postPass: postPass) { count, newestID in
+            announced.append((count, newestID))
+        }
+
+        await recovery.run()
+        await recovery.run()
+
+        for id in [recovered, interrupted, processing] {
+            #expect(try await store.meeting(id: id)?.state == .done)
+        }
+        #expect(announced.count == 1)
+        #expect(announced.first?.0 == 1)
+        #expect(announced.first?.1 == recovered)
+        await store.close()
+    }
+
     @Test func aRecoveredMeetingGetsItsFinalTranscriptAndOneNotice() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }

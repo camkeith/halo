@@ -3,6 +3,12 @@ import Foundation
 import GRDB
 import HaloCore
 
+/// The meetings whose journals one successful store open recovered.
+public struct MeetingRecoveryBatch: Equatable, Sendable {
+    public let count: Int
+    public let newestID: String
+}
+
 /// A recording of a meeting track that was journaling when the app stopped.
 private struct InterruptedTrack: Sendable {
     let recordingID: String
@@ -94,16 +100,38 @@ extension LocalStore {
     public func addSpan(meetingID: String, _ span: MeetingSpan) async throws {
         try await exclusive {
             try await self.write { db in
-                try db.execute(
-                    sql: """
-                        INSERT INTO meeting_span (id, meeting_id, track, start_ms, end_ms, reason)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        Self.newID(), meetingID, span.track?.rawValue, span.startMs, span.endMs, span.reason.rawValue,
-                    ])
+                try Self.insertMeetingSpan(db, meetingID: meetingID, span)
             }
         }
+    }
+
+    /// Resumes a saved, untrashed meeting and records its gap in the same durable commit.
+    public func resumeMeeting(id: String, gapStartMs: Int, gapEndMs: Int) async throws {
+        let span = MeetingSpan(track: nil, startMs: gapStartMs, endMs: gapEndMs, reason: .paused)
+        try await exclusive {
+            try await self.durableWrite { db in
+                try db.execute(
+                    sql: """
+                        UPDATE meeting SET state = 'recording', ended_at = NULL, duration_ms = NULL,
+                          auto_stop_reason = NULL
+                        WHERE id = ? AND trashed_at IS NULL AND state NOT IN ('recording', 'paused')
+                        """,
+                    arguments: [id])
+                guard db.changesCount == 1 else { throw StoreError.invalidJournal }
+                try Self.insertMeetingSpan(db, meetingID: id, span)
+            }
+        }
+    }
+
+    private static func insertMeetingSpan(_ db: Database, meetingID: String, _ span: MeetingSpan) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO meeting_span (id, meeting_id, track, start_ms, end_ms, reason)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                Self.newID(), meetingID, span.track?.rawValue, span.startMs, span.endMs, span.reason.rawValue,
+            ])
     }
 
     /// Stores the state in a durable commit, with the end time, duration and auto-stop reason when given. Reaching
@@ -526,21 +554,25 @@ extension LocalStore {
 
     /// Every meeting left journaling at the last stop, recovered at open. One meeting's failure leaves it for the
     /// next launch and never stops the library from opening.
-    func recoverMeetingsNow() async throws -> Int {
+    func recoverMeetingsNow() async throws -> MeetingRecoveryBatch? {
         let ids = try await read { db in
             try String.fetchAll(
                 db, sql: "SELECT id FROM meeting WHERE state IN ('recording', 'paused') ORDER BY created_at, id")
         }
         var count = 0
+        var newestID: String?
         for id in ids {
             do {
-                if try await recoverMeetingNow(id: id) { count += 1 }
+                if try await recoverMeetingNow(id: id) {
+                    count += 1
+                    newestID = id
+                }
             } catch {
                 let reason = (error as? StoreError)?.reason ?? "other"
                 HaloLog.store.notice("meeting journal failed reason=\(reason, privacy: .public)")
             }
         }
-        return count
+        return newestID.map { MeetingRecoveryBatch(count: count, newestID: $0) }
     }
 
     private func recoverMeetingNow(id: String) async throws -> Bool {

@@ -650,6 +650,110 @@ import Testing
         #expect(rig.speech.snapshot.begins.contains { $0.kind == .meetingRepass })
     }
 
+    /// A wake whose recovery fails waits for the original stop, which still saves, queues the final pass and keeps
+    /// the time of the sleep for Resume's gap.
+    @Test func failedWakeRecoveryLetsTheOriginalStopFinish() async throws {
+        let rig = try await MeetingRig(gateFinishes: true)
+        defer { rig.remove() }
+        let gated = try #require(rig.gated)
+        let id = try await startCall(rig)
+        let mic = try #require(rig.mics.first)
+        let system = try #require(rig.systems.first)
+        mic.yield(TimedChunk(samples: Array(repeating: 0.25, count: 32_000), hostTime: rig.host.value))
+        try #require(await rig.until { rig.coordinator.level > MicrophoneCapture.floor })
+        let micLevel = rig.coordinator.level
+        system.yield(TimedChunk(samples: Array(repeating: 0.5, count: 32_000), hostTime: rig.host.value))
+        try #require(await rig.until { rig.coordinator.level > micLevel })
+        await rig.tick(2)
+        gated.holdFinishes()
+        defer { gated.releaseFinishes() }
+        gated.failRecovery()
+        rig.sleep.sleep()
+        try #require(await rig.until { gated.heldFinishes == 2 })
+        try #require(await eventually { rig.clock.sleepers >= 2 })
+        rig.clock.advance(by: MeetingCoordinator.sleepAcknowledgeDeadline)
+        try #require(await rig.until { rig.sleep.acknowledgements == 1 })
+
+        let sleepAt = rig.date.value
+        rig.advanceDate(600)
+        rig.sleep.wake()
+        try #require(await rig.until { gated.failedRecoveries == 1 })
+        #expect(try await rig.meeting(id)?.state == .recording)
+        #expect(!rig.notices.contains(.stopped(.sleep, nobodySpoke: false)))
+
+        gated.releaseFinishes()
+        try #require(await rig.state(id, is: .done))
+        try #require(
+            await rig.until {
+                rig.notices.contains(.stopped(.sleep, nobodySpoke: false)) && rig.coordinator.postPass.isIdle
+            })
+        let stopped = try #require(try await rig.meeting(id))
+        #expect(stopped.autoStopReason == MeetingStopReason.sleep.rawValue)
+        #expect(stopped.endedAt == sleepAt)
+        #expect(rig.speech.snapshot.begins.filter { $0.kind == .meetingRepass }.count == 2)
+        #expect(
+            rig.coordinator.resumeDeadline(for: id)
+                == rig.date.value.addingTimeInterval(MeetingCoordinator.resumeSeconds))
+        await rig.coordinator.perform(.resume)
+        let resumed = try #require(try await rig.meeting(id))
+        let gap = try #require(resumed.spans.first { $0.reason == .paused })
+        #expect(gap.endMs - gap.startMs == 600_000)
+        await stopAndSettle(rig, id)
+    }
+
+    /// The sleep stop's state write fails: the wake recovers the still-journaling row and offers Resume.
+    @Test func wakeRecoversAfterTheFinalSleepStateWriteFails() async throws {
+        let rig = try await MeetingRig(gateFinishes: true)
+        defer { rig.remove() }
+        let gated = try #require(rig.gated)
+        let id = try await startManual(rig)
+        gated.failSleepStopWrite()
+        rig.sleep.sleep()
+        try #require(await rig.until { rig.sleep.acknowledgements == 1 })
+        #expect(try await rig.meeting(id)?.state == .recording)
+        #expect(rig.coordinator.postPass.isIdle)
+
+        rig.advanceDate(600)
+        rig.sleep.wake()
+        try #require(await rig.state(id, is: .done))
+        try #require(
+            await rig.until {
+                rig.notices.contains(.stopped(.sleep, nobodySpoke: false)) && rig.coordinator.postPass.isIdle
+            })
+        #expect(
+            rig.coordinator.resumeDeadline(for: id)
+                == rig.date.value.addingTimeInterval(MeetingCoordinator.resumeSeconds))
+    }
+
+    /// Resume's state and gap commit together: a failed commit leaves the meeting stopped with its final pass.
+    @Test func failedResumeLeavesTheMeetingStoppedAndKeepsItsFinalPass() async throws {
+        let rig = try await MeetingRig(gateFinishes: true)
+        defer { rig.remove() }
+        let store = try #require(rig.gated)
+        let id = try await startManual(rig)
+        let mic = try #require(rig.mics.first)
+        mic.yield(TimedChunk(samples: Array(repeating: 0.25, count: 32_000), hostTime: rig.host.value))
+        try #require(await rig.until { rig.coordinator.level > MicrophoneCapture.floor })
+        await rig.tick(2)
+        rig.speech.holdRepass()
+        defer { rig.speech.releaseRepass() }
+        await rig.coordinator.stop(reason: .silence)
+        try #require(await rig.until { rig.speech.heldRepasses == 1 })
+        let stoppedDuration = try #require(try await rig.meeting(id)?.durationMs)
+        store.failResume()
+        rig.advanceDate(1)
+        await rig.coordinator.resume()
+        #expect(rig.coordinator.currentMeetingID == nil)
+        #expect(rig.mics.count == 1)
+        let stopped = try #require(try await rig.meeting(id))
+        #expect(stopped.state == .processing)
+        #expect(stopped.durationMs == stoppedDuration)
+        #expect(stopped.autoStopReason == MeetingStopReason.silence.rawValue)
+        #expect(!stopped.spans.contains { $0.reason == .paused })
+        rig.speech.releaseRepass()
+        #expect(await rig.state(id, is: .done))
+    }
+
     @Test func lowDiskAtStartWarnsAndRecords() async throws {
         let rig = try await MeetingRig()
         defer { rig.remove() }

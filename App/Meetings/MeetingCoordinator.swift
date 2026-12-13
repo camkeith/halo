@@ -51,11 +51,27 @@ enum MeetingStartSource: Sendable, Equatable {
         var timebase: MachTimebase
     }
 
-    /// A stopped meeting that Resume can continue for 2 minutes (D12).
+    /// A stopped meeting that Resume can continue for 2 minutes after `availableAt` (D12). The gap stored on
+    /// Resume runs from `stoppedAt`, which for a sleep stop is the sleep, not the wake.
     private struct Resumable {
         var id: String
         var stoppedAt: Date
+        var availableAt: Date
         var durationMs: Int
+    }
+
+    /// The sleep stop and wake recovery share this recording's finalization state.
+    @MainActor private final class SleepStop {
+        let recording: Live
+        let stoppedAt: Date
+        var stopTask: Task<Void, Never>?
+        var recovery: Task<Bool, Never>?
+        var finalizing = false
+
+        init(recording: Live, stoppedAt: Date) {
+            self.recording = recording
+            self.stoppedAt = stoppedAt
+        }
     }
 
     /// The meeting being recorded.
@@ -140,9 +156,7 @@ enum MeetingStartSource: Sendable, Equatable {
     @ObservationIgnored private var activeDictations: Set<UUID> = []
     @ObservationIgnored private var pendingOffer: CallCandidate?
     /// The recording a forced sleep stopped, until the wake.
-    @ObservationIgnored private var slept: Live?
-    /// Recordings whose cut-off save the wake path recovered; their own stop writes nothing more.
-    @ObservationIgnored private var wakeRecovered: Set<ObjectIdentifier> = []
+    @ObservationIgnored private var slept: SleepStop?
     @ObservationIgnored private var writes: Task<Void, Never>?
 
     init(_ dependencies: Dependencies) {
@@ -284,6 +298,10 @@ enum MeetingStartSource: Sendable, Equatable {
 
     /// Stops and saves the meeting, then queues its final pass. An automatic stop offers Resume for 2 minutes.
     func stop(reason: MeetingStopReason) async {
+        await stop(reason: reason, sleep: nil)
+    }
+
+    private func stop(reason: MeetingStopReason, sleep: SleepStop?) async {
         guard let live else { return }
         self.live = nil
         stopping = true
@@ -299,21 +317,30 @@ enum MeetingStartSource: Sendable, Equatable {
         close(live, at: end)
         dependencies.power.release()
         elapsedMilliseconds = end
-        activity = .processing(id)
+        if sleep == nil { activity = .processing(id) }
         await writes?.value
-        // The wake path recovered this meeting while the save was cut off by sleep; it owns it now.
-        guard wakeRecovered.remove(ObjectIdentifier(live)) == nil else { return }
-        let now = dependencies.now()
-        try? await dependencies.store.setMeetingState(
-            id: id, .processing, endedAt: now, durationMs: end,
-            autoStopReason: reason == .owner ? nil : reason.rawValue)
+        if let sleep {
+            // The wake path owns finalization only after it actually recovered this meeting.
+            if let recovery = sleep.recovery, await recovery.value { return }
+            sleep.finalizing = true
+            activity = .processing(id)
+        }
+        // A sleep stop keeps the time of the sleep, however late the save finishes.
+        let now = sleep?.stoppedAt ?? dependencies.now()
+        do {
+            try await dependencies.store.setMeetingState(
+                id: id, .processing, endedAt: now, durationMs: end,
+                autoStopReason: reason == .owner ? nil : reason.rawValue)
+        } catch {
+            if sleep != nil { return }  // Wake can still recover a row that did not finish saving.
+        }
         HaloLog.app.notice("meeting state=processing")
         if reason != .owner {
             HaloLog.app.notice("meeting autostop reason=\(reason.rawValue, privacy: .public)")
             // Resume would hit the same full disk or failing journal.
             resumable =
                 reason == .diskFull || reason == .saveFailed
-                ? nil : Resumable(id: id, stoppedAt: now, durationMs: end)
+                ? nil : Resumable(id: id, stoppedAt: now, availableAt: now, durationMs: end)
             noticeMeetingID = id
             // The sleep notice waits for the wake.
             if reason != .sleep { notify(.stopped(reason, nobodySpoke: !live.anySpeech)) }
@@ -357,7 +384,7 @@ enum MeetingStartSource: Sendable, Equatable {
     /// Until when Resume can continue meeting `id` after an automatic stop (D12), or nil when it cannot.
     func resumeDeadline(for id: String) -> Date? {
         guard live == nil, let resumable, resumable.id == id else { return nil }
-        return resumable.stoppedAt.addingTimeInterval(Self.resumeSeconds)
+        return resumable.availableAt.addingTimeInterval(Self.resumeSeconds)
     }
 
     /// A button on a notice this coordinator posted.
@@ -506,27 +533,24 @@ enum MeetingStartSource: Sendable, Equatable {
     /// which is stored as a `paused` span (D12).
     private func resumeStopped() async {
         let now = dependencies.now()
-        guard let stopped = resumable, now.timeIntervalSince(stopped.stoppedAt) <= Self.resumeSeconds,
+        guard let stopped = resumable, now.timeIntervalSince(stopped.availableAt) <= Self.resumeSeconds,
             !starting, !stopping
         else { return }
         // Before the first await, so a start cannot begin while the stopped meeting reopens.
         starting = true
         defer { starting = false }
         resumable = nil
-        postPass.cancel(stopped.id)
         let store = dependencies.store
         guard let record = try? await store.meeting(id: stopped.id), record.trashedAt == nil else { return }
         let gap = max(0, Int((now.timeIntervalSince(stopped.stoppedAt) * 1_000).rounded()))
         let offset = stopped.durationMs + gap
         do {
-            try await store.setMeetingState(
-                id: stopped.id, .recording, endedAt: nil, durationMs: nil, autoStopReason: nil)
-            try await store.addSpan(
-                meetingID: stopped.id,
-                MeetingSpan(track: nil, startMs: stopped.durationMs, endMs: offset, reason: .paused))
+            // The state and the gap commit together, so a failure leaves the meeting stopped with its final pass.
+            try await store.resumeMeeting(id: stopped.id, gapStartMs: stopped.durationMs, gapEndMs: offset)
         } catch {
             return
         }
+        postPass.cancel(stopped.id)
         let language = record.language.flatMap(DictationLanguage.init(rawValue:)) ?? dependencies.language()
         let tap = !record.inPerson && dependencies.settings.lastProbe == .granted
         guard
@@ -769,7 +793,8 @@ enum MeetingStartSource: Sendable, Equatable {
 
     private func systemWillSleep(_ acknowledge: @escaping @Sendable () -> Void) {
         guard let live else { return acknowledge() }
-        slept = live
+        let sleep = SleepStop(recording: live, stoppedAt: dependencies.now())
+        slept = sleep
         // The system waits up to 30 s for the acknowledgement: it goes after the save, or at the deadline.
         let once = AcknowledgeOnce(acknowledge)
         let clock = dependencies.clock
@@ -777,31 +802,48 @@ enum MeetingStartSource: Sendable, Equatable {
             try? await clock.sleep(for: Self.sleepAcknowledgeDeadline)
             once.fire()
         }
-        Task {
-            await self.stop(reason: .sleep)
+        sleep.stopTask = Task {
+            if self.live === live { await self.stop(reason: .sleep, sleep: sleep) }
             once.fire()
             deadline.cancel()
         }
     }
 
     private func systemDidWake() async {
-        guard let live = slept else { return }
-        slept = nil
-        let id = live.id
+        guard let slept else { return }
+        self.slept = nil
+        let id = slept.recording.id
         let store = dependencies.store
         let now = dependencies.now()
-        if let record = try? await store.meeting(id: id), record.state == .recording || record.state == .paused {
-            // The save was cut off by the sleep: recover the journals as a crash would, then run the final pass.
-            wakeRecovered.insert(ObjectIdentifier(live))
-            _ = try? await store.recoverMeeting(id: id)
-            let recovered = try? await store.meeting(id: id)
-            resumable = Resumable(id: id, stoppedAt: now, durationMs: recovered?.durationMs ?? 0)
-            activity = .processing(id)
+        let initial = try? await store.meeting(id: id)
+        var recovered = false
+        // The save was cut off by the sleep: recover the journals as a crash would, unless the stop is finishing.
+        if !slept.finalizing, let initial, initial.trashedAt == nil,
+            initial.state == .recording || initial.state == .paused
+        {
+            let recovery = Task { (try? await store.recoverMeeting(id: id)) == true }
+            slept.recovery = recovery
+            recovered = await recovery.value
+        }
+        if !recovered {
+            await slept.stopTask?.value
+            // The stop finished but its state write failed: the row is still journaling, so recover it now.
+            if slept.finalizing, let remaining = try? await store.meeting(id: id), remaining.trashedAt == nil,
+                remaining.state == .recording || remaining.state == .paused
+            {
+                recovered = (try? await store.recoverMeeting(id: id)) == true
+            }
+        }
+        if recovered {
+            if live == nil, !starting { activity = .processing(id) }
             postPass.enqueue(id)
         }
-        guard var stopped = resumable, stopped.id == id else { return }
-        stopped.stoppedAt = now
-        resumable = stopped
+        guard let record = try? await store.meeting(id: id), live == nil, !starting, record.trashedAt == nil,
+            record.state != .recording, record.state != .paused,
+            recovered || record.autoStopReason == MeetingStopReason.sleep.rawValue
+        else { return }
+        resumable = Resumable(
+            id: id, stoppedAt: min(slept.stoppedAt, now), availableAt: now, durationMs: record.durationMs ?? 0)
         noticeMeetingID = id
         notify(.stopped(.sleep, nobodySpoke: false))
     }
