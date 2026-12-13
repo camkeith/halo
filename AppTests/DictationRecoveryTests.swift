@@ -185,6 +185,7 @@ import Testing
         // Recovery stores text only: it never writes the pasteboard (the inserter and Copy do), and it has no
         // controller, so `LastTranscript` cannot change.
         #expect(NSPasteboard.general.changeCount == pasteboard)
+        #expect(recovery.hasUnseenRecovered)
         recovery.markSeen()
         #expect(!recovery.hasUnseenRecovered)
     }
