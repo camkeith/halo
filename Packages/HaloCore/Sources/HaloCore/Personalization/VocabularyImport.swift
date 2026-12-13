@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// What an import file offers, before anything is written (add-personalization D15).
@@ -18,7 +19,7 @@ public struct ImportResult: Sendable, Equatable {
         case empty
     }
 
-    public enum Refusal: Sendable, Equatable {
+    public enum Refusal: Error, Sendable, Equatable {
         case tooLarge, unsupportedFormat
 
         public func message(for kind: VocabularyImport.Kind) -> String {
@@ -57,6 +58,39 @@ public enum VocabularyImport {
 
     static let dictionaryHeaders: Set<String> = ["word", "term", "phrase", "from", "wrong", "misspelling"]
     static let snippetHeaders: Set<String> = ["trigger", "shortcut", "snippet", "abbreviation"]
+
+    /// Check the opened file's type and size, then read at most one byte past the limit to detect growth.
+    public static func readFile(at url: URL) -> Result<Data, ImportResult.Refusal> {
+        guard url.isFileURL else { return .failure(.unsupportedFormat) }
+        let descriptor = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            // A FIFO must not block while we check the opened file's type.
+            return Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { return .failure(.unsupportedFormat) }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+
+        var info = Darwin.stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            return .failure(.unsupportedFormat)
+        }
+        guard info.st_size <= maximumBytes else { return .failure(.tooLarge) }
+
+        do {
+            let readLimit = maximumBytes + 1
+            var data = Data()
+            while data.count < readLimit,
+                let chunk = try file.read(upToCount: readLimit - data.count), !chunk.isEmpty
+            {
+                data.append(chunk)
+            }
+            guard data.count <= maximumBytes else { return .failure(.tooLarge) }
+            return .success(data)
+        } catch {
+            return .failure(.unsupportedFormat)
+        }
+    }
 
     /// `existing` holds the library's keys (`TermFold.key` of entries, or `SnippetFold.key` of triggers), so rows
     /// already there are skipped as duplicates.

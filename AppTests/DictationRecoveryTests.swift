@@ -87,6 +87,40 @@ import Testing
         return seen
     }
 
+    @Test(arguments: [false, true])
+    func showingDictationsKeepsRecoverySeenAfterTranscription(beforeAttachment: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let (store, ids) = try await interrupted(fixture, count: 1)
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let changes = await history.changes()
+        let recovery = makeRecovery(store, speech: ScriptedSpeech([.success("words")]), history: history)
+        let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        if beforeAttachment {
+            delegate.libraryModel.state.select(.section(.dictations))
+            delegate.libraryModel.state.select(.section(.home))
+        }
+        delegate.attachDictationRecovery(recovery)
+
+        let run = Task { await recovery.run() }
+        defer { run.cancel() }
+        try #require(await eventually { clock.sleepers == 1 })
+        #expect(recovery.hasUnseenRecovered == !beforeAttachment)
+        if !beforeAttachment { delegate.libraryModel.showDictations(selecting: nil) }
+        #expect(!recovery.hasUnseenRecovered)
+
+        readiness.ready.withLock { $0 = true }
+        clock.advance(by: DictationRecovery.firstWait)
+        await run.value
+
+        #expect(!recovery.hasUnseenRecovered)
+        #expect(recovery.newestRecoveredID == ids[0])
+        #expect(
+            await drained(changes, history) == [
+                .transcribing(id: ids[0]), .changed(id: ids[0]), .recoveredNotice(count: 1, newestID: ids[0]),
+            ])
+    }
+
     @Test func recoveredItemsAreTranscribedInOrderOnceTheEngineIsReady() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
@@ -129,6 +163,7 @@ import Testing
         // Recovery stores text only: it never writes the pasteboard (the inserter and Copy do), and it has no
         // controller, so `LastTranscript` cannot change.
         #expect(NSPasteboard.general.changeCount == pasteboard)
+        #expect(recovery.hasUnseenRecovered)
         recovery.markSeen()
         #expect(!recovery.hasUnseenRecovered)
     }

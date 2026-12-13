@@ -320,6 +320,19 @@ import Testing
         }
     }
 
+    @Test func copiedRowsSurviveBuildAndRangeFilteringWithoutChangingSelection() {
+        let rows = [row("a", Self.at1402), row("b", Self.at1402.addingTimeInterval(-60))]
+        let state = DictationsViewState.build(
+            rows: rows, selection: "a", detail: detail(), clock: Self.clockGB, copiedID: "b", copiedIDs: ["a", "b"])
+        #expect(state.copiedIDs == ["a", "b"])
+        #expect(state.copiedID == "b")
+        #expect(state.selection == "a")
+        let filtered = state.within(DateInterval(start: Self.at1402.addingTimeInterval(-1), duration: 2))
+        #expect(filtered.orderedIDs == ["a"])
+        #expect(filtered.copiedIDs == ["a", "b"])
+        #expect(filtered.selection == "a")
+    }
+
     @Test func copyReadsCopiedAndAFailedDeleteSaysSo() {
         #expect(detailState(detail()).copyTitle == "Copy")
         var copied = detail()
