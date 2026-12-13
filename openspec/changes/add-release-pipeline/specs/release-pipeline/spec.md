@@ -60,6 +60,11 @@ Distribution Halo SHALL stage and verify eligible interim data before durable ac
 - **THEN** activation publishes an owner-only authenticated `storage-layout-v1` receipt without replacement, verifies its directory and device syncs, and returns the selected library only on success
 - **AND** after receipt publication a retry validates the same receipt, destination and installed key pair without consulting the source. Foreign or invalid receipts remain intact and cannot select a library.
 
+#### Scenario: Private activation pins the installed pair
+- **WHEN** a synthetic activation selects or publishes a destination
+- **THEN** the operation holds one completed database and audio key generation through the final receipt barrier, and an interrupted replacement preserves the last completed generation
+- **AND** locked, absent or stale authority stops activation before source access or writer construction. Competing replacement cannot change the pinned pair.
+
 #### Scenario: Interrupted migration with a nonempty WAL
 - **GIVEN** a quiescent legacy library with committed WAL rows and an incomplete recording journal
 - **WHEN** migration is interrupted after staging or key writes and retried

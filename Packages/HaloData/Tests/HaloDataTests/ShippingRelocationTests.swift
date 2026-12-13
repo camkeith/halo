@@ -380,7 +380,9 @@ import Testing
                 let destination = input.support.appending(path: "relocation-destination")
                 if let phase = input.activationPhase {
                     _ = try await ShippingStagingWorkspace.activate(
-                        in: destination, keys: keys, source: openSource, checkpoint: { if $0 == phase { try stop() } })
+                        in: destination, access: fixtureAccess(database: input.key, audio: audio),
+                        recoverySecret: keys.recoverySecret,
+                        source: openSource, checkpoint: { if $0 == phase { try stop() } })
                 } else {
                     _ = try await ShippingStagingWorkspace.placeVerified(
                         from: openSource(), in: destination, keys: keys,
@@ -780,6 +782,161 @@ import Testing
         }
     }
 
+    private func fixtureAccess(database: Data, audio: Data) throws -> ShippingKeyPairAuthority.Access {
+        let owner = ShippingKeyPairAuthority()
+        try owner.replace { try .init(database: database, audio: audio) }
+        return try owner.access()
+    }
+
+    @Test func activationRefusesKeysAssembledAcrossGenerations() async throws {
+        try await withPrecommitFixture { _, source, destination, keys, _ in
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            let owner = ShippingKeyPairAuthority()
+            let first = try ShippingKeyPairAuthority.Pair(database: database, audio: Data(repeating: 0, count: 32))
+            let second = try ShippingKeyPairAuthority.Pair(database: Data(repeating: 0, count: 32), audio: audio)
+            for (pair, failure) in [(first, StoreError.wrongKey), (second, .invalidPath)] {
+                try owner.replace { pair }
+                await #expect(throws: failure) {
+                    try await ShippingStagingWorkspace.activate(
+                        in: destination, access: owner.access(), recoverySecret: keys.recoverySecret,
+                        source: {
+                            #expect(throws: ShippingKeyPairAuthority.Failure.busy) { try owner.replace { second } }
+                            return source
+                        })
+                }
+            }
+        }
+    }
+
+    private func expectDeniedActivation(
+        _ failure: ShippingKeyPairAuthority.Failure, in destination: URL,
+        access: () throws -> ShippingKeyPairAuthority.Access
+    ) async {
+        var writerStarts = 0
+        await #expect(throws: failure) {
+            _ = try await ShippingStagingWorkspace.activate(
+                in: destination, access: access(),
+                recoverySecret: {
+                    Issue.record("Denied activation requested the pending secret")
+                    return nil
+                },
+                source: {
+                    Issue.record("Denied activation inventoried the source")
+                    throw StoreError.invalidPath
+                },
+                checkpoint: { _ in Issue.record("Denied activation reached a receipt checkpoint") })
+            writerStarts += 1
+        }
+        #expect(writerStarts == 0)
+    }
+
+    @Test func activationRefusesUnavailableAndStaleAuthorityBeforeSourceAccess() async throws {
+        try await withPrecommitFixture { _, _, destination, keys, _ in
+            let owner = ShippingKeyPairAuthority()
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            let complete = try ShippingKeyPairAuthority.Pair(database: database, audio: audio)
+            await expectDeniedActivation(.absent, in: destination, access: owner.access)
+            try owner.setLocked(true)
+            await expectDeniedActivation(.locked, in: destination, access: owner.access)
+            try owner.setLocked(false)
+            await expectDeniedActivation(.absent, in: destination, access: owner.access)
+            try owner.replace { complete }
+            let original = try owner.access()
+            try owner.setLocked(true)
+            await expectDeniedActivation(.locked, in: destination, access: { original })
+            try owner.setLocked(false)
+            #expect(throws: ShippingKeyPairAuthority.Failure.stale) {
+                try owner.replace {
+                    try owner.replace { complete }
+                    return complete
+                }
+            }
+            await expectDeniedActivation(.stale, in: destination, access: { original })
+            #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "HaloData.noindex").path))
+        }
+    }
+
+    @Test func activationPinsTheLastCompleteGenerationThroughReceiptBarriers() async throws {
+        try await withPrecommitFixture(activated: true) { _, source, destination, keys, _ in
+            let owner = ShippingKeyPairAuthority()
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            let complete = try ShippingKeyPairAuthority.Pair(database: database, audio: audio)
+            let other = try ShippingKeyPairAuthority.Pair(database: Data(repeating: 1, count: 32), audio: audio)
+            try owner.replace { complete }
+            let original = try owner.access()
+            #expect(throws: StoreError.fileSystem) {
+                try owner.replace {
+                    // Simulate an interrupted read of the candidate's second key.
+                    throw StoreError.fileSystem
+                }
+            }
+            #expect(throws: StoreError.wrongKey) {
+                try owner.replace { try .init(database: other.database, audio: Data()) }
+            }
+            let (preparing, candidateReady) = AsyncStream<Void>.makeStream()
+            let allowCommit = DispatchSemaphore(value: 0)
+            let attempted = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                defer {
+                    candidateReady.finish()
+                    attempted.signal()
+                }
+                #expect(throws: ShippingKeyPairAuthority.Failure.busy) {
+                    try owner.replace {
+                        candidateReady.yield(())
+                        try #require(allowCommit.wait(timeout: .now() + 20) == .success)
+                        return other
+                    }
+                }
+            }
+            defer { allowCommit.signal() }
+            var ready = preparing.makeAsyncIterator()
+            try #require(await ready.next() != nil)
+            var secretReads = 0
+            var sourceReads = 0
+            var attempts: [ShippingStagingWorkspace.ActivationStep] = []
+            for _ in 0..<2 {
+                _ = try await ShippingStagingWorkspace.activate(
+                    in: destination, access: original,
+                    recoverySecret: {
+                        secretReads += 1
+                        return await keys.recoverySecret()
+                    },
+                    source: {
+                        sourceReads += 1
+                        return source
+                    },
+                    checkpoint: { step in
+                        guard [.willPublish, .published, .syncParent, .syncDevice].contains(step) else { return }
+                        if step == .willPublish {
+                            allowCommit.signal()
+                            try #require(attempted.wait(timeout: .now() + 20) == .success)
+                        }
+                        #expect(throws: ShippingKeyPairAuthority.Failure.busy) { try owner.replace { other } }
+                        attempts.append(step)
+                    })
+            }
+            #expect(attempts == [.willPublish, .published, .syncParent, .syncDevice, .syncParent, .syncDevice])
+            #expect(secretReads == 1 && sourceReads == 1)
+            try owner.replace { other }
+            await #expect(throws: ShippingKeyPairAuthority.Failure.stale) {
+                try await ShippingStagingWorkspace.activate(
+                    in: destination, access: original,
+                    recoverySecret: {
+                        Issue.record("Stale access read a secret")
+                        return nil
+                    },
+                    source: {
+                        Issue.record("Stale access inventoried a source")
+                        return source
+                    })
+            }
+        }
+    }
+
     @Test func activationRestartsAtTemporaryAndPublishedReceiptCheckpoints() async throws {
         typealias Step = ShippingStagingWorkspace.ActivationStep
         for phase: Step in [.temporaryCreated, .temporarySynced, .published] {
@@ -802,6 +959,7 @@ import Testing
             try killPrivateStager(
                 support: fixture.support, key: db, published: false,
                 placementAudio: audio, placementSecret: secret, activationPhase: phase)
+            let access = try fixtureAccess(database: db, audio: audio)
             let receipt = destination.appending(path: "storage-layout-v1")
             let published = phase == .published
             #expect(FileManager.default.fileExists(atPath: receipt.path) == published)
@@ -822,7 +980,7 @@ import Testing
             }
             var reads = 0
             let selected = try await ShippingStagingWorkspace.activate(
-                in: destination, keys: fixture.keys,
+                in: destination, access: access, recoverySecret: fixture.keys.recoverySecret,
                 source: {
                     reads += 1
                     guard !published else { throw StoreError.invalidPath }
@@ -844,7 +1002,7 @@ import Testing
             }
             try queue.close()
             let reopened = try await ShippingStagingWorkspace.activate(
-                in: destination, keys: fixture.keys,
+                in: destination, access: access, recoverySecret: fixture.keys.recoverySecret,
                 source: {
                     Issue.record("A committed receipt consulted the original source")
                     throw StoreError.invalidPath
@@ -856,7 +1014,7 @@ import Testing
     }
 
     @Test func activationStopsOnReceiptSyncErrorsAndRechecksPublishedBarriersWithoutSource() async throws {
-        try await withPrecommitFixture(activated: true) { fixture, source, destination, keys in
+        try await withPrecommitFixture(activated: true) { fixture, source, destination, keys, access in
             typealias Step = ShippingStagingWorkspace.ActivationStep
             let marker = destination.appending(path: "storage-layout-v1")
             let manager = FileManager.default
@@ -866,7 +1024,7 @@ import Testing
                 var events: [Step] = []
                 await #expect(throws: StoreError.fileSystem) {
                     try await ShippingStagingWorkspace.activate(
-                        in: destination, keys: keys,
+                        in: destination, access: access, recoverySecret: keys.recoverySecret,
                         source: {
                             sourceCalls += 1
                             guard !committedBeforeCall else { throw StoreError.invalidPath }
@@ -902,12 +1060,13 @@ import Testing
             defer { try? manager.moveItem(at: offline, to: fixture.root) }
             try manager.moveItem(at: workspace, to: unused)
             defer { try? manager.moveItem(at: unused, to: workspace) }
-            let installed = MemoryKeyStore()
-            await installed.saveDatabaseKey(try #require(await keys.databaseKey()))
-            await installed.saveAudioKey(try #require(await keys.audioKey()))
             var recovered: [Step] = []
             let db = try await ShippingStagingWorkspace.activate(
-                in: destination, keys: installed,
+                in: destination, access: access,
+                recoverySecret: {
+                    Issue.record("Committed receipt attempted pending secret access")
+                    return nil
+                },
                 source: {
                     Issue.record("Committed receipt attempted legacy inventory")
                     throw StoreError.invalidPath
@@ -919,7 +1078,7 @@ import Testing
     }
 
     @Test func activationPreservesForeignReceiptsAndRefusesSubstitutedDestinations() async throws {
-        try await withPrecommitFixture(activated: true) { fixture, source, destination, keys in
+        try await withPrecommitFixture(activated: true) { fixture, source, destination, keys, access in
             let manager = FileManager.default
             let marker = destination.appending(path: "storage-layout-v1")
             let final = destination.appending(path: "HaloData.noindex")
@@ -927,10 +1086,10 @@ import Testing
             let saved = fixture.support.appending(path: "saved")
             let sentinel = Data("foreign receipt".utf8)
             var sourceCalls = 0
-            func rejected(_ installed: any KeyStore) async {
+            func rejected(_ installed: ShippingKeyPairAuthority.Access) async {
                 await #expect(throws: StoreError.invalidPath) {
                     try await ShippingStagingWorkspace.activate(
-                        in: destination, keys: installed,
+                        in: destination, access: installed, recoverySecret: keys.recoverySecret,
                         source: {
                             sourceCalls += 1
                             return source
@@ -938,37 +1097,37 @@ import Testing
                 }
             }
             try manager.createSymbolicLink(at: marker, withDestinationURL: fixture.databaseURL)
-            await rejected(keys)
+            await rejected(access)
             #expect(try manager.destinationOfSymbolicLink(atPath: marker.path) == fixture.databaseURL.path)
             try manager.removeItem(at: marker)
             await #expect(throws: StoreError.fileSystem) {
                 try await ShippingStagingWorkspace.activate(
-                    in: destination, keys: keys, source: { source },
+                    in: destination, access: access, recoverySecret: keys.recoverySecret,
+                    source: { source },
                     checkpoint: {
                         if $0 == .willPublish { try sentinel.write(to: marker, options: .withoutOverwriting) }
                     })
             }
             #expect(try Data(contentsOf: marker) == sentinel)
-            await rejected(keys)
+            await rejected(access)
             #expect(try Data(contentsOf: marker) == sentinel)
             try manager.removeItem(at: marker)
-            _ = try await ShippingStagingWorkspace.activate(in: destination, keys: keys, source: { source })
+            _ = try await ShippingStagingWorkspace.activate(
+                in: destination, access: access, recoverySecret: keys.recoverySecret, source: { source })
             let authentic = try Data(contentsOf: marker)
-            let wrong = MemoryKeyStore()
-            await wrong.saveDatabaseKey(try #require(await keys.databaseKey()))
-            await wrong.saveAudioKey(Data(repeating: 0, count: 32))
-            await rejected(wrong)
-            await wrong.saveDatabaseKey(Data(repeating: 0, count: 32))
-            await wrong.saveAudioKey(try #require(await keys.audioKey()))
-            await rejected(wrong)
+            let badKey = Data(repeating: 0, count: 32)
+            let database = try #require(await keys.databaseKey())
+            let audio = try #require(await keys.audioKey())
+            await rejected(try fixtureAccess(database: database, audio: badKey))
+            await rejected(try fixtureAccess(database: badKey, audio: audio))
             #expect(try Data(contentsOf: marker) == authentic)
             try manager.linkItem(at: marker, to: saved)
-            await rejected(keys)
+            await rejected(access)
             try manager.removeItem(at: saved)
             for item in [marker, db, final] {
                 try manager.moveItem(at: item, to: saved)
                 try manager.copyItem(at: saved, to: item)
-                await rejected(keys)
+                await rejected(access)
                 try manager.removeItem(at: item)
                 try manager.moveItem(at: saved, to: item)
             }
@@ -977,7 +1136,7 @@ import Testing
             tampered[tampered.count - 1] ^= 1
             try writer.write(contentsOf: tampered)
             try writer.close()
-            await rejected(keys)
+            await rejected(access)
             #expect(try Data(contentsOf: marker) == tampered)
             #expect(sourceCalls == 0)
         }
@@ -985,7 +1144,8 @@ import Testing
 
     private func withPrecommitFixture(
         activated: Bool = false,
-        _ body: (StoreFixture, ShippingRelocationSource, URL, MemoryKeyStore) async throws -> Void
+        _ body: (StoreFixture, ShippingRelocationSource, URL, MemoryKeyStore, ShippingKeyPairAuthority.Access)
+            async throws -> Void
     ) async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
@@ -1010,7 +1170,7 @@ import Testing
         try privateDirectory(workspace)
         let source = try relocationSource(fixture)
         _ = try ShippingStagingWorkspace.stage(from: source, in: workspace, key: db)
-        try await body(fixture, source, destination, installed)
+        try await body(fixture, source, destination, installed, fixtureAccess(database: db, audio: audio))
         #expect(try sourceState(fixture.root) == original)
         #expect(await fixture.keys.databaseKey() == db)
         #expect(await fixture.keys.audioKey() == audio)
@@ -1023,7 +1183,7 @@ import Testing
     }
 
     @Test func precommitPlacementRejectsWrongKeysAndConflictingNames() async throws {
-        try await withPrecommitFixture { fixture, source, destination, keys in
+        try await withPrecommitFixture { fixture, source, destination, keys, _ in
             let manager = FileManager.default
             let ready = destination.appending(path: "relocation-workspace/ready")
             let final = destination.appending(path: "HaloData.noindex")
@@ -1080,7 +1240,7 @@ import Testing
     }
 
     @Test func precommitPlacementStopsAtEachFailedSyncAndResumesInOrder() async throws {
-        try await withPrecommitFixture { _, source, destination, keys in
+        try await withPrecommitFixture { _, source, destination, keys, _ in
             typealias Step = ShippingStagingWorkspace.PlacementStep
             let manager = FileManager.default
             let ready = destination.appending(path: "relocation-workspace/ready")
@@ -1117,7 +1277,7 @@ import Testing
     }
 
     @Test func privatePlacementPreservesAFinalCreatedBeforeRename() async throws {
-        try await withPrecommitFixture { _, source, destination, keys in
+        try await withPrecommitFixture { _, source, destination, keys, _ in
             let manager = FileManager.default
             let final = destination.appending(path: "HaloData.noindex")
             let ready = destination.appending(path: "relocation-workspace/ready")

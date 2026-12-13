@@ -503,6 +503,12 @@ extension ShippingStagingWorkspace {
         let audio: Data
         var secret: Data?
 
+        init(_ installed: ShippingKeyPairAuthority.Pair, secret: Data?) {
+            self.database = installed.database
+            self.audio = installed.audio
+            self.secret = secret
+        }
+
         init(reading keys: any KeyStore) async throws {
             guard let database = try await keys.databaseKey(), database.count == 32,
                 let audio = try await keys.audioKey(), audio.count == 32
@@ -708,24 +714,26 @@ extension ShippingStagingWorkspace {
     typealias ActivationStep = ShippingActivationReceipt.Step
 
     static func activate(
-        in destination: URL, keys: any KeyStore, source: () throws -> ShippingRelocationSource,
+        in destination: URL, access: ShippingKeyPairAuthority.Access, recoverySecret: () async throws -> Data?,
+        source: () throws -> ShippingRelocationSource,
         sync: (Int32, ActivationStep) -> Int32 = ShippingActivationReceipt.sync,
         checkpoint: (ActivationStep) throws -> Void = { _ in }
     ) async throws -> URL {
         let lease = try leaseDestination(destination)
         defer { withExtendedLifetime(lease) {} }
-        var pair = try await Pair(reading: keys)
-        let receipt = try ShippingActivationReceipt(
-            parent: lease.library, destination: destination, database: pair.database, audio: pair.audio)
-        if let selected = try receipt.committed(sync: sync, checkpoint: checkpoint) { return selected }
-        let original = try source()
-        pair.secret = try await keys.recoverySecret()
-        return try verifiedPlacement(
-            from: original, in: destination, parent: lease.library, pair: pair, activation: true,
-            sync: syncForPlacement, checkpoint: { _ in },
-            finish: { library, _, revalidate in
-                try receipt.publish(library: library, revalidate: revalidate, sync: sync, checkpoint: checkpoint)
-            })
+        return try await access.withPair { installed in
+            let receipt = try ShippingActivationReceipt(
+                parent: lease.library, destination: destination, database: installed.database, audio: installed.audio)
+            if let selected = try receipt.committed(sync: sync, checkpoint: checkpoint) { return selected }
+            let original = try source()
+            let pair = Pair(installed, secret: try await recoverySecret())
+            return try verifiedPlacement(
+                from: original, in: destination, parent: lease.library, pair: pair, activation: true,
+                sync: syncForPlacement, checkpoint: { _ in },
+                finish: { library, _, revalidate in
+                    try receipt.publish(library: library, revalidate: revalidate, sync: sync, checkpoint: checkpoint)
+                })
+        }
     }
 
     static func openPrivateFile(_ name: String, in parent: FileHandle, device: dev_t) throws -> FileHandle {
