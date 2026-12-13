@@ -111,6 +111,8 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     case undoUnavailable(String)
     /// Undo kept a field that changed after the change.
     case undoKeptLaterChange
+    /// An Undo or Redo write failed, possibly after another member of the group committed.
+    case revertFailed(isRedo: Bool, hasInverse: Bool)
     /// The store refused or failed an organization or Trash write after its sheet or confirmation closed; the
     /// sentence says why.
     case changeNotMade(String)
@@ -120,7 +122,7 @@ public enum LibraryAlert: Hashable, Sendable, Identifiable {
     /// A notice reports what happened and has only OK; a confirmation asks first and has Cancel.
     public var isNotice: Bool {
         switch self {
-        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade: true
+        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade: true
         case .deleteFolder, .deleteTag, .deleteNow, .emptyTrash: false
         }
     }
@@ -290,7 +292,7 @@ public struct LibraryWindowState: Equatable, Sendable {
     }
 
     /// Pushes `route`. An item whose section has an owner opens in that section, over the owner's root, from
-    /// anywhere else (Home, search, the palette and the switcher), so Back returns to that section (D18).
+    /// anywhere else, so Back returns to that section (D18). Collection rows can keep their own root via `openRow`.
     public mutating func open(_ route: LibraryRoute) {
         if case .item(let kind, _) = route, ownedSections.contains(kind.section),
             destination != .section(kind.section)
@@ -298,6 +300,18 @@ public struct LibraryWindowState: Equatable, Sendable {
             select(.section(kind.section))
         }
         path.append(route)
+    }
+
+    /// Keep search results and eligible Home collections mounted underneath the detail.
+    mutating func openRow(_ route: LibraryRoute) {
+        guard path.isEmpty else { return }
+        let keepsHome =
+            if case .item(.dictation, _) = route { destination == .section(.home) && mode != .calendar } else { false }
+        if isSearching || keepsHome {
+            path.append(route)
+            return
+        }
+        open(route)
     }
 
     // MARK: What the collection shows
@@ -444,8 +458,13 @@ public struct LibraryWindowState: Equatable, Sendable {
 
     /// Selected dictation ids in row order (Copy, D3).
     public var selectedDictationIDs: [String] {
-        orderedSelection.compactMap { route in
-            guard case .item(.dictation, let id) = route else { return nil }
+        copyableDictationIDs(in: orderedSelection)
+    }
+
+    func copyableDictationIDs(in routes: [LibraryRoute]) -> [String] {
+        let available = Set(snapshot.dictations.lazy.filter(\.hasCopyText).map(\.id))
+        return routes.compactMap { route in
+            guard case .item(.dictation, let id) = route, available.contains(id) else { return nil }
             return id
         }
     }
@@ -583,6 +602,14 @@ public struct LibraryWindowState: Equatable, Sendable {
                 title: "Part of this change was kept",
                 message: "It changed again afterward, so Undo left the newer version.", confirm: "OK",
                 isDestructive: false)
+        case .revertFailed(let isRedo, let hasInverse):
+            let inverse = isRedo ? "Undo" : "Redo"
+            let message =
+                hasInverse
+                ? "\(inverse) is available for the steps Halo completed."
+                : "This attempt added no \(inverse) command."
+            return LibraryAlertCopy(
+                title: isRedo ? "Redo stopped" : "Undo stopped", message: message, confirm: "OK", isDestructive: false)
         case .changeNotMade(let reason):
             return LibraryAlertCopy(
                 title: "This change wasn't made", message: reason, confirm: "OK", isDestructive: false)

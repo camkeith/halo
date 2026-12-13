@@ -2,11 +2,12 @@
 // availability line on the site and the end of every page description come from it.
 export const availability = 'Coming soon for Mac';
 export const repository = 'https://github.com/camkeith/halo';
+export const licensing = 'https://github.com/camkeith/halo/blob/develop/LICENSING.md';
 
 // Each page's own description sentence; description() adds the availability sentence.
 const descriptions = {
-  index: 'Halo is a Mac app for dictation, meetings and notes that runs on your Mac.',
-  notFound: 'Halo is a Mac app for dictation, meetings and notes that runs on your Mac.',
+  index: 'Halo is a Mac app for local dictation.',
+  notFound: 'Halo is a Mac app for local dictation.',
   privacy: 'How Halo handles your data: what stays on your Mac and what can leave it.',
   terms: 'The terms for using the Halo app and this website.',
 };

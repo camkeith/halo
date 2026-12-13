@@ -34,7 +34,7 @@ This change has no dependency edge in synthesis section 10; it slots in as row 2
 ## Out of scope
 
 - **In-app Settings and in-app legal documents** (`add-app-settings`): that change bundles `docs/legal/*.md` and shows them offline. This change only keeps the Markdown plain enough to bundle.
-- **A LICENSE file and any open source claim** (`add-release-pipeline`, owner decision): the page says "Source on GitHub" and the Terms say the source code is governed by the license in the repository once one is published.
+- **A LICENSE file and any open source claim** (`add-release-pipeline`, owner decision): the page says "Source on GitHub" and the Terms say the source code is governed by the license in the repository once one is published. Resolved 2026-12-07 by `add-license`: Halo's own code is under the PolyForm Small Business License 1.0.0 (LICENSE at the root, plain words in LICENSING.md); the footer states it and the Terms name it. Halo is source-available, never called open source.
 - **Downloads, release notes, an update appcast** (`add-release-pipeline`): the page has no download link until a notarized DMG exists.
 - **A custom domain, an ACM certificate, Route 53, a remote Terraform state backend, a contact email, a legal entity name, governing law and counsel review**: owner decisions listed in design.md; the site is served at its CloudFront address and the documents use neutral wording that is true today.
 - **Running `terraform apply` or deploying**: agents never touch AWS beyond `terraform fmt`, `init -backend=false`, `providers lock` and `validate`; the lead applies and deploys after merge.

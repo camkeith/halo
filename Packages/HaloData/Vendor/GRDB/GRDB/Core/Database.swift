@@ -480,9 +480,15 @@ public final class Database: CustomStringConvertible, CustomDebugStringConvertib
     
     // MARK: - Database Opening
     
+    // Concurrent first opens must observe completed process-wide SQLite initialization.
+    private static let initializationResult: CInt = sqlite3_initialize()
+
     private static func openConnection(path: String, flags: CInt) throws -> SQLiteConnection {
         // See <https://www.sqlite.org/c3ref/open.html>
         var sqliteConnection: SQLiteConnection?
+        guard initializationResult == SQLITE_OK else {
+            throw DatabaseError(resultCode: initializationResult)
+        }
         let code = sqlite3_open_v2(path, &sqliteConnection, flags, nil)
         guard code == SQLITE_OK else {
             // https://www.sqlite.org/c3ref/open.html

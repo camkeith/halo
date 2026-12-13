@@ -50,6 +50,12 @@ public enum SubjectKind: String, Sendable {
     case meeting
 }
 
+/// A bounded display preview and whether the underlying dictation has text available for Copy.
+public struct DictationPreview: Equatable, Sendable {
+    public let text: String
+    public let hasCopyText: Bool
+}
+
 /// One library list row. The title is display text: Dictation, the meeting or note title, or Meeting or Note when
 /// that title is empty. It never carries transcript text. `folderID` and `tagIDs` (sorted) are filled for notes only.
 public struct LibraryRow: Equatable, Sendable {
@@ -279,6 +285,15 @@ public actor LocalStore {
         }
     }
 
+    /// Purges a note from Trash. A confirmation for a restored or already purged note does nothing.
+    public func deleteTrashedNoteNow(id: String) async throws {
+        try await exclusive {
+            if try await self.purgeNoteNow(id: id, onlyIfTrashed: true) {
+                try await self.requireFullTruncate()
+            }
+        }
+    }
+
     /// Trashed notes, newest trash first. An empty title is Note. The body is not read.
     public func trashRows() async throws -> [TrashRow] {
         try await exclusive {
@@ -367,19 +382,28 @@ public actor LocalStore {
         }
     }
 
-    /// The first line of each dictation's cleaned text, else its raw text, trimmed and cut to 120 characters in SQL.
+    /// The first line of each displayed transcript, trimmed and cut to 120 characters in SQL.
     public func dictationPreviews(ids: [String]) async throws -> [String: String] {
+        try await dictationPreviewRows(ids: ids).mapValues(\.text)
+    }
+
+    /// Read each bounded preview and its underlying Copy availability in the same batch.
+    public func dictationPreviewRows(ids: [String]) async throws -> [String: DictationPreview] {
         try await exclusive {
-            try await self.dictationColumn(LibrarySearch.previewSQL("dictation"), ids: ids)
+            let preview = LibrarySearch.previewSQL("dictation")
+            let text = LibrarySearch.copyTextSQL("dictation")
+            return try await self.dictationColumns("\(preview) AS preview, (\(text)) != '' AS has_text", ids: ids) {
+                DictationPreview(text: $0["preview"], hasCopyText: $0["has_text"])
+            }
         }
     }
 
-    /// Each dictation's cleaned text, else its raw text.
+    /// Each dictation's displayed transcript, preserving its original bytes when nonblank.
     public func dictationTexts(ids: [String]) async throws -> [String: String] {
         try await exclusive {
-            try await self.dictationColumn(
-                "CASE WHEN cleaned_text IS NULL OR trim(cleaned_text) = '' THEN raw_text ELSE cleaned_text END",
-                ids: ids)
+            try await self.dictationColumns("\(LibrarySearch.copyTextSQL("dictation")) AS value", ids: ids) {
+                $0["value"] as String
+            }
         }
     }
 
@@ -755,10 +779,17 @@ public actor LocalStore {
     }
 
     /// Purges one note. The caller checks the full WAL truncate once after its last purge.
-    private func purgeNoteNow(id: String) async throws {
+    @discardableResult
+    private func purgeNoteNow(id: String, onlyIfTrashed: Bool = false) async throws -> Bool {
         let handlers = derivedHandlers
-        try await write { db in
+        return try await write { db in
+            if onlyIfTrashed {
+                let row = try Int.fetchOne(
+                    db, sql: "SELECT 1 FROM note WHERE id = ? AND trashed_at IS NOT NULL", arguments: [id])
+                guard row != nil else { return false }
+            }
             try ChangeJournal.deleteNow(db, noteID: id, handlers: handlers)
+            return true
         }
     }
 
@@ -858,17 +889,19 @@ public actor LocalStore {
         return SearchResults(groups: groups, problems: query.problems)
     }
 
-    private func dictationColumn(_ expression: String, ids: [String]) async throws -> [String: String] {
-        var values: [String: String] = [:]
+    private func dictationColumns<Value: Sendable>(
+        _ columns: String, ids: [String], decode: @escaping @Sendable (Row) -> Value
+    ) async throws -> [String: Value] {
+        var values: [String: Value] = [:]
         var start = 0
         while start < ids.count {
             let chunk = Array(ids[start..<min(start + 500, ids.count)])
             start += chunk.count
             let marks = Array(repeating: "?", count: chunk.count).joined(separator: ", ")
-            let sql = "SELECT id, \(expression) AS value FROM dictation WHERE id IN (\(marks))"
+            let sql = "SELECT id, \(columns) FROM dictation WHERE id IN (\(marks))"
             let pairs = try await read { db in
-                try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk)).map { row -> (String, String) in
-                    (row["id"], row["value"])
+                try Row.fetchAll(db, sql: sql, arguments: StatementArguments(chunk)).map { row -> (String, Value) in
+                    (row["id"], decode(row))
                 }
             }
             for (id, value) in pairs { values[id] = value }
@@ -1228,10 +1261,6 @@ public actor LocalStore {
     }
 
     private static func prepare(_ db: Database, key: Data) throws {
-        try db.execute(sql: "PRAGMA cipher_log_level = NONE")
-        // 4.20 applies cipher_hmac_algorithm only after a codec context exists, which is the key.
-        // The default has to be set first or the context is created with HMAC_SHA512.
-        try db.execute(sql: "PRAGMA cipher_default_hmac_algorithm = HMAC_SHA256")
         try db.useRawKey(key)
         let version = try String.fetchOne(db, sql: "PRAGMA cipher_version") ?? ""
         let provider = try String.fetchOne(db, sql: "PRAGMA cipher_provider") ?? ""
@@ -1526,8 +1555,10 @@ public actor LocalStore {
 
     func fileURL(_ relative: String) throws -> URL {
         try AudioFile.validateRelativePath(relative)
-        let url = root.appending(path: relative).standardizedFileURL
-        let rootPath = root.standardizedFileURL.path
+        // Standardize the base first so a new child uses the same filesystem alias.
+        let base = root.standardizedFileURL
+        let url = base.appending(path: relative).standardizedFileURL
+        let rootPath = base.path
         guard url.path == rootPath || url.path.hasPrefix(rootPath + "/") else { throw StoreError.invalidPath }
         return url
     }

@@ -62,7 +62,8 @@ import Testing
                 .insufficientSpace(requiredBytes: 1_200_000_000, availableBytes: 400_000_000),
                 "Needs 1.2 GB free. 0.4 GB is free."
             ),
-            (.download(description: "offline"), "Couldn't reach huggingface.co."),
+            (.download(description: "timeout"), "Couldn't reach huggingface.co."),
+            (.offline, "Halo is Offline. Turn off Offline in Settings > Privacy to download."),
             (
                 .integrity(.checksumMismatch(path: "model.bin")),
                 "The download didn't match its checksum, so Halo discarded it."

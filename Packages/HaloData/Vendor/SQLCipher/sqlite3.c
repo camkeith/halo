@@ -47321,6 +47321,7 @@ static int unixOpen(
   int eType = flags&0x0FFF00;  /* Type of file to open */
   int noLock;                    /* True to omit locking primitives */
   int rc = SQLITE_OK;            /* Function Return Code */
+  pid_t pid;
   int ctrlFlags = 0;             /* UNIXFILE_* flags */
 
   int isExclusive  = (flags & SQLITE_OPEN_EXCLUSIVE);
@@ -47388,8 +47389,9 @@ static int unixOpen(
   ** the same instant might all reset the PRNG.  But multiple resets
   ** are harmless.
   */
-  if( randomnessPid!=osGetpid(0) ){
-    randomnessPid = osGetpid(0);
+  pid = osGetpid(0);
+  if( AtomicLoad(&randomnessPid)!=pid ){
+    AtomicStore(&randomnessPid, pid);
     sqlite3_randomness(0,0);
   }
   memset(p, 0, sizeof(unixFile));
@@ -47886,6 +47888,7 @@ static void unixDlClose(sqlite3_vfs *NotUsed, void *pHandle){
 ** Write nBuf bytes of random data to the supplied buffer zBuf.
 */
 static int unixRandomness(sqlite3_vfs *NotUsed, int nBuf, char *zBuf){
+  pid_t pid = osGetpid(0);
   UNUSED_PARAMETER(NotUsed);
   assert((size_t)nBuf>=(sizeof(time_t)+sizeof(int)));
 
@@ -47902,7 +47905,7 @@ static int unixRandomness(sqlite3_vfs *NotUsed, int nBuf, char *zBuf){
   ** tests repeatable.
   */
   memset(zBuf, 0, nBuf);
-  randomnessPid = osGetpid(0);
+  AtomicStore(&randomnessPid, pid);
 #if !defined(SQLITE_TEST) && !defined(SQLITE_OMIT_RANDOMNESS)
   {
     int fd, got;
@@ -47911,9 +47914,9 @@ static int unixRandomness(sqlite3_vfs *NotUsed, int nBuf, char *zBuf){
       time_t t;
       time(&t);
       memcpy(zBuf, &t, sizeof(t));
-      memcpy(&zBuf[sizeof(t)], &randomnessPid, sizeof(randomnessPid));
-      assert( sizeof(t)+sizeof(randomnessPid)<=(size_t)nBuf );
-      nBuf = sizeof(t) + sizeof(randomnessPid);
+      memcpy(&zBuf[sizeof(t)], &pid, sizeof(pid));
+      assert( sizeof(t)+sizeof(pid)<=(size_t)nBuf );
+      nBuf = sizeof(t) + sizeof(pid);
     }else{
       do{ got = osRead(fd, zBuf, nBuf); }while( got<0 && errno==EINTR );
       robust_close(0, fd, __LINE__);
@@ -111095,7 +111098,7 @@ static volatile unsigned char hmac_salt_mask = HMAC_SALT_MASK;
 static volatile int default_kdf_iter = PBKDF2_ITER;
 static volatile int default_page_size = 4096;
 static volatile int default_plaintext_header_size = 0;
-static volatile int default_hmac_algorithm = SQLCIPHER_HMAC_SHA512;
+static volatile int default_hmac_algorithm = SQLCIPHER_HMAC_SHA256;
 static volatile int default_kdf_algorithm = SQLCIPHER_PBKDF2_HMAC_SHA512;
 static volatile int sqlcipher_mem_security_on = 0;
 static volatile int sqlcipher_mem_executed = 0;

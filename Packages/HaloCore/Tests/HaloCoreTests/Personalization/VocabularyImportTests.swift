@@ -81,6 +81,29 @@ import Testing
         #expect(VocabularyImport.parse(data: atLimit, kind: .dictionary).refusal == nil)
     }
 
+    @Test func fileReaderUsesTheOpenedLengthAtTheByteLimit() throws {
+        let manager = FileManager.default
+        let url = manager.temporaryDirectory.appending(path: "halo-vocabulary-\(UUID().uuidString).txt")
+        defer { try? manager.removeItem(at: url) }
+        let atLimit = Data(repeating: 0x61, count: 3_145_728)
+        try atLimit.write(to: url)
+        #expect(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize == atLimit.count)
+        #expect(VocabularyImport.readFile(at: url) == .success(atLimit))
+
+        let writer = try FileHandle(forWritingTo: url)
+        defer { try? writer.close() }
+        try writer.seek(toOffset: UInt64(atLimit.count))
+        try writer.write(contentsOf: Data([0x62]))
+        #expect(VocabularyImport.readFile(at: url) == .failure(.tooLarge))
+    }
+
+    @Test func fileReaderRefusesMissingAndNonRegularFiles() {
+        let directory = FileManager.default.temporaryDirectory
+        let missing = directory.appending(path: "halo-vocabulary-\(UUID().uuidString).txt")
+        #expect(VocabularyImport.readFile(at: missing) == .failure(.unsupportedFormat))
+        #expect(VocabularyImport.readFile(at: directory) == .failure(.unsupportedFormat))
+    }
+
     @Test func binaryFileIsRefusedWithTheFormatsMessage() {
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D])
         let words = VocabularyImport.parse(data: png, kind: .dictionary)

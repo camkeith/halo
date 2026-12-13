@@ -327,6 +327,7 @@ struct DiagnosticsInputs: Equatable {
         // The failure's kind only: a file system description can name a path.
         case .failed(.integrity): "failed integrity"
         case .failed(.insufficientSpace(let required, let available)): "failed space \(required)/\(available)"
+        case .failed(.offline): "failed offline"
         case .failed(.download): "failed download"
         case .failed(.fileSystem): "failed fileSystem"
         }

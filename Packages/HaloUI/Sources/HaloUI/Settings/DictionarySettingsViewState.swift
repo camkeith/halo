@@ -131,6 +131,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
 
     /// Why a download of the boosting model stopped, from the model store's failure.
     public enum DownloadFailure: Sendable, Equatable {
+        case offline
         /// Hugging Face could not be reached, or the transfer broke off.
         case network
         /// Not enough space on this Mac.
@@ -169,7 +170,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     /// The import waiting for its confirmation.
     public var pendingImport: ImportSummary?
     /// A refused import's message.
-    public var importRefusal: String?
+    public var importRefusal: ImportRefusal?
     /// A write that failed, in words.
     public var failure: String?
     /// For the Learned filter's dates.
@@ -181,7 +182,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public init(
         rows: [Row] = [], suggestions: [Suggestion] = [], filter: Filter = .all, search: String = "",
         searchKey: String = "", boosting: Boosting = .missing, boostingBytes: Int64 = 102_802_455,
-        duplicate: Row? = nil, pendingImport: ImportSummary? = nil, importRefusal: String? = nil,
+        duplicate: Row? = nil, pendingImport: ImportSummary? = nil, importRefusal: ImportRefusal? = nil,
         failure: String? = nil, now: Date = Date(), calendar: Calendar = .current, locked: Bool = false
     ) {
         self.rows = rows
@@ -397,6 +398,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
             let megabytes = Int((Double(boostingBytes) / 1_000_000).rounded())
             let why =
                 switch reason {
+                case .offline: ModelDownloadCopy.offlineLine
                 case .network: "Halo couldn't reach Hugging Face."
                 case .space: "This Mac doesn't have room for the \(megabytes) MB model."
                 case .fileSystem: "Halo couldn't save the download."
@@ -446,6 +448,8 @@ public struct ImportSummary: Sendable, Equatable {
         case words, snippets
     }
 
+    /// Identifies the pending rows even when two previews have identical counts.
+    public let confirmationID = UUID()
     public var kind: Kind
     /// Rows Import adds.
     public var adding: Int
@@ -509,6 +513,16 @@ public struct ImportSummary: Sendable, Equatable {
     }
 }
 
+/// Identifies each refusal separately, including repeated errors with the same message.
+public struct ImportRefusal: Sendable, Equatable {
+    public let id = UUID()
+    public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+}
+
 /// The Dictionary pane's actions; defaults do nothing, for fixtures. Each write is one journaled change set that the
 /// App registers with the window's undo manager.
 public struct DictionarySettingsActions: Sendable {
@@ -524,8 +538,9 @@ public struct DictionarySettingsActions: Sendable {
     public var clearDuplicate: @MainActor @Sendable () -> Void
     /// Opens the file panel; the App parses the file and sets `pendingImport` or `importRefusal`.
     public var chooseImport: @MainActor @Sendable () -> Void
-    public var confirmImport: @MainActor @Sendable () -> Void
-    public var cancelImport: @MainActor @Sendable () -> Void
+    public var confirmImport: @MainActor @Sendable (UUID) -> Void
+    public var cancelImport: @MainActor @Sendable (UUID) -> Void
+    public var dismissImportRefusal: @MainActor @Sendable (UUID) -> Void
     public var clearLearned: @MainActor @Sendable () -> Void
     public var deleteAll: @MainActor @Sendable () -> Void
     public var addSuggestion: @MainActor @Sendable (String) -> Void
@@ -543,8 +558,9 @@ public struct DictionarySettingsActions: Sendable {
         setSearch: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         clearDuplicate: @escaping @MainActor @Sendable () -> Void = {},
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
-        confirmImport: @escaping @MainActor @Sendable () -> Void = {},
-        cancelImport: @escaping @MainActor @Sendable () -> Void = {},
+        confirmImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+        cancelImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
+        dismissImportRefusal: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         clearLearned: @escaping @MainActor @Sendable () -> Void = {},
         deleteAll: @escaping @MainActor @Sendable () -> Void = {},
         addSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -563,6 +579,7 @@ public struct DictionarySettingsActions: Sendable {
         self.chooseImport = chooseImport
         self.confirmImport = confirmImport
         self.cancelImport = cancelImport
+        self.dismissImportRefusal = dismissImportRefusal
         self.clearLearned = clearLearned
         self.deleteAll = deleteAll
         self.addSuggestion = addSuggestion

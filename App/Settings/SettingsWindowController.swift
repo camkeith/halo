@@ -28,6 +28,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
+        var network: ModelEgressSettings? = nil
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -223,6 +224,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        dictionary.discardImport()
+        snippets.discardImport()
         isKey = false
         updateMeter()
         speechTask?.cancel()
@@ -563,7 +566,7 @@ private struct ModelsHost: View {
         ModelsSettingsView(
             state: ModelsPaneBuilder.state(
                 settings: sources.settings, speech: live.speech, coordinator: sources.coordinator,
-                choice: sources.downloadChoice),
+                choice: sources.downloadChoice, modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
                 download: { id in
@@ -604,8 +607,13 @@ private struct ModelsHost: View {
     }
 }
 
-private struct PrivacyHost: View {
+struct PrivacyHost: View {
     let sources: SettingsWindowController.Sources
+
+    var offline: Binding<Bool>? {
+        guard let network = sources.network else { return nil }
+        return Binding(get: { network.isOffline }, set: { network.setOffline($0) })
+    }
 
     var body: some View {
         let history = sources.history
@@ -642,7 +650,8 @@ private struct PrivacyHost: View {
                 },
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
-                deleteAllDictations: { Task { await history.deleteAll() } }))
+                deleteAllDictations: { Task { await history.deleteAll() } }),
+            offline: offline)
     }
 }
 
@@ -661,7 +670,7 @@ private struct AdvancedHost: View {
     }
 }
 
-private struct AboutHost: View {
+struct AboutHost: View {
     let sources: SettingsWindowController.Sources
 
     var body: some View {
@@ -670,13 +679,21 @@ private struct AboutHost: View {
                 languageModels: sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
                 } ?? []),
-            actions: AboutSettingsActions(
-                openPolicy: { sources.openLegal("privacy") },
-                openTerms: { sources.openLegal("terms") },
-                openSource: { sources.openBrowser(Self.source) },
-                openIssues: { sources.openBrowser(Self.issues) }))
+            actions: actions)
+    }
+
+    var actions: AboutSettingsActions {
+        AboutSettingsActions(
+            openPolicy: { sources.openLegal("privacy") },
+            openTerms: { sources.openLegal("terms") },
+            openSource: { sources.openBrowser(Self.source) },
+            openIssues: { sources.openBrowser(Self.issues) },
+            openLicense: { sources.openBrowser(Self.license) },
+            openLicensing: { sources.openBrowser(Self.licensing) })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!
     private static let issues = URL(string: "https://github.com/camkeith/halo/issues")!
+    private static let license = URL(string: "https://github.com/camkeith/halo/blob/develop/LICENSE")!
+    private static let licensing = URL(string: "https://github.com/camkeith/halo/blob/develop/LICENSING.md")!
 }

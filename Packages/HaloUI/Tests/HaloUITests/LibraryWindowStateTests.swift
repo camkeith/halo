@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 
+import struct SwiftUI.Binding
+
 @testable import HaloUI
 
 /// The window state the views draw and change (design.md D2 to D7, D10, D13).
@@ -22,8 +24,12 @@ import Testing
                 LibraryItem(id: "n2", title: "Draft", createdAt: now.addingTimeInterval(-120), tagIDs: ["t2"]),
             ],
             dictations: [
-                LibraryItem(id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it"),
-                LibraryItem(id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana"),
+                LibraryItem(
+                    id: "d1", title: "Dictation", createdAt: now.addingTimeInterval(-30), preview: "Send it",
+                    hasCopyText: true),
+                LibraryItem(
+                    id: "d2", title: "Dictation", createdAt: now.addingTimeInterval(-90), preview: "Call Ana",
+                    hasCopyText: true),
             ],
             folders: [
                 LibraryFolder(id: "f0", name: "Work", noteCount: 0),
@@ -83,13 +89,40 @@ import Testing
         #expect(state.title == "#project")
     }
 
-    @Test func copyFollowsRowOrder() {
+    @Test @MainActor func copyFollowsRowOrder() throws {
         var state = state(.shipping)
-        state.selection = ["dictation:d2", "dictation:d1"]
+        let binding = Binding(get: { state }, set: { state = $0 })
+        state.snapshot.dictations.append(LibraryItem(id: "audio", title: "Dictation", createdAt: now))
+        var copied: [String] = []
+        let actions = LibraryActions(copyDictations: { copied = $0 })
+        let timeline = state.timelineDays.flatMap(\.rows)
+        let audio = try #require(timeline.first { $0.itemID == "audio" })
+        #expect(copyAction(audio.hasCopyText, id: audio.itemID, actions: actions) == nil)
+        let row = try #require(state.listRows.first { $0.itemID == "d1" })
+        let standalone = try #require(copyAction(row.hasCopyText, id: row.itemID, actions: actions))
+        standalone()
+        #expect(copied == ["d1"])
+        #expect(state.selection.isEmpty)
+
+        state.selection = ["dictation:audio"]
+        #expect(copySelectionCommand(state: binding, actions: actions) == nil)
+        #expect(state.copyableDictationIDs(in: state.orderedSelection).isEmpty)
+        state.selection = ["dictation:d2", "dictation:audio", "dictation:d1"]
         #expect(state.selectedDictationIDs == ["d1", "d2"])
         state.listSort = ListSort(key: .created, ascending: true)
         state.setMode(.list)
         #expect(state.selectedDictationIDs == ["d2", "d1"])
+        let command = try #require(copySelectionCommand(state: binding, actions: actions))
+        _ = command()
+        #expect(copied == ["d2", "d1"])
+        #expect(state.copyableDictationIDs(in: state.orderedSelection) == ["d2", "d1"])
+        state.selection = ["dictation:d1"]
+        _ = command()
+        #expect(copied == ["d1"])
+        copied.removeAll()
+        state.selection = ["dictation:audio"]
+        _ = command()
+        #expect(copied.isEmpty)
     }
 
     @Test func paletteTargets() {
@@ -234,6 +267,36 @@ import Testing
         #expect(state.path == [.item(.dictation, "d1")])
         state.open(.item(.dictation, "d2"))
         #expect(state.path == [.item(.dictation, "d1"), .item(.dictation, "d2")])
+    }
+
+    @Test func homeTimelineAndSearchDictationsOpenOverHome() {
+        var state = state(.shipping)
+        state.ownedSections = [.dictations]
+        state.setMode(.timeline)
+        state.selection = ["dictation:d1"]
+        let route = LibraryRoute.item(.dictation, "d1")
+
+        state.openRow(route)
+        state.openRow(route)
+        #expect(state.path == [route])
+        #expect(state.destination == .section(.home))
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.selection == ["dictation:d1"])
+
+        state.lens.query = "demo"
+        state.openRow(route)
+        #expect(state.destination == .section(.home))
+        #expect(state.path == [route])
+
+        state.openRow(.item(.dictation, "d2"))
+        #expect(state.path == [route])
+
+        state.back()
+        #expect(state.path.isEmpty)
+        #expect(state.lens.query == "demo")
+        #expect(state.selection == ["dictation:d1"])
     }
 
     /// An owned section offers its section's modes (DESIGN.md: Dictations has Timeline and List), the owner's root

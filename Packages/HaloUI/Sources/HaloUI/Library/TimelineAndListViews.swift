@@ -17,13 +17,15 @@ struct LibraryTimelineView: View {
             ForEach(state.timelineDays) { day in
                 DayHeaderRow(header: day.header, date: day.date)
                 ForEach(day.rows) { row in
+                    let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
                     TimelineRowView(
                         time: row.time, title: AttributedString(row.title),
                         caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
                         copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                        copy: copyAction(row.kind, row.itemID, actions: actions)
+                        copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
+                        open: open
                     )
-                    .ledgerRow(selected: state.selection.contains(row.id))
+                    .ledgerRow(selected: state.selection.contains(row.id), open: open)
                     .tag(row.id)
                     .draggable(row.id)
                 }
@@ -36,8 +38,9 @@ struct LibraryTimelineView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand { copySelection(state: state, actions: actions) }
+        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
     }
+
 }
 
 /// A day header in the ledger: "Today", "Yesterday" or the weekday, and the short date on the trailing edge.
@@ -139,9 +142,9 @@ struct Keycap: View {
 /// Dictations list): the start time in a Martian Mono gutter, the title on one line over the caption (the kind, a
 /// note's folder or a dictation's app) or the search excerpt, and on the right a Martian Mono column with the length
 /// over the state (a dictation's marker with its glyph, or its fineness), as DESIGN.md's ledger puts the duration and
-/// the summary state. A copied row's time cross-fades to a checkmark for `quick` (D3). A row that can be copied shows
-/// Copy in a slot at its trailing edge while the pointer is over it or the row has the focused selection; the slot is
-/// reserved on every row, so the column never moves. The words turn `onGraphite` on the focused graphite selection
+/// the summary state. A row that can be copied shows Copy in a trailing slot while hovered or focused and keeps the
+/// slot visible while its copy confirmation is active. The slot is reserved on every row so the column never moves.
+/// The words turn `onGraphite` on the focused graphite selection
 /// (`RowInk`, `ledgerRow`).
 struct TimelineRowView: View {
     enum Caption {
@@ -173,28 +176,21 @@ struct TimelineRowView: View {
     /// The time gutter's width; grouped search results widen it for a date.
     var gutter: CGFloat = HaloTokens.Layout.transcriptTimestampGutter
     var copy: (@MainActor () -> Void)?
+    var open: (@MainActor () -> Void)?
 
+    @Environment(\.ledgerSelected) private var selected
     @Environment(\.ledgerOnGraphite) private var onGraphite
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            ZStack(alignment: .leading) {
-                Text(time)
-                    .haloTextStyle(HaloTokens.Typography.monoMeta)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
-                    .opacity(copied ? 0 : 1)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                    .opacity(copied ? 1 : 0)
-            }
-            .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: copied)
-            .frame(minWidth: gutter, alignment: .leading)
+            Text(time)
+                .haloTextStyle(HaloTokens.Typography.monoMeta)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
+                .frame(minWidth: gutter, alignment: .leading)
             VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
                 Text(onSelection(title))
                     .haloTextStyle(excerptTitle ? HaloTokens.Typography.body : HaloTokens.Typography.headline)
@@ -221,17 +217,31 @@ struct TimelineRowView: View {
             if !ledger.isEmpty {
                 LedgerColumn(ledger: ledger)
             }
-            trailingSlot
+            Color.clear.frame(width: Self.trailingSlot, height: 0)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
-        .contentShape(Rectangle())
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
+        .background {
+            if hovering, !selected, open != nil {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                    .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                    .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            trailingSlot
+                .padding(.trailing, HaloTokens.Layout.contentInset)
+        }
         .onHover { hovering = $0 }
-        .listRowInsets(LedgerInsets.row)
+        .listRowInsets(EdgeInsets())
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
-        .ledgerRuleInset()
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + HaloTokens.Layout.contentInset }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - HaloTokens.Layout.contentInset }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityActions {
+            if let open { Button("Open", action: open) }
             if let copy { Button("Copy", action: copy) }
         }
     }
@@ -239,23 +249,10 @@ struct TimelineRowView: View {
     /// Copy, or the Writing motion while a transcription runs, in a slot every row reserves.
     @ViewBuilder private var trailingSlot: some View {
         ZStack {
-            if transcribing {
+            if let copy, copied || !transcribing {
+                LedgerCopyButton(copied: copied, hovered: hovering, action: copy)
+            } else if transcribing {
                 TranscribingMark(size: 16)
-            } else if let copy {
-                let shown = hovering || onGraphite
-                Button(action: copy) {
-                    Image(systemName: "doc.on.doc")
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                }
-                .buttonStyle(.borderless)
-                .help("Copy")
-                .opacity(shown ? 1 : 0)
-                .allowsHitTesting(shown)
-                .animation(
-                    reduceMotion
-                        ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
-                        : .easeInOut(duration: HaloTokens.Motion.quick),
-                    value: shown)
             }
         }
         .frame(width: Self.trailingSlot, alignment: .trailing)
@@ -299,9 +296,57 @@ struct LedgerColumn: View {
     }
 }
 
+struct DictationCopyGlyph: View {
+    let copied: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "doc.on.doc").opacity(copied ? 0 : 1)
+            Image(systemName: "checkmark").opacity(copied ? 1 : 0)
+        }
+        .animation(
+            reduceMotion
+                ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                : .easeInOut(duration: HaloTokens.Motion.quick),
+            value: copied
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LedgerCopyButton: View {
+    let copied: Bool
+    let hovered: Bool
+    let action: @MainActor () -> Void
+
+    @Environment(\.ledgerOnGraphite) private var onGraphite
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shown = hovered || onGraphite || copied
+        Button(action: action) {
+            DictationCopyGlyph(copied: copied)
+                .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(copied ? DictationsCopy.copied : DictationsCopy.copy)
+        .help(DictationsCopy.copy)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(
+            reduceMotion
+                ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                : .easeInOut(duration: HaloTokens.Motion.quick),
+            value: shown
+        )
+    }
+}
+
 /// Copy for a dictation row, which has text to copy; nil for other kinds.
-@MainActor func copyAction(_ kind: ItemKind, _ id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
-    guard kind == .dictation else { return nil }
+@MainActor func copyAction(_ hasCopyText: Bool, id: String, actions: LibraryActions) -> (@MainActor () -> Void)? {
+    guard hasCopyText else { return nil }
     return { actions.copyDictations([id]) }
 }
 
@@ -320,11 +365,23 @@ extension View {
 
     /// One scroll view that fills the column: no list background of its own, `ground` under the floating sidebar
     /// and the toolbar, and no band (fix-main-window-chrome D2 and D3).
-    func libraryListChrome() -> some View {
+    func libraryListChrome(hoveredRow: Int? = nil) -> some View {
         listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-            .ledgerSelection()
+            .ledgerSelection(hoveredRow: hoveredRow)
+    }
+}
+
+/// Keep the click separate from selection so arrows and modifier-clicks can select without opening.
+@MainActor func libraryRowOpen(
+    _ id: String, state: Binding<LibraryWindowState>, canOpen: (LibraryRoute) -> Bool
+) -> (@MainActor () -> Void)? {
+    guard let route = LibraryWindowState.route(rowID: id), canOpen(route) else { return nil }
+    return {
+        guard state.wrappedValue.path.isEmpty else { return }
+        state.wrappedValue.selection = [id]
+        state.wrappedValue.openRow(route)
     }
 }
 
@@ -335,15 +392,21 @@ extension View {
         let route = (ordered.isEmpty ? Array(ids) : ordered).compactMap(LibraryWindowState.route(rowID:))
             .first(where: canOpen)
     else { return }
-    state.open(route)
+    state.openRow(route)
 }
 
 /// Edit › Copy on the selection: the dictations' text, in row order (D3). The App writes the pasteboard after the
 /// store answers, so the empty provider list here never races it.
-@MainActor func copySelection(state: LibraryWindowState, actions: LibraryActions) -> [NSItemProvider] {
-    let ids = state.selectedDictationIDs
-    if !ids.isEmpty { actions.copyDictations(ids) }
-    return []
+@MainActor func copySelectionCommand(state: Binding<LibraryWindowState>, actions: LibraryActions)
+    -> (() -> [NSItemProvider])?
+{
+    let current = state.wrappedValue
+    guard !current.selection.isEmpty, !current.selectedDictationIDs.isEmpty else { return nil }
+    return {
+        let ids = state.wrappedValue.selectedDictationIDs
+        if !ids.isEmpty { actions.copyDictations(ids) }
+        return []
+    }
 }
 
 /// The row context menu (D3, D6): Open and Copy, then the note actions only when Notes ship. A note action is
@@ -356,16 +419,13 @@ struct RowMenu: View {
 
     var body: some View {
         let ordered = state.visibleRowIDs.filter(ids.contains).compactMap(LibraryWindowState.route(rowID:))
-        let dictations = ordered.compactMap { route -> String? in
-            guard case .item(.dictation, let id) = route else { return nil }
-            return id
-        }
+        let dictations = state.copyableDictationIDs(in: ordered)
         let notes = ordered.compactMap { route -> String? in
             guard case .item(.note, let id) = route else { return nil }
             return id
         }
         if let first = ordered.first(where: canOpen) {
-            Button("Open") { state.open(first) }
+            Button("Open") { state.openRow(first) }
         }
         if !dictations.isEmpty {
             Button("Copy") { actions.copyDictations(dictations) }
@@ -409,80 +469,73 @@ struct OrganizeMenu: View {
 /// (`RowInk`); the selection is drawn with tokens (`ledgerSelection`), as Timeline's is. The table owns its scroll view; the Lens bar is pinned above its header with a hard scroll edge.
 struct LibraryTableView: View {
     @Binding var state: LibraryWindowState
+    let rows: [ListRow]
     let actions: LibraryActions
     let canOpen: (LibraryRoute) -> Bool
+    @State private var hoveredID: String?
 
     var body: some View {
         let showsNotes = state.registry.showsNoteActions
         let kinds = state.currentKinds.intersection(state.registry.kinds(in: state.section))
-        let selection = state.selection
+        let createdWidth: CGFloat = kinds.contains(.dictation) ? 168 : 140
         Table(of: ListRow.self, selection: $state.selection, sortOrder: sortOrder) {
             TableColumn("Title", value: \.title) { row in
-                Text(row.title)
-                    .haloTextStyle(HaloTokens.Typography.headline)
-                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
-                    .lineLimit(1)
-                    .accessibilityLabel(row.accessibilityLabel)
-                    .ledgerRow(selected: selection.contains(row.id))
+                cell(row) {
+                    Text(row.title)
+                        .haloTextStyle(HaloTokens.Typography.headline)
+                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink))
+                        .lineLimit(1)
+                        .accessibilityLabel(row.accessibilityLabel)
+                }
             }
             .width(min: 120, ideal: 196)
             if kinds.count > 1 {
                 TableColumn("Kind") { row in
-                    Text(row.kindTitle)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.kindTitle) }
                 }
                 .width(min: 56, ideal: 64)
             }
             if kinds.contains(.dictation) {
                 TableColumn("Details") { row in
-                    Text(row.details)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.details).lineLimit(1) }
                 }
                 .width(min: 90, ideal: 120)
             }
             TableColumn("Created", value: \.createdAt) { row in
-                ZStack(alignment: .leading) {
-                    Text(row.created)
-                        .haloTextStyle(HaloTokens.Typography.monoMeta)
-                        .monospacedDigit()
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .opacity(state.copied.contains(row.id) ? 0 : 1)
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .opacity(state.copied.contains(row.id) ? 1 : 0)
+                cell(row) {
+                    HStack(spacing: HaloTokens.Spacing.xs) {
+                        Text(row.created)
+                            .haloTextStyle(HaloTokens.Typography.monoMeta)
+                            .monospacedDigit()
+                            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                        if let copy = copyAction(row.hasCopyText, id: row.itemID, actions: actions) {
+                            Spacer(minLength: 0)
+                            LedgerCopyButton(
+                                copied: state.copied.contains(row.id), hovered: hoveredID == row.id, action: copy
+                            )
+                            .frame(width: TimelineRowView.trailingSlot, alignment: .trailing)
+                        }
+                    }
                 }
-                .animation(.easeInOut(duration: HaloTokens.Motion.quick), value: state.copied.contains(row.id))
-                .ledgerRow(selected: selection.contains(row.id))
             }
-            .width(min: 140, ideal: 140)
+            .width(min: createdWidth, ideal: createdWidth)
             if showsNotes {
                 TableColumn("Folder") { row in
-                    Text(row.folder)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.folder).lineLimit(1) }
                 }
                 .width(min: 64, ideal: 72)
                 TableColumn("Tags") { row in
-                    Text(row.tags)
-                        .haloTextStyle(HaloTokens.Typography.body)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                        .ledgerRow(selected: selection.contains(row.id))
+                    cell(row) { descriptionCell(row.tags).lineLimit(1) }
                 }
                 .width(min: 64, ideal: 88)
             }
         } rows: {
-            ForEach(state.listRows) { row in
+            ForEach(rows) { row in
                 TableRow(row)
                     .draggable(row.id)
+                    .onHover { inside in
+                        if inside { hoveredID = row.id } else if hoveredID == row.id { hoveredID = nil }
+                    }
             }
         }
         // Rows sit on `ground` as Timeline's do: no alternating stripes of the table's own, which started flat at the
@@ -490,7 +543,15 @@ struct LibraryTableView: View {
         .alternatingRowBackgrounds(.disabled)
         .scrollContentBackground(.hidden)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
-        .ledgerSelection()
+        .ledgerSelection(
+            hoveredRow: rows.firstIndex { row in
+                row.id == hoveredID && canOpen(.item(row.kind, row.itemID))
+            },
+            openRow: { index in
+                guard rows.indices.contains(index) else { return }
+                libraryRowOpen(rows[index].id, state: $state, canOpen: canOpen)?()
+            }
+        )
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaInset(edge: .top, spacing: 0) { LensBar(state: $state) }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -498,7 +559,19 @@ struct LibraryTableView: View {
         } primaryAction: { ids in
             openFirst(ids, state: &state, canOpen: canOpen)
         }
-        .onCopyCommand { copySelection(state: state, actions: actions) }
+        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
+    }
+
+    private func cell<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {
+        let selected = state.selection.contains(row.id)
+        return content()
+            .ledgerRow(selected: selected)
+    }
+
+    private func descriptionCell(_ text: String) -> some View {
+        Text(text)
+            .haloTextStyle(HaloTokens.Typography.body)
+            .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
     }
 
     /// The table's sort as `ListSort`: Title or Created, either way.
