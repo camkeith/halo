@@ -251,7 +251,7 @@ export default function Dictation() {
               <Glyph name="info" />
               <p>
                 <span className="notice-title">No text field.</span>{' '}
-                <span className="notice-line">Saved to Dictations and Today.</span>
+                <span className="notice-line">Saved to Dictations.</span>
               </p>
             </div>
           </li>

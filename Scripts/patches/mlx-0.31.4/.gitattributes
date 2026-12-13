@@ -1,0 +1,2 @@
+# Preserve the audited patch bytes, including the unified diff's empty context lines.
+paired.patch -text whitespace=-blank-at-eol
