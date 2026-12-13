@@ -201,7 +201,7 @@ public struct MainWindowView: View {
             guard state.allowsEmptyTrash else { return }
             state.selection = []
             actions.emptyTrash()
-        case .undoUnavailable, .undoKeptLaterChange, .changeNotMade:
+        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade:
             break
         }
     }
