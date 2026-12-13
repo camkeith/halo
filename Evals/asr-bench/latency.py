@@ -234,6 +234,8 @@ def selftest_checks(check) -> None:
 
 
     selftest_scratch_cleanup(check)
+    if sys.platform == "darwin":
+        selftest_scratch_wait(check)
 
 
 def selftest_scratch_cleanup(check) -> None:
@@ -285,6 +287,64 @@ def selftest_scratch_cleanup(check) -> None:
             elif case == "replacement marker":
                 check("latency scratch cleanup preserves replaced marker",
                       not document.exists() and marker.read_text() == "foreign")
+
+
+def selftest_scratch_wait(check) -> None:
+    # Run the generated wait and EXIT trap with stubbed launches and process operations. Stop before log collection.
+    stubs = """
+alive=yes
+open() {
+    [ "$1" = -a ] && return 0
+    case "$1:$test_case" in
+        -g:refused) printf 'wrongTarget\\n' > "$refusal" ;;
+        -g:missing) mv "$refusal" marker-moved ;;
+        -g:linked) ln "$refusal" marker-link ;;
+        -g:replaced|-g:completed)
+            printf 'foreign value' > marker-new
+            mv marker-new "$refusal"
+            if [ "$test_case" = completed ]; then touch "$wav.txt"; fi ;;
+        -g:directory)
+            mv "$scratch_dir" "$scratch_dir.saved"
+            mkdir -m 700 "$scratch_dir"
+            mv "$scratch_dir.saved/${refusal##*/}" "$refusal" ;;
+    esac
+}
+pgrep() { echo 42; }
+kill() { if [ "$1" = -0 ]; then [ "$alive" = yes ]; else alive=no; fi; }
+sleep() {
+    [ -n "$pid" ] || return 0
+    [ "$test_case" = pending ] || exit 9
+    touch "$wav.txt"
+}
+sysctl() { echo '{ 0 0 0 }'; }
+"""
+    for test_case in ("pending", "refused", "missing", "replaced", "directory", "linked", "completed"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "Evals").symlink_to(ROOT / "Evals", target_is_directory=True)
+            (root / "build/bench/latency").mkdir(parents=True)
+            summary = root / "build/bench/latency.json"
+            summary.write_text("prior summary")
+            layout = subprocess.run(
+                ["/usr/bin/make", "-n", "--no-print-directory", "bench-latency", f"CURDIR={root}", "LATENCY_INSERT=YES"],
+                cwd=ROOT, env=dict(os.environ, MAKEFLAGS=""), check=True, capture_output=True, text=True,
+            ).stdout
+            wait = layout[layout.index("set -o pipefail; staged="):layout.index("/usr/bin/log show")]
+            result = subprocess.run(
+                ["/bin/bash", "-s"], cwd=root, env=dict(os.environ, test_case=test_case),
+                input=stubs + wait + "break; done\n", capture_output=True, text=True, timeout=5,
+            )
+            if test_case == "pending":
+                ok = result.returncode == 0 and (root / "build/bench/latency/latency-3s.wav.txt").exists()
+            else:
+                diagnostic = "Halo refused" if test_case == "refused" else "refusal marker unavailable"
+                ok = result.returncode == 1 and diagnostic in result.stderr
+            if test_case == "linked":
+                ok = ok and (root / "marker-link").exists()
+            if test_case in ("replaced", "completed"):
+                markers = list(root.glob("build/bench/latency/scratch.*/refusal.*"))
+                ok = ok and len(markers) == 1 and markers[0].read_text() == "foreign value"
+            check(f"latency wait {test_case}", ok and summary.read_text() == "prior summary", result.stderr)
 
 
 def selftest() -> int:

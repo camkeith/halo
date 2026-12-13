@@ -182,6 +182,7 @@ bench-publish:
 # the app, so the recipe never uses open -W: it waits for <wav>.txt (at most 30 minutes), kills the instance it started
 # and summarizes that instance's `dictation done` lines into build/bench/latency.json. It drives TextEdit, so the full
 # run is the lead's idle-Mac run; LATENCY_REPEAT=1 LATENCY_INSERT=NO drives no other app.
+# The guarded marker status is 0 while pending, 1 for refusal, and 2 when unavailable.
 LATENCY_REPEAT ?= 30
 LATENCY_INSERT ?= YES
 LATENCY_DIR := build/bench/latency
@@ -214,15 +215,21 @@ bench-latency:
 	}; \
 	trap cleanup EXIT; \
 	trap 'exit 1' HUP INT TERM; \
-	$(if $(filter YES,$(LATENCY_INSERT)),scratch_dir="$$(mktemp -d "$(LATENCY_DIR)/scratch.XXXXXXXX")" || exit 1; \
+	$(if $(filter YES,$(LATENCY_INSERT)),scratch_dir="$$(umask 077; mktemp -d "$(LATENCY_DIR)/scratch.XXXXXXXX")" || exit 1; \
 		scratch_dir_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch_dir")" || exit 1; \
 		scratch_dir="$$(cd "$$scratch_dir" && pwd -P)" || exit 1; \
 		scratch="$$scratch_dir/scratch.txt"; \
 		(umask 077; : > "$$scratch") || exit 1; \
 		scratch_identity="$$(/usr/bin/stat -f '%d:%i' "$$scratch")" || exit 1; \
-		refusal="$$(mktemp "$$scratch_dir/refusal.XXXXXXXX")" || exit 1; \
+		refusal="$$(umask 077; mktemp "$$scratch_dir/refusal.XXXXXXXX")" || exit 1; \
 		refusal_identity="$$(/usr/bin/stat -f '%d:%i' "$$refusal")" || exit 1; \
-		refused() { [ -s "$$refusal" ] && [ "$$(/usr/bin/stat -f '%d:%i' "$$refusal" 2>/dev/null)" = "$$refusal_identity" ]; }; \
+		scratch_owner="$$(/usr/bin/id -u)" || exit 1; \
+		marker_status() { \
+			[ "$$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$$scratch_dir" 2>/dev/null)" = "$$scratch_dir_identity:$$scratch_owner:700" ] || return 2; \
+			marker="$$(/usr/bin/stat -f '%d:%i:%u:%Lp:%l:%z' "$$refusal" 2>/dev/null)" || return 2; \
+			[ "$${marker%:*}" = "$$refusal_identity:$$scratch_owner:600:1" ] || return 2; \
+			[ "$${marker##*:}" = 0 ]; \
+		}; \
 		open -a TextEdit "$$scratch" || exit 1;) \
 	echo '{"fixtures":[]}' > "$$staged" || exit 1; \
 	for name in latency-3s latency-6s latency-10s; do \
@@ -236,12 +243,15 @@ bench-latency:
 		pid=""; tries=0; while [ -z "$$pid" ] && [ $$tries -lt 30 ]; do \
 			sleep 1; tries=$$((tries + 1)); pid="$$(pgrep -n -f "$(LATENCY_EXE)")"; done; \
 		if [ -z "$$pid" ]; then echo "error: $$name: Halo did not start" >&2; exit 1; fi; \
-		waited=0; while [ ! -f "$$wav.txt" ] $(if $(filter YES,$(LATENCY_INSERT)),&& ! refused) \
-			&& [ $$waited -lt 1800 ] && kill -0 $$pid 2>/dev/null; do \
+		$(if $(filter YES,$(LATENCY_INSERT)),refusal_status=0;) \
+		waited=0; while [ ! -f "$$wav.txt" ] && [ $$waited -lt 1800 ] && kill -0 $$pid 2>/dev/null; do \
+			$(if $(filter YES,$(LATENCY_INSERT)),marker_status || { refusal_status=$$?; break; };) \
 			sleep 1; waited=$$((waited + 1)); done; \
 		kill $$pid 2>/dev/null; tries=0; while kill -0 $$pid 2>/dev/null && [ $$tries -lt 30 ]; do \
 			sleep 1; tries=$$((tries + 1)); done; \
-		$(if $(filter YES,$(LATENCY_INSERT)),if refused; then echo "error: $$name: Halo refused the TextEdit scratch target" >&2; exit 1; fi;) \
+		$(if $(filter YES,$(LATENCY_INSERT)),if [ "$$refusal_status" -eq 0 ]; then marker_status || refusal_status=$$?; fi; \
+			if [ "$$refusal_status" -eq 1 ]; then echo "error: $$name: Halo refused the TextEdit scratch target" >&2; exit 1; fi; \
+			if [ "$$refusal_status" -eq 2 ]; then echo "error: $$name: TextEdit scratch refusal marker unavailable" >&2; exit 1; fi;) \
 		if [ ! -f "$$wav.txt" ]; then echo "error: $$name: no transcript (Halo quit or 30 minutes passed)" >&2; exit 1; fi; \
 		/usr/bin/log show --start "$$start" --predicate "subsystem == \"io.github.camkeith.halo\" AND processID == $$pid" \
 			| $(PYTHON) -I Evals/asr-bench/latency.py summarize --fixture $$name --load-start "$$load" \

@@ -227,6 +227,8 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 
 - **WHEN** a scratch insertion launch cannot identify one running TextEdit process or its scratch file identity is invalid
 - **THEN** the recipe observes its recorded per-run refusal marker and fails without waiting for the transcription timeout or replacing the last complete latency summary
+- **WHEN** the marker or its private directory becomes unavailable or loses its recorded identity
+- **THEN** the recipe ends the wait immediately and preserves the last complete latency summary
 
 #### Scenario: Scratch cleanup
 
