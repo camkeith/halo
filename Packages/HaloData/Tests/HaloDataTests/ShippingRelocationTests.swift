@@ -311,6 +311,23 @@ import Testing
         #expect(try sourceState(fixture.root) == before)
     }
 
+    @Test func refusesDisabledSearchSecureDelete() async throws {
+        try await expectSearchIndexRefusal(
+            """
+            INSERT INTO dictation_fts(dictation_fts, rank) VALUES('secure-delete', 0)
+            """
+        )
+    }
+
+    @Test func refusesSearchIndexMissingItsContentRow() async throws {
+        try await expectSearchIndexRefusal(
+            """
+            INSERT INTO dictation_fts(dictation_fts, rowid, raw_text, cleaned_text, corrected_text)
+            SELECT 'delete', rowid, raw_text, cleaned_text, corrected_text FROM dictation
+            """
+        )
+    }
+
     @Test func refusesFutureMigration() async throws {
         try await expectRefusal(["v1", "v2", "v3", "v4-library-views", "v5-personalization", "v99-future"])
     }
@@ -525,6 +542,21 @@ import Testing
         }
         #expect(!FileManager.default.fileExists(atPath: stage.path))
         #expect(try sourceState(fixture.root) == before)
+    }
+
+    private func expectSearchIndexRefusal(_ sql: String) async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let db = try connection(fixture.databaseURL, key: key, readonly: false)
+            try db.write { try $0.execute(sql: sql) }
+            try db.close()
+            let before = try sourceState(fixture.root)
+            #expect(throws: StoreError.cipherMismatch) {
+                try ShippingDatabaseSnapshot.stage(from: relocationSource(fixture), in: stage, key: key)
+            }
+            #expect(!FileManager.default.fileExists(atPath: stage.path))
+            #expect(!FileManager.default.fileExists(atPath: fixture.support.appending(path: "storage-layout-v1").path))
+            #expect(try sourceState(fixture.root) == before)
+        }
     }
 
     private func withCommittedWAL(

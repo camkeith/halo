@@ -60,12 +60,26 @@ enum ShippingDatabaseSnapshot {
                     try String.fetchAll(db, sql: "PRAGMA integrity_check") == ["ok"],
                     try String.fetchAll(db, sql: "PRAGMA cipher_integrity_check").isEmpty
                 else { throw StoreError.cipherMismatch }
+                try verifySearchIndexes(db)
             }
             try queue.close()
         } catch let error as DatabaseError where error.resultCode == .SQLITE_NOTADB {
             throw StoreError.wrongKey
         } catch is DatabaseError {
             throw StoreError.fileSystem
+        }
+    }
+
+    private static func verifySearchIndexes(_ db: Database) throws {
+        for table in ["dictation_fts", "meeting_fts", "note_fts"] {
+            let secureDelete = try Int.fetchOne(db, sql: "SELECT v FROM \(table)_config WHERE k = 'secure-delete'")
+            guard secureDelete == 1 else { throw StoreError.cipherMismatch }
+            // FTS5 checks both the index structure and the external content when rank is 1.
+            do {
+                try db.execute(sql: "INSERT INTO \(table)(\(table), rank) VALUES('integrity-check', 1)")
+            } catch let error as DatabaseError where error.resultCode == .SQLITE_CORRUPT {
+                throw StoreError.cipherMismatch
+            }
         }
     }
 }
