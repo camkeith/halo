@@ -257,6 +257,72 @@ import Testing
         }
     }
 
+    @Test func refusesReplacementAfterSourceInventory() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let source = try relocationSource(fixture)
+            let manager = FileManager.default
+            let original = try manager.attributesOfItem(atPath: fixture.recoveryURL.path)
+            let originalInode = try #require(original[.systemFileNumber] as? NSNumber)
+            let envelope = try Data(contentsOf: fixture.recoveryURL)
+            try envelope.write(to: fixture.recoveryURL, options: .atomic)
+            let replacement = try manager.attributesOfItem(atPath: fixture.recoveryURL.path)
+            let replacementInode = try #require(replacement[.systemFileNumber] as? NSNumber)
+            try #require(replacementInode != originalInode)
+            let before = try sourceState(fixture.root)
+            var copiedAllInputs = false
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                    copiedAllInputs = true
+                }
+            }
+            #expect(!copiedAllInputs)
+            #expect(!FileManager.default.fileExists(atPath: stage.path))
+            #expect(try sourceState(fixture.root) == before)
+        }
+    }
+
+    @Test func refusesWALAdvanceAfterCopy() async throws {
+        try await withCommittedWAL { fixture, key, _, stage in
+            let writer = try connection(fixture.databaseURL, key: key, readonly: false)
+            defer { try? writer.close() }
+            let source = try relocationSource(fixture)
+            let wal = fixture.root.appending(path: "halo.db-wal")
+            let originalSize = fileSize(wal)
+            var newState: [String: FileState]?
+            #expect(throws: StoreError.invalidPath) {
+                try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                    try writer.write { try $0.execute(sql: "PRAGMA user_version = 42") }
+                    try #require(fileSize(wal) > originalSize)
+                    newState = try sourceState(fixture.root)
+                }
+            }
+            #expect(!FileManager.default.fileExists(atPath: stage.path))
+            let committed = try #require(newState)
+            #expect(try sourceState(fixture.root) == committed)
+        }
+    }
+
+    @Test func refusesNewOptionalSourceFileAfterCopy() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let key = try #require(await fixture.keys.databaseKey())
+        await store.close()
+        let source = try relocationSource(fixture)
+        let wal = fixture.root.appending(path: "halo.db-wal")
+        try #require(!source.files.contains("halo.db-wal"))
+        let stage = fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory)
+        let marker = Data("new source sidecar".utf8)
+        #expect(throws: StoreError.invalidPath) {
+            try ShippingDatabaseSnapshot.stage(from: source, in: stage, key: key) {
+                try marker.write(to: wal)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: stage.path))
+        #expect(try Data(contentsOf: wal) == marker)
+    }
+
     @Test func interruptionAfterEnvelopeCopyCleansStageAndAllowsRetry() async throws {
         try await withCommittedWAL { fixture, key, _, stage in
             let before = try sourceState(fixture.root)

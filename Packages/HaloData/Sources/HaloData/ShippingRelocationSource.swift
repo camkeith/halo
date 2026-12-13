@@ -72,7 +72,29 @@ final class ShippingLibraryLease: Sendable {
 /// Inventory of the interim v1–v5 production library. Its open directory holds the
 /// exclusive advisory lock even after a rename. The caller must quiesce older writers separately.
 struct ShippingRelocationSource {
+    private struct FileGeneration: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let modifiedSeconds: Int
+        let modifiedNanoseconds: Int
+        let changedSeconds: Int
+        let changedNanoseconds: Int
+
+        init?(_ info: stat) {
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            modifiedSeconds = info.st_mtimespec.tv_sec
+            modifiedNanoseconds = info.st_mtimespec.tv_nsec
+            changedSeconds = info.st_ctimespec.tv_sec
+            changedNanoseconds = info.st_ctimespec.tv_nsec
+        }
+    }
+
     private let lease: ShippingLibraryLease
+    private let snapshotInputs: [String: FileGeneration]
     let files: [String]
 
     /// `applicationSupport` is the trusted system location. A missing production library returns nil.
@@ -86,11 +108,15 @@ struct ShippingRelocationSource {
         let lease = try ShippingLibraryLease(library)
         let directory = library.fileDescriptor
         var files: [String] = []
+        var snapshotInputs: [String: FileGeneration] = [:]
         for name in try names(in: directory) {
             switch name {
             case "halo.db", "halo.db-wal", "halo.db-shm", "recovery.bin":
-                try checkFile(name, in: directory)
-                if name != "halo.db-shm" { files.append(name) }
+                guard let generation = try fileGeneration(of: name, in: directory) else { throw StoreError.fileSystem }
+                if name != "halo.db-shm" {
+                    files.append(name)
+                    snapshotInputs[name] = generation
+                }
             case "Audio", "Staging":
                 guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
                     throw StoreError.fileSystem
@@ -101,7 +127,9 @@ struct ShippingRelocationSource {
                     guard audio.hasSuffix(suffix), UUID(uuidString: id)?.uuidString.lowercased() == id else {
                         throw StoreError.invalidPath
                     }
-                    try checkFile(audio, in: child.fileDescriptor)
+                    guard try fileGeneration(of: audio, in: child.fileDescriptor) != nil else {
+                        throw StoreError.fileSystem
+                    }
                     files.append("\(name)/\(audio)")
                 }
             case "Exports.tmp":
@@ -114,30 +142,36 @@ struct ShippingRelocationSource {
             }
         }
         guard files.contains("halo.db") else { throw StoreError.invalidPath }
-        return Self(lease: lease, files: files.sorted())
+        return Self(lease: lease, snapshotInputs: snapshotInputs, files: files.sorted())
     }
 
     func openRootFile(_ name: String) throws -> FileHandle {
-        guard ["halo.db", "halo.db-wal", "recovery.bin"].contains(name), files.contains(name) else {
-            throw StoreError.invalidPath
-        }
+        guard let expected = snapshotInputs[name] else { throw StoreError.invalidPath }
         let descriptor = openat(lease.library.fileDescriptor, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw StoreError.fileSystem }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
         guard fstat(descriptor, &info) == 0 else { throw StoreError.fileSystem }
-        guard Self.isSingleLinkFile(info) else { throw StoreError.invalidPath }
+        guard FileGeneration(info) == expected else { throw StoreError.invalidPath }
         return file
     }
 
-    private static func checkFile(_ name: String, in directory: Int32) throws {
-        var info = stat()
-        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw StoreError.fileSystem }
-        guard isSingleLinkFile(info) else { throw StoreError.invalidPath }
+    /// Includes optional inputs that were absent at inventory. Legacy writer quiescence remains required.
+    func validateSnapshotInputs() throws {
+        for name in ["halo.db", "halo.db-wal", "recovery.bin"] {
+            let current = try Self.fileGeneration(of: name, in: lease.library.fileDescriptor)
+            guard current == snapshotInputs[name] else { throw StoreError.invalidPath }
+        }
     }
 
-    private static func isSingleLinkFile(_ info: stat) -> Bool {
-        info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1
+    private static func fileGeneration(of name: String, in directory: Int32) throws -> FileGeneration? {
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT { return nil }
+            throw StoreError.fileSystem
+        }
+        guard let generation = FileGeneration(info) else { throw StoreError.invalidPath }
+        return generation
     }
 
     private static func names(in directory: Int32) throws -> [String] {

@@ -20,6 +20,7 @@ enum ShippingDatabaseSnapshot {
             // SQLite rebuilds its transient shared memory from the copied WAL in the private stage.
             try afterCopy()
             try verifyAndConsolidate(snapshot, key: key)
+            try source.validateSnapshotInputs()
             return snapshot
         } catch {
             try FileManager.default.removeItem(at: directory)
