@@ -328,6 +328,22 @@ import Testing
         )
     }
 
+    @Test func refusesSearchIndexMissingSyncTrigger() async throws {
+        try await expectSearchIndexRefusal("DROP TRIGGER note_fts_update")
+    }
+
+    @Test func refusesSearchIndexWithDifferentContentBinding() async throws {
+        try await expectSearchIndexRefusal(
+            """
+            DROP TABLE dictation_fts;
+            CREATE VIRTUAL TABLE dictation_fts USING fts5(
+                raw_text, cleaned_text, corrected_text, content='', tokenize='unicode61'
+            );
+            INSERT INTO dictation_fts(dictation_fts, rank) VALUES('secure-delete', 1);
+            """
+        )
+    }
+
     @Test func refusesFutureMigration() async throws {
         try await expectRefusal(["v1", "v2", "v3", "v4-library-views", "v5-personalization", "v99-future"])
     }

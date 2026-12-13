@@ -45,7 +45,8 @@ enum ShippingDatabaseSnapshot {
                 try LocalStore.prepareCipher(db, key: key)
             }
             let queue = try DatabaseQueue(path: snapshot.path, configuration: configuration)
-            let registered = try LocalStore.migrationPlan().migrations
+            let migrationPlan = try LocalStore.migrationPlan()
+            let registered = migrationPlan.migrations
             try queue.writeWithoutTransaction { db in
                 // The interim library is WAL-backed. Do not silently accept another journal format.
                 guard try String.fetchOne(db, sql: "PRAGMA journal_mode") == "wal",
@@ -55,11 +56,16 @@ enum ShippingDatabaseSnapshot {
                 let applied = try String.fetchAll(
                     db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid LIMIT ?",
                     arguments: [registered.count + 1])
-                guard !applied.isEmpty, registered.starts(with: applied),
+                guard let latest = applied.last, registered.starts(with: applied),
                     try String.fetchOne(db, sql: "PRAGMA journal_mode = DELETE") == "delete",
                     try String.fetchAll(db, sql: "PRAGMA integrity_check") == ["ok"],
                     try String.fetchAll(db, sql: "PRAGMA cipher_integrity_check").isEmpty
                 else { throw StoreError.cipherMismatch }
+                // Use SQLite's persisted definitions from the verified migration prefix as the reference.
+                let reference = try DatabaseQueue()
+                try migrationPlan.migrate(reference, upTo: latest)
+                let expected = try reference.read(searchSchema)
+                guard try searchSchema(db) == expected else { throw StoreError.cipherMismatch }
                 try verifySearchIndexes(db)
             }
             try queue.close()
@@ -68,6 +74,18 @@ enum ShippingDatabaseSnapshot {
         } catch is DatabaseError {
             throw StoreError.fileSystem
         }
+    }
+
+    private static func searchSchema(_ db: Database) throws -> [Row] {
+        try Row.fetchAll(
+            db,
+            sql: """
+                SELECT type, name, tbl_name, sql FROM sqlite_schema
+                WHERE (type = 'table' AND name IN ('dictation_fts', 'meeting_fts', 'note_fts'))
+                   OR (type = 'trigger' AND tbl_name IN ('dictation', 'meeting', 'note'))
+                ORDER BY type, name
+                """
+        )
     }
 
     private static func verifySearchIndexes(_ db: Database) throws {

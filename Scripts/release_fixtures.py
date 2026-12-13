@@ -118,6 +118,8 @@ SUITES = {
         "HaloDataTests.ShippingRelocationTests/snapshotAcceptsOlderRegisteredPrefixWithoutMigratingIt()",
         "HaloDataTests.ShippingRelocationTests/refusesDisabledSearchSecureDelete()",
         "HaloDataTests.ShippingRelocationTests/refusesSearchIndexMissingItsContentRow()",
+        "HaloDataTests.ShippingRelocationTests/refusesSearchIndexMissingSyncTrigger()",
+        "HaloDataTests.ShippingRelocationTests/refusesSearchIndexWithDifferentContentBinding()",
         "HaloDataTests.ShippingRelocationTests/refusesFutureMigration()",
         "HaloDataTests.ShippingRelocationTests/refusesFutureMigrationCommittedOnlyInWAL()",
         "HaloDataTests.ShippingRelocationTests/refusesGapInMigrationHistory()",
