@@ -88,6 +88,35 @@ import Testing
         }
     }
 
+    @Test func confirmedTrashDeleteKeepsANoteRestoredByAnotherStore() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let confirming = fixture.store()
+        let restoring = fixture.store()
+        try await confirming.open()
+        try await restoring.open()
+
+        let when = try at("2026-11-01T00:00:00Z")
+        let body = uniqueToken("halorestored")
+        let restored = try await confirming.insertNote(title: nil, body: body, createdAt: when)
+        let stillTrashed = try await confirming.insertNote(title: nil, body: "Still in Trash", createdAt: when)
+        try await confirming.trashNote(id: restored, at: when)
+        try await confirming.trashNote(id: stillTrashed, at: when)
+        let shown = try #require(try await confirming.trashRows().first { $0.id == restored })
+
+        try await restoring.restoreNote(id: restored, at: when)
+        try await confirming.deleteTrashedNoteNow(id: shown.id)
+        #expect(try await restoring.noteBody(id: restored) == body)
+        #expect(try await confirming.search(.note, query: body) == [restored])
+
+        try await confirming.deleteTrashedNoteNow(id: stillTrashed)
+        #expect(try await restoring.noteBody(id: stillTrashed) == nil)
+        try await confirming.deleteTrashedNoteNow(id: stillTrashed)
+        #expect(try await confirming.trashRows().isEmpty)
+        await restoring.close()
+        await confirming.close()
+    }
+
     @Test func anUntrashedNoteStaysPastTheDictationClock() async throws {
         try await withStore { store in
             let note = try await store.insertNote(

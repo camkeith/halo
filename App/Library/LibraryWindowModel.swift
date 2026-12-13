@@ -476,7 +476,7 @@ final class LibraryWindowModel {
             deleteNow: { [weak self] id in
                 // Not undoable; the confirmation says so (D13).
                 self?.write(nil) { store, _ in
-                    try await store.deleteNoteNow(id: id)
+                    try await store.deleteTrashedNoteNow(id: id)
                     return []
                 }
             },
