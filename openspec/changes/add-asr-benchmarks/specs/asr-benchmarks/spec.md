@@ -226,7 +226,12 @@ Experiments to close a gap with the leaderboard SHALL run only inside the benchm
 #### Scenario: Scratch admission refuses
 
 - **WHEN** a scratch insertion launch cannot identify one running TextEdit process or its scratch file identity is invalid
-- **THEN** the recipe observes a refusal and fails without waiting for the transcription timeout or replacing the last complete latency summary
+- **THEN** the recipe observes its recorded per-run refusal marker and fails without waiting for the transcription timeout or replacing the last complete latency summary
+
+#### Scenario: Scratch cleanup
+
+- **WHEN** the recipe exits with a replaced scratch file, directory or refusal marker, or with a foreign entry in the scratch directory
+- **THEN** cleanup preserves the replaced and foreign entries and removes only the recorded files and their empty directory
 
 #### Scenario: Recipe terminates
 - **WHEN** `make bench-latency LATENCY_REPEAT=1 LATENCY_INSERT=NO` runs with no Halo instance from this build running

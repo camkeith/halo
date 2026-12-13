@@ -3,6 +3,7 @@
 usage:
   log show ... | latency.py summarize --fixture NAME [--expect-trials N] [--target BUNDLE] [--out FILE]
                                       [--load-start "{ 1 5 15 }"]
+  latency.py clean-scratch DIRECTORY DIRECTORY_ID FILE_ID REFUSAL REFUSAL_ID
   latency.py selftest      (also run by bench.py selftest, so make bench-check covers it)
 
 `make bench-latency` pipes one launch's `log show` output into `summarize` per fixture. Only the `dictation done`
@@ -13,9 +14,12 @@ top of bench.py. Percentiles are nearest-rank over the inserted trials only.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
+import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -107,6 +111,42 @@ def cmd_summarize(args: argparse.Namespace) -> int:
     return 0
 
 
+def identity(info: os.stat_result) -> str:
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def clean_scratch(directory: Path, directory_id: str, file_id: str, refusal: str, refusal_id: str) -> None:
+    # Pin the directory while checking and unlinking its entry so a replacement directory is never traversed.
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return
+        raise
+    try:
+        info = os.fstat(fd)
+        if identity(info) != directory_id or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return
+        entries = [("scratch.txt", file_id)]
+        if refusal.startswith("refusal.") and Path(refusal).name == refusal:
+            entries.append((refusal, refusal_id))
+        for name, recorded_id in entries:
+            try:
+                item = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISREG(item.st_mode) and item.st_uid == os.getuid() and identity(item) == recorded_id:
+                    os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+        try:
+            if identity(directory.lstat()) == directory_id:
+                directory.rmdir()
+        except OSError as error:
+            if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ENOTEMPTY, errno.EEXIST):
+                raise
+    finally:
+        os.close(fd)
+
+
 # Selftest --------------------------------------------------------------------------------------------------------------
 
 def done_line(outcome: str, route: str, milliseconds: str) -> str:
@@ -193,6 +233,60 @@ def selftest_checks(check) -> None:
               and entry["inserted"] == 0 and entry["p95"] is None, diagnostic.stderr)
 
 
+    selftest_scratch_cleanup(check)
+
+
+def selftest_scratch_cleanup(check) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for case in ("owned", "replacement file", "replacement directory", "symlink", "foreign sibling", "replacement marker"):
+            directory = root / case
+            directory.mkdir(mode=0o700)
+            document = directory / "scratch.txt"
+            document.write_text("benchmark")
+            marker = directory / "refusal.owned"
+            marker.touch()
+            arguments = (str(directory), identity(directory.lstat()), identity(document.lstat()),
+                         marker.name, identity(marker.lstat()))
+            foreign = root / "foreign"
+            foreign.write_text("foreign")
+            if case == "replacement file":
+                foreign.replace(document)
+            elif case == "replacement directory":
+                moved = root / "moved directory"
+                directory.rename(moved)
+                directory.mkdir(mode=0o700)
+                document.write_text("foreign")
+            elif case == "symlink":
+                document.unlink()
+                document.symlink_to(foreign)
+            elif case == "foreign sibling":
+                foreign = directory / "keep.txt"
+                foreign.write_text("foreign")
+            elif case == "replacement marker":
+                foreign.replace(marker)
+
+            result = subprocess.run([sys.executable, "-I", __file__, "clean-scratch", *arguments],
+                                    capture_output=True, text=True, check=False)
+            check(f"latency scratch cleanup {case} status", result.returncode == 0, result.stderr)
+            if case == "owned":
+                check("latency scratch cleanup removes owned entries", not directory.exists())
+            elif case == "replacement file":
+                check("latency scratch cleanup preserves replaced file", document.read_text() == "foreign")
+            elif case == "replacement directory":
+                check("latency scratch cleanup preserves replaced directory",
+                      document.read_text() == "foreign" and (moved / document.name).read_text() == "benchmark")
+            elif case == "symlink":
+                check("latency scratch cleanup preserves replacement symlink",
+                      document.is_symlink() and foreign.read_text() == "foreign")
+            elif case == "foreign sibling":
+                check("latency scratch cleanup preserves foreign sibling",
+                      not document.exists() and not marker.exists() and foreign.read_text() == "foreign")
+            elif case == "replacement marker":
+                check("latency scratch cleanup preserves replaced marker",
+                      not document.exists() and marker.read_text() == "foreign")
+
+
 def selftest() -> int:
     failures: List[str] = []
 
@@ -218,9 +312,18 @@ def main(argv: List[str]) -> int:
     summary.add_argument("--out", default=str(OUT))
     summary.add_argument("--expect-trials", type=int)
     summary.add_argument("--target", default=TARGET)
+    cleanup = sub.add_parser("clean-scratch")
+    cleanup.add_argument("directory", type=Path)
+    cleanup.add_argument("directory_id")
+    cleanup.add_argument("file_id")
+    cleanup.add_argument("refusal")
+    cleanup.add_argument("refusal_id")
     sub.add_parser("selftest")
     args = parser.parse_args(argv)
     try:
+        if args.command == "clean-scratch":
+            clean_scratch(args.directory, args.directory_id, args.file_id, args.refusal, args.refusal_id)
+            return 0
         return cmd_summarize(args) if args.command == "summarize" else selftest()
     except (OSError, KeyError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)

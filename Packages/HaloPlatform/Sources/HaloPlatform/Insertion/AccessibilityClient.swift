@@ -174,24 +174,33 @@ public actor LiveAccessibilityClient: AccessibilityClient {
                 focusedDocument(of: element, app: app, pid: pid)
             } readBack: {
                 readBack(token: token)
+            } stillFocused: {
+                guard let current = self.element(for: token) else { return false }
+                return hasFocus(current, app: AXUIElementCreateApplication(pid), pid: pid)
             } write: {
                 write(text, to: token)
             }
         }
 
         private func focusedDocument(of element: AXUIElement, app: AXUIElement, pid: pid_t) -> String? {
-            let system = AXUIElementCreateSystemWide()
-            var focusedPID: pid_t = 0
             var settable = DarwinBoolean(false)
-            guard let focusedApp = elementAttribute(system, kAXFocusedApplicationAttribute),
-                AXUIElementGetPid(focusedApp, &focusedPID) == .success, focusedPID == pid,
-                let focused = elementAttribute(app, kAXFocusedUIElementAttribute), CFEqual(focused, element),
+            guard hasFocus(element, app: app, pid: pid),
                 stringAttribute(element, kAXRoleAttribute) == kAXTextAreaRole,
                 AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
                 settable.boolValue, let window = elementAttribute(element, kAXWindowAttribute),
                 let focusedWindow = elementAttribute(app, kAXFocusedWindowAttribute), CFEqual(window, focusedWindow)
             else { return nil }
             return stringAttribute(window, kAXDocumentAttribute)
+        }
+
+        private func hasFocus(_ element: AXUIElement, app: AXUIElement, pid: pid_t) -> Bool {
+            let system = AXUIElementCreateSystemWide()
+            var focusedPID: pid_t = 0
+            guard let focusedApp = elementAttribute(system, kAXFocusedApplicationAttribute),
+                AXUIElementGetPid(focusedApp, &focusedPID) == .success, focusedPID == pid,
+                let focused = elementAttribute(app, kAXFocusedUIElementAttribute)
+            else { return false }
+            return CFEqual(focused, element)
         }
     #endif
 

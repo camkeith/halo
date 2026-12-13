@@ -55,7 +55,7 @@ struct TextInserterTests {
 
     #if DEBUG
         enum ScratchFocusChange: CaseIterable {
-            case anotherTextEditDocument, noDocument, nonFileURL, replacedInode
+            case anotherTextEditDocument, noDocument, nonFileURL, replacedInode, finalFocusChanged
         }
 
         @Test(arguments: ScratchFocusChange.allCases)
@@ -67,11 +67,13 @@ struct TextInserterTests {
             if change == .noDocument { focused = nil }
             if change == .nonFileURL { focused = "https://example.invalid/scratch.txt" }
             var baselineReads = 0
+            var observations = 0
 
             let result = await inserter().insertInScratch(Self.text, target: target) { token in
                 #expect(token == target.element?.token)
                 return fixture.document.writeIfFocused {
-                    focused
+                    observations += 1
+                    return focused
                 } readBack: {
                     baselineReads += 1
                     // The captured editable element is already being read. TextEdit keeps its PID.
@@ -80,6 +82,9 @@ struct TextInserterTests {
                         #expect(rename(fixture.replacement.path, fixture.scratch.path) == 0)
                     }
                     return world.snapshot.value
+                } stillFocused: {
+                    #expect(observations == 2)
+                    return change != .finalFocusChanged
                 } write: {
                     world.update { $0.axWrites += 1 }
                     return true
@@ -106,6 +111,8 @@ struct TextInserterTests {
                     fixture.scratch.absoluteString
                 } readBack: {
                     world.snapshot.value
+                } stillFocused: {
+                    true
                 } write: {
                     world.update { state in
                         state.axWrites += 1
@@ -136,6 +143,8 @@ struct TextInserterTests {
                     fixture.scratch.absoluteString
                 } readBack: {
                     world.snapshot.value
+                } stillFocused: {
+                    true
                 } write: {
                     world.update { $0.axWrites += 1 }
                     return setterReturnsSuccess
@@ -152,17 +161,33 @@ struct TextInserterTests {
             #expect(world.snapshot.clip == .user)
         }
 
-        @Test func scratchAdmissionRefusalLeavesExistingTranscriptUntouched() throws {
+        @Test func scratchAdmissionRefusalOnlyUpdatesReservedMarker() throws {
             let fixture = try ScratchFixture()
             defer { try? FileManager.default.removeItem(at: fixture.root) }
-            let input = fixture.root.appending(path: "test.wav").path
-            let transcript = URL(filePath: input + ".txt")
+            let transcript = fixture.root.appending(path: "test.wav.txt")
+            let legacy = fixture.root.appending(path: "test.wav.refused")
+            let marker = fixture.root.appending(path: "refusal.random")
             try Data("Prior transcript".utf8).write(to: transcript)
+            try Data("Legacy refusal".utf8).write(to: legacy)
+            try Data().write(to: marker, options: .withoutOverwriting)
+            let identity = try ScratchFixture.identity(of: marker)
+            let refusal = try #require(
+                DebugScratchRefusal(
+                    path: marker.path, identity: identity, scratchPath: fixture.scratch.path,
+                    directoryIdentity: fixture.directoryIdentity))
+            #expect(
+                DebugScratchRefusal(
+                    path: marker.path, identity: identity, scratchPath: fixture.other.path,
+                    directoryIdentity: fixture.directoryIdentity) == nil)
 
-            try DebugScratchDocument.reportRefusal(forInputPath: input)
-
-            #expect(try String(contentsOf: URL(filePath: input + ".refused"), encoding: .utf8) == "wrongTarget\n")
+            #expect(try refusal.report())
+            #expect(try String(contentsOf: marker, encoding: .utf8) == "wrongTarget\n")
             #expect(try String(contentsOf: transcript, encoding: .utf8) == "Prior transcript")
+            #expect(try String(contentsOf: legacy, encoding: .utf8) == "Legacy refusal")
+
+            #expect(rename(fixture.replacement.path, marker.path) == 0)
+            #expect(try !refusal.report())
+            #expect(try String(contentsOf: marker, encoding: .utf8) == "Replacement document")
         }
 
         private static func textEditTarget() -> InsertionTarget {
@@ -176,6 +201,7 @@ struct TextInserterTests {
             let scratch: URL
             let other: URL
             let replacement: URL
+            let directoryIdentity: String
             let document: DebugScratchDocument
 
             init() throws {
@@ -191,14 +217,21 @@ struct TextInserterTests {
                     try Data("Scratch document".utf8).write(to: scratch)
                     try Data("Other TextEdit document".utf8).write(to: other)
                     try Data("Replacement document".utf8).write(to: replacement)
-                    var info = stat()
-                    try #require(lstat(scratch.path, &info) == 0)
+                    directoryIdentity = try Self.identity(of: root)
+                    let fileIdentity = try Self.identity(of: scratch)
                     document = try #require(
-                        DebugScratchDocument(path: scratch.path, identity: "\(info.st_dev):\(info.st_ino)"))
+                        DebugScratchDocument(
+                            path: scratch.path, identity: fileIdentity, directoryIdentity: directoryIdentity))
                 } catch {
                     try? files.removeItem(at: root)
                     throw error
                 }
+            }
+
+            static func identity(of url: URL) throws -> String {
+                var info = stat()
+                try #require(lstat(url.path, &info) == 0)
+                return "\(info.st_dev):\(info.st_ino)"
             }
         }
     #endif

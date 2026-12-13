@@ -36,19 +36,38 @@
             let insert = value("-HaloTranscribeInsert") == "YES"
             let insertBundle = value("-HaloTranscribeInsertBundle")
             let scratch: (document: DebugScratchDocument, pid: pid_t)?
-            if insert,
-                arguments.contains("-HaloTranscribeInsertDocument")
-                    || arguments.contains("-HaloTranscribeInsertDocumentIdentity")
-            {
+            let scratchFlags = [
+                "-HaloTranscribeInsertDocument", "-HaloTranscribeInsertDocumentIdentity",
+                "-HaloTranscribeInsertDirectoryIdentity", "-HaloTranscribeInsertRefusal",
+                "-HaloTranscribeInsertRefusalIdentity",
+            ]
+            if insert, scratchFlags.contains(where: arguments.contains) {
+                let scratchPath = value("-HaloTranscribeInsertDocument")
+                let directoryIdentity = value("-HaloTranscribeInsertDirectoryIdentity")
+                let refusal: DebugScratchRefusal? =
+                    if let scratchPath, let directoryIdentity,
+                        let path = value("-HaloTranscribeInsertRefusal"),
+                        let identity = value("-HaloTranscribeInsertRefusalIdentity")
+                    {
+                        DebugScratchRefusal(
+                            path: path, identity: identity, scratchPath: scratchPath,
+                            directoryIdentity: directoryIdentity)
+                    } else {
+                        nil
+                    }
                 let editors = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.TextEdit")
-                guard insertBundle == "com.apple.TextEdit", editors.count == 1, let editor = editors.first,
-                    let scratchPath = value("-HaloTranscribeInsertDocument"),
+                guard refusal != nil, insertBundle == "com.apple.TextEdit", editors.count == 1,
+                    let editor = editors.first,
+                    let scratchPath, let directoryIdentity,
                     let identity = value("-HaloTranscribeInsertDocumentIdentity"),
-                    let document = DebugScratchDocument(path: scratchPath, identity: identity)
+                    let document = DebugScratchDocument(
+                        path: scratchPath, identity: identity, directoryIdentity: directoryIdentity)
                 else {
                     HaloLog.speech.notice("debug transcribe failed: wrongTarget")
                     do {
-                        try DebugScratchDocument.reportRefusal(forInputPath: path)
+                        if try refusal?.report() != true {
+                            HaloLog.speech.notice("debug transcribe refusal marker unavailable")
+                        }
                     } catch {
                         HaloLog.speech.notice(
                             "debug transcribe refusal write failed: \(caseName(error), privacy: .public)")
