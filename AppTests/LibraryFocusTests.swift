@@ -91,6 +91,55 @@ import Testing
         #expect(model.state.snapshot.notes.map(\.id) == [note])
     }
 
+    @Test(arguments: [Key.delete, .deleteForward])
+    func trashDeleteConfirmsOnlyTheFocusedSingleNote(key: Key) async throws {
+        let store = try await LibraryTestStore()
+        defer { store.remove() }
+        let now = LibraryFixtures.now
+        let note = try await store.store.insertNote(title: "Selected note", body: "Fixture", createdAt: now)
+        let other = try await store.store.insertNote(title: "Other note", body: "Fixture", createdAt: now)
+        try await store.store.trashNote(id: note, at: now)
+        try await store.store.trashNote(id: other, at: now.addingTimeInterval(-1))
+        let model = LibraryWindowModel(
+            store: store.store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        await model.storeOpened()
+        model.state.select(.section(.trash))
+        let controller = MainWindowController(model: model)
+        defer { controller.window.close() }
+        try await settle(controller)
+
+        let window = controller.window
+        let table = try #require(collectionTable(in: window))
+        try #require(table.numberOfRows == 2 && window.makeFirstResponder(table))
+        window.sendEvent(key.event(in: window))
+        #expect(model.state.selection.isEmpty && model.state.alert == nil)
+
+        table.selectRowIndexes(IndexSet(integersIn: 0..<2), byExtendingSelection: false)
+        try await waitUntil { model.state.selection.count == 2 }
+        window.sendEvent(key.event(in: window))
+        #expect(model.state.alert == nil)
+
+        let index = try #require(model.state.trashRows.firstIndex { $0.id == note })
+        let rowID = LibraryWindowState.rowID(.note, note)
+        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        try await waitUntil { model.state.selection == [rowID] }
+        for modifier in [NSEvent.ModifierFlags.command, .shift, .option, .control] {
+            window.sendEvent(key.event(in: window, adding: modifier))
+            #expect(model.state.alert == nil)
+        }
+
+        controller.searchLibrary(nil)
+        try await waitUntil { toolbarSearchFieldIsEditing(window) }
+        window.sendEvent(key.event(in: window))
+        #expect(toolbarSearchFieldIsEditing(window) && model.state.alert == nil)
+
+        try #require(model.state.selection == [rowID])
+        try #require(window.makeFirstResponder(table) && window.firstResponder === table)
+        window.sendEvent(key.event(in: window))
+        try await waitUntil { model.state.alert == .deleteNow(id: note) }
+        #expect(Set(try await store.store.trashRows().map(\.id)) == [note, other])
+    }
+
     // MARK: Helpers
 
     private func makeController() -> (MainWindowController, LibraryWindowModel) {
@@ -118,18 +167,21 @@ import Testing
 
 /// A key as the window receives it.
 enum Key {
-    case down, returnKey, escape, commandDelete
+    case down, returnKey, escape, delete, deleteForward, commandDelete
 
-    @MainActor func event(in window: NSWindow) -> NSEvent {
+    @MainActor func event(in window: NSWindow, adding extraModifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         let (characters, code, modifiers): (String, UInt16, NSEvent.ModifierFlags) =
             switch self {
             case .down: ("\u{F701}", 125, [.numericPad, .function])
             case .returnKey: ("\r", 36, [])
             case .escape: ("\u{1B}", 53, [])
+            case .delete: ("\u{7F}", 51, [])
+            case .deleteForward: ("\u{F728}", 117, .function)
             case .commandDelete: ("\u{7F}", 51, .command)
             }
         return NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+            with: .keyDown, location: .zero, modifierFlags: modifiers.union(extraModifiers),
+            timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters,
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
     }

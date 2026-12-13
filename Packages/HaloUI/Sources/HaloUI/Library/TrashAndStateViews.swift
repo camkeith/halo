@@ -37,9 +37,17 @@ struct TrashView: View {
                 Divider()
                 Button("Empty Trash…") { state.alert = .emptyTrash }
             }
-            .onDeleteCommand {
-                let notes = NoteDrag.noteIDs(Array(state.selection))
-                if notes.count == 1, let id = notes.first { state.alert = .deleteNow(id: id) }
+            .onKeyPress(phases: .down) { press in
+                // AppKit's table can send backward Delete as DEL.
+                let isDelete = press.key == .delete || press.key == .deleteForward || press.characters == "\u{7F}"
+                let plain = press.modifiers.intersection([.command, .shift, .option, .control]).isEmpty
+                guard isDelete, plain, state.alert == nil, state.selection.count == 1,
+                    let rowID = state.selection.first,
+                    case .item(.note, let id) = LibraryWindowState.route(rowID: rowID),
+                    state.trashRows.contains(where: { $0.id == id })
+                else { return .ignored }
+                state.alert = .deleteNow(id: id)
+                return .handled
             }
         }
     }
