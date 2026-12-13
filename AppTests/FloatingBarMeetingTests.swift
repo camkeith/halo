@@ -75,7 +75,8 @@ import Testing
         feed.stop()
         #expect(await eventually { rig.coordinator.activity != .recording(id) })
         #expect(feed.choice(dictationIdle: true, hideState: .shown) == .dictation)
-        _ = await rig.until { rig.coordinator.postPass.isIdle }
+        // Stop releases the recording ID before journal finalization queues the post-pass.
+        try #require(await rig.until { rig.coordinator.activity == .idle && rig.coordinator.postPass.isIdle })
     }
 
     @Test func theBodyOpensTheMeeting() async throws {
