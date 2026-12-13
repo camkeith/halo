@@ -134,7 +134,7 @@
         /// The sheet for `key` with Fn + Space on and the chords in `keys` (the defaults unless given).
         static func sheet(
             key: DictationKey = .fn, behavior: DictationKeyBehavior = .hold,
-            keys: [ShortcutAction: MenuKeyEquivalent] = menuKeys
+            keys: [ShortcutAction: MenuKeyEquivalent] = menuKeys, reservedByVoiceOver: Bool = false
         ) -> ShortcutSheet {
             let chord = { (action: ShortcutAction) in keys[action].map(ShortcutSheetInputs.chord) }
             return ShortcutSheet.make(
@@ -142,7 +142,7 @@
                 behavior: DictationSettingsViewState.KeyBehavior(rawValue: behavior.rawValue) ?? .hold,
                 keySpace: true, toggle: chord(.toggleDictation), pause: chord(.pauseDictation),
                 paste: chord(.pasteLastTranscript), copy: chord(.copyLastTranscript),
-                windowRows: LibraryShortcuts.table(registry: .shipping))
+                windowRows: LibraryShortcuts.table(registry: .shipping), reservedByVoiceOver: reservedByVoiceOver)
         }
 
         // MARK: Shortcuts step (add-onboarding-shortcuts D15)
@@ -324,6 +324,9 @@
             keys[.toggleDictation] = MenuKeyEquivalent(keyEquivalent: "d", modifierMask: [.control, .option])
             return sheet(key: .rightCommand, behavior: .tap, keys: keys)
         }
+
+        /// Control and Option while VoiceOver runs: Hold and Lock say VoiceOver uses these keys (issue #134).
+        static var voiceOverSheet: ShortcutSheet { sheet(key: .controlOption, reservedByVoiceOver: true) }
 
         /// Copy Last cleared in Settings.
         static var notSetSheet: ShortcutSheet {
@@ -633,6 +636,14 @@
             inputs.report = report(microphone: .granted, trusted: true, fnUsage: 2)
             inputs.key = .controlOption
             inputs.listener = .listening
+            return inputs
+        }
+
+        /// Control and Option chosen while VoiceOver runs: the listener is granted and running, but the chord is
+        /// reserved, so the row asks for attention and names the fix (issue #134).
+        static var diagnosticsVoiceOver: DiagnosticsInputs {
+            var inputs = diagnosticsControlOption
+            inputs.key = nil
             return inputs
         }
     }
