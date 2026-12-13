@@ -48,6 +48,195 @@ import Testing
         }
     }
 
+    @Test func participatingOpenAndUnlockRefuseAnIndependentExclusiveHolder() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let legacy = fixture.store()
+        try await legacy.open()
+        await legacy.close()
+        let secret = try #require(await fixture.keys.recoverySecret())
+        let export = fixture.root.appending(path: "Exports.tmp/lease-control")
+        try Data([0x42]).write(to: export)
+        let before = try sourceState(fixture.root)
+        let keys = LeaseProbeKeys()
+        let store = participatingStore(fixture, keys: keys)
+        let holder = try ChildLease(root: fixture.root)
+        try #require(holder.status == "held")
+        await #expect(throws: POSIXError(.EWOULDBLOCK)) { try await store.open() }
+        await #expect(throws: POSIXError(.EWOULDBLOCK)) { try await store.unlock(secret: secret) }
+        #expect(await keys.calls.isEmpty)
+        #expect(try sourceState(fixture.root) == before)
+        #expect(try Data(contentsOf: export) == Data([0x42]))
+        try holder.finish()
+
+        try await store.unlock(secret: secret)
+        #expect(!FileManager.default.fileExists(atPath: export.path))
+        #expect(await keys.calls.contains("saveDatabaseKey"))
+        #expect(await keys.calls.contains("saveAudioKey"))
+        let busy = try ChildLease(root: fixture.root)
+        #expect(busy.status == "busy")
+        try busy.finish()
+        await store.close()
+        let afterClose = try ChildLease(root: fixture.root)
+        #expect(afterClose.status == "held")
+        try afterClose.finish()
+    }
+
+    @Test func participatingStoreRetainsItsLeaseWhileAJournalIsOpen() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let legacy = fixture.store()
+        try await legacy.open()
+        await legacy.close()
+        let store = participatingStore(fixture)
+        try await store.open()
+        let session = UUID()
+        try await beginJournal(store, id: session)
+        try await store.appendJournal(id: session, samples: sineSamples(16_000))
+        try await store.open()
+        try await store.unlock(secret: Data())
+        #expect(try await store.dictation(id: session.uuidString.lowercased())?.state == .recording)
+        let contender = try ChildLease(root: fixture.root)
+        #expect(contender.status == "busy")
+        try contender.finish()
+        let secondStore = participatingStore(fixture)
+        await #expect(throws: POSIXError(.EWOULDBLOCK)) { try await secondStore.open() }
+        #expect(throws: POSIXError(.EWOULDBLOCK)) { try relocationSource(fixture) }
+
+        let closedPool = try #require(await store.pool)
+        await store.close()
+        await #expect(throws: StoreError.invalidJournal) { try await store.appendJournal(id: session, samples: [0]) }
+        let afterClose = try ChildLease(root: fixture.root)
+        try #require(afterClose.status == "held")
+        try requireClosedPool(closedPool)
+        try afterClose.finish()
+        try await secondStore.open()
+        #expect(try await secondStore.dictation(id: session.uuidString.lowercased())?.recovered == true)
+        await secondStore.close()
+    }
+
+    @Test func participatingFailuresReleaseTheLeaseForRetry() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let keys = LeaseProbeKeys()
+        let seed = LocalStore(root: fixture.root, keys: keys, migrationTarget: "v5-personalization")
+        try await seed.open()
+        await seed.close()
+        #expect(!FileManager.default.fileExists(atPath: fixture.recoveryURL.path))
+        let store = participatingStore(fixture, keys: keys)
+        await keys.refuseRecoverySeal()
+        await #expect(throws: StoreError.fileSystem) { try await store.open() }
+        #expect(await keys.calls.contains("saveRecoverySecret"))
+        #expect(await store.pool == nil)
+        #expect(await store.audioKey == nil)
+        let afterFailedLoad = try ChildLease(root: fixture.root)
+        #expect(afterFailedLoad.status == "held")
+        try afterFailedLoad.finish()
+
+        await #expect(throws: StoreError.wrongRecoverySecret) {
+            try await store.unlock(secret: Data(repeating: 0, count: 16))
+        }
+        let afterFailedUnlock = try ChildLease(root: fixture.root)
+        #expect(afterFailedUnlock.status == "held")
+        try afterFailedUnlock.finish()
+        try await store.open()
+        #expect(await store.pool != nil)
+        await store.close()
+    }
+
+    @Test func participatingStoreRequiresAnExistingUnlinkedRoot() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let keys = LeaseProbeKeys()
+        let store = participatingStore(fixture, keys: keys)
+        await #expect(throws: StoreError.invalidPath) { try await store.open() }
+        #expect(!FileManager.default.fileExists(atPath: fixture.support.path))
+        let redirected = fixture.support.appending(path: "other", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: redirected, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: fixture.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: fixture.root, withDestinationURL: redirected)
+        await #expect(throws: StoreError.invalidPath) { try await store.unlock(secret: Data()) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: redirected.path).isEmpty)
+        #expect(await keys.calls.isEmpty)
+    }
+
+    @Test func participatingStoreDestructionReleasesTheLease() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        let legacy = fixture.store()
+        try await legacy.open()
+        await legacy.close()
+        var store: LocalStore? = participatingStore(fixture)
+        try await store?.open()
+        let closedPool = try #require(await store?.pool)
+        let busy = try ChildLease(root: fixture.root)
+        #expect(busy.status == "busy")
+        try busy.finish()
+        store = nil
+        let afterDestruction = try await waitForLeaseRelease(at: fixture.root)
+        try requireClosedPool(closedPool)
+        try afterDestruction.finish()
+    }
+
+    @Test func deferredSQLiteCloseRetainsLeaseUntilTheLastStatementFinalizes() async throws {
+        let fixture = StoreFixture(bundleIdentifier: Self.productionID)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.root, withIntermediateDirectories: true)
+        let store = participatingStore(fixture)
+        try await store.open()
+
+        var pool = await store.pool
+        weak var closingPool = pool
+        var statement: Statement? = try makeUnfinishedStatement(try #require(pool))
+        await store.close()
+        #expect(await store.pool == nil)
+        #expect(await store.audioKey == nil)
+        let busy = try ChildLease(root: fixture.root)
+        #expect(busy.status == "busy")
+        try busy.finish()
+
+        pool = nil
+        try #require(closingPool == nil)
+        let deferred = try ChildLease(root: fixture.root)
+        #expect(deferred.status == "busy")
+        try deferred.finish()
+        withExtendedLifetime(statement) {}
+        statement = nil
+        let afterFinalization = try await waitForLeaseRelease(at: fixture.root)
+        try afterFinalization.finish()
+    }
+
+    private func waitForLeaseRelease(at root: URL) async throws -> ChildLease {
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            let attempt = try ChildLease(root: root)
+            if attempt.status == "held" { return attempt }
+            try attempt.finish()
+            try await Task.sleep(for: .milliseconds(25))
+        } while ContinuousClock.now < deadline
+        Issue.record("The SQLite teardown did not release the writer lease.")
+        throw StoreError.fileSystem
+    }
+
+    private func makeUnfinishedStatement(_ pool: DatabasePool) throws -> Statement {
+        try pool.writeWithoutTransaction { try $0.makeStatement(sql: "SELECT 1") }
+    }
+
+    private func requireClosedPool(_ pool: DatabasePool) throws {
+        let error = #expect(throws: DatabaseError.self) {
+            try pool.barrierWriteWithoutTransaction { try $0.execute(sql: "CREATE TABLE should_never_write (id INT)") }
+        }
+        try #require(error?.resultCode == .SQLITE_MISUSE)
+        #expect(throws: StoreError.notOpen) { try pool.makeSnapshot() }
+    }
+
+    private func participatingStore(_ fixture: StoreFixture, keys: (any KeyStore)? = nil) -> LocalStore {
+        LocalStore(
+            root: fixture.root, keys: keys ?? fixture.keys, migrationTarget: nil,
+            requiresRelocationWriterLease: true)
+    }
+
     @Test func snapshotKeepsCommittedWALRowsWithoutChangingSource() async throws {
         try await withCommittedWAL { fixture, key, id, stage in
             let before = try sourceState(fixture.root)
@@ -353,7 +542,8 @@ import Testing
                 rawText: "WAL-only relocation marker", cleanedText: nil, bundleID: nil, createdAt: Date())
             try #require(try Data(contentsOf: fixture.databaseURL) == checkpointed)
             try #require(fileSize(fixture.root.appending(path: "halo.db-wal")) > 32)
-            // The writer is idle and remains open only to keep the committed WAL from being checkpointed on close.
+            // This fixture deliberately uses a legacy nonparticipating writer. It stays idle and open to keep
+            // the committed WAL from being checkpointed on close.
             try body(fixture, key, id, fixture.support.appending(path: "relocation-stage", directoryHint: .isDirectory))
         } catch {
             await store.close()
@@ -383,5 +573,127 @@ import Testing
             try LocalStore.prepareCipher($0, key: key)
         }
         return try DatabaseQueue(path: url.path, configuration: configuration)
+    }
+}
+
+/// Opens its own descriptor in a distinct process. Closing stdin acknowledges teardown after the lock probe.
+private final class ChildLease {
+    private let child: Process
+    private let release: FileHandle
+    let status: String
+
+    init(root: URL) throws {
+        let child = Process()
+        let release = Pipe()
+        let ready = Pipe()
+        child.executableURL = URL(filePath: "/usr/bin/python3")
+        child.arguments = [
+            "-I", "-B", "-c",
+            #"""
+            import errno, fcntl, os, select, sys
+            fd = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                status = "held"
+            except OSError as error:
+                if error.errno != errno.EWOULDBLOCK:
+                    raise
+                status = "busy"
+            os.write(1, f"{os.getpid()} {status}\n".encode())
+            if status == "held":
+                if not select.select([0], [], [], 15)[0] or os.read(0, 1):
+                    sys.exit(1)
+            os.close(fd)
+            """#, root.path,
+        ]
+        child.standardInput = release
+        child.standardOutput = ready
+        try child.run()
+        let releaseWriter = release.fileHandleForWriting
+        do {
+            let readyDescriptor = ready.fileHandleForReading.fileDescriptor
+            var event = pollfd(fd: readyDescriptor, events: Int16(POLLIN), revents: 0)
+            guard poll(&event, 1, 5_000) == 1, event.revents & Int16(POLLIN) != 0 else {
+                throw StoreError.fileSystem
+            }
+            var bytes = [UInt8](repeating: 0, count: 64)
+            let count = bytes.withUnsafeMutableBytes { read(readyDescriptor, $0.baseAddress, $0.count) }
+            guard count > 0,
+                let line = String(bytes: bytes.prefix(count), encoding: .utf8),
+                line.hasSuffix("\n")
+            else { throw StoreError.fileSystem }
+            let fields = line.dropLast().split(separator: " ")
+            guard fields.count == 2, Int32(fields[0]) == child.processIdentifier,
+                child.processIdentifier != getpid(), ["held", "busy"].contains(fields[1])
+            else { throw StoreError.fileSystem }
+            self.child = child
+            self.release = releaseWriter
+            status = String(fields[1])
+        } catch {
+            try? releaseWriter.close()
+            if child.isRunning { child.terminate() }
+            child.waitUntilExit()
+            throw error
+        }
+    }
+
+    func finish() throws {
+        try release.close()
+        child.waitUntilExit()
+        guard child.terminationStatus == 0 else { throw StoreError.fileSystem }
+    }
+
+    deinit {
+        try? release.close()
+        if child.isRunning { child.waitUntilExit() }
+    }
+}
+
+private actor LeaseProbeKeys: KeyStore {
+    private let memory = MemoryKeyStore()
+    private(set) var calls: [String] = []
+    private var refuseSeal = false
+
+    func refuseRecoverySeal() { refuseSeal = true }
+
+    func databaseKey() async -> Data? {
+        calls.append("databaseKey")
+        return await memory.databaseKey()
+    }
+
+    func audioKey() async -> Data? {
+        calls.append("audioKey")
+        return await memory.audioKey()
+    }
+
+    func recoverySecret() async -> Data? {
+        calls.append("recoverySecret")
+        return await memory.recoverySecret()
+    }
+
+    func saveDatabaseKey(_ data: Data) async {
+        calls.append("saveDatabaseKey")
+        await memory.saveDatabaseKey(data)
+    }
+
+    func saveAudioKey(_ data: Data) async {
+        calls.append("saveAudioKey")
+        await memory.saveAudioKey(data)
+    }
+
+    func saveRecoverySecret(_ data: Data) async throws {
+        calls.append("saveRecoverySecret")
+        if refuseSeal { throw POSIXError(.EWOULDBLOCK) }
+        await memory.saveRecoverySecret(data)
+    }
+
+    func removeDatabaseKey() async {
+        calls.append("removeDatabaseKey")
+        await memory.removeDatabaseKey()
+    }
+
+    func removeAudioKey() async {
+        calls.append("removeAudioKey")
+        await memory.removeAudioKey()
     }
 }

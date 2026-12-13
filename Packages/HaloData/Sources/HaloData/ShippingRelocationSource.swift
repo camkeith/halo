@@ -1,38 +1,89 @@
 import Darwin
 import Foundation
+private import GRDBSQLite
+
+/// The single participating writer or relocation reader of a pinned interim library directory.
+final class ShippingLibraryLease: Sendable {
+    let library: FileHandle
+
+    fileprivate init(_ library: FileHandle) throws {
+        guard flock(library.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK { throw POSIXError(.EWOULDBLOCK) }
+            throw StoreError.fileSystem
+        }
+        self.library = library
+    }
+
+    deinit {
+        // Closing one descriptor can leave the lock held by another reference to the open file description.
+        _ = flock(library.fileDescriptor, LOCK_UN)
+    }
+
+    /// SQLite owns this reference until its underlying database files are closed.
+    func retainThroughClose(of connection: OpaquePointer?) throws {
+        guard let connection else { throw StoreError.fileSystem }
+        // A function destructor runs after B-tree teardown, including when sqlite3_close_v2
+        // defers that teardown until the last prepared statement is finalized.
+        let result = sqlite3_create_function_v2(
+            connection, "halo_retain_writer_lease", 0, SQLITE_UTF8 | SQLITE_DIRECTONLY,
+            Unmanaged.passRetained(self).toOpaque(),
+            { context, _, _ in sqlite3_result_null(context) }, nil, nil,
+            { lease in
+                if let lease { Unmanaged<ShippingLibraryLease>.fromOpaque(lease).release() }
+            })
+        // SQLite invokes the destructor even when function registration fails.
+        guard result == SQLITE_OK else { throw StoreError.fileSystem }
+    }
+
+    /// The writer's existing root and its ancestors must remain stable for the lifetime of the store.
+    static func open(at root: URL) throws -> Self {
+        guard root.isFileURL, let directory = try openDirectory(root.path, in: AT_FDCWD) else {
+            throw StoreError.invalidPath
+        }
+        let lease = try Self(directory)
+        var named = stat()
+        var opened = stat()
+        guard fstatat(AT_FDCWD, root.path, &named, AT_SYMLINK_NOFOLLOW) == 0,
+            fstat(directory.fileDescriptor, &opened) == 0,
+            named.st_dev == opened.st_dev, named.st_ino == opened.st_ino
+        else { throw StoreError.invalidPath }
+        return lease
+    }
+
+    fileprivate static func openDirectory(_ name: String, in parent: Int32) throws -> FileHandle? {
+        var expected = stat()
+        if fstatat(parent, name, &expected, AT_SYMLINK_NOFOLLOW) != 0 {
+            if errno == ENOENT { return nil }
+            throw StoreError.fileSystem
+        }
+        guard expected.st_mode & S_IFMT == S_IFDIR else { throw StoreError.invalidPath }
+        let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw StoreError.fileSystem }
+        let directory = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var actual = stat()
+        guard fstat(descriptor, &actual) == 0 else { throw StoreError.fileSystem }
+        guard expected.st_dev == actual.st_dev, expected.st_ino == actual.st_ino else {
+            throw StoreError.invalidPath
+        }
+        return directory
+    }
+}
 
 /// Inventory of the interim v1–v5 production library. Its open directory holds the
 /// exclusive advisory lock even after a rename. The caller must quiesce older writers separately.
 struct ShippingRelocationSource {
-    private final class Lease {
-        let library: FileHandle
-
-        init(_ library: FileHandle) throws {
-            guard flock(library.fileDescriptor, LOCK_EX | LOCK_NB) == 0 else {
-                if errno == EWOULDBLOCK { throw POSIXError(.EWOULDBLOCK) }
-                throw StoreError.fileSystem
-            }
-            self.library = library
-        }
-
-        deinit {
-            // Closing one descriptor can leave the lock held by another reference to the open file description.
-            _ = flock(library.fileDescriptor, LOCK_UN)
-        }
-    }
-
-    private let lease: Lease
+    private let lease: ShippingLibraryLease
     let files: [String]
 
     /// `applicationSupport` is the trusted system location. A missing production library returns nil.
     static func open(in applicationSupport: URL) throws -> Self? {
         guard applicationSupport.isFileURL else { throw StoreError.invalidPath }
-        guard let support = try openDirectory(applicationSupport.path, in: AT_FDCWD),
-            let app = try openDirectory("io.github.camkeith.halo", in: support.fileDescriptor),
-            let library = try openDirectory("HaloData.noindex", in: app.fileDescriptor)
+        guard let support = try ShippingLibraryLease.openDirectory(applicationSupport.path, in: AT_FDCWD),
+            let app = try ShippingLibraryLease.openDirectory("io.github.camkeith.halo", in: support.fileDescriptor),
+            let library = try ShippingLibraryLease.openDirectory("HaloData.noindex", in: app.fileDescriptor)
         else { return nil }
 
-        let lease = try Lease(library)
+        let lease = try ShippingLibraryLease(library)
         let directory = library.fileDescriptor
         var files: [String] = []
         for name in try names(in: directory) {
@@ -41,7 +92,9 @@ struct ShippingRelocationSource {
                 try checkFile(name, in: directory)
                 if name != "halo.db-shm" { files.append(name) }
             case "Audio", "Staging":
-                guard let child = try openDirectory(name, in: directory) else { throw StoreError.fileSystem }
+                guard let child = try ShippingLibraryLease.openDirectory(name, in: directory) else {
+                    throw StoreError.fileSystem
+                }
                 for audio in try names(in: child.fileDescriptor) {
                     let suffix = ".haloaudio"
                     let id = String(audio.dropLast(suffix.count))
@@ -75,24 +128,6 @@ struct ShippingRelocationSource {
         guard fstat(descriptor, &info) == 0 else { throw StoreError.fileSystem }
         guard Self.isSingleLinkFile(info) else { throw StoreError.invalidPath }
         return file
-    }
-
-    private static func openDirectory(_ name: String, in parent: Int32) throws -> FileHandle? {
-        var expected = stat()
-        if fstatat(parent, name, &expected, AT_SYMLINK_NOFOLLOW) != 0 {
-            if errno == ENOENT { return nil }
-            throw StoreError.fileSystem
-        }
-        guard expected.st_mode & S_IFMT == S_IFDIR else { throw StoreError.invalidPath }
-        let descriptor = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { throw StoreError.fileSystem }
-        let directory = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        var actual = stat()
-        guard fstat(descriptor, &actual) == 0 else { throw StoreError.fileSystem }
-        guard expected.st_dev == actual.st_dev, expected.st_ino == actual.st_ino else {
-            throw StoreError.invalidPath
-        }
-        return directory
     }
 
     private static func checkFile(_ name: String, in directory: Int32) throws {

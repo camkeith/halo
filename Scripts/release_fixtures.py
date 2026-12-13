@@ -106,6 +106,12 @@ SUITES = {
     ),
     "relocation": (
         "HaloDataTests.ShippingRelocationTests/sharedLeaseBlocksInventoryAndCannotBeTakenDuringStaging()",
+        "HaloDataTests.ShippingRelocationTests/participatingOpenAndUnlockRefuseAnIndependentExclusiveHolder()",
+        "HaloDataTests.ShippingRelocationTests/participatingStoreRetainsItsLeaseWhileAJournalIsOpen()",
+        "HaloDataTests.ShippingRelocationTests/participatingFailuresReleaseTheLeaseForRetry()",
+        "HaloDataTests.ShippingRelocationTests/participatingStoreRequiresAnExistingUnlinkedRoot()",
+        "HaloDataTests.ShippingRelocationTests/participatingStoreDestructionReleasesTheLease()",
+        "HaloDataTests.ShippingRelocationTests/deferredSQLiteCloseRetainsLeaseUntilTheLastStatementFinalizes()",
         "HaloDataTests.ShippingRelocationTests/snapshotKeepsCommittedWALRowsWithoutChangingSource()",
         "HaloDataTests.ShippingRelocationTests/interruptionAfterEnvelopeCopyCleansStageAndAllowsRetry()",
         "HaloDataTests.ShippingRelocationTests/wrongKeyLeavesNoStagedDatabase()",

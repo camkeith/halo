@@ -115,6 +115,8 @@ public actor LocalStore {
     let fileManager = FileManager.default
     /// Tests only: migrate up to this identifier and skip the steps that need later schema.
     private let migrationTarget: String?
+    private let requiresRelocationWriterLease: Bool
+    private var relocationWriterLease: ShippingLibraryLease?
     var pool: DatabasePool?
     private var databaseKey: Data?
     var audioKey: Data?
@@ -137,10 +139,18 @@ public actor LocalStore {
         self.init(root: root, keys: keys, migrationTarget: nil)
     }
 
-    init(root: URL, keys: any KeyStore, migrationTarget: String?) {
+    init(
+        root: URL, keys: any KeyStore, migrationTarget: String?,
+        requiresRelocationWriterLease: Bool = false
+    ) {
         self.root = root
         self.keys = keys
         self.migrationTarget = migrationTarget
+        self.requiresRelocationWriterLease = requiresRelocationWriterLease
+    }
+
+    isolated deinit {
+        if requiresRelocationWriterLease { closeStorage() }
     }
 
     /// Opens the library. Opening a store that is already open does nothing, so crash recovery never runs over a
@@ -150,44 +160,70 @@ public actor LocalStore {
         try await exclusive {
             guard self.pool == nil else { return }
             do {
-                try await self.openNow()
+                try await self.openWithWriterLease { try await self.openNow() }
             } catch let error as StoreError {
-                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=\(error.reason, privacy: .public)")
                 throw error
+            } catch let error as POSIXError where self.requiresRelocationWriterLease && error.code == .EWOULDBLOCK {
+                HaloLog.store.notice("store open failed reason=relocationBusy")
+                throw error
             } catch {
-                self.closeAfterFailedOpen()
                 HaloLog.store.notice("store open failed reason=fileSystem")
                 throw StoreError.fileSystem
             }
         }
     }
 
-    private func closeAfterFailedOpen() {
-        for key in Array(openJournals.keys) {
-            closeJournal(key)
+    private func openWithWriterLease(_ load: () async throws -> Void) async throws {
+        if requiresRelocationWriterLease {
+            relocationWriterLease = try ShippingLibraryLease.open(at: root)
         }
-        pool = nil
-        databaseKey = nil
-        audioKey = nil
+        do {
+            try await load()
+        } catch {
+            closeStorage()
+            // Only the directory lock acquisition can report relocation contention.
+            if requiresRelocationWriterLease, (error as? POSIXError)?.code == .EWOULDBLOCK {
+                throw StoreError.fileSystem
+            }
+            throw error
+        }
     }
 
-    public func close() async {
-        await acquire()
+    private func closeStorage() {
         // An open journal stays `recording` on disk; the next open recovers it.
         for key in Array(openJournals.keys) {
             closeJournal(key)
         }
+        if relocationWriterLease != nil {
+            // A pool alias can outlive this actor. Close its connections before unlocking.
+            do {
+                try pool?.close()
+            } catch {
+                HaloLog.store.notice("store close deferred reason=fileSystem")
+            }
+        }
         pool = nil
         databaseKey = nil
         audioKey = nil
+        relocationWriterLease = nil
+    }
+
+    public func close() async {
+        await acquire()
+        closeStorage()
         release()
     }
 
     /// Restores the two keys from `recovery.bin` and opens the same database.
     public func unlock(secret: Data) async throws {
         try await exclusive {
-            try await self.unlockNow(secret: secret)
+            if !self.requiresRelocationWriterLease {
+                try await self.unlockNow(secret: secret)
+                return
+            }
+            guard self.pool == nil else { return }
+            try await self.openWithWriterLease { try await self.unlockNow(secret: secret) }
         }
     }
 
@@ -1158,7 +1194,7 @@ public actor LocalStore {
         try openPool(key: keyDB, databaseExisted: databaseExists)
         try migrate()
         if try headerIsPlaintext() {
-            pool = nil
+            if !requiresRelocationWriterLease { pool = nil }
             throw StoreError.plaintextDatabase
         }
         if migrationTarget != nil { return }
@@ -1209,8 +1245,18 @@ public actor LocalStore {
         var configuration = Configuration()
         configuration.maximumReaderCount = Self.readerCount
         configuration.busyMode = .immediateError
-        configuration.prepareDatabase { db in
-            try Self.prepare(db, key: key)
+        if requiresRelocationWriterLease {
+            let lease = relocationWriterLease
+            configuration.prepareDatabase { [weak lease] db in
+                // A retained pool can otherwise create a new snapshot after close.
+                guard let lease else { throw StoreError.notOpen }
+                try lease.retainThroughClose(of: db.sqliteConnection)
+                try Self.prepare(db, key: key)
+            }
+        } else {
+            configuration.prepareDatabase { db in
+                try Self.prepare(db, key: key)
+            }
         }
         do {
             pool = try DatabasePool(path: databaseURL.path, configuration: configuration)
