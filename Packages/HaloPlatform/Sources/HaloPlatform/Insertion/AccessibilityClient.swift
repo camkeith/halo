@@ -92,9 +92,10 @@ struct ElementTokens<Element> {
     private(set) var entries: [(token: ElementToken, element: Element)] = []
     private var nextToken: UInt64 = 1
 
-    init(limit: Int, equal: @escaping (Element, Element) -> Bool) {
+    init(limit: Int, firstToken: UInt64 = 1, equal: @escaping (Element, Element) -> Bool) {
         self.limit = limit
         self.equal = equal
+        nextToken = firstToken
     }
 
     /// The token of an element equal to this one, or a new token.
@@ -115,23 +116,37 @@ struct ElementTokens<Element> {
 /// The live client (D2 "Swift 6 shapes"): an actor whose executor is its own serial queue, so
 /// AX IPC (up to the 0.25 s messaging timeout) never blocks the cooperative pool or the main
 /// thread. The token-to-element map is actor state, bounded to the last 32 elements.
+///
+/// Halo's own windows get no AX call: AX runs a call to Halo's own pid in process on this queue, and AppKit must
+/// not edit its views off the main thread. Their focused text view is read and written on the main actor through
+/// `OwnTextAccess`, under tokens from a range the AX map never reaches.
 public actor LiveAccessibilityClient: AccessibilityClient {
     private static let mapLimit = 32
     private static let ancestorLimit = 8
+    private static let ownFirstToken: UInt64 = 1 << 63
 
     private let queue = DispatchSerialQueue(label: "io.github.camkeith.halo.ax")
     private var elements = ElementTokens<AXUIElement>(limit: mapLimit) { CFEqual($0, $1) }
+    private var ownElements = ElementTokens<ObjectIdentifier>(limit: mapLimit, firstToken: ownFirstToken) { $0 == $1 }
     private let clock: any AXReaderClock = SystemAXReaderClock()
+    private let ownPID: pid_t
+    private let ownText: any OwnTextAccess
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     /// Sets the 0.25 s messaging timeout on the system-wide element, which applies to every
     /// element this process messages. Create one client per process.
-    public init() {
+    /// - Parameters:
+    ///   - ownPID: Halo's own pid, whose windows are reached through `ownText` and never through AX.
+    ///   - ownText: reads and writes Halo's own focused text view on the main actor.
+    public init(ownPID: pid_t = getpid(), ownText: any OwnTextAccess = AppKitOwnText()) {
+        self.ownPID = ownPID
+        self.ownText = ownText
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
     }
 
-    public func focusedTarget(pid: pid_t) -> FocusRead {
+    public func focusedTarget(pid: pid_t) async -> FocusRead {
+        guard pid != ownPID else { return await ownFocusedTarget() }
         let app = AXUIElementCreateApplication(pid)
         var focused: CFTypeRef?
         switch AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) {
@@ -156,10 +171,33 @@ public actor LiveAccessibilityClient: AccessibilityClient {
 
     public func write(
         _ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool = { true }
-    ) -> Bool {
+    ) async -> Bool {
+        if let id = ownElements.element(for: token) {
+            let ownText = ownText
+            return await MainActor.run { proceed() && ownText.insert(text, into: id) }
+        }
+        return axWrite(text, to: token, proceed: proceed)
+    }
+
+    private func axWrite(_ text: String, to token: ElementToken, proceed: () -> Bool) -> Bool {
         guard proceed() else { return false }
         guard let element = element(for: token) else { return false }
         return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+    }
+
+    /// Halo's own focused text view as a focused element; no focused element when the first responder is not an
+    /// editable text view.
+    private func ownFocusedTarget() async -> FocusRead {
+        let ownText = ownText
+        guard let field = await MainActor.run(body: { ownText.focusedField() }) else { return .noFocusedElement }
+        let token = ownElements.token(for: field.id)
+        var window: ElementToken?
+        if let id = field.window { window = ownElements.token(for: id) }
+        return .focused(
+            FocusedElement(
+                token: token, window: window, role: field.role, subrole: field.isSecure ? "AXSecureTextField" : nil,
+                selectedTextSettable: true,
+                hasWebAreaAncestor: false))
     }
 
     #if DEBUG
@@ -173,12 +211,12 @@ public actor LiveAccessibilityClient: AccessibilityClient {
             return document.writeIfFocused {
                 focusedDocument(of: element, app: app, pid: pid)
             } readBack: {
-                readBack(token: token)
+                axReadBack(token: token)
             } stillFocused: {
                 guard let current = self.element(for: token) else { return false }
                 return hasFocus(current, app: AXUIElementCreateApplication(pid), pid: pid)
             } write: {
-                write(text, to: token)
+                axWrite(text, to: token) { true }
             }
         }
 
@@ -204,7 +242,15 @@ public actor LiveAccessibilityClient: AccessibilityClient {
         }
     #endif
 
-    public func readBack(token: ElementToken) -> TextState? {
+    public func readBack(token: ElementToken) async -> TextState? {
+        if let id = ownElements.element(for: token) {
+            let ownText = ownText
+            return await MainActor.run { ownText.state(of: id) }
+        }
+        return axReadBack(token: token)
+    }
+
+    private func axReadBack(token: ElementToken) -> TextState? {
         guard let element = element(for: token) else { return nil }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
@@ -214,6 +260,7 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     }
 
     public func readRole(pid: pid_t) {
+        guard pid != ownPID else { return }
         _ = stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
     }
 

@@ -54,6 +54,27 @@ import Testing
         #expect(pairs("Joaquin", "Joaquín") == [LearnedPair(wrong: "Joaquin", right: "Joaquín")])
     }
 
+    /// QA personalize-3: a capital that only starts a sentence is grammar, so it is not learned as a spelling.
+    @Test func sentenceStartCapitalIsNotLearned() {
+        #expect(pairs("so we went home", "So we went home.").isEmpty)
+        #expect(pairs("the meeting moved", "The meeting moved.").isEmpty)
+        #expect(pairs("okay sounds good", "Okay, sounds good.").isEmpty)
+        #expect(pairs("i think so", "I think so.").isEmpty)
+        #expect(pairs("we left. so then we ate", "we left. So then we ate").isEmpty)
+        #expect(pairs("we left\nso then we ate", "we left\nSo then we ate").isEmpty)
+        // A name capitalized at a sentence start is still not told apart from grammar.
+        #expect(pairs("siobhan has it", "Siobhan has it").isEmpty)
+    }
+
+    @Test func casingFixesThatAreNotGrammarAreKept() {
+        #expect(pairs("send it to siobhan", "send it to Siobhan") == [LearnedPair(wrong: "siobhan", right: "Siobhan")])
+        #expect(pairs("I work at apple now", "I work at Apple now") == [LearnedPair(wrong: "apple", right: "Apple")])
+        #expect(pairs("iphone is great", "iPhone is great") == [LearnedPair(wrong: "iphone", right: "iPhone")])
+        #expect(pairs("ask Siobhan", "ask siobhan") == [LearnedPair(wrong: "Siobhan", right: "siobhan")])
+        // Lowercasing a common word is grammar too: it would keep "so" lowercase at the start of a sentence.
+        #expect(pairs("and So we left", "and so we left").isEmpty)
+    }
+
     @Test func lowercaseCommonWrongSideIsNotLearned() {
         #expect(pairs("we need a knee for it", "we need a Neev for it").isEmpty)
     }

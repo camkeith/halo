@@ -32,29 +32,43 @@ public enum LearnRules {
 
     /// The pairs an edit of inserted text teaches: none when fewer than half of the inserted words survive (a
     /// rewrite); substitutions of 1 to 3 words per side, equal-length ones split into per-word pairs, one word
-    /// becoming several never learned; casing, accent or spacing fixes always kept; otherwise the right side must
-    /// hold a word that is not common and is not a lowercase common word, and a lowercase common word is never learned
-    /// as the wrong side. At most `maximumPairs`, never a tombstoned pair.
+    /// becoming several never learned; casing, accent or spacing fixes kept, except a capital that only starts a
+    /// sentence ("so" to "So" at the start of the edit or after `.`, `!`, `?` or a line break) and a fix to an
+    /// all-lowercase common word, which are grammar, not spellings; otherwise the right side must hold a word that is
+    /// not common and is not a lowercase common word, and a lowercase common word is never learned as the wrong side.
+    /// At most `maximumPairs`, never a tombstoned pair.
     public static func pairs(
         inserted: String, edited: String, commonWords: CommonWords, tombstones: Set<TombstonePair>
     ) -> [LearnedPair] {
         let before = words(inserted)
-        let after = words(edited)
+        let afterTokens = SnapTokenizer.tokens(edited, mergingLetters: false)
+        let after = afterTokens.map { String(edited[$0.range]) }
         guard !before.isEmpty else { return [] }
         let survived = commonSubsequence(before, after) { $0 == $1 || sameFold($0, $1) }.count
         guard survived * 2 >= before.count else { return [] }
 
         var found: [LearnedPair] = []
+        /// Whether the edited word at `index` starts a sentence: the edit's first word, or one after a sentence end.
+        func startsSentence(_ index: Int) -> Bool {
+            guard index > 0 else { return true }
+            let gap = edited[afterTokens[index - 1].range.upperBound..<afterTokens[index].range.lowerBound]
+            return gap.contains { $0.isNewline || sentenceEnds.contains($0) }
+        }
         for hunk in hunks(before, after) {
-            let (left, right) = hunk
+            let (left, right, start) = hunk
             guard (1...maximumWordsPerSide).contains(left.count), (1...maximumWordsPerSide).contains(right.count),
                 !(left.count == 1 && right.count > 1)
             else { continue }
-            let candidates =
+            let candidates: [(pair: LearnedPair, index: Int)] =
                 left.count == right.count && left.count > 1
-                ? zip(left, right).filter { $0 != $1 }.map { LearnedPair(wrong: $0, right: $1) }
-                : [LearnedPair(wrong: left.joined(separator: " "), right: right.joined(separator: " "))]
-            for pair in candidates where learnable(pair, commonWords, tombstones) && !found.contains(pair) {
+                ? zip(left, right).enumerated().filter { $0.element.0 != $0.element.1 }.map {
+                    (LearnedPair(wrong: $0.element.0, right: $0.element.1), start + $0.offset)
+                }
+                : [(LearnedPair(wrong: left.joined(separator: " "), right: right.joined(separator: " ")), start)]
+            for (pair, index) in candidates
+            where learnable(pair, commonWords, tombstones, sentenceStart: startsSentence(index))
+                && !found.contains(pair)
+            {
                 found.append(pair)
             }
         }
@@ -75,19 +89,31 @@ public enum LearnRules {
 
     // MARK: Rules
 
+    /// Punctuation that ends a sentence, so the next word may be capitalized for grammar alone.
+    private static let sentenceEnds: Set<Character> = [".", "!", "?", "…", "。", "！", "？"]
+
     private static func learnable(
-        _ pair: LearnedPair, _ commonWords: CommonWords, _ tombstones: Set<TombstonePair>
+        _ pair: LearnedPair, _ commonWords: CommonWords, _ tombstones: Set<TombstonePair>, sentenceStart: Bool
     ) -> Bool {
         guard
             !tombstones.contains(TombstonePair(spanFold: TermFold.key(pair.wrong), termFold: TermFold.key(pair.right)))
         else { return false }
-        if sameFold(pair.wrong, pair.right) { return true }
         let rightWords = pair.right.split(separator: " ").map(String.init)
         let wrongWords = pair.wrong.split(separator: " ").map(String.init)
+        if sameFold(pair.wrong, pair.right) {
+            if sentenceStart, sentenceCapital(pair) { return false }
+            return pair.right.contains(where: \.isUppercase) || !rightWords.allSatisfy(commonWords.isCommon)
+        }
         guard rightWords.contains(where: { !commonWords.isCommon($0) }) else { return false }
         if !pair.right.contains(where: \.isUppercase), rightWords.allSatisfy(commonWords.isCommon) { return false }
         if !pair.wrong.contains(where: \.isUppercase), wrongWords.allSatisfy(commonWords.isCommon) { return false }
         return true
+    }
+
+    /// `right` is `wrong` with only its first letter capitalized ("so" to "So").
+    private static func sentenceCapital(_ pair: LearnedPair) -> Bool {
+        guard let first = pair.wrong.first, first.isLowercase, let capital = pair.right.first else { return false }
+        return String(capital) == first.uppercased() && pair.right.dropFirst() == pair.wrong.dropFirst()
     }
 
     /// A casing, accent or spacing fix: the same non-empty match fold.
@@ -100,14 +126,14 @@ public enum LearnRules {
         SnapTokenizer.tokens(text, mergingLetters: false).map { String(text[$0.range]) }
     }
 
-    /// The runs of words between the exact common subsequence's matches, as (removed, inserted); a run with one side
-    /// empty is an insertion or deletion, not a substitution, and is skipped.
-    private static func hunks(_ before: [String], _ after: [String]) -> [([String], [String])] {
+    /// The runs of words between the exact common subsequence's matches, as (removed, inserted, index of the first
+    /// inserted word); a run with one side empty is an insertion or deletion, not a substitution, and is skipped.
+    private static func hunks(_ before: [String], _ after: [String]) -> [([String], [String], Int)] {
         let matches = commonSubsequence(before, after, ==) + [(before.count, after.count)]
-        var result: [([String], [String])] = []
+        var result: [([String], [String], Int)] = []
         var (i, j) = (0, 0)
         for (matchI, matchJ) in matches {
-            if matchI > i, matchJ > j { result.append((Array(before[i..<matchI]), Array(after[j..<matchJ]))) }
+            if matchI > i, matchJ > j { result.append((Array(before[i..<matchI]), Array(after[j..<matchJ]), j)) }
             (i, j) = (matchI + 1, matchJ + 1)
         }
         return result
