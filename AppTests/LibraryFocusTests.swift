@@ -109,10 +109,12 @@ import Testing
             defer: false)
         settings.isReleasedWhenClosed = false
         defer { settings.close() }
+        // Key while the test app is active; with activation refused, no window is key. Either way the main window
+        // is not, which is what the menu checks.
         NSApp.activate()
         settings.makeKeyAndOrderFront(nil)
-        try await waitUntil { settings.isKeyWindow }
-        #expect(!controller.window.isKeyWindow)
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(!controller.window.isKeyWindow)
 
         let actions = [
             #selector(AppDelegate.moveLibraryItemsToTrash(_:)),
@@ -126,7 +128,7 @@ import Testing
         delegate.deleteLibraryItemsImmediately(nil)
         #expect(delegate.libraryModel.state.alert == nil)
         #expect(delegate.libraryModel.state.path == [.item(.dictation, "shown-dictation")])
-        #expect(settings.isKeyWindow, "the fallback does not bring the main window forward")
+        #expect(!controller.window.isKeyWindow, "the fallback does not bring the main window forward")
     }
 
     @Test(arguments: [Key.delete, .deleteForward])
