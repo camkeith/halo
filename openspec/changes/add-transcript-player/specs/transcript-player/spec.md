@@ -84,11 +84,15 @@ The player SHALL seek by clicking or dragging on the waveform, by clicking a tim
 - **THEN** the player is paused at 0:00, the text fades back to plain ink, and the next Play starts from the start
 
 ### Requirement: Position at every speed
-The position SHALL count recording time, not output time, at every speed, verified against the real player node and time pitch graph in offline manual rendering, SHALL follow what is heard (less the time pitch unit's and the output device's latency, and holding at the start of a segment until it is heard), and SHALL be kept as a cached value while paused and after an output configuration change.
+The position SHALL count recording time, not output time, at every speed, verified against the real player node and time pitch graph in offline manual rendering, SHALL follow what is heard (less what the time pitch unit reads ahead and the output device's latency, and holding at the start of a segment until it is heard), and SHALL be kept as a cached value while paused and after an output configuration change.
 
 #### Scenario: Position at 3x
 - **WHEN** the player graph renders 1 s of output at 3× after a seek to 0:02 in offline manual rendering
-- **THEN** the reported position is 0:05 less the graph's latency in recording time, within one render quantum
+- **THEN** the reported position is 0:05 within one render quantum
+
+#### Scenario: Seek after a speed change
+- **WHEN** the speed changes from 3× to 1× while playing and the user then seeks to 0:05
+- **THEN** 2 s later the reported position is 0:07, and nothing from before the seek is heard
 
 #### Scenario: Bluetooth output
 - **WHEN** playback starts on an output with 200 ms of latency

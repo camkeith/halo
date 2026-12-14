@@ -2,6 +2,7 @@ import Foundation
 import HaloCore
 import HaloData
 import HaloPlatform
+import HaloUI
 import Synchronization
 import Testing
 
@@ -316,7 +317,8 @@ extension DictationsModelTests {
         let gated = GatedReads(fixture.store)
         gated.fail(true)
         let player = timingPlayer()
-        let model = await makeModel(gated, player: player, dwellClock: TestClock())
+        let model = await makeModel(
+            gated, speech: ScriptedSpeech([]).transcriber, player: player, dwellClock: TestClock())
         #expect(await eventually { model.state.detail?.player == nil && model.state.detail != nil })
         #expect(model.state.detail?.id == newer)
         #expect(model.state.detail?.notices.contains(DictationsCopy.audioUnreadable) == true)

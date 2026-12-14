@@ -364,10 +364,16 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
     var rate: Float = 1 {
         didSet { timePitch?.rate = rate }
     }
+    /// The rate the playing segment started at, which sets how far the time pitch reads ahead.
+    private var startRate: Float = 1
 
     func play(_ buffer: AVAudioPCMBuffer, startFrame: Int, finished: @escaping @MainActor () -> Void) throws {
         let (engine, node) = try prepared(format: buffer.format)
         node.stop()
+        // Without it the unit plays what it had read before the seek, and after a speed change the node's count is off
+        // by up to seconds.
+        timePitch?.reset()
+        startRate = rate
         node.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { _ in
             Task { @MainActor in finished() }
         }
@@ -434,13 +440,14 @@ extension TranscriptPlayer: TranscriptPlaybackSource {
     var playedFrames: Int? {
         guard let node, let renderTime = node.lastRenderTime, let time = node.playerTime(forNodeTime: renderTime)
         else { return nil }
-        let heard = Double(time.sampleTime) - latency * time.sampleRate * Double(rate)
+        // The output device's own latency; Bluetooth adds 150 ms and more.
+        let device = offlineFormat == nil ? engine?.outputNode.presentationLatency ?? 0 : 0
+        let heard =
+            Double(time.sampleTime) - Self.readAhead(rate: startRate) - device * time.sampleRate * Double(rate)
         return heard > 0 ? Int(heard) : nil
     }
 
-    /// Seconds from the player node to the ear: the time pitch's own latency and the output device's (Bluetooth adds
-    /// 150 ms and more).
-    var latency: Double {
-        (timePitch?.latency ?? 0) + (offlineFormat == nil ? engine?.outputNode.presentationLatency ?? 0 : 0)
-    }
+    /// How many recording frames the time pitch holds between the node and its output. The unit reports a latency of 0,
+    /// so this is measured (PlayerPositionRenderTests): about 61 ms of the recording at 1× and 120 ms at 3×.
+    static func readAhead(rate: Float) -> Double { 512 + 470 * Double(rate) }
 }
