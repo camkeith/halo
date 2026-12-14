@@ -12,9 +12,17 @@ public actor SpeechServiceClient {
     private let latencyInterval: LatencyInterval
     private var transport: XPCConnection.Transport?
     private var connection: NSXPCConnection? { transport?.connection }
+    #if !HALO_DISTRIBUTION
+        var connectionIdentity: UUID? { transport?.id }
+    #endif
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
+    /// Set when a transport is dropped: its replacement restarts the loads before anything else (D2, D6).
+    private var restartLoadsOnConnect = false
+    /// The last transport whose peer replied. Its interruption or failure is the running service exiting; a
+    /// transport that never answered was refused or never launched, and must not reconnect on its own.
+    private var answeredTransportID: UUID?
 
     /// The speech service embedded in the running app.
     public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> SpeechServiceClient {
@@ -146,14 +154,25 @@ public actor SpeechServiceClient {
     /// included when it was enabled.
     func connectionInterrupted() {
         HaloLog.xpc.error("connection interrupted service=speech, sending prepare")
-        let service = proxy()
-        service?.prepare { _ in }
+        restartLoads(on: activeTransport())
+    }
+
+    /// Restarts the loads on the interrupted connection when its service had answered. A late interruption of a
+    /// dropped connection is ignored: a failed call already reconnected and restarted the loads.
+    func connectionInterrupted(_ id: UUID) {
+        guard transport?.id == id, answeredTransportID == id else { return }
+        connectionInterrupted()
+    }
+
+    private func restartLoads(on active: XPCConnection.Transport) {
+        let service = active.connection.remoteObjectProxy as? any HaloSpeechServiceXPC
+        let id = active.id
+        service?.prepare { @Sendable [weak self] _ in Task { await self?.transportAnswered(id) } }
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 
-    private func connectionInterrupted(_ id: UUID) {
-        guard transport?.id == id else { return }
-        connectionInterrupted()
+    private func transportAnswered(_ id: UUID) {
+        if transport?.id == id { answeredTransportID = id }
     }
 
     /// Whether the held connection has an interruption handler; tests read it.
@@ -164,7 +183,7 @@ public actor SpeechServiceClient {
     ) async throws -> Reply {
         let active = activeTransport()
         do {
-            return try await XPCConnection.call(
+            let reply: Reply = try await XPCConnection.call(
                 on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
                 as: (any HaloSpeechServiceXPC).self
             ) { service, finish in
@@ -176,11 +195,17 @@ public actor SpeechServiceClient {
                     }
                 }
             }
+            answeredTransportID = active.id
+            return reply
         } catch let error as ServiceClientError {
             if case .connectionFailed = error {
                 // A rejected peer can fail the call without promptly delivering invalidation.
                 connectionInvalidated(active.id)
                 active.connection.invalidate()
+                // The service had answered on this connection, so it exited during the call: reconnect now so the
+                // replacement restarts the loads before the next key-down (D2, D6), whichever of this failure and
+                // the interruption arrives first.
+                if answeredTransportID == active.id { _ = activeTransport() }
             }
             throw error
         }
@@ -201,12 +226,17 @@ public actor SpeechServiceClient {
                 Task { await self?.connectionInvalidated(id) }
             })
         transport = active
+        if restartLoadsOnConnect {
+            restartLoadsOnConnect = false
+            restartLoads(on: active)
+        }
         return active
     }
 
-    /// Drops the invalidated connection so the next call reconnects.
+    /// Drops the invalidated connection so the next call reconnects and restarts the loads first.
     private func connectionInvalidated(_ id: UUID) {
         guard transport?.id == id else { return }
         transport = nil
+        restartLoadsOnConnect = true
     }
 }

@@ -13,6 +13,10 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         var cancelled: [String] = []
         var vocabularies: [Data] = []
         var boostingPrepares: [Bool] = []
+        /// Prepares, boosting prepares, begins and finishes in arrival order.
+        var events: [String] = []
+        /// The next `finishSession` invalidates its connection instead of replying, as if the service exited.
+        var dropNextFinish = false
     }
 
     static let transcript = Transcript(
@@ -27,7 +31,10 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
-        record.withLock { $0.prepares += 1 }
+        record.withLock {
+            $0.prepares += 1
+            $0.events.append("prepare")
+        }
         reply((try? Self.status.jsonData()) ?? Data())
     }
 
@@ -36,6 +43,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.events.append("begin") }
         let outcome: SessionStartOutcome =
             switch (try? SpeechSessionRequest(jsonData: request))?.language {
             case .ja: .failed(.noEngine(.ja))
@@ -51,6 +59,15 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
+        let drop = record.withLock { record in
+            record.events.append("finish")
+            defer { record.dropNextFinish = false }
+            return record.dropNextFinish
+        }
+        if drop {
+            NSXPCConnection.current()?.invalidate()
+            return
+        }
         let outcome: TranscriptionOutcome =
             sessionID == SpeechServiceClientTests.unknownSession.uuidString
             ? .failed(.sessionNotFound) : .transcribed(Self.transcript)
@@ -66,7 +83,10 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func prepareBoosting(enabled: Bool) {
-        record.withLock { $0.boostingPrepares.append(enabled) }
+        record.withLock {
+            $0.boostingPrepares.append(enabled)
+            $0.events.append("boost:\(enabled)")
+        }
     }
 
     /// Echoes the request's text upper-cased, so the test sees the request arrive and the reply decode.
@@ -274,6 +294,41 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         await client.connectionInterrupted()
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         #expect(responder.record.withLock { $0.boostingPrepares } == [true, true, false])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// add-speech-service D2 and add-personalization D6: when the service exits during a call, the failed call
+    /// retires its connection, and the replacement opens at once, before the next key-down, with `prepare` and the
+    /// boosting prepare first, whichever of the interruption and the failed reply reaches the client first.
+    @Test(arguments: [false, true])
+    func serviceExitDuringACallRestartsTheLoadsOnTheNextConnection(interruptionFirst: Bool) async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let session = UUID()
+
+        await client.prepareBoosting(enabled: true)
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en))
+        let first = try #require(await client.connectionIdentity)
+        responder.record.withLock { $0.dropNextFinish = true }
+
+        if interruptionFirst { await client.connectionInterrupted(first) }
+        await #expect(throws: ServiceClientError.self) {
+            try await client.finishSession(sessionID: session)
+        }
+        if !interruptionFirst { await client.connectionInterrupted(first) }
+
+        let replacement = await client.connectionIdentity
+        #expect(replacement != nil && replacement != first, "the replacement opens without waiting for a call")
+        // A later round trip on the replacement is delivered after its one-way restart messages.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
+        let events = responder.record.withLock { $0.events }
+        // An interruption that arrives first may also restart the loads on the old connection; duplicates are
+        // harmless, but the replacement must restart them before the next call.
+        let afterExit = try #require(events.lastIndex(of: "finish")).advanced(by: 1)
+        #expect(Array(events[afterExit...].suffix(3)) == ["prepare", "boost:true", "begin"])
+        #expect(events.count - afterExit >= 3)
         withExtendedLifetime(delegate) {}
     }
 }
