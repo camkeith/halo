@@ -121,7 +121,7 @@ import Testing
             "Saved to Dictations \u{00B7} 14:02",
             "Not inserted \u{00B7} 14:02",
             "Not transcribed \u{00B7} 14:02",
-            "Not typed into a password field",
+            "Not typed into a password field, not kept",
             "Listening \u{00B7} no text field, saving to Dictations",
             "Cancelled, not typed \u{00B7} 14:02",
             "Paste and Copy now use your words as spoken",

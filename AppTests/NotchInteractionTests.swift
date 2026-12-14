@@ -414,7 +414,7 @@ import Testing
         // A password field's words offer nothing.
         rig.last = Self.transcript()
         rig.sync()
-        rig.rig.update { $0.lastOutcome = .failed(.notInserted(.secureField, appName: "Safari")) }
+        rig.rig.update { $0.lastTranscriptDisposition = .passwordField }
         #expect(rig.tools.moreMenu().item(withTitle: "Undo AI Edit") == nil)
         #expect(rig.tools.moreMenu().item(withTitle: "Paste Last Transcript as Spoken") == nil)
     }

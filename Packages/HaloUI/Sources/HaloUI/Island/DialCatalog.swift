@@ -209,7 +209,7 @@ public enum DialCatalog {
         public static let notInserted = "Not inserted"
         public static let cancelled = "Cancelled, not typed"
         public static let notTranscribed = "Not transcribed"
-        public static let passwordField = "Not typed into a password field"
+        public static let passwordField = "Not typed into a password field, not kept"
     }
 
     /// The leading x and width of each slot in the 296 pt content width.

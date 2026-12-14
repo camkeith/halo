@@ -146,7 +146,7 @@ public enum AnywhereMessage: Sendable, Equatable {
                 + "clipboard."
         case .ownWindow:
             "That was Halo's own window. Switch to another app, click into a text field, then hold \(key)."
-        case .secureField: "That's a password field, so Halo didn't type there."
+        case .secureField: "That's a password field, so Halo didn't type your words there or keep them."
         case .couldNotType: "Halo couldn't type there, so it copied your words. Press ⌘V to paste."
         case .appNotAllowed(let app):
             "\(app) isn't one of the apps Halo may type into, so Halo copied your words. Press ⌘V to paste."

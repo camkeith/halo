@@ -40,7 +40,7 @@ struct OwnWindowInsertionTests {
     }
 
     /// AppKit makes the field a field editor edits its delegate; Swift's `delegate` type does not admit a field.
-    private static func fieldEditor(editing field: NSTextField) -> NSTextView {
+    static func fieldEditor(editing field: NSTextField) -> NSTextView {
         let editor = NSTextView()
         editor.isFieldEditor = true
         editor.setValue(field, forKey: "delegate")
