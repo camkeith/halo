@@ -1,0 +1,41 @@
+# Unblocks develop and main. CI never cancels a running develop or main build, so one run that GitHub leaves
+# queued without a runner holds every later push for that branch in "pending" until the next push replaces it.
+# Every 15 minutes this cancels such a stuck run when a newer run for the same branch waits behind it: the newer run
+# tests a later commit, so no commit goes untested that a waiting run would not cover.
+# GitHub runs scheduled workflows only from the default branch (main), so this starts once develop reaches main.
+name: CI watchdog
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  unblock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel stuck queued runs that block newer ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          now=$(date -u +%s)
+          for branch in develop main; do
+            runs=$(gh run list --workflow ci.yml --branch "$branch" --event push --limit 20 \
+              --json databaseId,status,createdAt \
+              --jq '[.[] | select(.status != "completed")] | sort_by(.createdAt)')
+            count=$(jq 'length' <<<"$runs")
+            [ "$count" -ge 2 ] || continue
+            oldest=$(jq -r '.[0].databaseId' <<<"$runs")
+            status=$(jq -r '.[0].status' <<<"$runs")
+            created=$(date -u -d "$(jq -r '.[0].createdAt' <<<"$runs")" +%s)
+            if [ "$status" = queued ] && [ $((now - created)) -gt 1800 ]; then
+              echo "cancel run $oldest on $branch: queued $(((now - created) / 60)) min with $((count - 1)) newer run(s) waiting"
+              gh run cancel "$oldest"
+            fi
+          done
