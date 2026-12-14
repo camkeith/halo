@@ -61,6 +61,12 @@ Two more opt-in suites live in `HaloLLMEngineTests`; CI sets neither variable an
 - `LLMRealModelTests`: `TEST_RUNNER_HALO_LLM_MODEL_TESTS=1 make test`. Reads the installed language models (Qwen3.5-4B required, the 9B and the 35B-A3B used when installed), never writes or downloads; cases `loaderParity`, `generateRoundTrip`, `okProtocol`, `quickCheckPasses`, `speedCheckRates`, `preemptionAtStepBoundary`, `guardPausesDecode`, `fitRefit`. It skips a model that admission would not let run beside what the Mac is doing.
 - `NoCopyBufferTests`: `TEST_RUNNER_HALO_GPU_TESTS=1 make test`. Wraps page-aligned buffers in MLX arrays on the GPU and checks that no copy happens (add-llm-service D7).
 
+## Ask (add-ask)
+
+- Streaming: `ModelManager` and `Generator` emit text events per decode step through `LLMServiceResponder`'s one-way sink (`StreamingText` keeps UTF-8 boundaries); `generateStreaming` replies with the final `LLMResult`, which stays authoritative.
+- Fair share: Ask's concurrent interactive streams take turns at step boundaries without a reservation ledger; a run waiting for admission does not hold the GPU gate.
+- Prefix reuse (a conversation cache) is deferred (add-ask D6, K2): every reply prefills its whole prompt.
+
 ## Rules
 
 - Load only from verified store directories: the engine computes each install directory itself with `ModelStoreLocation.installDirectory(for:root:)` from `HaloCore`'s `ModelRegistry`, and re-verifies it with `HaloCore`'s `ModelVerifier` in the service immediately before loading (add-speech-service D3, deciding add-model-store open question 1). No model path crosses XPC, and the service never downloads.

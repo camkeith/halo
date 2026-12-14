@@ -65,6 +65,13 @@ Inside the root: `halo.db` (and `-wal`, `-shm`) and `recovery.bin` at mode `0600
 - **Purge tombstones the set.** The frozen v2 `note_journal_ad` trigger nulls a purged note's field values and tombstones every set holding one, so purging one member of a bulk set (Delete Now, Empty Trash, 30-day retention) tombstones the whole set, `deleted-folder` and `deleted-tag` sets included. There is no partial undo.
 - **Name expiry.** When a folder or tag has been gone 30 days, whether deleted or removed by undoing its creation (an `undone` set whose field goes from a name to nothing counts too), and is still gone, `runRetention(at:)` NULLs `before_value` and `after_value` in every `change_field` naming it (create, rename and delete sets alike) and marks those `available` sets `expired`. `PurgeScanTests` proves the names leave the file.
 
+## Ask (add-ask)
+
+- Migration `v6-ask`, pinned by SHA-256 and registered for every library after `v5-personalization` (lead order: then `v6-meeting-capture`, `v7-notes-editor`, `v8-speech-timing`): `ask_conversation`, `ask_turn`, `ask_version`, `ask_reply`, `ask_source`, `ask_blob`, `ask_version_attachment` and `ask_fts` (FTS5, secure-delete, `halo_words` written only when a reply reaches a final state). An existing library upgrades in place on first open. The internal test initializer can build a library without `v6-ask` to check the upgrade path.
+- `AttachmentFile` and `Attachments/`: attachment bytes are encrypted files beside the database, one key per blob in `ask_blob`, shared by the versions that link them; purge deletes unreferenced files after the commit (`removePurgedAskAttachments`).
+- API in `LocalStore+Ask.swift`: create, append and edit versions, replies with sources, chat rows and search (`SearchScope.chat`, `searchAskOwnWords` for evidence), Trash kinds `ask_conversation` (`trashed-chat`, `restored-chat`) with Undo and the 30-day purge, Rename, Branch, `applyAskRetention(keepDays:at:)` and `askRetentionPreview`, `askStorageBytes()`, `trashAllConversations(at:)` (Delete All Chats…, one journal record per chat) and `deleteAllConversationsNow()` (Erase Immediately).
+- Derived data: `AskExcerptHandler` clears `ask_source.excerpt` copies when a dictation, note or meeting is purged.
+
 ## Rules
 
 - Only `Halo.app` links this package. `HaloAppTests` imports it with `link: false`. Neither XPC service imports it (lint guard 9, `storeConfinement`).
