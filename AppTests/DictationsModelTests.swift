@@ -39,6 +39,13 @@ import Testing
         var count = 0
     }
 
+    /// The speech service's answer held once when armed, so a test can finish a newer read first.
+    final class HeldStatus: Sendable {
+        let armed = Mutex(false)
+        let reached = RetryGate()
+        let release = RetryGate()
+    }
+
     /// What the model announced to VoiceOver, in order.
     final class Spoken {
         var lines: [String] = []
@@ -408,6 +415,41 @@ import Testing
         await model.select(id: older)
         #expect(model.state.detail?.retry == [parakeet, apple])
         #expect(model.state.sections.flatMap(\.rows).allSatisfy { $0.menu.contains(.retry([parakeet, apple])) })
+    }
+
+    /// While a model loads, a selection's retry engines are read again; an older selection whose read ends last
+    /// never replaces the newer selection's detail.
+    @Test func aSlowerOlderSelectionKeepsTheNewerDetail() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let older = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        let newer = DictationHistory.key(try await dictate(fixture.store, "violet harbor", minutesAgo: 1))
+        let hold = HeldStatus()
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            status: {
+                let held = hold.armed.withLock { armed in
+                    let was = armed
+                    armed = false
+                    return was
+                }
+                if held {
+                    await hold.reached.open()
+                    await hold.release.wait()
+                }
+                return SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .loading], appleLanguages: [.en])
+            })
+        #expect(model.state.detail?.id == newer)
+        hold.armed.withLock { $0 = true }
+        let first = Task { await model.select(id: older) }
+        await hold.reached.wait()
+        await model.select(id: newer)
+        #expect(model.state.detail?.id == newer)
+        await hold.release.open()
+        await first.value
+        #expect(model.state.selection == newer)
+        #expect(model.state.detail?.id == newer)
+        #expect(model.state.detail?.shownText == "violet harbor")
     }
 
     /// A first load that cannot read the list shows why with Try Again, not a skeleton that stays (QA F12).

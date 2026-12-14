@@ -864,6 +864,8 @@ extension LocalStore: DictationsStore {}
         guard selection == self.selection else { return }
         if let found, found.state == .done, found.hasAudio {
             await refreshRetryOptions(language: found.language, engine: found.engine)
+            // While a model loads, each selection asks the service again, so a newer selection can finish first.
+            guard selection == self.selection else { return }
         }
         record = found
         detailFineness = fineness
