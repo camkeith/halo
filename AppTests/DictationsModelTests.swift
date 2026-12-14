@@ -49,7 +49,7 @@ import Testing
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
         copyClock: any Clock<Duration> = ContinuousClock(),
-        chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" },
+        chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" },
         dwellClock: any Clock<Duration> = ContinuousClock()
     ) async -> DictationsModel {
         let last = last
@@ -529,6 +529,29 @@ import Testing
         #expect(await model.deleteAll() == false)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesTheInstructedKeyWithAnActingGlobe(fallback: Bool, voiceOverRunning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let name = "DictationsModelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = DictationSettings(defaults: defaults, globe: { .emojiAndSymbols })
+        settings.key = .fn
+        settings.controlOption = fallback
+
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: settings.key, globeFree: false, controlOption: settings.controlOption,
+                    voiceOverRunning: voiceOverRunning)
+            })
+        let expected = fallback && !voiceOverRunning ? "Control and Option" : "Fn"
+        let sentence = try #require(model.state(voiceOverRunning: voiceOverRunning).emptyKind.sentence)
+        #expect(sentence.hasPrefix("Hold \(expected) in any app and speak."))
+    }
+
     // MARK: Replacements, corrections and learning (add-personalization tasks 9.1 to 9.3)
 
     static let shivon = StoredReplacement(
@@ -875,7 +898,7 @@ import Testing
 
     @Test(arguments: [false, true], [false, true])
     func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
-        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String? {
             DictationsModel.chordName(
                 key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
         }
@@ -886,7 +909,30 @@ import Testing
         for globeFree in [false, true] {
             #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
             #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+            #expect(hint(.controlOption, globeFree: globeFree) == (voiceOverRunning ? nil : "Control and Option"))
         }
+    }
+
+    @Test func emptyHintOffersDictationSettingsWhenVoiceOverUsesTheSelectedChord() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .controlOption, globeFree: true, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let ready = model.state(voiceOverRunning: false).emptyKind
+        #expect(ready.sentence?.hasPrefix("Hold Control and Option in any app and speak.") == true)
+        #expect(ready.action == .openPrivacySettings)
+        let conflict = model.state(voiceOverRunning: true).emptyKind
+        #expect(
+            conflict.sentence
+                == "VoiceOver uses Control and Option. Choose another dictation key in Settings. Each dictation is kept here, encrypted, for 30 days."
+        )
+        #expect(conflict.action == .openDictationSettings)
+        #expect(model.state(voiceOverRunning: false).emptyKind == ready)
     }
 
     @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {

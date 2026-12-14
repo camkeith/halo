@@ -43,12 +43,13 @@ extension DictationsStore {
 @MainActor @Observable final class DictationsModel {
     /// What the model reads from the rest of the app. Tests pass fixed values.
     struct Environment {
-        /// The active dictation chord's spoken name for the current VoiceOver state.
-        var chord: @MainActor (Bool) -> String = { _ in "Fn" }
+        /// The active chord's spoken name, or nil when VoiceOver uses the selected chord.
+        var chord: @MainActor (Bool) -> String? = { _ in "Fn" }
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
         var openPrivacySettings: @MainActor () -> Void = {}
+        var openDictationSettings: @MainActor () -> Void = {}
         var openDiagnostics: @MainActor () -> Void = {}
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
         var isCapturing: @MainActor () -> Bool = { false }
@@ -337,6 +338,7 @@ extension DictationsStore {
             toggleAIEdit: { [weak self] id in Task { await self?.toggleAIEdit(id: id) } },
             restorePrevious: { [weak self] id in Task { await self?.restorePrevious(id: id) } },
             openPrivacySettings: { [weak self] in self?.environment.openPrivacySettings() },
+            openDictationSettings: { [weak self] in self?.environment.openDictationSettings() },
             openDiagnostics: { [weak self] in self?.environment.openDiagnostics() },
             undoReplacement: { [weak self] id, ordinal in
                 Task { await self?.undoReplacement(id: id, ordinal: ordinal) }
@@ -1182,7 +1184,8 @@ extension DictationsStore {
 
     nonisolated static func chordName(
         key: DictationKey, globeFree: Bool, controlOption: Bool, voiceOverRunning: Bool
-    ) -> String {
-        key == .fn && !globeFree && controlOption && !voiceOverRunning ? "Control and Option" : key.displayName
+    ) -> String? {
+        if key == .controlOption && voiceOverRunning { return nil }
+        return key == .fn && !globeFree && controlOption && !voiceOverRunning ? "Control and Option" : key.displayName
     }
 }

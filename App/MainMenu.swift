@@ -6,6 +6,9 @@ import HaloUI
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
     static func make(registry: LibrarySectionRegistry = .shipping) -> NSMenu {
+        // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
+        // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
+        NSWindow.allowsAutomaticWindowTabbing = false
         let windowMenu = menu(
             "Window",
             [
@@ -18,6 +21,10 @@ enum MainMenu {
         let helpMenu = menu(
             "Help",
             [
+                // One sheet of the user's actual keys (add-onboarding-shortcuts D12).
+                chordItem(
+                    "Keyboard Shortcuts", #selector(AppDelegate.showKeyboardShortcuts(_:)),
+                    LibraryShortcuts.keyboardShortcuts),
                 item("Halo Diagnostics", #selector(AppDelegate.showDiagnostics(_:))),
                 item("Privacy Policy", #selector(AppDelegate.showPrivacyPolicy(_:))),
                 item("Terms of Service", #selector(AppDelegate.showTerms(_:))),

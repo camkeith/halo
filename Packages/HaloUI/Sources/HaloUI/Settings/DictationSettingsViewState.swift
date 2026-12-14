@@ -6,7 +6,7 @@ import Foundation
 public struct DictationSettingsViewState: Sendable, Equatable {
     /// The key held to dictate; raw values match HaloPlatform's `DictationKey`.
     public enum Key: String, Sendable, Equatable, CaseIterable, Identifiable {
-        case fn, rightOption, rightCommand
+        case fn, rightOption, rightCommand, controlOption
 
         public var id: String { rawValue }
 
@@ -16,6 +16,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .fn: "Fn (Globe)"
             case .rightOption: "Right Option"
             case .rightCommand: "Right Command"
+            case .controlOption: "Control and Option"
             }
         }
 
@@ -25,6 +26,7 @@ public struct DictationSettingsViewState: Sendable, Equatable {
             case .fn: "Fn"
             case .rightOption: "Right Option"
             case .rightCommand: "Right Command"
+            case .controlOption: "Control and Option"
             }
         }
     }
@@ -347,12 +349,18 @@ public struct DictationSettingsViewState: Sendable, Equatable {
     public static let cancelTitle = "Cancel"
     public static let cancelValue = "Esc, while dictating"
     public static let openKeyboardSettingsTitle = "Open Keyboard Settings"
+    /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D12).
+    public static let showAllShortcutsTitle = "Show All Shortcuts…"
 
-    /// "Fn key": the behavior picker's label.
-    public var keyBehaviorTitle: String { "\(key.name) key" }
+    /// "Fn key": the behavior picker's label; "Control and Option keys" for the pair.
+    public var keyBehaviorTitle: String { key == .controlOption ? "\(key.name) keys" : "\(key.name) key" }
 
     /// Fn + Space is offered only when the key is Fn (D4).
     public var showsKeySpace: Bool { key == .fn }
+
+    /// The "also start dictation" toggle would be a dead control while Control and Option is the key itself
+    /// (add-onboarding-shortcuts D2).
+    public var showsControlOption: Bool { key != .controlOption }
 
     /// The Globe advice, while the key is Fn and the Globe key does something else.
     public var globeLine: String? {
@@ -675,6 +683,8 @@ public struct DictationSettingsActions: Sendable {
     public var removeRulesOnlyApp: @MainActor @Sendable (String) -> Void
     public var restoreRulesOnlyDefaults: @MainActor @Sendable () -> Void
     public var downloadCleanupModel: @MainActor @Sendable () -> Void
+    /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D12).
+    public var showAllShortcuts: @MainActor @Sendable () -> Void
     public var setLearn: @MainActor @Sendable (Bool) -> Void
     public var setScreenNames: @MainActor @Sendable (Bool) -> Void
 
@@ -700,7 +710,8 @@ public struct DictationSettingsActions: Sendable {
         restoreRulesOnlyDefaults: @escaping @MainActor @Sendable () -> Void = {},
         downloadCleanupModel: @escaping @MainActor @Sendable () -> Void = {},
         setLearn: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
-        setScreenNames: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }
+        setScreenNames: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        showAllShortcuts: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.setKey = setKey
         self.setKeyBehavior = setKeyBehavior
@@ -722,6 +733,7 @@ public struct DictationSettingsActions: Sendable {
         self.removeRulesOnlyApp = removeRulesOnlyApp
         self.restoreRulesOnlyDefaults = restoreRulesOnlyDefaults
         self.downloadCleanupModel = downloadCleanupModel
+        self.showAllShortcuts = showAllShortcuts
         self.setLearn = setLearn
         self.setScreenNames = setScreenNames
     }
