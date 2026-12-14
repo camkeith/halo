@@ -313,6 +313,8 @@ Two new tabs after Dictation: **Dictionary** (symbol `character.book.closed`) an
 
 **Other panes.** Dictation: the shortcut list gains "Teach Halo the selected word", and the Learning section above. Privacy: the "On this Mac" list gains "Dictionary, snippets and learned spellings are kept in your encrypted library. Names and text Halo reads on screen are used for that dictation only; nothing read is kept unless it ends up in your dictated text." Models: the boosting model row from `ModelRegistry.all` with its size, revision and hallmark like the others, labelled "Word boosting (Parakeet CTC 110M)"; while it is not downloaded its checkbox row starts unchecked (it is not part of "Recommended for this Mac"), and the Dictionary pane's Download is the primary path. About: its CC-BY-4.0 attribution from the registry.
 
+**Later: eight tabs.** QA round 1 (DIAG-7) removed the Always-on pane until `add-always-on` ships, so the window shows eight tabs at the same 720 point width, titled with the selected pane (DIAG-13).
+
 **Reset.** `AppDelegate`'s reset closure calls `personalizationSettings.reset()` too. Reset Settings does not delete the dictionary or snippets (they are library data, not settings).
 
 ### D17. Notices

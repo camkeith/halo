@@ -195,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 speechStatus = status
                 await retry?.noteStatus(status)
                 updateDictationStatus()
+                Task { await followSpeechLoads(from: status) }
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
@@ -699,7 +700,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 personalStore: { [weak self] in self?.personalizationStore },
                 postPaneOutcome: { [weak self] in self?.notices?.post($0.notice) },
                 commonWords: dictation.commonWords,
-                alwaysOn: alwaysOn,
                 history: historySettingsModel,
                 network: modelEgressSettings,
                 report: { monitor.report },
@@ -716,6 +716,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 environment: { InputEnvironment.current() },
                 fetchSpeech: { [weak self] in
                     guard let status = try? await speech.prepare() else { return nil }
+                    self?.speechStatus = status
+                    return status
+                },
+                readSpeech: { [weak self] in
+                    guard let status = try? await speech.status() else { return nil }
                     self?.speechStatus = status
                     return status
                 },
@@ -848,16 +853,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showLegal("terms")
     }
 
+    /// Help › Acknowledgements: Settings › About, scrolled to its Acknowledgements section.
     @objc func showAcknowledgements(_ sender: Any?) {
-        showSettings(tab: "About")
+        settingsController()?.showAcknowledgements()
     }
 
     private func showSettings(tab: String) {
-        guard let healthMonitor, let dictation, let speechClient else { return }
+        settingsController()?.show(tab: tab)
+    }
+
+    /// The one Settings window's controller, made on first use; nil in a test host, which has no health monitor and
+    /// no dictation.
+    private func settingsController() -> SettingsWindowController? {
+        guard let healthMonitor, let dictation, let speechClient else { return nil }
         let controller =
             settingsWindowController ?? makeSettings(monitor: healthMonitor, dictation: dictation, speech: speechClient)
         settingsWindowController = controller
-        controller.show(tab: tab)
+        return controller
     }
 
     /// Checks health as the status item menu opens, so a grant revoked in System Settings shows at once (D11).
@@ -867,7 +879,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let attention = needsAttention(
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent,
-            selectedModelIDs: downloadChoice.attentionOrder)
+            selectedModelIDs: downloadChoice.attentionOrder, listener: dictation?.controller.listener ?? .off)
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
         updateDictationStatus()
     }
@@ -1190,11 +1202,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Whether the engine line may still change: no engine serves the language yet, or an engine is loading.
-    static func speechStatusNeedsRefresh(_ status: SpeechServiceStatus, language: DictationLanguage) -> Bool {
-        status.engine(for: language) == nil || status.engines.values.contains(.loading)
-    }
-
     static func isReady(_ readiness: ModelReadiness?) -> Bool {
         if case .ready = readiness { true } else { false }
     }
@@ -1205,19 +1212,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isReady && wasReady == false
     }
 
-    /// When the launch status has no engine for the dictation language, or an engine is still loading (Apple Speech
-    /// serves while Parakeet loads), asks the service again as the menu opens, so the engine line catches up. Nothing
-    /// is asked before the launch `prepare` answered.
+    /// When the status has no engine for the dictation language, or a speech engine is still loading, asks the service
+    /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    /// Only a missing engine asks `prepare`, which starts a load again; a load in progress is only read.
     private func refreshSpeechStatusIfNotReady() {
         guard let speechClient, let dictation, let speechStatus,
-            Self.speechStatusNeedsRefresh(speechStatus, language: dictation.settings.language)
+            Self.speechStatusIsSettling(speechStatus, language: dictation.settings.language)
         else { return }
+        let missing = speechStatus.engine(for: dictation.settings.language) == nil
         Task {
-            guard let status = try? await speechClient.prepare() else { return }
-            self.speechStatus = status
-            await retry?.noteStatus(status)
-            updateDictationStatus()
+            let status: SpeechServiceStatus?
+            if missing {
+                status = try? await speechClient.prepare()
+            } else {
+                status = try? await speechClient.status()
+            }
+            guard let status else { return }
+            await noteSpeechStatus(status)
         }
+    }
+
+    /// After the launch `prepare`, reads the service's status once a second while a speech engine loads, so the
+    /// status menu's engine line and retry follow Parakeet as it becomes ready (QA DIAG-5). Apple Speech can serve
+    /// the language while Parakeet loads, so a missing engine alone does not cover this. It reads with `status()`,
+    /// never `prepare()`: `prepare` marks a model that is not installed or failed loading again, so the loop would
+    /// never end and would restart a failed load every second.
+    private func followSpeechLoads(from status: SpeechServiceStatus) async {
+        guard let speechClient else { return }
+        await speechClient.followLoads(from: status) { @MainActor [weak self] next in
+            await self?.noteSpeechStatus(next)
+        }
+    }
+
+    private func noteSpeechStatus(_ status: SpeechServiceStatus) async {
+        speechStatus = status
+        await retry?.noteStatus(status)
+        updateDictationStatus()
+    }
+
+    /// The status may still change: no engine serves `language` yet, or a speech engine is loading.
+    static func speechStatusIsSettling(_ status: SpeechServiceStatus, language: DictationLanguage) -> Bool {
+        status.engine(for: language) == nil || status.isLoading
     }
 
     /// The main window is created when first shown, so a launch into onboarding does not build it (D12).

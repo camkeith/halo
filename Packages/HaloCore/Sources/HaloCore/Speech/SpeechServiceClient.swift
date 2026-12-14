@@ -55,6 +55,28 @@ public actor SpeechServiceClient {
         try await request { service, reply in service.prepare(withReply: reply) }
     }
 
+    /// The service's status as it is: starts no load, so a model that is not installed or failed reads as such.
+    public func status() async throws -> SpeechServiceStatus {
+        try await request { service, reply in service.status(withReply: reply) }
+    }
+
+    /// Follows the loads already running: from `status`, reads `status()` every `interval` while a speech engine is
+    /// loading and hands each read to `note`. It never calls `prepare`, which marks every model that is not installed
+    /// or failed loading again: polling that would never end on a Mac without Parakeet v2, and would restart a failed
+    /// load every interval (QA DIAG-5). Ends when nothing loads, a read fails or the task is cancelled.
+    public func followLoads(
+        from status: SpeechServiceStatus, interval: Duration = .seconds(1),
+        note: @Sendable (SpeechServiceStatus) async -> Void
+    ) async {
+        var status = status
+        while status.isLoading {
+            do { try await Task.sleep(for: interval) } catch { return }
+            guard let next = try? await self.status() else { return }
+            status = next
+            await note(next)
+        }
+    }
+
     /// One way: warms the engine that would serve `language` (key-down), honoring `preferred` when it can serve.
     public func prewarm(_ language: DictationLanguage, preferred: SpeechEngineID? = nil) {
         proxy()?.prewarm(language: language.rawValue, preferredEngine: preferred?.rawValue ?? "")

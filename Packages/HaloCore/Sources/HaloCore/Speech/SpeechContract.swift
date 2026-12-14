@@ -141,6 +141,9 @@ public struct SpeechServiceStatus: Codable, Sendable, Equatable {
 
     /// Whether a session in `language` would start now (add-permissions-onboarding D3).
     public func canServe(_ language: DictationLanguage) -> Bool { engine(for: language) != nil }
+
+    /// A speech engine is loading.
+    public var isLoading: Bool { engines.values.contains(.loading) }
 }
 
 /// Which client owns a speech session. Dictation and always-on may run together; each kind has at most one open
@@ -278,6 +281,9 @@ extension BoostVocabularyRequest: SpeechJSONMessage {}
 @objc(HaloSpeechServiceXPC) public protocol HaloSpeechServiceXPC: HaloServiceXPC {
     /// Starts loading what is not loaded yet; replies `SpeechServiceStatus` at once.
     func prepare(withReply reply: @escaping @Sendable (Data) -> Void)
+    /// Replies `SpeechServiceStatus` and starts nothing: a model that is not installed or failed keeps that state,
+    /// where `prepare` would mark it loading again (QA DIAG-5).
+    func status(withReply reply: @escaping @Sendable (Data) -> Void)
     /// One way. `language` is a `DictationLanguage` raw value. `preferredEngine` is a `SpeechEngineID` raw value,
     /// or empty for Automatic.
     func prewarm(language: String, preferredEngine: String)

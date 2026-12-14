@@ -65,6 +65,14 @@ public final class SpeechServiceResponder: NSObject, HaloSpeechServiceXPC, Senda
         }
     }
 
+    /// Never starts a load: the app follows loads already running with it (QA DIAG-5).
+    public func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        Task {
+            let status = await engine.status
+            reply((try? status.jsonData()) ?? Data())
+        }
+    }
+
     public func prewarm(language: String, preferredEngine: String) {
         guard let language = DictationLanguage(rawValue: language) else { return }
         let preferred = SpeechEngineID(rawValue: preferredEngine)

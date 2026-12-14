@@ -64,6 +64,21 @@ import Testing
         #expect(!attention(protectionOverride, skipped: [.hotkey]))
     }
 
+    /// macOS can refuse the key listener while its permission reads granted (add-dictation D13); the dictation key then
+    /// does nothing, so the menu asks for attention unless the hotkey step was skipped (QA DIAG-8).
+    @Test func aRefusedKeyListenerNeedsAttention() {
+        let report = Self.report()
+        #expect(report.hotkeyReady)
+        func attention(_ listener: ListenerState, skipped: Set<OnboardingStep> = []) -> Bool {
+            needsAttention(
+                report: report, readiness: Self.ready, skipped: skipped, downloadConsent: true, listener: listener)
+        }
+        #expect(attention(.failed))
+        #expect(!attention(.failed, skipped: [.hotkey]))
+        #expect(!attention(.listening))
+        #expect(!attention(.off))
+    }
+
     @Test func modelsOnlyAfterConsent() {
         var failed = Self.ready
         failed[ModelRegistry.s1MiniQ4KM.id] = .failed(.download(description: "offline"))
