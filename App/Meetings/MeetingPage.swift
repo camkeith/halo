@@ -171,7 +171,6 @@ extension LocalStore: MeetingPageStore {}
 
     /// Delete Meeting…: Trash with its audio kept for Restore (D6); the page's host closes.
     func delete() async {
-        context.coordinator?.postPass.cancel(id)
         let changeSet: String
         do {
             changeSet = try await context.store.trashMeeting(id: id, at: context.now())
@@ -179,6 +178,8 @@ extension LocalStore: MeetingPageStore {}
             HaloLog.app.notice("meeting journal failed reason=trash")
             return
         }
+        // Only a meeting that reached Trash loses its pass; Restore queues it again.
+        context.coordinator?.postPass.cancel(id)
         deleted = true
         stop()
         context.onChanged()

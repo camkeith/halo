@@ -359,6 +359,13 @@ enum MeetingStartSource: Sendable, Equatable {
         postPass.enqueue(id)
     }
 
+    /// Queues the final pass of every meeting out of Trash that still waits for one (`processing` or `interrupted`).
+    /// Moving a meeting to Trash cancels its pass, so Restore, or an Undo or Redo that brings it back, calls this.
+    func queueWaitingPasses() async {
+        let waiting = (try? await dependencies.store.meetingIDs(in: [.processing, .interrupted])) ?? []
+        for id in waiting where id != live?.id { postPass.enqueue(id) }
+    }
+
     /// The meeting header's language menu (D9): a recording meeting reopens both live sessions at the next second.
     func setLanguage(_ language: DictationLanguage, meetingID id: String) async {
         try? await dependencies.store.setMeetingLanguage(id: id, language: language.rawValue)
@@ -401,8 +408,9 @@ enum MeetingStartSource: Sendable, Equatable {
         case .delete:
             guard let id = resumable?.id ?? noticeMeetingID else { return }
             resumable = nil
+            // A refused trash keeps the meeting and its final pass.
+            guard (try? await dependencies.store.trashMeeting(id: id, at: dependencies.now())) != nil else { return }
             postPass.cancel(id)
-            _ = try? await dependencies.store.trashMeeting(id: id, at: dependencies.now())
         case .open:
             if let id = noticeMeetingID ?? currentMeetingID { onOpenMeeting?(id) }
         case .openSettings:

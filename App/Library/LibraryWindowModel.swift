@@ -449,6 +449,8 @@ final class LibraryWindowModel {
                 state.alert = .changeNotMade(Self.refusal(error))
             }
             if !sets.isEmpty { registerUndo(name: "Restore") { [sets] in sets } }
+            // Trash cancelled a restored meeting's final pass.
+            if rows.contains(where: { $0.kind == .meeting }) { await meetingPages?.coordinator?.queueWaitingPasses() }
             await reload()
         }
     }
@@ -631,6 +633,8 @@ final class LibraryWindowModel {
         Task {
             let outcome = await task.value
             if outcome.recorded.isEmpty, let inverse { undoManager()?.removeAllActions(withTarget: inverse) }
+            // Undo of Delete Meeting, or Redo of Restore, can bring back a meeting whose final pass Trash cancelled.
+            if !outcome.recorded.isEmpty { await meetingPages?.coordinator?.queueWaitingPasses() }
             if let notice = outcome.notice { state.alert = notice }
             await reload()
         }
