@@ -1,0 +1,121 @@
+# Release lane (add-release-pipeline D7, task 3.3). Manual only: never on a pull request, a push or a schedule.
+# The credential-free job runs the release fixtures on any ref. The signed and promotion jobs run only from main,
+# only after the owner has published the release configuration (repository variables HALO_TEAM_ID,
+# HALO_RELEASE_FEED_URL, HALO_RELEASE_PUBLIC_ED_KEY), and only inside protected environments whose secrets they
+# check before anything else. Until tasks 7.1 and 7.2 register the authorized lanes, their preflights refuse.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable tag, vMAJOR.MINOR.PATCH
+        required: true
+        type: string
+      build:
+        description: Positive CFBundleVersion reserved for the tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release attempt at a time; a running promotion is never cancelled by a newer dispatch (D7).
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      signing: ${{ steps.secrets.outputs.signing }}
+    steps:
+      - name: Check inputs
+        env:
+          TAG: ${{ inputs.tag }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::invalid tag"; exit 1; }
+          [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || { echo "::error::invalid build"; exit 1; }
+      # Public release configuration only; the signing secrets live on the protected environments below.
+      - id: secrets
+        env:
+          CONFIGURED: ${{ vars.HALO_TEAM_ID != '' && vars.HALO_RELEASE_FEED_URL != '' && vars.HALO_RELEASE_PUBLIC_ED_KEY != '' }}
+        run: |
+          if [ "$CONFIGURED" = true ]; then
+            echo "signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signing=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release signing is not configured; only the credential-free fixtures run."
+          fi
+
+  fixtures:
+    needs: gate
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer"
+      - run: make bootstrap
+      - run: make release-fixtures-ci
+      - name: Plan a non-promotable candidate
+        env:
+          TAG: ${{ inputs.tag }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          make release-plan MODE=fixture RELEASE_LEDGER="$RUNNER_TEMP/release-ledger.sqlite" \
+            PUBLISHED_WATERMARK=0 TAG="$TAG" BUILD="$BUILD" COMMIT="$(git rev-parse HEAD)"
+
+  signed:
+    needs: [gate, fixtures]
+    if: needs.gate.outputs.signing == 'true' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 120
+    # Protected: required reviewers and the signing secrets live on this environment (OD2, task 7.2).
+    environment: release-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer"
+      # Presence only; no value is printed or passed to a later step.
+      - name: Require the signing secrets
+        env:
+          HAS_IDENTITY: ${{ secrets.HALO_DEVELOPER_ID_P12_BASE64 != '' && secrets.HALO_DEVELOPER_ID_P12_PASSWORD != '' }}
+          HAS_NOTARY: ${{ secrets.HALO_NOTARY_KEY_P8 != '' && secrets.HALO_NOTARY_KEY_ID != '' && secrets.HALO_NOTARY_ISSUER_ID != '' }}
+        run: |
+          [ "$HAS_IDENTITY" = true ] && [ "$HAS_NOTARY" = true ] || { echo "::error::signing secrets missing"; exit 1; }
+      - run: make bootstrap
+      # Refuses until task 7.1 registers the authorized lane; archive, export and notarization follow it.
+      - run: make release-preflight MODE=authorized
+
+  promote:
+    needs: [gate, signed]
+    if: needs.gate.outputs.signing == 'true' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 30
+    # A separate protected environment for feed signing and publication (D7).
+    environment: release-publish
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the feed signing secret
+        env:
+          HAS_FEED_KEY: ${{ secrets.HALO_SPARKLE_ED_PRIVATE_KEY != '' }}
+        run: |
+          [ "$HAS_FEED_KEY" = true ] || { echo "::error::feed signing secret missing"; exit 1; }
+      # Refuses until task 7.2 verifies the publisher controls; promotion runs only under its lock.
+      - run: /usr/bin/python3 -I -B Scripts/release_preflight.py release-preflight
+        env:
+          MODE: promotion
