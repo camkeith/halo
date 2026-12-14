@@ -211,9 +211,10 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public static let deleteAllConfirmTitle = "Delete All Words"
     public static let clearLearnedConfirm =
         "Remove the words and spellings Halo learned, and its suggestions? Words you added stay. "
-        + "Edit › Undo brings them back."
+        + "Edit › Undo brings them back until you quit Halo."
     public static let deleteAllConfirm =
-        "Delete every word in your dictionary, with its spellings and suggestions? Edit › Undo brings them back."
+        "Delete every word in your dictionary, with its spellings and suggestions? "
+        + "Edit › Undo brings them back until you quit Halo."
 
     // MARK: Table
 
@@ -448,36 +449,52 @@ public struct ImportSummary: Sendable, Equatable {
     /// Binds the presented confirmation to this preview, including when two files have identical counts.
     public let confirmationID: UUID
     public var kind: Kind
-    /// Rows Import adds.
+    /// The words or snippets Import adds.
     public var adding: Int
+    /// The "sounds like" spellings Import adds; a spelling of a new word also counts that word in `adding`.
+    public var spellings: Int
     public var duplicates: Int
     public var tooLong: Int
     public var empty: Int
+    /// Snippet triggers left out because they start or end with punctuation (";email").
+    public var typedShortcuts: Int
     /// Rows past the first 1,000, left out.
     public var overLimit: Int
 
-    public init(kind: Kind, adding: Int, duplicates: Int = 0, tooLong: Int = 0, empty: Int = 0, overLimit: Int = 0) {
+    public init(
+        kind: Kind, adding: Int, spellings: Int = 0, duplicates: Int = 0, tooLong: Int = 0, empty: Int = 0,
+        typedShortcuts: Int = 0, overLimit: Int = 0
+    ) {
         confirmationID = UUID()
         self.kind = kind
         self.adding = adding
+        self.spellings = spellings
         self.duplicates = duplicates
         self.tooLong = tooLong
         self.empty = empty
+        self.typedShortcuts = typedShortcuts
         self.overLimit = overLimit
     }
 
     public static let importTitle = "Import"
     public static let refusedTitle = "Halo can't import this file."
 
-    /// "Import 212 words." or, with nothing new, "Nothing new to import."
+    /// "Import 212 words.", "Import 2 words and 1 sounds-like spelling." or, with nothing new, "Nothing new to import."
     public var title: String {
-        guard adding > 0 else { return "Nothing new to import." }
-        let noun =
-            switch kind {
-            case .words: adding == 1 ? "word" : "words"
-            case .snippets: adding == 1 ? "snippet" : "snippets"
-            }
-        return "Import \(Self.number(adding)) \(noun)."
+        guard canImport else { return "Nothing new to import." }
+        var parts: [String] = []
+        if adding > 0 {
+            let noun =
+                switch kind {
+                case .words: adding == 1 ? "word" : "words"
+                case .snippets: adding == 1 ? "snippet" : "snippets"
+                }
+            parts.append("\(Self.number(adding)) \(noun)")
+        }
+        if spellings > 0 {
+            parts.append("\(Self.number(spellings)) sounds-like \(spellings == 1 ? "spelling" : "spellings")")
+        }
+        return "Import \(parts.joined(separator: " and "))."
     }
 
     /// "3 are already in your dictionary; 1 is longer than 60 characters." with the over-limit sentence after it.
@@ -490,8 +507,18 @@ public struct ImportSummary: Sendable, Equatable {
             reasons.append("\(Self.count(tooLong)) \(limit)")
         }
         if empty > 0 { reasons.append("\(Self.count(empty)) empty") }
+        if typedShortcuts > 0 {
+            reasons.append(
+                typedShortcuts == 1
+                    ? "1 is a typed shortcut that starts or ends with punctuation"
+                    : "\(Self.number(typedShortcuts)) are typed shortcuts that start or end with punctuation")
+        }
         var sentences: [String] = []
         if !reasons.isEmpty { sentences.append(reasons.joined(separator: "; ") + ".") }
+        if typedShortcuts > 0 {
+            let pronoun = typedShortcuts == 1 ? "it" : "they"
+            sentences.append("Halo hears words, not punctuation, so \(pronoun) would expand ordinary speech.")
+        }
         if overLimit > 0 {
             let rows = overLimit == 1 ? "1 row was" : "\(Self.number(overLimit)) rows were"
             sentences.append("Halo imports up to 1,000 at a time. \(rows) left out; import the file again to add them.")
@@ -499,7 +526,7 @@ public struct ImportSummary: Sendable, Equatable {
         return sentences.joined(separator: " ")
     }
 
-    public var canImport: Bool { adding > 0 }
+    public var canImport: Bool { adding > 0 || spellings > 0 }
 
     /// "1 is", "3 are".
     private static func count(_ value: Int) -> String {

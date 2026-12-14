@@ -180,7 +180,7 @@ import Testing
         try Data("word\nSiobhan\npgvector\nc thirty,calendly.com/call/30-mins\n".utf8).write(to: url)
         rig.model.importFile(at: url)
         let summary = try #require(rig.model.state.pendingImport)
-        #expect(summary.title == "Import 2 words.")
+        #expect(summary.title == "Import 2 words and 1 sounds-like spelling.")
         #expect(summary.message == "1 is already in your dictionary.")
         // Nothing is written before the confirmation.
         #expect(try await rig.entries().count == 1)
@@ -208,6 +208,33 @@ import Testing
         #expect(!rig.undo.canUndo)
         #expect(notices.map(\.detail) == ["1 is already in your dictionary."])
         #expect(try await rig.library.store.aliases().count == 1)
+    }
+
+    /// QA personalize-2: a plain text list keeps "Acme, Inc." as one word instead of "Inc." sounding like "Acme".
+    @Test func plainTextImportKeepsCommasInWords() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let url = rig.library.support.appending(path: "words.txt")
+        try Data("Acme, Inc.\nKubernetes\nSmith, John\n".utf8).write(to: url)
+        rig.model.importFile(at: url)
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 3 words.")
+        await rig.model.confirmImport(summary.confirmationID)?.value
+        #expect(Set(try await rig.entries().map(\.term)) == ["Acme, Inc.", "Kubernetes", "Smith, John"])
+        #expect(try await rig.library.store.aliases().isEmpty)
+    }
+
+    /// QA personalize-5: a spelling the dictionary already has is counted as a duplicate, not as a new word.
+    @Test func importOfAKnownSpellingIsADuplicate() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        #expect(await rig.model.add("SQL", aliases: ["sequel"]))
+        let url = rig.library.support.appending(path: "spellings.csv")
+        try Data("sequel,SQL\nsee quell,SQL\n".utf8).write(to: url)
+        rig.model.importFile(at: url)
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 1 sounds-like spelling.")
+        #expect(summary.message == "1 is already in your dictionary.")
     }
 
     @Test func aRefusedFileSaysWhichFormatsWork() async throws {

@@ -108,7 +108,8 @@ import Testing
         sources.postPaneOutcome = { rig.notices.post($0.notice) }
         let controller = SettingsWindowController(sources: sources)
         let isDictionary = kind == .words
-        let importData = isDictionary ? controller.dictionary.importData : controller.snippets.importData
+        let importData: (Data) -> Void =
+            isDictionary ? { controller.dictionary.importData($0) } : { controller.snippets.importData($0) }
         let preview = {
             isDictionary ? controller.dictionary.state.pendingImport : controller.snippets.state.pendingImport
         }
@@ -170,10 +171,13 @@ import Testing
                 preview: () -> ImportSummary?
             )] = [
                 (
-                    dictionary.chooseImport, dictionary.discardImport, dictionary.importData,
+                    dictionary.chooseImport, dictionary.discardImport, { dictionary.importData($0) },
                     { dictionary.state.pendingImport }
                 ),
-                (snippets.chooseImport, snippets.discardImport, snippets.importData, { snippets.state.pendingImport }),
+                (
+                    snippets.chooseImport, snippets.discardImport, { snippets.importData($0) },
+                    { snippets.state.pendingImport }
+                ),
             ]
         for pane in panes {
             let firstTask = pane.choose()

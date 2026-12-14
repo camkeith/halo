@@ -296,6 +296,8 @@ Merge with `develop` at `fafa155a` (2026-12-14; QA round 1 fixes #168, #172, #17
 - **Copy Last keeps returning whether the clipboard accepted the write** (the dial's checkmark needs it) and adds QA F4: "Copied" for VoiceOver on success, and a refusal goes through the shared rejection path, so the clipboard toast and its announcement post as for Paste Last. A pending Paste Last still checks its permit, and inserts into Halo's own fields through the `ownWindow` route.
 - **The island's full-screen read of Halo's own window comes from AppKit** (add-dictation D20) in `IslandLiveLink`, the v2 owner of that read.
 
+Merge with `develop` at `0f466f62` (2026-12-14; #171, #186): import previews take develop's format and sounds-like spelling counts, and a refused import file stays a dismiss-only toast (`add-app-notification-toasts`), so develop's in-pane refusal test is not ported; Delete All keeps the live-journal filter and still returns the committed IDs for the recent shelf and the notices.
+
 ## Dependencies
 
 No new dependency. Reused and re-checked on 2026-12-07:

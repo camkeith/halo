@@ -181,6 +181,22 @@ import Testing
         #expect(nothing.message == "1 is already in your snippets.")
         #expect(!nothing.canImport)
         #expect(ImportSummary(kind: .snippets, adding: 1).title == "Import 1 snippet.")
+        // QA personalize-5: "sounds like" rows are counted as spellings, not as new words.
+        let spellings = ImportSummary(kind: .words, adding: 2, spellings: 1)
+        #expect(spellings.title == "Import 2 words and 1 sounds-like spelling.")
+        let onlySpellings = ImportSummary(kind: .words, adding: 0, spellings: 2)
+        #expect(onlySpellings.title == "Import 2 sounds-like spellings.")
+        #expect(onlySpellings.canImport)
+        // QA personalize-4: typed shortcuts are left out and the sheet says why.
+        let typed = ImportSummary(kind: .snippets, adding: 1, duplicates: 1, typedShortcuts: 2)
+        #expect(
+            typed.message
+                == "1 is already in your snippets; 2 are typed shortcuts that start or end with punctuation. "
+                + "Halo hears words, not punctuation, so they would expand ordinary speech.")
+        #expect(
+            ImportSummary(kind: .snippets, adding: 0, typedShortcuts: 1).message
+                == "1 is a typed shortcut that starts or ends with punctuation. "
+                + "Halo hears words, not punctuation, so it would expand ordinary speech.")
     }
 
     @Test func voiceOverLabel() {

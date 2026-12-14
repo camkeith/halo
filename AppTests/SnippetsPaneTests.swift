@@ -194,6 +194,24 @@ import Testing
         #expect(try await rig.snippets().isEmpty)
     }
 
+    /// QA personalize-4: typed Text Replacements shortcuts (";email") are left out, so "email" in speech stays a word.
+    @Test func typedShortcutsAreLeftOutOfAnImport() async throws {
+        let rig = try await rig()
+        defer { rig.library.remove() }
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: [
+                ["shortcut": ";email", "phrase": "me@example.com"], ["shortcut": "omw", "phrase": "On my way!"],
+            ], format: .xml, options: 0)
+        let url = rig.library.support.appending(path: "Text Substitutions.plist")
+        try plist.write(to: url)
+        rig.model.importFile(at: url)
+        let summary = try #require(rig.model.state.pendingImport)
+        #expect(summary.title == "Import 1 snippet.")
+        #expect(summary.typedShortcuts == 1)
+        await rig.model.confirmImport(summary.confirmationID)?.value
+        #expect(try await rig.snippets().map(\.trigger) == ["omw"])
+    }
+
     @Test(arguments: [false, true])
     func staleImportActionKeepsTheReplacementPreview(confirm: Bool) async throws {
         let rig = try await rig()

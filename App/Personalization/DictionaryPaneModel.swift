@@ -223,24 +223,23 @@ import Observation
     func importFile(at url: URL) {
         importRequest = nil
         switch VocabularyImport.readFile(at: url) {
-        case .success(let data): importData(data)
+        case .success(let data): importData(data, format: VocabularyImport.Format(fileExtension: url.pathExtension))
         case .failure(let reason):
             pendingImport = nil
             environment.postOutcome(.refused(.words, reason))
         }
     }
 
-    func importData(_ data: Data) {
+    func importData(_ data: Data, format: VocabularyImport.Format? = nil) {
         importRequest = nil
         pendingImport = nil
-        let entries = Dictionary(uniqueKeysWithValues: records.entries.map { ($0.id, $0.term) })
-        var existing = Set(records.entries.map(\.key))
-        for alias in records.aliases {
-            if let term = entries[alias.entryID] {
-                existing.insert(VocabularyImport.key(of: .alias(wrong: alias.text, right: term)))
-            }
+        // Spellings the library already has are duplicates too, so they are not offered as new.
+        let terms = Dictionary(records.entries.map { ($0.id, $0.term) }, uniquingKeysWith: { first, _ in first })
+        let spellings = records.aliases.compactMap { alias in
+            terms[alias.entryID].map { VocabularyImport.aliasKey(wrong: alias.text, right: $0) }
         }
-        let result = VocabularyImport.parse(data: data, kind: .dictionary, existing: existing)
+        let result = VocabularyImport.parse(
+            data: data, kind: .dictionary, existing: Set(records.entries.map(\.key) + spellings), format: format)
         if let refusal = result.refusal {
             environment.postOutcome(.refused(.words, refusal))
             return
@@ -276,8 +275,10 @@ import Observation
 
     static func summary(_ result: ImportResult, kind: ImportSummary.Kind) -> ImportSummary {
         ImportSummary(
-            kind: kind, adding: result.rows.count, duplicates: result.skipped[.duplicate] ?? 0,
-            tooLong: result.skipped[.tooLong] ?? 0, empty: result.skipped[.empty] ?? 0, overLimit: result.overLimit)
+            kind: kind, adding: kind == .words ? result.newWords : result.rows.count, spellings: result.spellings,
+            duplicates: result.skipped[.duplicate] ?? 0, tooLong: result.skipped[.tooLong] ?? 0,
+            empty: result.skipped[.empty] ?? 0, typedShortcuts: result.skipped[.typedShortcut] ?? 0,
+            overLimit: result.overLimit)
     }
 
     // MARK: Undo

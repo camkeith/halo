@@ -419,7 +419,7 @@ When a dictation finds no text field, the bar, the island and the status line SH
 - **THEN** the bar says "No text field. Copied instead." with no Open, and VoiceOver hears "Listening, no text field, copying instead"
 
 ### Requirement: Delete
-Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its row (with its previous transcript), its index entries and its wrapped audio key in one transaction, truncate the WAL checkpoint, and only then unlink the audio file. "Delete All Dictations…" in Settings › Privacy SHALL do the same for every dictation.
+Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its row (with its previous transcript), its index entries and its wrapped audio key in one transaction, truncate the WAL checkpoint, and only then unlink the audio file. "Delete All Dictations…" in Settings › Privacy SHALL do the same for every dictation except one recording at that moment, including a dictation left recording by a recovery or finish that could not write its file.
 
 #### Scenario: Delete one
 - **WHEN** the user deletes a dictation and confirms
@@ -428,6 +428,10 @@ Delete SHALL ask for confirmation, then crypto-shred the dictation: delete its r
 #### Scenario: Delete all
 - **WHEN** the user chooses Delete All Dictations and confirms
 - **THEN** the library holds no dictation and no dictation audio, and meetings and notes are unchanged
+
+#### Scenario: Delete all with a stale journal
+- **WHEN** a dictation was left recording because its transcription failed after a failed audio write and its audio could not be moved, another dictation is recording, and the user chooses Delete All Dictations and confirms
+- **THEN** the stale dictation and its audio are deleted, and the dictation recording now keeps its journal and is stored when it finishes
 
 #### Scenario: A single delete is refused before commit
 - **WHEN** the library refuses a confirmed deletion of one dictation
@@ -465,7 +469,7 @@ Settings › Privacy SHALL offer "Keep dictations" (24 hours, 7 days, 30 days, F
 - **THEN** no sweep deletes a dictation, whatever its age
 
 ### Requirement: Retention sweep
-Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at launch, after a settings change, on wake and every hour, and that never touches a dictation that is recording. The windows SHALL be recomputed only at launch and after a settings change, and only rows whose window changes SHALL be written.
+Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at launch, after a settings change, on wake and every hour, and that never touches a dictation that is recording now (its journal open in this process). A dictation left recording by a recovery or finish that could not write its file SHALL expire like any other. The windows SHALL be recomputed only at launch and after a settings change, and only rows whose window changes SHALL be written.
 
 #### Scenario: Default window
 - **WHEN** a dictation was created 30 days ago and the settings are the defaults
@@ -474,6 +478,10 @@ Expired dictations and audio SHALL be crypto-shredded by a sweep that runs at la
 #### Scenario: Recording is never swept
 - **WHEN** a sweep runs while a dictation is recording under "Don't keep"
 - **THEN** the recording dictation and its journal are untouched
+
+#### Scenario: A stale journal expires
+- **WHEN** a dictation left recording by a failed recovery is older than a shortened "Keep dictations" window
+- **THEN** the sweep deletes it and its audio, while a dictation recording now is untouched
 
 ### Requirement: Shortening retention asks first
 A settings change that would delete existing dictations or audio SHALL first state how many and ask, and Cancel SHALL restore the previous choice and delete nothing.
