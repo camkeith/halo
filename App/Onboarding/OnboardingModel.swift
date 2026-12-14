@@ -25,6 +25,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// The capture failed to start for a reason other than a missing device (the engine did not start).
     private var captureFailed = false
     private var level = MicrophoneCapture.floor
+    /// The Microphone step's level verdict (onboarding-live-mark D6); nil before one exists.
+    private var levelVerdict: LevelVerdict?
     /// `onboarding.downloadConsent`, kept here so the ledger re-renders when it changes.
     private var consent: Bool
     /// Models the user removed. They read as not downloaded until a download starts them again.
@@ -84,6 +86,9 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private var capture: (any OnboardingMicrophoneCapture)?
     @ObservationIgnored private var proofGeneration: UInt64?
     @ObservationIgnored private var check = MicrophoneCheck()
+    @ObservationIgnored private var tracker = MicrophoneLevelTracker()
+    /// True while Too loud holds the Microphone step's automatic advance after "Heard you" (onboarding-live-mark D6).
+    @ObservationIgnored private var advanceHeld = false
     @ObservationIgnored private var meterTask: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var advanceTask: Task<Void, Never>?
@@ -198,7 +203,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             step: step, report: monitor.report, skipped: skipped, appName: appName,
             requestingMicrophone: requestingMicrophone, stale: stale, microphoneCheck: microphoneCheck,
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
-            tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
+            levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
             dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
             microphoneName: dictation.settings.microphoneName, ledger: ledger, routedAround: routedAround,
@@ -317,7 +322,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             },
             setMicrophone: { [weak self] uid in self?.setMicrophone(uid) },
             openTerms: { [weak self] in self?.effects.openLegal("terms") },
-            openPrivacy: { [weak self] in self?.effects.openLegal("privacy") }
+            openPrivacy: { [weak self] in self?.effects.openLegal("privacy") },
+            // The plate's live mark reads the step's capture each frame; Try it records from it too
+            // (onboarding-live-mark D9).
+            level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor }
         )
     }
 
@@ -915,6 +923,9 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
 
     /// Input changes invalidate both the verdict and the advance it scheduled.
     private func resetMicrophoneProof() {
+        tracker.reset()
+        levelVerdict = nil
+        advanceHeld = false
         guard step == .microphone else { return }
         advanceTask?.cancel()
         advanceTask = nil
@@ -958,11 +969,40 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         }
         let now = sample.level
         if abs(now - level) >= 0.1 { level = now }
-        let result = check.update(level: now, at: instant())
+        let at = instant()
+        setLevelVerdict(tracker.update(level: now, at: at).map(Self.levelVerdict))
+        let result = check.update(level: now, at: at)
         guard result != microphoneCheck else { return }
         microphoneCheck = result
-        // "Heard you" stamps, then the step advances; Continue stays available (D5, D10).
-        if result == .heard, step == .microphone { scheduleAdvance() }
+        // "Heard you" stamps, then the step advances unless the level is too loud; Continue stays available (D5,
+        // D10; onboarding-live-mark D6).
+        guard result == .heard, step == .microphone else { return }
+        if levelVerdict == .tooLoud { advanceHeld = true } else { scheduleAdvance() }
+    }
+
+    /// Stores the verdict. After "Heard you" on Microphone, too loud holds the automatic advance, and the next verdict
+    /// that is not too loud schedules it once. Clearing the verdict on a device change does not schedule an
+    /// advance; the replacement device must earn its own "Heard you" (onboarding-live-mark D6).
+    private func setLevelVerdict(_ verdict: LevelVerdict?) {
+        guard verdict != levelVerdict else { return }
+        levelVerdict = verdict
+        guard step == .microphone, microphoneCheck == .heard else { return }
+        if verdict == .tooLoud {
+            advanceTask?.cancel()
+            advanceTask = nil
+            advanceHeld = true
+        } else if advanceHeld, verdict != nil {
+            advanceHeld = false
+            scheduleAdvance()
+        }
+    }
+
+    private static func levelVerdict(_ verdict: MicrophoneLevelVerdict) -> LevelVerdict {
+        switch verdict {
+        case .tooQuiet: .tooQuiet
+        case .good: .good
+        case .tooLoud: .tooLoud
+        }
     }
 
     // MARK: Time

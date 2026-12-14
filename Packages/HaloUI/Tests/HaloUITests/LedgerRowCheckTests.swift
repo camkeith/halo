@@ -209,6 +209,12 @@ import Testing
         #expect(PlateView.isCompact(available: 500, index: 200, ledger: 150))
     }
 
+    @Test("the live mark's ribbon keeps the plate's proportion in the smaller mark") func liveRibbonScalesWithTheMark()
+    {
+        #expect(PlateView.liveRibbonHeight(for: PlateView.fullMark) == HaloBrand.plateMarkRibbonHeight)
+        #expect(PlateView.liveRibbonHeight(for: PlateView.compactMark) == 50)
+    }
+
     @Test("the fallback button names Parakeet TDT v2 like every sentence") func fallbackNamesTheEngineOnce() {
         #expect(ModelCheckCopy.useParakeetV2 == "Use Parakeet TDT v2")
         #expect(ModelCheckCopy.unbroken("Parakeet TDT v2") == "Parakeet\u{00A0}TDT\u{00A0}v2")

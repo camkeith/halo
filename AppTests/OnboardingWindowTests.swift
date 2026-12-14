@@ -48,7 +48,7 @@ import Testing
         let entries = WindowSnapshot.windows.filter {
             $0.name.hasPrefix("onboarding-") && !$0.name.hasPrefix("onboarding-anywhere-panel-")
         }
-        #expect(entries.count == 64)
+        #expect(entries.count == 70)
         for entry in entries {
             let window = entry.make()
             defer { window.close() }

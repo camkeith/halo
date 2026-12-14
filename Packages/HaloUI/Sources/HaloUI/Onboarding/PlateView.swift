@@ -4,13 +4,17 @@ import SwiftUI
 /// The onboarding window's leading plate (design.md D9): Lydite stone with a fixed grain in both appearances,
 /// inset 12 pt from the leading and bottom edges and starting 12 pt below the 28 pt titlebar (so the window
 /// buttons sit on the ground, clear of its corner), with the xl radius, holding the glossy mark, the step index
-/// and the model ledger (D8).
+/// and the model ledger (D8). While a microphone session shows (the Microphone step's meter, Try it's recording,
+/// writing, result or message), the glossy mark crossfades to the bar's live mark (onboarding-live-mark D4).
 public struct PlateView: View {
     private let state: OnboardingViewState
     private let actions: OnboardingActions
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var turn: Double
+    /// The live mark's model and the input it was last stepped with (onboarding-live-mark D4).
+    @State private var mark = FloatingBarModel.hidden
+    @State private var markInput: FloatingBarInput.Kind?
     /// The step index's and the ledger's natural heights, measured each layout.
     @State private var indexHeight: CGFloat = 0
     @State private var ledgerHeight: CGFloat = 0
@@ -30,23 +34,47 @@ public struct PlateView: View {
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl, style: .continuous)
+        let input = OnboardingLiveMark.input(for: state)
         // A tall ledger (three ready models, or a failed check with its sentence and buttons) takes the room of a
         // smaller mark rather than pushing the plate past the window (add-model-self-test D15 review). A check
         // result can change the ledger mid-step, so the mark and the step index move with the snap motion, or
-        // cross-fade under Reduce Motion, never jump.
+        // cross-fade under Reduce Motion, never jump. The compact size applies to the glossy and the live mark alike.
         // The reader takes the plate's proposed height, which a tall ledger cannot grow (the window is a fixed size).
         let motion = reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.snap
         GeometryReader { proxy in
             let compact = Self.isCompact(available: proxy.size.height, index: indexHeight, ledger: ledgerHeight)
             Group {
                 if reduceMotion {
-                    content(compact: compact).id(compact).transition(.opacity)
+                    content(compact: compact, input: input).id(compact).transition(.opacity)
                 } else {
-                    content(compact: compact)
+                    content(compact: compact, input: input)
                 }
             }
             .animation(settled ? .easeInOut(duration: motion) : nil, value: compact)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        // The live mark is stepped here, outside the compact content, so a size change never re-steps it.
+        .onChange(of: input, initial: true) { _, input in
+            guard let input else {
+                mark = .hidden
+                markInput = nil
+                return
+            }
+            mark = OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date()).model
+            markInput = input
+        }
+        .task(id: input) {
+            guard let input,
+                let after = OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date())
+                    .recheckAfter
+            else { return }
+            try? await Task.sleep(for: after)
+            guard !Task.isCancelled, markInput == input else { return }
+            // At least the writing delay after finalizing began, so an early wake still shows writing.
+            let due = (mark.finalizingSince ?? Date()).addingTimeInterval(FloatingBarMotion.writingDelay)
+            mark =
+                OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: max(Date(), due))
+                .model
         }
         .padding([.horizontal, .bottom], HaloTokens.Spacing.xl2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -73,12 +101,31 @@ public struct PlateView: View {
             }
         }
     }
+
+    /// The model the live mark draws. The first frame for a new input is already stepped; `onChange` only stores it.
+    private func shownMark(for input: FloatingBarInput.Kind) -> FloatingBarModel {
+        guard input != markInput else { return mark }
+        return OnboardingLiveMark.step(mark, input: input, reduceMotion: reduceMotion, at: Date()).model
+    }
+
+    /// The live level for the mark's display link: the app's capture when it supplies one (D9), else the state's.
+    private var liveLevel: @MainActor () -> Double {
+        if let level = actions.level { return level }
+        var level = state.level
+        if state.currentStep == .tryIt, case .listening(let tryLevel, _, _) = state.tryPhase { level = tryLevel }
+        return { [level] in level }
+    }
 }
 
 extension PlateView {
     /// The full mark's size, and the smaller one a tall ledger takes the room of.
     nonisolated static let fullMark: CGFloat = 96
     nonisolated static let compactMark: CGFloat = 64
+
+    /// The live mark's ribbon in a mark frame of `size`, keeping the full plate's ribbon-to-frame proportion.
+    nonisolated static func liveRibbonHeight(for size: CGFloat) -> CGFloat {
+        HaloBrand.plateMarkRibbonHeight * size / fullMark
+    }
 
     /// Whether the full mark, its gaps, the step index and the ledger at its natural height overflow the plate.
     nonisolated static func isCompact(available: CGFloat, index: CGFloat, ledger: CGFloat) -> Bool {
@@ -88,20 +135,39 @@ extension PlateView {
         return full > available
     }
 
-    /// The mark, the step index and the ledger; compact uses the smaller mark and gap.
-    private func content(compact: Bool) -> some View {
+    /// The mark (live during a microphone session, else glossy), the step index and the ledger; compact uses the
+    /// smaller mark and gap.
+    private func content(compact: Bool, input: FloatingBarInput.Kind?) -> some View {
         let size = compact ? Self.compactMark : Self.fullMark
         let stepsTop = compact ? HaloTokens.Spacing.lg : HaloTokens.Spacing.xl3
         return VStack(alignment: .leading, spacing: 0) {
-            if let mark = Self.glossyMark {
-                Image(nsImage: mark)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: size, height: size)
-                    .rotationEffect(.degrees(turn))
-                    .accessibilityHidden(true)
-                    .padding(.top, HaloTokens.Spacing.xl)
+            ZStack {
+                if let input {
+                    let shown = shownMark(for: input)
+                    let verdict = state.currentStep == .microphone ? state.levelVerdict : nil
+                    let value = OnboardingLiveMark.accessibilityValue(shown.kind, verdict: verdict)
+                    LiveMarkView(model: shown, level: liveLevel, ribbonHeight: Self.liveRibbonHeight(for: size))
+                        .frame(width: size, height: size)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Halo")
+                        .accessibilityValue(value ?? "", isEnabled: value != nil)
+                        .transition(.opacity)
+                } else if let glossy = Self.glossyMark {
+                    Image(nsImage: glossy)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: size, height: size)
+                        .rotationEffect(.degrees(turn))
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
             }
+            .frame(width: size, height: size)
+            .animation(
+                .easeInOut(duration: reduceMotion ? HaloTokens.Motion.reduceMotionFade : HaloTokens.Motion.quick),
+                value: input == nil
+            )
+            .padding(.top, HaloTokens.Spacing.xl)
             StepIndexView(state: state)
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.height
