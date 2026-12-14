@@ -153,11 +153,14 @@ import Testing
         NSApp.activate()
         controller.show()
 
-        let rowIndex = mode == .timeline ? 2 : 0
+        // The rail (improve-timeline) draws Today's header, the row, then the now line and the runway; Home's header
+        // sits in the pinned inset above the list.
+        let rowIndex = mode == .timeline ? 1 : 0
+        let rowCount = mode == .timeline ? 4 : 1
         let primaryClick = NSSelectorFromString("didClick:")
         try await waitUntil {
             window.contentView?.layoutSubtreeIfNeeded()
-            guard let table = collectionTable(in: window), table.numberOfRows == rowIndex + 1,
+            guard let table = collectionTable(in: window), table.numberOfRows == rowCount,
                 table.rowView(atRow: rowIndex, makeIfNecessary: false)?.window === window
             else { return false }
             return table.action == primaryClick
