@@ -19,6 +19,25 @@ enum IslandFixtures {
 }
 
 @Suite struct IslandControllerTests {
+    @Test func rejectedPasteboardAnnouncesEachAttemptAndDoesNotReopenDismissedNotices() throws {
+        var machine = listening()
+        _ = machine.handle(.release(over150ms: true))
+        let firstAttempt = UUID()
+        let firstStep = machine.showPasteboardRejection(id: firstAttempt)
+        let failure = try #require(firstStep)
+        #expect(failure.capture == .fault(.pasteboardRejected))
+        #expect(failure.announcement == "Couldn't write to the clipboard. Use Paste Last Transcript.")
+        #expect(failure.highPriority)
+        #expect(machine.handle(.noticeEnded).capture == .rest)
+        #expect(machine.showPasteboardRejection(id: firstAttempt) == nil)
+        #expect(machine.capture == .rest)
+        let retryStep = machine.showPasteboardRejection(id: UUID())
+        let failedRetry = try #require(retryStep)
+        #expect(failedRetry.capture == failure.capture)
+        #expect(failedRetry.announcement == failure.announcement)
+        #expect(failedRetry.highPriority)
+    }
+
     @Test func captureRows() {
         expect(.listening, 56, .morph) {
             $0.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Slack"))

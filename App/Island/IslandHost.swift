@@ -401,6 +401,14 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func driveFailure(_ failure: DictationFailure, app: String?) {
         meterLink.pause()
+        if case .notInserted(.pasteboardRejected, _) = failure {
+            // A refresh of the same rejection must not reopen a dismissed notice.
+            guard let id = dictation.pasteboardRejectionID, let step = machine.showPasteboardRejection(id: id) else {
+                return
+            }
+            post(step)
+            return
+        }
         let event = Self.event(for: failure, app: app)
         // Every failure event enters a fault; one already showing is not entered again.
         var next = machine
@@ -563,6 +571,9 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         switch fault {
         case .couldNotType:
             return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", effect: .paste)
+        case .pasteboardRejected:
+            return Notice(
+                kind: .couldNotType, title: "Couldn't write to the clipboard.", action: "Paste", effect: .paste)
         case .noField:
             let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
             return Notice(

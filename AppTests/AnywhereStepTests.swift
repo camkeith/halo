@@ -177,6 +177,10 @@ import Testing
                 .failed(.notInserted(.secureField, appName: "Safari")),
                 "That's a password field, so Halo didn't type your words there or keep them."
             ),
+            (
+                .failed(.notInserted(.pasteboardRejected, appName: "Notes")),
+                "Couldn't write to the clipboard. Use Paste Last Transcript."
+            ),
             (.failed(.nothingHeard), "Halo didn't catch any words. Hold a little longer and speak up."),
             (.failed(.transcriptionFailed), "Halo couldn't transcribe that. Try again."),
             (.discarded, "Hold the key while you speak."),
