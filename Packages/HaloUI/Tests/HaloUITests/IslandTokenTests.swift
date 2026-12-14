@@ -53,9 +53,9 @@ import Testing
     }
 
     /// The notch v2 pairs of tokens.json contrastTests (D24, report 17 6.1), measured in the dark appearance
-    /// with the WCAG 2.x relative-luminance formula. The floor is the number at the end of the pair's name.
+    /// with the WCAG 2.x relative-luminance formula. Start and Insert use `text_on_graphite_4.5`. The floor is the number at the end of the pair's name.
     @Test(arguments: [
-        "hallmark_on_sunken_dark_4.5", "badge_on_island_hull_3", "on_graphite_4.5", "notch_edges_on_island_hull_3",
+        "hallmark_on_sunken_dark_4.5", "badge_on_island_hull_3", "text_on_graphite_4.5", "notch_edges_on_island_hull_3",
     ])
     func notchV2ContrastPairsHoldInDark(name: String) throws {
         let tests = try Self.contrastTests()
@@ -102,6 +102,8 @@ import Testing
         "island-hull": HaloTokens.Color.islandHull.dark,
         "on-graphite": HaloTokens.Color.onGraphite.dark,
         "graphite": HaloTokens.Color.graphite.dark,
+        "graphite-hover": HaloTokens.Color.graphiteHover.dark,
+        "graphite-pressed": HaloTokens.Color.graphitePressed.dark,
         "border": HaloTokens.Color.border.dark,
         "border-hc": HaloTokens.Color.border.darkHC ?? HaloTokens.Color.border.dark,
     ]
