@@ -522,7 +522,13 @@
             guard folder.hasPrefix("/") else { throw SnapshotError.relativeFolder }
             let directory = URL(filePath: folder, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            for entry in windows {
+            // `-HaloSnapshotOnly ask-,quick-ask-` renders only the entries whose names start with one of the
+            // prefixes, for re-rendering one change's windows; `make snapshots` renders them all.
+            let arguments = ProcessInfo.processInfo.arguments
+            let prefixes = arguments.firstIndex(of: "-HaloSnapshotOnly").flatMap {
+                arguments.indices.contains($0 + 1) ? arguments[$0 + 1].split(separator: ",").map(String.init) : nil
+            }
+            for entry in windows where prefixes?.contains(where: entry.name.hasPrefix) ?? true {
                 for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                     let window = entry.make()
                     // No open or close animation. AppKit's window transform animation crashes
