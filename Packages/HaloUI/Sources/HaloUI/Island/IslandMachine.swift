@@ -17,6 +17,8 @@ public enum IslandCapture: Sendable, Equatable {
 public enum IslandFault: Sendable, Equatable {
     case couldNotType
     case pasteboardRejected
+    /// The words were held for Paste Last, not typed and not copied.
+    case held(IslandHold)
     case noField
     case transcriptionFailed
     case microphone
@@ -27,6 +29,36 @@ public enum IslandFault: Sendable, Equatable {
     case recovered
     /// What learning or Teach Halo did (add-personalization D17); shown only from rest.
     case personal
+}
+
+/// Why a dictation was held for Paste Last instead of typed. Nothing went on the clipboard, so the notice never says
+/// it was copied. The title is the island's short form of the floating bar's sentence, which VoiceOver hears.
+public enum IslandHold: Sendable, Equatable, CaseIterable {
+    case focusChanged
+    case pausedTooLong
+    case interrupted
+    case secureField
+
+    public var notice: FloatingBarNotice {
+        switch self {
+        case .focusChanged: .focusChanged
+        case .pausedTooLong: .pausedTooLong
+        case .interrupted: .interrupted
+        case .secureField: .secureField
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .focusChanged: "Not inserted: you switched apps."
+        case .pausedTooLong: "Paused too long, so not inserted."
+        case .interrupted: "Interrupted by sleep."
+        case .secureField: "Not typed into a password field."
+        }
+    }
+
+    /// Paste inserts the held words with Paste Last. Words meant for a password field are not offered again.
+    public var offersPaste: Bool { self != .secureField }
 }
 
 /// Trailing-wing reading. Pending and unknown draw nothing until the timer (design.md 6.1).
@@ -100,6 +132,8 @@ public enum IslandEvent: Sendable, Equatable {
     case release(over150ms: Bool)
     case pasteDispatched(latencySeconds: Double?, appName: String?)
     case pasteFailed(appName: String)
+    /// The words were held for Paste Last (`IslandHold`).
+    case held(IslandHold)
     case noTextField
     case cancel
     case nothingHeard
@@ -220,6 +254,8 @@ public struct IslandMachine: Sendable, Equatable {
             appName = name
             let said = IslandAnnouncer.couldNotType(app: name)
             return enterFault(.couldNotType, token: .none, announcement: said.text, priority: said.highPriority)
+        case .held(let hold):
+            return enterFault(.held(hold), token: .none, announcement: hold.notice.message, priority: true)
         case .noTextField:
             return enterFault(.noField, token: .none, announcement: nil, latencyFigure: false)
         case .cancel:

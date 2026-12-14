@@ -128,6 +128,10 @@ public actor LocalStore {
     var audioKey: Data?
     /// Open dictation journals by lowercased dictation id. Key bytes are wiped when one ends.
     var openJournals: [String: OpenJournal] = [:]
+    /// Writes one sealed journal frame to its file. Tests inject a full disk's partial write and `ENOSPC`.
+    var journalFrameWriter: @Sendable (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+    /// The last journal file failure, `diskFull` or `fileSystem`; tests read it.
+    var lastJournalFailure: StoreError?
     /// Tests only: when true, durable writes record `PRAGMA synchronous` inside and after the transaction.
     var recordsSynchronous = false
     var synchronousLevels: [Int] = []
@@ -1142,17 +1146,20 @@ public actor LocalStore {
     }
 
     /// The sweep: expired dictations with their audio, expired audio of transcribed dictations and of meetings (the
-    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A `recording` dictation and
-    /// its journal are never touched.
+    /// text stays; untranscribed audio stays with its dictation), and due trashed notes. A dictation recording now
+    /// and its journal are never touched; a stale `recording` row expires like any other (#176).
     func retainNow(at instant: Date) async throws {
         guard pool != nil else { throw StoreError.notOpen }
         let stamp = StoreTime.string(from: instant)
+        let live = liveJournalIDs
+        let notLive = Self.notLive("id", live)
         let handlers = derivedHandlers
         // Due when trashed_at is at or before this instant minus 30 days. A note that was never trashed stays.
         let trashCutoff = StoreTime.string(from: instant.addingTimeInterval(-StoreTime.retentionSeconds))
         let (paths, deleted, shredded) = try await write { db -> ([String], Int, Int) in
             let dictationIDs = try String.fetchAll(
-                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
+                db, sql: "SELECT id FROM dictation WHERE expires_at <= ? AND \(notLive)",
+                arguments: [stamp] + StatementArguments(live))
             var paths: [String] = []
             if !dictationIDs.isEmpty {
                 let marks = Array(repeating: "?", count: dictationIDs.count).joined(separator: ",")
@@ -1170,7 +1177,8 @@ public actor LocalStore {
                     arguments: arguments
                 )
                 try db.execute(
-                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND state != 'recording'", arguments: [stamp])
+                    sql: "DELETE FROM dictation WHERE expires_at <= ? AND \(notLive)",
+                    arguments: [stamp] + StatementArguments(live))
             }
             let dictationAudio = try String.fetchAll(
                 db,

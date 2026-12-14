@@ -2,8 +2,8 @@
     import AppKit
 
     /// The `make g0` insertion target (add-dictation-cleanup design.md D13): a Debug-only window in Halo with a native
-    /// `NSTextView`, key and first responder, so dictation inserts through the real planner and AX write into Halo's
-    /// own window and never types into another app.
+    /// `NSTextView`. The runner hands the controller this window as the frontmost app and its text view as the field,
+    /// so the real inserter writes into it on the main actor (`OwnWindowText`) and never types into another app.
     final class G0TargetWindow {
         let window: NSWindow
         let textView: NSTextView

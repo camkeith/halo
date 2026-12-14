@@ -136,6 +136,11 @@ import Testing
         #expect(
             EmptyStateCopy.unavailable(registry: LibraryTestSupport.fixtureRegistry).sentence
                 == "Your notes and dictations are still on this Mac.")
+        // QA RES-3: a full disk is named, with what to do, and Try Again stays.
+        let full = EmptyStateCopy.unavailable(registry: .shipping, outOfSpace: true)
+        #expect(full.title == "Your Mac is out of space")
+        #expect(full.sentence == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(full.action == .tryAgain)
     }
 
     @Test func dictationsSentenceNamesTheKey() {
@@ -158,6 +163,9 @@ import Testing
                 load: .unavailable, elapsed: 5, content: content, empty: empty, registry: .shipping)
             #expect(body == .unavailable(.unavailable(registry: .shipping)))
             #expect(body != .empty(empty))
+            let full = LibraryBody.resolve(
+                load: .unavailable, elapsed: 5, content: content, empty: empty, registry: .shipping, outOfSpace: true)
+            #expect(full == .unavailable(.unavailable(registry: .shipping, outOfSpace: true)))
         }
         #expect(
             LibraryBody.resolve(load: .ready, elapsed: 0, content: .libraryEmpty, empty: empty, registry: .shipping)

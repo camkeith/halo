@@ -7,6 +7,9 @@ import HaloUI
 enum MainMenu {
     /// `checksForUpdates` adds Check for Updates…, only in a build that can update (add-release-pipeline D6).
     static func make(registry: LibrarySectionRegistry = .shipping, checksForUpdates: Bool = false) -> NSMenu {
+        // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
+        // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
+        NSWindow.allowsAutomaticWindowTabbing = false
         let windowMenu = menu(
             "Window",
             [

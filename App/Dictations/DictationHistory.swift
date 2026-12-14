@@ -30,6 +30,9 @@ enum DictationHistoryChange: Sendable, Equatable {
     case transcribing(id: String)
     /// Launch recovery transcribed `count` dictations; `newestID` is the newest of them (D4).
     case recoveredNotice(count: Int, newestID: String)
+    /// A finished dictation's words could not be written, so it is not in Dictations; `diskFull` when the store
+    /// said the disk is full (QA RES-2).
+    case notSaved(id: String, diskFull: Bool)
 }
 
 /// Keeps every dictation session in the encrypted library (add-dictation-history D3). The controller's sink closures
@@ -154,8 +157,10 @@ actor DictationHistory {
         }
     }
 
-    /// A store error's case name, or `other`; never text.
+    /// `diskFull` for a full disk (the store's `diskFull` or SQLite's `SQLITE_FULL`), else a store error's case name,
+    /// or `other`; never text.
     static func reason(_ error: any Error) -> String {
+        if StoreError.isDiskFull(error) { return "diskFull" }
         if let error = error as? StoreError { return String(describing: error) }
         return "other"
     }
@@ -227,8 +232,14 @@ actor DictationHistory {
             engine: transcript.engine.rawValue, language: transcript.language.rawValue,
             audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds,
             replacements: Self.stored(text.replacements))
-        guard await run("history journal failed", { try await store.finishDictationJournal(id: id, text: fields) })
-        else { return }
+        do {
+            try await store.finishDictationJournal(id: id, text: fields)
+        } catch {
+            HaloLog.app.notice("history journal failed reason=\(Self.reason(error), privacy: .public)")
+            // The bar may already have said "Saved to Dictations"; say that it was not (QA RES-2).
+            post(.notSaved(id: Self.key(id), diskFull: StoreError.isDiskFull(error)))
+            return
+        }
         // "Until transcribed": the audio's window ended when the dictation began, so the sweep shreds it now.
         if session.windows.untilTranscribed {
             _ = await run("retention failed", { try await store.runRetention(at: Date()) })

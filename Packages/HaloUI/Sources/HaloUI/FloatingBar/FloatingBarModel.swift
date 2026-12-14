@@ -71,6 +71,9 @@ public enum FloatingBarNotice: Equatable, Sendable {
     case teachHaloLocked
     /// The store refused the word.
     case teachHaloFailed
+    /// The dictation's words could not be written to Dictations; `outOfSpace` when the disk is nearly full (QA RES-2).
+    /// The words stay available through Paste Last Transcript.
+    case notSaved(outOfSpace: Bool)
 
     public var message: String {
         switch self {
@@ -120,6 +123,8 @@ public enum FloatingBarNotice: Equatable, Sendable {
             "Halo's library is locked, so it can't add words right now."
         case .teachHaloFailed:
             "Couldn't add that word to your dictionary."
+        case .notSaved(let outOfSpace):
+            outOfSpace ? "Your Mac is out of space. Not saved to Dictations." : "Couldn't save to Dictations."
         }
     }
 
@@ -128,6 +133,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         switch self {
         case .copiedInstead(let appName):
             if let appName, !appName.isEmpty { "Press \u{2318}V to paste." } else { nil }
+        case .notSaved: "Use Paste Last Transcript."
         default:
             nil
         }
@@ -165,7 +171,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
             .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
             .info
-        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed: .problem
+        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed, .notSaved: .problem
         case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .pasteboardRejected, .teachHaloLocked:
             .attention
         }

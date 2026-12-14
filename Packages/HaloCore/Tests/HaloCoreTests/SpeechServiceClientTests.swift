@@ -17,6 +17,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         var events: [String] = []
         /// The next `finishSession` invalidates its connection instead of replying, as if the service exited.
         var dropNextFinish = false
+        var finishes: [String] = []
     }
 
     static let transcript = Transcript(
@@ -61,6 +62,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
         let drop = record.withLock { record in
             record.events.append("finish")
+            record.finishes.append(sessionID)
             defer { record.dropNextFinish = false }
             return record.dropNextFinish
         }
@@ -95,6 +97,25 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let answer = CleanupModelReply(
             text: text, failure: text == nil ? .modelFailed : nil, modelMilliseconds: text == nil ? nil : 7)
         reply((try? answer.jsonData()) ?? Data())
+    }
+}
+
+extension SpeechServiceClient {
+    /// What the interruption handler does for the current connection: counts the interruption, then delivers the
+    /// hop's effect.
+    fileprivate func interrupt() {
+        guard let id = connectionIdentity, let count = countInterruption(of: id) else {
+            Issue.record("no connection to interrupt")
+            return
+        }
+        connectionInterrupted(count: count)
+    }
+
+    /// What the interruption handler of connection `id` does: a retired connection's interruption is not counted
+    /// and never hops.
+    fileprivate func interrupt(_ id: UUID) {
+        guard let count = countInterruption(of: id) else { return }
+        connectionInterrupted(id, count: count)
     }
 }
 
@@ -269,7 +290,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         #expect(await client.hasInterruptionHandler)
         #expect(responder.record.withLock { $0.prepares } == 0)
 
-        await client.connectionInterrupted()
+        await client.interrupt()
         // A later round trip on the same connection is delivered after the one-way prepare.
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
 
@@ -286,12 +307,12 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let client = SpeechServiceClient(endpoint: listener.endpoint)
 
         await client.prepareBoosting(enabled: true)
-        await client.connectionInterrupted()
+        await client.interrupt()
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         #expect(responder.record.withLock { $0.boostingPrepares } == [true, true])
 
         await client.prepareBoosting(enabled: false)
-        await client.connectionInterrupted()
+        await client.interrupt()
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         #expect(responder.record.withLock { $0.boostingPrepares } == [true, true, false])
         withExtendedLifetime(delegate) {}
@@ -313,11 +334,14 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let first = try #require(await client.connectionIdentity)
         responder.record.withLock { $0.dropNextFinish = true }
 
-        if interruptionFirst { await client.connectionInterrupted(first) }
+        // After the interruption's hop the begun session is lost and fails at once (QA RES-4), so the call that meets
+        // the exit then is another session's finish.
+        let finishing = interruptionFirst ? UUID() : session
+        if interruptionFirst { await client.interrupt(first) }
         await #expect(throws: ServiceClientError.self) {
-            try await client.finishSession(sessionID: session)
+            try await client.finishSession(sessionID: finishing)
         }
-        if !interruptionFirst { await client.connectionInterrupted(first) }
+        if !interruptionFirst { await client.interrupt(first) }
 
         let replacement = await client.connectionIdentity
         #expect(replacement != nil && replacement != first, "the replacement opens without waiting for a call")
@@ -331,6 +355,130 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         #expect(nextCall > afterExit)
         let beforeNextCall = events[afterExit..<nextCall]
         #expect(beforeNextCall.contains("prepare") && beforeNextCall.contains("boost:true"))
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// QA RES-4: a session open when the service crashed is gone with it. Its finish fails at once instead of waiting
+    /// for the relaunched service to load its models and answer `sessionNotFound`, and its audio is not sent there.
+    @Test func interruptionFailsTheOpenSessionsFast() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let lost = UUID()
+        let later = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: lost, language: .en))
+        await client.interrupt()
+        await client.appendAudio(sessionID: lost, samples: [0.5])
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: lost)
+        }
+
+        // A session begun after the interruption is served as usual.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: later, language: .en))
+        await client.appendAudio(sessionID: later, samples: [0.25])
+        #expect(try await client.finishSession(sessionID: later) == RecordingSpeechResponder.transcript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.finishes == [later.uuidString])
+        #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// QA RES-4: the interruption's hop to the actor can run after the relaunched service accepted a new session.
+    /// Only the session the dead service accepted is marked lost; the new one is served as usual.
+    @Test func aSessionBegunBeforeTheInterruptionHopIsNotLost() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let lost = UUID()
+        let relaunched = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: lost, language: .en))
+        // The handler counts the interruption on the connection's queue; its hop has not reached the actor yet.
+        let connection = try #require(await client.connectionIdentity)
+        let count = try #require(client.countInterruption(of: connection))
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: relaunched, language: .en))
+        await client.connectionInterrupted(count: count)
+
+        await client.appendAudio(sessionID: relaunched, samples: [0.75])
+        #expect(try await client.finishSession(sessionID: relaunched) == RecordingSpeechResponder.transcript)
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: lost)
+        }
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.finishes == [relaunched.uuidString])
+        #expect(record.chunkFirstSamples == [0.75])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// #175: the interrupted service's `.started` reply was read under the old count, then the interruption's hop ran
+    /// on the actor before `beginSession` resumed to record the session, so the hop found nothing to mark. The
+    /// session is marked lost when it is recorded under a count lower than the current one.
+    @Test func aSessionRecordedAfterItsInterruptionHopIsLost() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let lost = UUID()
+        let later = UUID()
+
+        _ = try await client.prepare()
+        let connection = try #require(await client.connectionIdentity)
+        // The reply is read under the current count (no interruption yet).
+        let acceptedUnder = 0
+        // The service dies: the handler counts the interruption and its hop reaches the actor first.
+        await client.interrupt()
+        // Then `beginSession` resumes and records the session.
+        await client.sessionAccepted(lost, on: connection, under: acceptedUnder)
+
+        await client.appendAudio(sessionID: lost, samples: [0.5])
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: lost)
+        }
+
+        // A session the relaunched service accepts is served as usual.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: later, language: .en))
+        await client.appendAudio(sessionID: later, samples: [0.25])
+        #expect(try await client.finishSession(sessionID: later) == RecordingSpeechResponder.transcript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.finishes == [later.uuidString])
+        #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
+    /// QA RES-4 with add-release-pipeline's retirement: a failed call retires its connection, and the sessions open on
+    /// it are gone with its service, so their finish fails at once and is never sent to the replacement.
+    @Test func retiringAConnectionLosesItsOpenSessions() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let open = UUID()
+        let later = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: open, language: .en))
+        let first = try #require(await client.connectionIdentity)
+        responder.record.withLock { $0.dropNextFinish = true }
+        await #expect(throws: ServiceClientError.self) {
+            try await client.finishSession(sessionID: UUID())
+        }
+        #expect(await client.connectionIdentity != first)
+
+        await client.appendAudio(sessionID: open, samples: [0.5])
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: open)
+        }
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: later, language: .en))
+        await client.appendAudio(sessionID: later, samples: [0.25])
+        #expect(try await client.finishSession(sessionID: later) == RecordingSpeechResponder.transcript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(!record.finishes.contains(open.uuidString))
+        #expect(record.chunkFirstSamples == [0.25])
         withExtendedLifetime(delegate) {}
     }
 }
