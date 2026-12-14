@@ -98,8 +98,8 @@ Every path below is absolute. The worktree is `/Users/cameronkeith/.paradev/proj
   Result (2026-12-13): `** BUILD SUCCEEDED **`. The log has 8 warnings, all in third-party targets this change does not touch: 4 `-Wc++17-extensions` in mlx-swift's generated Metal attention kernels, 1 "missing creator for mutated node" for `mlx-swift_Cmlx.bundle`, and 3 AppIntents "Metadata extraction skipped". None is in Halo's sources, where warnings are errors.
 - [x] 9.3 Verify: `make -C /Users/cameronkeith/.paradev/projects/halo-worktrees/fix-test-stability smoke` exits 0.
   Result (2026-12-13): exit 0, checks 1 to 17 ok.
-- [ ] 9.4 Verify: `/Users/cameronkeith/.claude/projects/-Users-cameronkeith--paradev-projects-notwsprflow/halo-notes/halo-slot.sh test make -C /Users/cameronkeith/.paradev/projects/halo-worktrees/fix-test-stability test` prints `** TEST SUCCEEDED **`, and the xcresult summary shows `"result" : "Passed"`. A failure under load is retried once inside a slot before it counts. Record the summary's test counts here.
-  Hosted CI is the full-suite gate (wave 1 rule): see 10.7.
+- [x] 9.4 Verify: `/Users/cameronkeith/.claude/projects/-Users-cameronkeith--paradev-projects-notwsprflow/halo-notes/halo-slot.sh test make -C /Users/cameronkeith/.paradev/projects/halo-worktrees/fix-test-stability test` prints `** TEST SUCCEEDED **`, and the xcresult summary shows `"result" : "Passed"`. A failure under load is retried once inside a slot before it counts. Record the summary's test counts here.
+  Hosted CI is the full-suite gate (wave 1 rule): `ci.yml` run 49182224526 (build-test, the full `make test`) passed on 032eb386; see 10.7.
 - [x] 9.5 Verify: `make -C /Users/cameronkeith/.paradev/projects/halo-worktrees/fix-test-stability test-core` exits 0.
   Result (2026-12-13): "Test run with 332 tests in 45 suites passed".
 - [x] 9.6 Verify: `make -C /Users/cameronkeith/.paradev/projects/halo-worktrees/fix-test-stability docs-check` prints `ok docs-check`.
@@ -121,5 +121,6 @@ Worktree `/Users/cameronkeith/.paradev/projects/halo-worktrees/w1-stability` (lo
   Result (2026-12-13, load average about 125): "Test run with 148 tests in 7 suites passed after 3.241 seconds".
 - [x] 10.6 Focused app and engine suites on the rebased tree. Verify: `halo-slot.sh test make test "BUILD_SETTINGS=-only-testing:HaloSpeechEngineTests/AneSchedulerTests -only-testing:HaloAppTests/WindowCaptureCheckTests"` prints `** TEST SUCCEEDED **`.
   Result (2026-12-13): `** TEST SUCCEEDED **`; `AneSchedulerTests` "11 tests in 1 suite passed", `WindowCaptureCheckTests` "6 tests in 1 suite passed ... with 2 known issues" (the missing display and off-Space cases, as D6 intends).
-- [ ] 10.7 Hosted CI (`ci.yml`) is green on the pull request's head.
+- [x] 10.7 Hosted CI (`ci.yml`) is green on the pull request's head.
+  Result (2026-12-13): PR #152, run 49182224526 on 032eb386 concluded `success`; the ledger-only commit after it is checked by its own run.
 
