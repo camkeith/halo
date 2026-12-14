@@ -149,7 +149,30 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
-# 14. Process taps stay in one file (add-meeting-capture D3): only the meeting's SystemAudioTap.swift may create a
+# 14. No benchmark audio or Parquet in git, and the vendored leaderboard normalizer stays byte-identical to the
+#     SHA-256 values in its NOTICE.md (add-asr-benchmarks D3, D6).
+bench_vendor=Evals/asr-bench/vendor/open_asr_leaderboard
+bench_tracked="$(git ls-files '*.wav' '*.flac' '*.mp3' '*.aiff' '*.parquet')"
+bench_sha="$(
+    for name in normalizer.py english_abbreviations.py; do
+        pinned="$(sed -nE "s/^\| ${name} \| ([0-9a-f]{64}) \|$/\1/p" "$bench_vendor/NOTICE.md" 2>/dev/null)"
+        actual="$(shasum -a 256 "$bench_vendor/$name" 2>/dev/null | cut -d' ' -f1)"
+        if [ -z "$pinned" ] || [ "$actual" != "$pinned" ]; then
+            echo "$bench_vendor/$name: SHA-256 ${actual:-missing}, NOTICE.md records ${pinned:-none}"
+        fi
+    done
+)"
+if [ -z "$bench_tracked$bench_sha" ]; then
+    echo "ok benchData"
+else
+    [ -n "$bench_tracked" ] && while IFS= read -r file; do
+        echo "FAIL benchData: $file is tracked; benchmark audio and Parquet stay out of git"
+    done <<< "$bench_tracked"
+    [ -n "$bench_sha" ] && while IFS= read -r line; do echo "FAIL benchData: $line"; done <<< "$bench_sha"
+    failed=1
+fi
+
+# 15. Process taps stay in one file (add-meeting-capture D3): only the meeting's SystemAudioTap.swift may create a
 #     process tap or an aggregate device. Comments count, so a disabled call cannot hide.
 report tapConfinement "$(
     find . \( -path ./build -o -path ./.spm -o -path ./.tools -o -name .build -o -name .git -o -name node_modules \) -prune \
@@ -157,7 +180,7 @@ report tapConfinement "$(
         | xargs -0 grep -HnE 'AudioHardwareCreate(ProcessTap|AggregateDevice)\(' | sed 's|^\./||'
 )"
 
-# 15. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
+# 16. Meetings stay offline (add-meeting-capture D10, D21): no networking in the meeting sources, and nothing in
 #     HaloML calls a FluidAudio loader that can download (the VAD loads from a verified install only).
 report meetingOffline "$(
     find Packages/HaloPlatform/Sources/HaloPlatform/Meeting App/Meetings Packages/HaloML/Sources/HaloSpeechEngine \

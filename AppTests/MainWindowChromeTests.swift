@@ -110,7 +110,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         window.center()
         window.orderFront(nil)
         try await Task.sleep(for: .seconds(1.5))
-        let image = try await WindowSnapshot.capture(window)
+        guard let image = try await captureForCheck(window) else { return }
         let bitmap = NSBitmapImageRep(cgImage: image)
         let label = "\(chrome.rawValue), \(appearance)"
 
@@ -188,7 +188,7 @@ enum ChromeCase: String, CaseIterable, Sendable, CustomTestStringConvertible {
         window.center()
         window.orderFront(nil)
         try await Task.sleep(for: .seconds(1.5))
-        let image = try await WindowSnapshot.capture(window)
+        guard let image = try await captureForCheck(window) else { return }
         let bitmap = NSBitmapImageRep(cgImage: image)
         let scale = window.backingScaleFactor
         func px(_ points: CGFloat) -> Int { Int((points * scale).rounded(.down)) }

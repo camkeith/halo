@@ -66,6 +66,20 @@ public actor AneScheduler {
         lastUses[engine]
     }
 
+    // MARK: Test support
+
+    /// The kinds waiting for the slot, in arrival order; tests wait on it instead of sleeping.
+    var queuedKinds: [AneJobKind] { waiting.map(\.kind) }
+
+    /// When set (tests only), no job runs below this priority, so an ordering test does not wait on `.background` QoS
+    /// under load. Nil in the app and the service.
+    @TaskLocal static var minimumJobPriority: TaskPriority?
+
+    /// The priority `run` gives a job of this kind: the kind's own, raised to the minimum a test binds.
+    static func jobPriority(for kind: AneJobKind) -> TaskPriority {
+        minimumJobPriority.map { max($0, kind.priority) } ?? kind.priority
+    }
+
     /// Runs `job` after the job in flight and any higher-priority jobs queued before it, at the priority of `kind`.
     public func run<T: Sendable>(
         _ kind: AneJobKind, engine: SpeechEngineID, _ job: @escaping @Sendable () async throws -> T
@@ -79,7 +93,9 @@ public actor AneScheduler {
         // An unstructured task, not a task group: a group child runs at the caller's priority whatever
         // `addTask(priority:)` says, so a final submitted from a low-priority XPC call would run low. Awaiting the
         // task only escalates it, and cancellation is forwarded.
-        let task = Task(priority: kind.priority) { try await Self.$currentJob.withValue(kind) { try await job() } }
+        let task = Task(priority: Self.jobPriority(for: kind)) {
+            try await Self.$currentJob.withValue(kind) { try await job() }
+        }
         return try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {

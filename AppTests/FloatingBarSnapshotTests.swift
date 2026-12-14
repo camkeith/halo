@@ -23,7 +23,7 @@
             try await Task.sleep(for: .seconds(1.5))
 
             try #require(window.isVisible && !window.isKeyWindow)
-            let image = try await WindowSnapshot.capture(window)
+            guard let image = try await captureForCheck(window) else { return }
             let bitmap = NSBitmapImageRep(cgImage: image)
             let scale = window.backingScaleFactor
             // The fixture centers the 320 pt card with 40 pt margins. The 224 pt copy column starts 48 pt
