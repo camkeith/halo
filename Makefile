@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency \
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check \
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
@@ -221,6 +221,10 @@ g0:
 g0-check:
 	$(PYTHON) -I Evals/dictation-load/g0.py selftest
 
+# The Touchstone contrast checker's own fixture suite; no app, no network (add-design-contrast-check).
+design-contrast-check:
+	$(PYTHON) -I Scripts/design-contrast/test_check.py
+
 # Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
 # build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.
 bench-data:
@@ -351,6 +355,7 @@ lint:
 	xcrun swift-format lint --strict --recursive $(SWIFT_PATHS) || status=1; \
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
+	$(PYTHON) -I -S Scripts/design-contrast/check.py > /dev/null || status=1; \
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
