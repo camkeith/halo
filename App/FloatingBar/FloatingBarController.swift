@@ -100,7 +100,11 @@ enum FloatingBarStateMap {
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
+    private var gettingReadyTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
+    /// Whether the speech model is being prepared again after a macOS update (add-model-self-test D16); the app
+    /// binds it to the model checks.
+    var gettingReady: @MainActor () -> Bool = { false }
 
     init(
         dictation: DictationController, keepsDictations: @escaping @MainActor () -> Bool = { false },
@@ -163,7 +167,7 @@ enum FloatingBarStateMap {
         ownNotice = pending
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: pending.notice.message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+            userInfo: [.announcement: pending.notice.fullText, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         let lifetime = pending.notice.cancelTitle == nil ? Self.noticeSeconds : Self.confirmSeconds
         ownNoticeTask?.cancel()
         ownNoticeTask = Task { [weak self] in
@@ -200,20 +204,27 @@ enum FloatingBarStateMap {
             if let ownNotice { .failed(ownNotice.notice) } else {
                 FloatingBarStateMap.inputKind(state, saved: keepsDictations())
             }
+        let finalizing = if case .finalizing = state { true } else { false }
         let input = FloatingBarInput(
             kind: kind,
             levelDBFS: dictation.level,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-            at: Date())
+            at: Date(),
+            gettingReady: finalizing && gettingReady())
         if let snapshot = listeningSnapshot(before: input) {
             model = FloatingBarReducer.step(model, snapshot)
         }
+        let noteBefore = model.writingNote
         model = FloatingBarReducer.step(model, input)
-        if case .finalizing = state {
+        if let note = model.writingNote, noteBefore == nil { announce(note.text) }
+        if finalizing {
             scheduleWritingCheck()
+            if input.gettingReady { scheduleGettingReadyCheck() }
         } else {
             writingTask?.cancel()
             writingTask = nil
+            gettingReadyTask?.cancel()
+            gettingReadyTask = nil
         }
         let suppressed = hide.note(session: FloatingBarStateMap.sessionID(state))
         if suppressed {
@@ -232,6 +243,22 @@ enum FloatingBarStateMap {
             guard !Task.isCancelled else { return }
             await MainActor.run { self?.sync() }
         }
+    }
+
+    /// A second check once Writing has lasted `gettingReadyDelay`, only while the model is being prepared (D16).
+    private func scheduleGettingReadyCheck() {
+        guard gettingReadyTask == nil else { return }
+        gettingReadyTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FloatingBarMotion.gettingReadyDelay))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.sync() }
+        }
+    }
+
+    private func announce(_ text: String) {
+        NSAccessibility.post(
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     private func present(_ model: FloatingBarModel) {

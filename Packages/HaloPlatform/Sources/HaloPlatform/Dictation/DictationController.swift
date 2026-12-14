@@ -1163,7 +1163,7 @@ public struct InputEnvironment: Sendable, Equatable {
             if let current = lastTranscript, !current.cancelled {
                 lastTranscript = LastTranscript(
                     text: current.text, rawText: current.rawText, language: current.language, time: current.time,
-                    cancelled: true, sessionID: current.sessionID)
+                    cancelled: true, sessionID: current.sessionID, engine: current.engine)
             }
             outcome = .cancelled
         }
@@ -1186,7 +1186,7 @@ public struct InputEnvironment: Sendable, Equatable {
         guard !text.isEmpty else { return }
         lastTranscript = LastTranscript(
             text: text, rawText: personalized.rawText, language: language, time: Date(), cancelled: cancelled,
-            sessionID: session.id)
+            sessionID: session.id, engine: session.engine)
     }
 
     /// Cleans the snapped text for the app it goes to (add-dictation-cleanup D9) with the session's glossary for

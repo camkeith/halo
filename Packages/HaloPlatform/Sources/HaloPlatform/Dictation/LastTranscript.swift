@@ -14,11 +14,13 @@ public struct LastTranscript: Sendable, Equatable {
     public var cancelled: Bool
     /// The dictation session it came from, which is also its id in Dictations (add-dictation-history D7).
     public var sessionID: UUID?
+    /// The engine that transcribed it, which the island's hallmark names (add-model-self-test D16).
+    public var engine: SpeechEngineID?
 
     /// `rawText` defaults to `text` (a transcript that was not cleaned).
     public init(
         text: String, rawText: String? = nil, language: DictationLanguage, time: Date, cancelled: Bool,
-        sessionID: UUID? = nil
+        sessionID: UUID? = nil, engine: SpeechEngineID? = nil
     ) {
         self.text = text
         self.rawText = rawText ?? text
@@ -26,5 +28,6 @@ public struct LastTranscript: Sendable, Equatable {
         self.time = time
         self.cancelled = cancelled
         self.sessionID = sessionID
+        self.engine = engine
     }
 }

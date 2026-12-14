@@ -592,3 +592,39 @@ enum IslandFixtures {
         }
     }
 }
+
+/// Writing says why after a macOS update (add-model-self-test D16, magic audit T23).
+@Suite struct IslandGettingReadyTests {
+    private func processing() -> IslandMachine {
+        var machine = IslandMachine()
+        machine.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Notes"))
+        machine.handle(.release(over150ms: true))
+        return machine
+    }
+
+    @Test func writingSaysWhyOnceAndAnnouncesIt() {
+        var machine = processing()
+        #expect(machine.accessibilityValue == "Writing")
+        let step = machine.handle(.gettingReady)
+        #expect(step.announcement == "Getting ready after the macOS update")
+        #expect(machine.accessibilityValue == "Writing, getting ready after the macOS update")
+        #expect(machine.handle(.gettingReady).announcement == nil)
+    }
+
+    @Test func onlyWritingTakesTheWords() {
+        var machine = IslandMachine()
+        #expect(machine.handle(.gettingReady).announcement == nil)
+        #expect(machine.gettingReady == false)
+        machine.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: nil))
+        machine.handle(.gettingReady)
+        #expect(machine.accessibilityValue == "Listening")
+    }
+
+    @Test func theWordsEndWithWriting() {
+        var machine = processing()
+        machine.handle(.gettingReady)
+        machine.handle(.pasteDispatched(latencySeconds: 1.2, appName: "Notes"))
+        #expect(machine.gettingReady == false)
+        #expect(machine.accessibilityValue == "Inserted")
+    }
+}

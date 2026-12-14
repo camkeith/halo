@@ -161,6 +161,8 @@ struct SelfTestService: Sendable {
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var loading: [String: LoadWait] = [:]
+    /// Parakeet models whose engine wait is the Core ML recompile after a macOS update (D16).
+    @ObservationIgnored private var recompiling: Set<String> = []
     @ObservationIgnored private var runnable: Set<String> = []
     @ObservationIgnored private var running: Run?
     /// The fallback the user chose runs before anything else (D9); observed, so the ledger's fallback row follows.
@@ -261,6 +263,17 @@ struct SelfTestService: Sendable {
         priority = target
         if !isPending(target) { enqueue(target, reason: .fallback) }
         pump()
+    }
+
+    /// Whether the engine dictation uses once it is ready is being prepared again after a macOS update, so a
+    /// dictation now goes through another engine and may take longer (D16, magic audit T23). Read on demand by the
+    /// bar and the island while a dictation is Writing.
+    func gettingReadyAfterUpdate(pin: SpeechEngineID?) -> Bool {
+        // With no pin or route-around, dictation's usual engine is Parakeet Ultra when it is installed, else v2.
+        let usual: SpeechEngineID =
+            if case .ready? = installs.readiness[ModelRegistry.parakeetUltra.id] { .ultra } else { .parakeetV2 }
+        let id = Self.modelID(for: preferredEngine(pin: pin) ?? usual)
+        return recompiling.contains(id) && loading[id] != nil
     }
 
     // MARK: Routing (D9)
@@ -368,10 +381,17 @@ struct SelfTestService: Sendable {
     private func startFromRecord(_ id: String) {
         guard !isPending(id) else { return }
         let record = store.records[id]
-        if let record, record.stamp == store.currentStamp(for: id) {
+        let current = store.currentStamp(for: id)
+        if let record, record.stamp == current {
             setPhase(ModelCheckPhase(record.outcome), for: id)
         } else {
             enqueue(id, reason: record == nil ? .missing : .stale)
+            // A new OS build invalidates the Core ML cache, so this engine wait is a recompile (D16).
+            if let record, record.stamp.osBuild != current.osBuild, case .speech(let engine)? = Self.subject(for: id),
+                engine != .appleSpeech
+            {
+                recompiling.insert(id)
+            }
         }
     }
 
@@ -383,6 +403,7 @@ struct SelfTestService: Sendable {
             running = run
         }
         loading[id] = nil
+        recompiling.remove(id)
         runnable.remove(id)
         slowWaits.removeValue(forKey: id)?.cancel()
         slowAttempts[id] = nil
@@ -400,6 +421,7 @@ struct SelfTestService: Sendable {
 
     private func enqueue(_ id: String, reason: Reason) {
         guard Self.subject(for: id) != nil, !isPending(id) else { return }
+        recompiling.remove(id)
         log("start model=\(id) reason=\(reason.rawValue)")
         setPhase(.queued, for: id)
         let wait = LoadWait(elapsed: clock.stopwatch())

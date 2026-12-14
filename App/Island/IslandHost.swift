@@ -136,6 +136,10 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     private var focusTask: Task<Void, Never>?
     private var elapsedTask: Task<Void, Never>?
     private var silenceCheck: Task<Void, Never>?
+    private var gettingReadyTask: Task<Void, Never>?
+    /// Whether the speech model is being prepared again after a macOS update (add-model-self-test D16); the app
+    /// binds it to the model checks.
+    var gettingReady: @MainActor () -> Bool = { false }
     private var lastMeterTick: TimeInterval?
     private var observers: [NSObjectProtocol] = []
 
@@ -172,7 +176,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         guard let notice = pendingPersonal, machine.capture == .rest else { return }
         pendingPersonal = nil
         personal = notice
-        post(machine.handle(.personal(message: notice.notice.message)))
+        post(machine.handle(.personal(message: notice.notice.fullText)))
         guard machine.capture == .fault(.personal) else { return }
         armNotice()
     }
@@ -388,6 +392,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             if machine.capture == .listening || machine.capture == .paused || machine.capture == .warming {
                 post(machine.handle(.release(over150ms: true)))
                 meterLink.pause()
+                armGettingReady()
             }
         case .inserted(_, let app):
             guard machine.capture != .strike, machine.capture != .rest else { return }
@@ -396,6 +401,17 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             post(machine.handle(.pasteDispatched(latencySeconds: live.showLatency ? latency : nil, appName: app)))
             beginHold()
         case .failed(let failure): driveFailure(failure, app: name)
+        }
+    }
+
+    /// After 1 s of Writing, says why when the speech model is being prepared after a macOS update (D16).
+    private func armGettingReady() {
+        gettingReadyTask?.cancel()
+        gettingReadyTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FloatingBarMotion.gettingReadyDelay))
+            guard !Task.isCancelled, let self, self.machine.capture == .processing, self.gettingReady() else { return }
+            self.post(self.machine.handle(.gettingReady))
+            self.refresh()
         }
     }
 
@@ -576,7 +592,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .personal:
             let notice = personal?.notice ?? .teachHaloNeedsSelection
             return Notice(
-                kind: .noField, title: notice.message, action: notice.actionTitle ?? "OK",
+                kind: .noField, title: notice.fullText, action: notice.actionTitle ?? "OK",
                 effect: notice.actionTitle == nil ? .dismiss : .personal)
         }
     }
@@ -594,8 +610,10 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     private func hallmarkText() -> String {
-        guard let lastLatency else { return "on this Mac · Parakeet" }
-        return "on this Mac · Parakeet · \(TimerFormat.latency(lastLatency))"
+        // Names the engine that typed the last dictation, which may be a fallback (add-model-self-test D16).
+        let engine = dictation.lastTranscript?.engine?.displayName ?? "Parakeet"
+        guard let lastLatency else { return "on this Mac · \(engine)" }
+        return "on this Mac · \(engine) · \(TimerFormat.latency(lastLatency))"
     }
 
     private func caption() {

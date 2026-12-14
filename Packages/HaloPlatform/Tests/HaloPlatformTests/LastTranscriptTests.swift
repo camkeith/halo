@@ -29,6 +29,8 @@ struct LastTranscriptTests {
         let id = try #require(await dictateCopied())
         let before = try #require(controller.lastTranscript)
         #expect(before.sessionID == id)
+        // The engine that typed it, which the island's hallmark names (add-model-self-test D16).
+        #expect(before.engine == .ultra)
         controller.replaceLastTranscript(id: id, text: "Hello there.")
         let after = try #require(controller.lastTranscript)
         #expect(after.text == "Hello there.")

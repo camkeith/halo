@@ -29,6 +29,21 @@ public enum FloatingBarMotion {
     public static let streakWidths: (CGFloat, CGFloat, CGFloat) = (2.4, 1.4, 0.7)
     /// Push-to-talk shows the timer only after this long. Labeled modes show it at once.
     public static let pushToTalkTimer: TimeInterval = 5
+    /// Writing says why it is slow only after this long, so a normal dictation never shows the words
+    /// (add-model-self-test D16).
+    public static let gettingReadyDelay: TimeInterval = 1
+}
+
+/// Words the Writing state adds when a dictation waits on something the user should know about.
+public enum FloatingBarWritingNote: Equatable, Sendable {
+    /// The speech model is being prepared again after a macOS update (add-model-self-test D16, magic audit T23).
+    case afterMacOSUpdate
+
+    public var text: String {
+        switch self {
+        case .afterMacOSUpdate: "Getting ready after the macOS update"
+        }
+    }
 }
 
 /// What the bar is showing. `labeled` is toggle or hands-free; push-to-talk stays narrow.
@@ -70,6 +85,9 @@ public enum FloatingBarNotice: Equatable, Sendable {
     case teachHaloLocked
     /// The store refused the word.
     case teachHaloFailed
+    /// Installed models whose files failed their SHA-256 at launch (add-model-self-test D17, magic audit T25):
+    /// `names` in registry order, `bytes` the download Repair would make. Offline offers no Repair.
+    case modelDamaged(names: [String], bytes: Int64, offline: Bool)
 
     public var message: String {
         switch self {
@@ -117,7 +135,19 @@ public enum FloatingBarNotice: Equatable, Sendable {
             "Halo's library is locked, so it can't add words right now."
         case .teachHaloFailed:
             "Couldn't add that word to your dictionary."
+        case .modelDamaged(let names, _, let offline):
+            Self.damaged(names) + (offline ? " Turn off Offline to repair it." : "")
         }
+    }
+
+    private static func damaged(_ names: [String]) -> String {
+        names.count == 1 ? "\(names[0]) is damaged." : "\(names.count) models are damaged."
+    }
+
+    /// The message and its second line as one sentence run, for VoiceOver and for the island, which shows one title.
+    public var fullText: String {
+        guard let detail else { return message }
+        return "\(message) \(detail)"
     }
 
     /// A second line, when the message itself does not already say what to do.
@@ -125,6 +155,9 @@ public enum FloatingBarNotice: Equatable, Sendable {
         switch self {
         case .copiedInstead(let appName):
             if let appName, !appName.isEmpty { "Press \u{2318}V to paste." } else { nil }
+        case .modelDamaged(_, let bytes, let offline):
+            // The download leaves the Mac, so the size and the host are named before Repair (DESIGN.md honesty).
+            offline ? nil : "Repair: \(ModelDownloadCopy.size(bytes)) from huggingface.co"
         default:
             nil
         }
@@ -138,6 +171,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .recovered: "Open"
         case .learned: "Undo"
         case .teachHaloConfirm: "Add"
+        case .modelDamaged(_, _, let offline): offline ? nil : "Repair"
         default: nil
         }
     }
@@ -148,13 +182,23 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .noTextField(saved: true), .recovered: "Opens Dictations"
         case .learned: "Undoes this change to your dictionary"
         case .teachHaloConfirm: "Adds it to your dictionary"
+        case .modelDamaged(_, _, false): "Downloads the model again from huggingface.co"
         default: nil
         }
     }
 
     /// "Cancel" beside a confirmation's action; nil for the rest.
     public var cancelTitle: String? {
-        if case .teachHaloConfirm = self { "Cancel" } else { nil }
+        switch self {
+        case .teachHaloConfirm: "Cancel"
+        case .modelDamaged(_, _, false): "Not Now"
+        default: nil
+        }
+    }
+
+    /// The bar's notice width: the repair notice carries two buttons and its download size, so it is wider.
+    public var width: CGFloat {
+        if case .modelDamaged = self { FloatingBarFrame.wideNoticeWidth } else { FloatingBarFrame.noticeSize.width }
     }
 
     public var status: HealthStatus {
@@ -162,7 +206,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
             .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
             .info
-        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed: .problem
+        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed, .modelDamaged: .problem
         case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .teachHaloLocked: .attention
         }
     }
@@ -184,12 +228,16 @@ public struct FloatingBarInput: Equatable, Sendable {
     public var levelDBFS: Double
     public var reduceMotion: Bool
     public var at: Date
+    /// The speech model is being prepared again after a macOS update, so a dictation that is Writing may take
+    /// longer (add-model-self-test D16).
+    public var gettingReady: Bool
 
-    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date) {
+    public init(kind: Kind, levelDBFS: Double, reduceMotion: Bool, at: Date, gettingReady: Bool = false) {
         self.kind = kind
         self.levelDBFS = levelDBFS
         self.reduceMotion = reduceMotion
         self.at = at
+        self.gettingReady = gettingReady
     }
 }
 
@@ -203,6 +251,8 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var startedAt: Date?
     public var frozenElapsed: TimeInterval?
     public var finalizingSince: Date?
+    /// Words Writing adds after `FloatingBarMotion.gettingReadyDelay`; nil in every other state.
+    public var writingNote: FloatingBarWritingNote?
 
     public init(
         kind: FloatingBarKind = .hidden,
@@ -211,7 +261,8 @@ public struct FloatingBarModel: Equatable, Sendable {
         reduceMotion: Bool = false,
         startedAt: Date? = nil,
         frozenElapsed: TimeInterval? = nil,
-        finalizingSince: Date? = nil
+        finalizingSince: Date? = nil,
+        writingNote: FloatingBarWritingNote? = nil
     ) {
         self.kind = kind
         self.fill = fill
@@ -220,11 +271,17 @@ public struct FloatingBarModel: Equatable, Sendable {
         self.startedAt = startedAt
         self.frozenElapsed = frozenElapsed
         self.finalizingSince = finalizingSince
+        self.writingNote = writingNote
     }
 
     public static let hidden = FloatingBarModel()
 
-    public var size: CGSize { FloatingBarFrame.size(for: kind) }
+    public var size: CGSize {
+        if case .writing = kind, writingNote != nil {
+            return CGSize(width: FloatingBarFrame.noticeSize.width, height: FloatingBarFrame.barHeight)
+        }
+        return FloatingBarFrame.size(for: kind)
+    }
 
     public func elapsed(at date: Date) -> TimeInterval {
         if let frozenElapsed { return max(0, frozenElapsed) }
@@ -247,7 +304,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var visibleLabel: String? {
         switch kind {
         case .listening(let labeled): labeled ? "Listening" : nil
-        case .writing(let labeled): labeled ? "Writing" : nil
+        case .writing(let labeled): writingNote?.text ?? (labeled ? "Writing" : nil)
         case .paused: "Paused"
         case .ready, .notice, .hidden: nil
         }
@@ -256,7 +313,7 @@ public struct FloatingBarModel: Equatable, Sendable {
     public var accessibilityLabel: String {
         switch kind {
         case .listening: "Listening"
-        case .writing: "Writing"
+        case .writing: writingNote.map { "Writing. \($0.text)" } ?? "Writing"
         case .paused: "Dictation paused"
         case .ready: "Text inserted"
         case .notice(let notice): notice.message
@@ -266,7 +323,8 @@ public struct FloatingBarModel: Equatable, Sendable {
 
     public var usesNarrowWidth: Bool {
         switch kind {
-        case .listening(false), .writing(false), .ready(false): true
+        case .writing(false): writingNote == nil
+        case .listening(false), .ready(false): true
         default: false
         }
     }
@@ -341,6 +399,8 @@ public enum FloatingBarFrame {
     public static let narrowWidth: CGFloat = 112
     public static let labeledWidth: CGFloat = 236
     public static let noticeSize = CGSize(width: 320, height: 56)
+    /// A notice with two buttons and a download size (`FloatingBarNotice.width`).
+    public static let wideNoticeWidth: CGFloat = 400
     public static let edgeMargin = HaloTokens.Spacing.md
     /// Room so the bar's shadow is not clipped by the panel.
     public static let shadowMargin: CGFloat = 16
@@ -353,8 +413,8 @@ public enum FloatingBarFrame {
             CGSize(width: labeled ? labeledWidth : narrowWidth, height: barHeight)
         case .paused:
             CGSize(width: labeledWidth, height: barHeight)
-        case .notice:
-            noticeSize
+        case .notice(let notice):
+            CGSize(width: notice.width, height: noticeSize.height)
         }
     }
 
@@ -415,6 +475,7 @@ public enum FloatingBarReducer {
         var next = model
         next.reduceMotion = input.reduceMotion
         let fraction = fillFraction(input.levelDBFS)
+        next.writingNote = nil
         switch input.kind {
         case .idle:
             next.kind = .hidden
@@ -449,6 +510,9 @@ public enum FloatingBarReducer {
             if waited + 0.000_000_1 >= FloatingBarMotion.writingDelay {
                 next.kind = .writing(labeled: labeled)
                 next.showStreak = !input.reduceMotion
+                if input.gettingReady, waited + 0.000_000_1 >= FloatingBarMotion.gettingReadyDelay {
+                    next.writingNote = .afterMacOSUpdate
+                }
             } else {
                 next.kind = .listening(labeled: labeled)
                 next.showStreak = false

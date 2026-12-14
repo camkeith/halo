@@ -96,6 +96,36 @@ import Testing
         #expect(quiet.visibleLabel == nil)
     }
 
+    @Test func writingSaysWhyAfterAMacOSUpdateOnlyAfterOneSecond() {
+        var model = step(.listening(labeled: false), level: -12)
+        model = FloatingBarReducer.step(model, input(.finalizing, level: -40, at: t0, gettingReady: true))
+        model = FloatingBarReducer.step(
+            model, input(.finalizing, level: -40, at: t0.addingTimeInterval(0.5), gettingReady: true))
+        #expect(model.kind == .writing(labeled: false))
+        #expect(model.writingNote == nil)
+        #expect(model.visibleLabel == nil)
+        #expect(model.size.width == FloatingBarFrame.narrowWidth)
+        model = FloatingBarReducer.step(
+            model, input(.finalizing, level: -40, at: t0.addingTimeInterval(1), gettingReady: true))
+        #expect(model.writingNote == .afterMacOSUpdate)
+        #expect(model.visibleLabel == "Getting ready after the macOS update")
+        #expect(model.accessibilityLabel == "Writing. Getting ready after the macOS update")
+        #expect(model.size == CGSize(width: FloatingBarFrame.noticeSize.width, height: FloatingBarFrame.barHeight))
+        #expect(!model.usesNarrowWidth)
+        model = FloatingBarReducer.step(model, input(.inserted, level: -40, at: t0.addingTimeInterval(1.2)))
+        #expect(model.writingNote == nil)
+        #expect(model.accessibilityLabel == "Text inserted")
+    }
+
+    @Test func writingStaysQuietWithoutTheRecompile() {
+        var model = step(.listening(labeled: true), level: -12)
+        model = FloatingBarReducer.step(model, input(.finalizing, level: -40, at: t0))
+        model = FloatingBarReducer.step(model, input(.finalizing, level: -40, at: t0.addingTimeInterval(3)))
+        #expect(model.writingNote == nil)
+        #expect(model.visibleLabel == "Writing")
+        #expect(model.accessibilityLabel == "Writing")
+    }
+
     @Test func readyFillsTheLowerLobe() {
         var model = step(.listening(labeled: true), level: -18)
         model = FloatingBarReducer.step(model, input(.inserted, level: -18, at: t0.addingTimeInterval(1)))
@@ -431,8 +461,10 @@ import Testing
     }
 
     private func input(
-        _ kind: FloatingBarInput.Kind, level: Double, reduceMotion: Bool = false, at date: Date
+        _ kind: FloatingBarInput.Kind, level: Double, reduceMotion: Bool = false, at date: Date,
+        gettingReady: Bool = false
     ) -> FloatingBarInput {
-        FloatingBarInput(kind: kind, levelDBFS: level, reduceMotion: reduceMotion, at: date)
+        FloatingBarInput(
+            kind: kind, levelDBFS: level, reduceMotion: reduceMotion, at: date, gettingReady: gettingReady)
     }
 }

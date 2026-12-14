@@ -120,6 +120,9 @@ public enum IslandEvent: Sendable, Equatable {
     case hide
     case show
     case holdFinished
+    /// The speech model is being prepared again after a macOS update while this dictation is Writing
+    /// (add-model-self-test D16); sent after 1 s of Writing.
+    case gettingReady
 }
 
 /// v1 capture machine (design.md 7.1 rows C1 to C14 and C23 to C25). Pure and clock-free.
@@ -136,6 +139,8 @@ public struct IslandMachine: Sendable, Equatable {
     /// Whether a dictation is kept in Dictations now (history on and the library open), which words the no-field
     /// announcement (add-dictation-history D13).
     public var savesToDictations = true
+    /// Writing waits on the speech model's preparation after a macOS update (add-model-self-test D16).
+    public var gettingReady = false
 
     public init(showLatency: Bool = true, reduceMotion: Bool = false) {
         capture = .rest
@@ -153,7 +158,8 @@ public struct IslandMachine: Sendable, Equatable {
         case .rest: "Rest"
         case .warming, .listening: "Listening"
         case .paused: "Dictation paused"
-        case .processing: "Writing"
+        case .processing:
+            gettingReady ? "Writing, getting ready after the macOS update" : "Writing"
         case .strike: "Inserted"
         case .fault: "Fault"
         case .hidden: "Hidden"
@@ -162,6 +168,11 @@ public struct IslandMachine: Sendable, Equatable {
 
     @discardableResult
     public mutating func handle(_ event: IslandEvent) -> IslandStep {
+        if case .gettingReady = event {
+            guard capture == .processing, !gettingReady else { return current(token: .none) }
+            gettingReady = true
+            return current(token: .none, announcement: IslandAnnouncer.gettingReady.text)
+        }
         switch event {
         case .hotkey(let cold, let mic, let trusted, let name):
             appName = name
@@ -284,6 +295,8 @@ public struct IslandMachine: Sendable, Equatable {
         case .show:
             let back = underlying
             return apply(back, token: .quick, destination: destination, announce: nil)
+        case .gettingReady:
+            return current(token: .none)
         case .holdFinished:
             guard capture == .strike else { return current(token: .none) }
             destination = .empty
@@ -386,6 +399,7 @@ public struct IslandMachine: Sendable, Equatable {
         priority: Bool = false, latencyFigure: Bool = false, showsChamber: Bool = false, fullGold: Bool = false,
         rightWing: String? = nil, wings: (CGFloat, CGFloat)? = nil
     ) -> IslandStep {
+        if capture != next { gettingReady = false }
         capture = next
         self.destination = destination
         if next != .hidden { underlying = next }
@@ -453,6 +467,11 @@ public enum IslandAnnouncer {
 
     public static var writing: IslandUtterance {
         IslandUtterance(text: "Writing")
+    }
+
+    /// Said once when Writing waits on the speech model after a macOS update (add-model-self-test D16).
+    public static var gettingReady: IslandUtterance {
+        IslandUtterance(text: FloatingBarWritingNote.afterMacOSUpdate.text)
     }
 
     public static func inserted(app: String, seconds: Double) -> IslandUtterance {

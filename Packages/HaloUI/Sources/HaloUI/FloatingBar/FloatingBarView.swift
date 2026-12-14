@@ -63,9 +63,11 @@ public struct FloatingBarView: View {
             HStack(spacing: HaloTokens.Spacing.sm) {
                 well
                 if let label = model.visibleLabel {
+                    // A Writing note reads quieter than a state name (add-model-self-test D16).
+                    let tone = model.writingNote == nil ? HaloTokens.Color.ink : HaloTokens.Color.ink2
                     Text(label)
                         .haloTextStyle(HaloTokens.Typography.label)
-                        .foregroundStyle(HaloTokens.Color.ink.color)
+                        .foregroundStyle(tone.color)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -145,7 +147,8 @@ public struct FloatingBarView: View {
                     Text(detail)
                         .haloTextStyle(HaloTokens.Typography.caption)
                         .foregroundStyle(HaloTokens.Color.ink2.color)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
@@ -162,7 +165,7 @@ public struct FloatingBarView: View {
         // Clear of the bar's rounded ends, so the Open bezel never meets the edge.
         .padding(.horizontal, HaloTokens.Spacing.md)
         .accessibilityElement(children: notice.actionTitle == nil ? .combine : .contain)
-        .accessibilityLabel(notice.message)
+        .accessibilityLabel(notice.fullText)
     }
 
     private func iconButton(_ label: String, systemName: String, action: @escaping () -> Void) -> some View {

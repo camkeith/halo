@@ -408,6 +408,68 @@ import Testing
         #expect(harness.begins == 1)
     }
 
+    // MARK: Getting ready after a macOS update (D16)
+
+    private func saveRecord(_ harness: Harness, stamp: ModelSelfTestStamp, id: String = ModelSelfTestsTests.ultra) {
+        harness.makeStore().save(
+            ModelSelfTestRecord(modelID: id, stamp: stamp, outcome: .passed(milliseconds: 50, engine: .ultra)))
+    }
+
+    @Test("an OS update marks the recompile until the engine is ready") func osUpdateMarksTheRecompile() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        saveRecord(harness, stamp: harness.makeStore(osBuild: "25A00").currentStamp(for: Self.ultra))
+        harness.service.update { $0.status.engines[.ultra] = .loading }
+        let model = harness.start()
+        #expect(model.gettingReadyAfterUpdate(pin: nil))
+        try #require(await eventually { harness.clock.sleepers > 0 })
+        #expect(model.gettingReadyAfterUpdate(pin: nil))
+        // A pin on Apple Speech means the dictation never waited on Parakeet Ultra.
+        #expect(model.gettingReadyAfterUpdate(pin: .appleSpeech) == false)
+        harness.service.update { $0.status.engines[.ultra] = .ready }
+        harness.clock.advance(by: .seconds(1))
+        #expect(await eventually { model.gettingReadyAfterUpdate(pin: nil) == false })
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
+    }
+
+    @Test("an app build or revision change is not a recompile") func appBuildChangeIsNotARecompile() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        var stamp = harness.makeStore().currentStamp(for: Self.ultra)
+        stamp.appBuild = "0"
+        saveRecord(harness, stamp: stamp)
+        harness.service.update { $0.status.engines[.ultra] = .loading }
+        let model = harness.start()
+        #expect(harness.phase(Self.ultra) != nil)
+        #expect(model.gettingReadyAfterUpdate(pin: nil) == false)
+    }
+
+    @Test("a recompile of an engine dictation does not use shows nothing")
+    func otherEngineRecompileShowsNothing() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        let old = harness.makeStore(osBuild: "25A00")
+        saveRecord(harness, stamp: harness.makeStore().currentStamp(for: Self.ultra))
+        saveRecord(harness, stamp: old.currentStamp(for: Self.v2), id: Self.v2)
+        harness.service.update { $0.status.engines[.parakeetV2] = .loading }
+        let model = harness.start()
+        #expect(model.gettingReadyAfterUpdate(pin: nil) == false)
+        #expect(model.gettingReadyAfterUpdate(pin: .parakeetV2))
+    }
+
+    @Test("Check Again during the recompile is not an update wait") func checkAgainClearsTheMark() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        saveRecord(harness, stamp: harness.makeStore(osBuild: "25A00").currentStamp(for: Self.ultra))
+        harness.service.update { $0.status.engines[.ultra] = .failed(description: "compile") }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadFailed) })
+        #expect(model.gettingReadyAfterUpdate(pin: nil) == false)
+        harness.service.update { $0.status.engines[.ultra] = .loading }
+        model.checkAgain(Self.ultra)
+        #expect(model.gettingReadyAfterUpdate(pin: nil) == false)
+    }
+
     @Test("refresh with a matching record runs nothing") func refreshRunsNothing() async {
         let harness = Harness(readiness: [Self.ultra: .verifying])
         defer { harness.cleanUp() }
