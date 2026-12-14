@@ -70,7 +70,7 @@
 
             let panel = try #require(window.childWindows?.first as? FloatingBarPanel)
             try #require(panel.isVisible && !panel.isKeyWindow)
-            let image = try await WindowSnapshot.capture(window)
+            guard let image = try await captureForCheck(window) else { return }
             let bitmap = NSBitmapImageRep(cgImage: image)
             let scale = window.backingScaleFactor
             let bar = panel.frame.insetBy(dx: FloatingBarFrame.shadowMargin, dy: FloatingBarFrame.shadowMargin)
