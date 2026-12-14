@@ -271,6 +271,8 @@ Plan review of 2026-12-07 (scope, platform, verification and product lenses). Ap
 - Rehearsal ink contrast: the reviewer's proposed ink-on-ink-3 streak measures 2.86:1 and 2.63:1 (still under 3:1), so the writing body is `border` with an `ink` streak (4.27:1, 4.02:1), the reviewer's alternative (D6).
 - Practice level envelope (D5), the instructed key and the starting key (D20), no-Fn keyboard detection behind spike S2 (D20, task 3.2), the compact Complete block (D9), notation choice (D11), the extra snapshot entries and a menu subtitle width test (D13, D15).
 
+- Issue #134 completion (2026-12-13): the reserved-chord states got whole-window snapshot entries (Home Timeline and empty, Diagnostics, the Keyboard Shortcuts window); the status menu stays covered by its unit tests because an `NSMenu` cannot be captured as a window (D13). Turning VoiceOver on and off is owner acceptance (task 12.11): an agent does not toggle a system accessibility setting that speaks aloud on the owner's shared Mac.
+
 Recorded, not changed:
 
 - The 1 s other-key guard for Right Option and Right Command (product nit): recorded as a follow-up in K5 rather than changed here, because it changes live dictation behavior that `add-dictation`'s owner real-app checks own, and this change does not touch `DictationMachine`.
