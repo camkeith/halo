@@ -45,8 +45,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
-    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show.
-    private var shortcutSheetController: ShortcutSheetWindowController?
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show. Internal so a test can attach
+    /// one.
+    var shortcutSheetController: ShortcutSheetWindowController?
     private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
@@ -765,9 +766,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
-                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history)
-                        // A reset that would delete dictations waits for its question, which Privacy shows.
-                        if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
+                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
+                            shortcuts: { DictationShortcuts.live.resetToDefaults() })
+                        self?.settingsDidReset(history: history)
                     }
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
@@ -778,15 +779,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 
-    /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
+    /// After Reset Settings put the recorded chords back: every surface that shows a chord refreshes, the open Keyboard
+    /// Shortcuts window included, since a reset changes chords without a recorder's `onChange`. A reset that would
+    /// delete dictations waits for its question, and one that cannot count them says so; Privacy shows both.
+    func settingsDidReset(history: HistorySettingsModel) {
+        shortcutsDidChange()
+        if history.state.confirmation != nil || history.state.needsLibrary { showSettings(tab: "Privacy") }
+    }
+
+    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on and
     /// dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel
+        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, shortcuts: @MainActor () -> Void
     ) async {
         dictation.resetDictation()
+        shortcuts()
         cleanup.resetCleanup()
         personalization.reset()
         alwaysOn.reset()

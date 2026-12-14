@@ -287,10 +287,22 @@ import protocol SwiftUI.View
         let instant = LibraryTestSupport.local(us, 2026, 12, 4, 14, 18)
         let morning = LibraryTestSupport.local(us, 2026, 12, 4, 6, 41)
         let lastYear = LibraryTestSupport.local(us, 2025, 11, 27, 9, 0)
+        // The locale's own `jmm` pattern: a 12-hour hour is never padded; en_GB's 24-hour clock pads as it writes it.
         #expect(LibraryFormat.time(instant, calendar: us) == "2:18 PM")
         #expect(LibraryFormat.time(morning, calendar: us) == "6:41 AM")
         #expect(LibraryFormat.time(instant, calendar: gb) == "14:18")
         #expect(LibraryFormat.time(morning, calendar: gb) == "06:41")
+        // The Mac's 24-hour switch rides on the locale's hour cycle, either way round.
+        var us24 = Locale.Components(identifier: "en_US")
+        us24.hourCycle = .zeroToTwentyThree
+        var gb12 = Locale.Components(identifier: "en_GB")
+        gb12.hourCycle = .oneToTwelve
+        var usOn24 = us
+        usOn24.locale = Locale(components: us24)
+        var gbOn12 = gb
+        gbOn12.locale = Locale(components: gb12)
+        #expect(LibraryFormat.time(instant, calendar: usOn24) == "14:18")
+        #expect(LibraryFormat.time(morning, calendar: gbOn12) == "6:41 am")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
         #expect(LibraryFormat.rowDate(instant, calendar: us, now: instant) == "Dec 4")
         #expect(LibraryFormat.rowDate(instant, calendar: gb, now: instant) == "4 Dec")
@@ -298,6 +310,9 @@ import protocol SwiftUI.View
         #expect(LibraryFormat.headerDate(instant, calendar: us, now: instant) == "Fri, Dec 4")
         #expect(LibraryFormat.headerDate(instant, calendar: gb, now: instant) == "Fri 4 Dec")
         #expect(LibraryFormat.headerDate(lastYear, calendar: us, now: instant) == "Thu, Nov 27, 2025")
+        // The calendar's month title comes from the locale's template, not a fixed pattern.
+        #expect(LibraryFormat.words(instant, "MMMMyyyy", calendar: us) == "December 2026")
+        #expect(LibraryFormat.words(instant, "MMMMyyyy", calendar: gb) == "December 2026")
     }
 
     @Test func hiddenKindsStayOutOfTheTimeline() {

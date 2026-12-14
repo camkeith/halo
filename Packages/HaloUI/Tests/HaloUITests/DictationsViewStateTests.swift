@@ -103,7 +103,7 @@ import Testing
         #expect(gb.time == "14:02")
         #expect(gb.subtitle == "Notes \u{00B7} 0:12 \u{00B7} English")
         let us = detailState(detail(), clock: Self.clockUS)
-        #expect(us.hallmark?.hasSuffix("2:02 PM") == true)
+        #expect(us.hallmark?.hasSuffix("\u{00B7} 2:02 PM") == true)
         #expect(us.title == "Thursday, December 3")
         #expect(us.time == "2:02 PM")
     }
