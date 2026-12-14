@@ -219,6 +219,10 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         return ids.first
     }
 
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {
+        showAndPerform(.deleteImmediately)
+    }
+
     /// Edit › Correct Dictation… (add-personalization D11): the shown or selected dictation's Correct… sheet.
     @objc func correctDictation(_ sender: Any?) {
         guard let dictations, let id = correctableDictation else { return }

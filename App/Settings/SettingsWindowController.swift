@@ -1027,7 +1027,9 @@ struct PrivacyHost: View {
                 },
                 confirmHistoryChange: { history.confirm() },
                 cancelHistoryChange: { history.cancel() },
-                deleteAllDictations: { Task { await history.deleteAll() } },
+                deleteAllDictations: { Task { await history.trashAll() } },
+                eraseAllDictations: { Task { await history.deleteAll() } },
+                undoDeleteAll: { Task { await history.undoTrashAll() } },
                 setTextServices: { notes.textServicesAllowed = $0 },
                 setMeetingAudio: { id in
                     guard let choice = MeetingAudioRetention(rawValue: id) else { return }

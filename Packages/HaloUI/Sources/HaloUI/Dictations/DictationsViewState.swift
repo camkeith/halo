@@ -186,6 +186,8 @@ public struct DictationDetailInput: Equatable, Sendable {
     public var transcription: DictationTranscription
     /// True while Copy shows its confirmation after a successful write.
     public var copied: Bool
+    /// The last Move to Trash of this dictation failed; it is still in Dictations.
+    public var deleteFailed: Bool
     /// The text saved by Correct… or a replacement's Undo; it wins over the cleaned and raw text (D23).
     public var correctedText: String?
     /// The stored replacements, undone ones included.
@@ -207,6 +209,7 @@ public struct DictationDetailInput: Equatable, Sendable {
         previousEngine: String? = nil, audio: DictationAudio = .available,
         retryEngines: [DictationEngineOption] = [], isLastTranscript: Bool = false, isPlaying: Bool = false,
         playbackPosition: Double = 0, transcription: DictationTranscription = .idle, copied: Bool = false,
+        deleteFailed: Bool = false,
         correctedText: String? = nil, replacements: [DictationReplacementInput] = [],
         learned: [DictationLearnedPair] = [], confirmingRetry: Bool = false, opensCorrect: Bool = false,
         player: TranscriptPlayerState? = nil
@@ -235,6 +238,7 @@ public struct DictationDetailInput: Equatable, Sendable {
         self.playbackPosition = playbackPosition
         self.transcription = transcription
         self.copied = copied
+        self.deleteFailed = deleteFailed
         self.correctedText = correctedText
         self.replacements = replacements
         self.learned = learned
@@ -380,7 +384,10 @@ public enum DictationMenuItem: Equatable, Sendable {
     case toggleAIEdit(undone: Bool)
     /// Correct… (⌘E): opens the detail with its sheet (add-personalization D11).
     case correct
+    /// Move to Trash: never asks, Undo puts it back (add-trash-everywhere D2, D9).
     case delete
+    /// Delete Immediately…: asks in the main window, then erases it (add-trash-everywhere D5).
+    case deleteImmediately
 
     public var title: String {
         switch self {
@@ -390,7 +397,8 @@ public enum DictationMenuItem: Equatable, Sendable {
         case .retry(let engines): engines.count == 1 ? "Retry with \(engines[0].name)" : "Retry"
         case .toggleAIEdit(let undone): DictationsCopy.aiEditTitle(undone: undone)
         case .correct: DictationsCopy.correct
-        case .delete: "Delete\u{2026}"
+        case .delete: DictationsCopy.moveToTrash
+        case .deleteImmediately: DictationsCopy.deleteImmediately
         }
     }
 }
@@ -625,9 +633,8 @@ public enum DictationsCopy {
     public static let pasteLastFollows = "Paste Last Transcript now pastes this text."
     public static let noCleanup = "No cleanup ran"
     public static let audioOnly = "Audio only"
-    public static let deleteTitle = "Delete this dictation?"
-    public static let deleteMessage = "Its text, its audio and its search entries are removed from this Mac."
-    public static let deleteButton = "Delete"
+    public static let moveToTrash = "Move to Trash"
+    public static let deleteImmediately = "Delete Immediately\u{2026}"
     public static let playLabel = "Play dictation"
     public static let pauseLabel = "Pause dictation"
     public static let textLabel = "Dictation text"
@@ -635,6 +642,7 @@ public enum DictationsCopy {
     public static let copied = "Copied"
     public static let confirmationDuration: Duration = .seconds(2)
     public static let deleteCleanupIncomplete = "Removed from Dictations, but Halo couldn't finish erasing the data."
+    public static let deleteFailed = "Couldn't move this dictation to Trash. It is still on this Mac."
     public static let transcribed = "Transcribed"
     public static let correct = "Correct\u{2026}"
     public static let correctTitle = "Correct Dictation"
@@ -876,7 +884,7 @@ public struct DictationsViewState: Equatable, Sendable {
         }
         if let undone = input.aiEditUndone, input.status == .done { menu.append(.toggleAIEdit(undone: undone)) }
         if input.status == .done, hasText, !input.transcribing { menu.append(.correct) }
-        if !input.transcribing { menu.append(.delete) }
+        if !input.transcribing { menu.append(contentsOf: [.delete, .deleteImmediately]) }
         return DictationRowState(
             id: input.id, createdAt: input.createdAt, preview: preview, hasText: hasText, time: time,
             app: input.appName.flatMap { $0.isEmpty ? nil : $0 }, ledger: ledger, transcribing: input.transcribing,
@@ -930,7 +938,9 @@ public struct DictationsViewState: Equatable, Sendable {
                     title: DictationsCopy.restorePrevious, help: "Brings back the \($0) transcript.")
             } : nil
         let failure: String? =
-            if case .failed(let engine) = input.transcription {
+            if input.deleteFailed {
+                DictationsCopy.deleteFailed
+            } else if case .failed(let engine) = input.transcription {
                 DictationsCopy.retryFailed(engine: engine)
             } else {
                 nil
@@ -1084,7 +1094,10 @@ public struct DictationsActions: Sendable {
     public var retry: @MainActor @Sendable (String, String) -> Void
     public var transcribe: @MainActor @Sendable (String) -> Void
     public var copy: @MainActor @Sendable (String) -> Void
+    /// Move to Trash (add-trash-everywhere D2).
     public var delete: @MainActor @Sendable (String) -> Void
+    /// Delete Immediately…: the main window confirms, then erases (add-trash-everywhere D5).
+    public var deleteImmediately: @MainActor @Sendable (String) -> Void
     public var toggleAIEdit: @MainActor @Sendable (String) -> Void
     public var restorePrevious: @MainActor @Sendable (String) -> Void
     public var openPrivacySettings: @MainActor @Sendable () -> Void
@@ -1121,6 +1134,7 @@ public struct DictationsActions: Sendable {
         transcribe: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         copy: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         delete: @escaping @MainActor @Sendable (String) -> Void = { _ in },
+        deleteImmediately: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         toggleAIEdit: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         restorePrevious: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
@@ -1143,6 +1157,7 @@ public struct DictationsActions: Sendable {
         self.transcribe = transcribe
         self.copy = copy
         self.delete = delete
+        self.deleteImmediately = deleteImmediately
         self.toggleAIEdit = toggleAIEdit
         self.restorePrevious = restorePrevious
         self.openPrivacySettings = openPrivacySettings
@@ -1160,11 +1175,11 @@ public struct DictationsActions: Sendable {
 }
 
 /// The keyboard map (D10): ↑ and ↓ move, Return opens the detail (the main window's Open, add-library-views D18), ⌘C
-/// copies, Space plays or pauses, Delete asks first, ⌘F searches. These act while the list has focus. In the detail, Space and Return press the focused control as macOS does
+/// copies, Space plays or pauses, Delete moves to Trash with no question (Undo puts it back), ⌘F searches. These act while the list has focus. In the detail, Space and Return press the focused control as macOS does
 /// (Return on the fineness line opens its popover); in the reading text, Space pages and ⌘C copies the text view's
 /// own selection, as `NSTextView` does.
 public enum DictationsKeyCommand: Equatable, Sendable {
-    case selectPrevious, selectNext, open, copy, playPause, confirmDelete, search
+    case selectPrevious, selectNext, open, copy, playPause, moveToTrash, search
 
     public enum Key: Equatable, Sendable {
         case up, down, returnKey, space, delete, commandC, commandF
@@ -1184,7 +1199,7 @@ public enum DictationsKeyCommand: Equatable, Sendable {
             case .returnKey: return .open
             case .commandC: return .copy
             case .space: return .playPause
-            case .delete: return .confirmDelete
+            case .delete: return .moveToTrash
             case .commandF: return .search
             }
         case .readingText, .searchField:

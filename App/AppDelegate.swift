@@ -94,7 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let historySettings = DictationHistorySettings(defaults: .standard)
     /// Settings' history section: holds a shortening change until it is confirmed (D5).
     private lazy var historySettingsModel = HistorySettingsModel(
-        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed })
+        settings: historySettings, deleteAll: { [weak self] in await self?.dictations?.deleteAll() ?? .failed },
+        trashAll: { [weak self] in await self?.dictations?.trashAll() ?? .failed },
+        undoTrash: { [weak self] id in await self?.dictations?.undoTrash(changeSetID: id) ?? false })
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
@@ -902,7 +904,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 snippets: { wiring.vocabulary.snippets },
                 commonWords: { wiring.commonWords.answers(for: $0, language: $1) },
                 learnFromCorrections: { wiring.personalization.learn },
-                personalization: { [weak self] in self?.personalizationStore }),
+                personalization: { [weak self] in self?.personalizationStore },
+                movedToTrash: { [weak self] result in self?.libraryModel.dictationsMovedToTrash(result) }),
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
@@ -1149,6 +1152,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let store = self.localStore else { return }
                 self.notices?.storeOpened(true)
                 Task { await self.storeDidOpen(store) }
+            },
+            dictationsSelection: { [weak self] in self?.dictations?.selection },
+            dictationsChanged: { [weak self] in
+                guard let history = self?.history else { return }
+                Task { await history.post(.reloaded) }
             })
         return model
     }
@@ -2188,6 +2196,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app menu's Record Meeting or Stop Recording Meeting (add-meeting-capture D18).
     @objc func toggleMeetingRecording(_ sender: Any?) {
         toggleMeeting()
+    }
+
+    @objc func deleteLibraryItemsImmediately(_ sender: Any?) {
+        performLibrary(.deleteImmediately)
     }
 
     /// Edit › Correct Dictation… while the main window is not in the responder chain: the dictation it last showed.

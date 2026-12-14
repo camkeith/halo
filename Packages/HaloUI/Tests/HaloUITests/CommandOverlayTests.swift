@@ -76,6 +76,7 @@ import Testing
                 "View as List", "View as Calendar", "Search Library", "Record Meeting", "Show Trash", "New Folder…",
                 "Open Settings", "Halo Diagnostics", "New Chat", "Quick Ask",
             ])
+        // Trash ships with dictations (add-trash-everywhere D6), so Show Trash can always act.
         for forbidden in [
             "View as Board", "View as Graph", "Paste Last Transcript", "Copy Last Transcript", "Stop All",
         ] {

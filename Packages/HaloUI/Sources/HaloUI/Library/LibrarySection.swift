@@ -68,7 +68,7 @@ public enum LibrarySection: String, CaseIterable, Hashable, Sendable {
     }
 
     /// The one item kind a section lists, or nil for Home (every visible kind) and sections without items here.
-    /// Folders and tags organize notes; Trash can hold more than one kind.
+    /// Folders and tags organize notes. Trash can hold notes, meetings, chats and dictations.
     public var itemKind: ItemKind? {
         switch self {
         case .ask: .chat
@@ -126,7 +126,7 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
     }
 
     /// This build: Home, Ask, Notes, Meetings, Dictations, Folders, Tags and Trash (add-notes-editor D18). The live
-    /// sidebar shows Trash while it holds a deleted note, meeting or chat, for 30 days (add-meeting-capture D6).
+    /// sidebar shows Trash while it holds a deleted note, meeting, chat or dictation.
     public static let shipping = LibrarySectionRegistry(
         shipped: [.home, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
 
@@ -177,15 +177,22 @@ public struct LibrarySectionRegistry: Equatable, Sendable {
         return [kind]
     }
 
-    /// Note actions (Organize menu, Move to Folder, Tags, Move to Trash, folder and tag columns) exist only with
+    /// Note actions (Organize menu, Move to Folder, Tags, Open Quickly, folder and tag columns) exist only with
     /// Notes.
     public var showsNoteActions: Bool { shipped.contains(.notes) }
 
-    public var showsMoveToTrash: Bool { showsNoteActions || shipped.contains(.ask) }
+    public var showsMoveToTrash: Bool {
+        showsNoteActions || shipped.contains(.ask) || shipped.contains(.dictations)
+    }
 
-    /// Some shipped kind can be in Trash: notes and chats through Move to Trash, meetings through Delete Meeting
-    /// (add-meeting-capture D6). The window loads Trash only then.
+    /// Some shipped kind can be in Trash: notes, chats and dictations through Move to Trash, meetings through
+    /// Delete Meeting (add-meeting-capture D6, add-trash-everywhere D2). The window loads Trash only then.
     public var keepsTrash: Bool { showsMoveToTrash || shipped.contains(.meetings) }
+
+    /// The collection context menu's Delete Immediately for notes and dictations (add-trash-everywhere D5).
+    public var showsTrashActions: Bool {
+        shipped.contains(.trash) && (showsNoteActions || shipped.contains(.dictations))
+    }
 
     /// The Lens tag control exists only with Tags and at least one tag.
     public func showsTagLens(hasTags: Bool) -> Bool { shipped.contains(.tags) && hasTags }

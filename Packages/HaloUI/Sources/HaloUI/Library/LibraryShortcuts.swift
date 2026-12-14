@@ -91,6 +91,8 @@ public enum LibraryShortcuts {
     public static let openQuickly = KeyChord("o", .command)
     public static let moveToTrash = KeyChord(KeyChord.deleteKey, .command)
     public static let deleteChatImmediately = KeyChord(KeyChord.deleteKey, [.option, .command])
+    /// Delete Immediately for a dictation or note (add-trash-everywhere D5). The same chord as a chat's.
+    public static let deleteImmediately = deleteChatImmediately
     public static let copy = KeyChord("c", .command)
     public static let settings = KeyChord(",", .command)
     /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12).

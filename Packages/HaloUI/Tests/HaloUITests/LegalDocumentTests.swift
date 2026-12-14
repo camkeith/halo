@@ -64,6 +64,13 @@ import Testing
         let bundledTerms = try String(contentsOf: root.appending(path: "App/Resources/Legal/terms.md"), encoding: .utf8)
         #expect(privacy == bundledPrivacy)
         #expect(terms == bundledTerms)
+        // add-trash-everywhere D12: Trash, Put Back and the ways to erase sooner are described, and Trash is no
+        // longer listed as missing from this build.
+        for words in ["Put Back", "Delete Immediately", "Delete Now", "Empty Trash", "Erase Immediately", "30 days"] {
+            #expect(privacy.contains(words), "\(words)")
+        }
+        #expect(!privacy.contains("**Delete now**, Trash"))
+        #expect(terms.contains("waits in the Trash for 30 days"))
         for text in [privacy, terms] {
             #expect(text.contains("UserDefaults"))
             #expect(text.contains("last transcript"))

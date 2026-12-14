@@ -920,17 +920,6 @@ private struct DictationDetailFooter: View {
         .padding(.top, HaloTokens.Spacing.xs)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119, #177).
-        .sheet(isPresented: $confirmingDelete) {
-            HaloDestructiveConfirmation(
-                title: DictationsCopy.deleteTitle, message: DictationsCopy.deleteMessage,
-                confirmTitle: DictationsCopy.deleteButton,
-                cancel: { confirmingDelete = false },
-                confirm: {
-                    actions.delete(state.id)
-                    confirmingDelete = false
-                })
-        }
         .alert(
             state.retryConfirmation ?? "",
             isPresented: Binding(get: { state.retryConfirmation != nil }, set: { _ in })
@@ -1053,12 +1042,13 @@ private struct DictationDetailFooter: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The actions wrap among themselves; Delete… stays apart at the trailing edge of the first line.
+    /// The actions wrap among themselves; Move to Trash stays apart at the trailing edge of the first line. It never
+    /// asks: the window's notice and Edit › Undo put it back (add-trash-everywhere D9).
     private var controls: some View {
         HStack(alignment: .top, spacing: HaloTokens.Spacing.sm) {
             actionButtons
             Spacer(minLength: HaloTokens.Spacing.sm)
-            Button(DictationMenuItem.delete.title) { confirmingDelete = true }
+            Button(DictationMenuItem.delete.title) { actions.delete(state.id) }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
                 .disabled(!state.actionsEnabled)
         }

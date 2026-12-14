@@ -214,6 +214,36 @@
             return state
         }
 
+        /// Dictations in Trash (add-trash-everywhere): one with words, one trashed before it was transcribed whose own
+        /// Keep dictations window ends in 3 days, sooner than the purge.
+        static let trashedDictations: [LibraryTrashItem] = {
+            let worded = local(day: -2, hour: 10, minute: 15)
+            let untitled = local(day: -6, hour: 17, minute: 45)
+            return [
+                LibraryTrashItem(
+                    id: "dictation-trash-1", title: "Call the bank about the card before Monday", trashedAt: worded,
+                    eraseAt: worded.addingTimeInterval(30 * 86_400), kind: .dictation),
+                LibraryTrashItem(
+                    id: "dictation-trash-2", title: "", trashedAt: untitled,
+                    eraseAt: now.addingTimeInterval(3 * 86_400), kind: .dictation),
+            ]
+        }()
+
+        /// Trash with notes and dictations, one dictation selected.
+        @MainActor static var trashMixed: LibraryWindowState {
+            var state = Self.state(destination: .section(.trash))
+            state.trash = trash + trashedDictations
+            state.selection = ["dictation:dictation-trash-1"]
+            return state
+        }
+
+        /// The shipping build's Trash: dictations only, its sidebar row shown because it holds them.
+        @MainActor static var trashDictations: LibraryWindowState {
+            var state = shipped(.section(.trash))
+            state.trash = trashedDictations
+            return state
+        }
+
         @MainActor static var emptyTrash: LibraryWindowState {
             var state = Self.state(destination: .section(.trash))
             state.trash = []

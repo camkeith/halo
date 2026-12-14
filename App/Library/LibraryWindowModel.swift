@@ -21,6 +21,7 @@ enum LibraryMenuCommand: Equatable {
     case openQuickly
     case newFolder
     case moveToTrash
+    case deleteImmediately
 }
 
 /// The main window's live state (design.md D1, D3, D9, D12, D20): the only object that calls `LocalStore` for the
@@ -57,6 +58,10 @@ final class LibraryWindowModel {
         var createNote: @MainActor (_ title: String) -> Void = { _ in }
         /// The Meetings empty state's Record Now (add-meeting-capture D16).
         var recordMeeting: @MainActor () -> Void = {}
+        /// The dictation selected in the Dictations section, for menu commands aimed at it.
+        var dictationsSelection: @MainActor () -> String? = { nil }
+        /// A dictation moved to or left Trash, so the Dictations list reads again.
+        var dictationsChanged: @MainActor () -> Void = {}
     }
 
     /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
@@ -542,11 +547,17 @@ final class LibraryWindowModel {
                 state.sheet = .newFolder(parentID: nil)
             }
         case .moveToTrash:
-            switch state.trashableChatIDs {
-            case []: moveToTrash(state.selectedNoteIDs)
-            case let ids where ids.count == 1: moveChatToTrash(ids[0])
-            default: break
+            let chats = state.trashableChatIDs
+            let notes = state.selectedNoteIDs
+            var dictations = deletableDictationIDs
+            if dictations.isEmpty, let selected = host.dictationsSelection() { dictations = [selected] }
+            if notes.isEmpty, dictations.isEmpty, chats.count == 1 {
+                moveChatToTrash(chats[0])
+            } else if chats.isEmpty {
+                moveNotesAndDictations(notes: notes, dictations: dictations)
             }
+        case .deleteImmediately:
+            confirmDeleteImmediately()
         }
     }
 
@@ -569,8 +580,10 @@ final class LibraryWindowModel {
             return state.canGoBack
         case #selector(AppDelegate.moveLibraryItemsToTrash(_:)):
             let chats = state.trashableChatIDs
-            return !editingText && state.overlay == nil
-                && (chats.count == 1 || (chats.isEmpty && !state.selectedNoteIDs.isEmpty))
+            let hasDictation = !deletableDictationIDs.isEmpty || host.dictationsSelection() != nil
+            let hasItems = !state.selectedNoteIDs.isEmpty || hasDictation
+            return !editingText && state.overlay == nil && state.alert == nil
+                && (chats.count == 1 || (chats.isEmpty && hasItems))
         default:
             return true
         }
@@ -697,12 +710,94 @@ final class LibraryWindowModel {
     }
 
     func moveToTrash(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        state.selection.subtract(ids.map { LibraryWindowState.rowID(.note, $0) })
-        write("Move to Trash") { store, now in
+        var notes: [String] = []
+        var dictations: [String] = []
+        for id in ids {
+            if case .item(let kind, let item) = LibraryWindowState.route(rowID: id) {
+                switch kind {
+                case .note: notes.append(item)
+                case .dictation: dictations.append(item)
+                case .meeting, .chat: break
+                }
+            } else {
+                notes.append(id)
+            }
+        }
+        moveNotesAndDictations(notes: notes, dictations: dictations)
+    }
+
+    /// Selected dictations that can leave the list. A recording one stays; the store also refuses it.
+    private var deletableDictationIDs: [String] {
+        state.orderedSelection.compactMap { route in
+            guard case .item(.dictation, let id) = route else { return nil }
+            return id
+        }
+    }
+
+    /// Move to Trash for notes and dictations together (add-trash-everywhere D2, D9). Never asks.
+    private func moveNotesAndDictations(notes: [String], dictations: [String]) {
+        guard !notes.isEmpty || !dictations.isEmpty else { return }
+        let rowIDs =
+            notes.map { LibraryWindowState.rowID(.note, $0) } + dictations.map { LibraryWindowState.rowID(.dictation, $0) }
+        state.selection.subtract(rowIDs)
+        if let route = state.path.last, case .item(let kind, let id) = route,
+            rowIDs.contains(LibraryWindowState.rowID(kind, id))
+        {
+            state.path.removeLast()
+        }
+        let kinds = notes.map { _ in ItemKind.note } + dictations.map { _ in ItemKind.dictation }
+        write("Move to Trash", notice: kinds, touchesDictations: !dictations.isEmpty) { store, now in
             var sets: [String] = []
-            for id in ids { sets.append(try await store.trashNote(id: id, at: now)) }
+            for id in notes { sets.append(try await store.trashNote(id: id, at: now)) }
+            if let moved = try await store.trashDictations(ids: dictations, at: now) {
+                sets.append(moved.changeSetID)
+            }
             return sets
+        }
+    }
+
+    /// A Move to Trash the Dictations section made itself: register its Undo here and show the notice.
+    func dictationsMovedToTrash(_ result: DictationTrashResult) {
+        let sets = [result.changeSetID]
+        let token = registerUndo(name: "Move to Trash") { sets }
+        showNotice(Array(repeating: .dictation, count: max(result.count, 1)), sets: sets, token: token)
+        host.dictationsChanged()
+        Task { await reload() }
+    }
+
+    /// Delete Immediately… asks first, then erases the selected notes and dictations.
+    func confirmDeleteImmediately() {
+        let rowIDs = state.orderedSelection.compactMap { route -> String? in
+            guard case .item(let kind, let id) = route, kind == .note || kind == .dictation else { return nil }
+            return LibraryWindowState.rowID(kind, id)
+        }
+        guard !rowIDs.isEmpty, state.alert == nil else { return }
+        state.alert = .deleteImmediately(rowIDs: rowIDs)
+    }
+
+    /// Delete Immediately after its confirmation (add-trash-everywhere D5): erased now, not undoable.
+    func deleteImmediately(_ rowIDs: [String]) {
+        var notes: [String] = []
+        var dictations: [String] = []
+        for rowID in rowIDs {
+            guard case .item(let kind, let id) = LibraryWindowState.route(rowID: rowID) else { continue }
+            switch kind {
+            case .note: notes.append(id)
+            case .dictation: dictations.append(id)
+            case .meeting, .chat: break
+            }
+        }
+        guard !notes.isEmpty || !dictations.isEmpty else { return }
+        state.selection.subtract(rowIDs)
+        if let route = state.path.last, case .item(let kind, let id) = route,
+            rowIDs.contains(LibraryWindowState.rowID(kind, id))
+        {
+            state.path.removeLast()
+        }
+        write(nil, touchesDictations: !dictations.isEmpty) { store, _ in
+            for id in notes { try await store.deleteNoteNow(id: id) }
+            for id in dictations { try await store.deleteDictation(id: id) }
+            return []
         }
     }
 
@@ -718,8 +813,13 @@ final class LibraryWindowModel {
                     switch row.kind {
                     case .meeting: set = try await store.restoreMeeting(id: row.itemID, at: now)
                     case .note: set = try await store.restoreNote(id: row.itemID, at: now)
+                    case .dictation:
+                        guard let restored = try await store.restoreDictations(ids: [row.itemID], at: now) else {
+                            continue
+                        }
+                        set = restored.changeSetID
                     // A chat is put back alone through `restoreTrashRows`.
-                    case .dictation, .chat: continue
+                    case .chat: continue
                     }
                     sets.append(set)
                     state.selection.remove(row.id)
@@ -764,6 +864,10 @@ final class LibraryWindowModel {
             },
             newNote: { [weak self] folderID in self?.host.newNote(folderID) },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },
+            deleteImmediately: { [weak self] ids in
+                self?.state.alert = .deleteImmediately(rowIDs: ids)
+            },
+            undoNotice: { [weak self] in self?.undoNotice() },
             fileNotes: { [weak self] ids, folderID in
                 self?.write("Move to Folder") { store, now in
                     [try await store.fileNotes(ids: ids, folderID: folderID, at: now)].compactMap { $0 }
@@ -849,7 +953,13 @@ final class LibraryWindowModel {
         guard let store else { return }
         Task {
             do {
-                if try await store.deleteTrashedItem(id: row.itemID, kind: row.kind == .meeting ? .meeting : .note) {
+                let kind: TrashKind =
+                    switch row.kind {
+                    case .meeting: .meeting
+                    case .dictation: .dictation
+                    case .note, .chat: .note
+                    }
+                if try await store.deleteTrashedItem(id: row.itemID, kind: kind) {
                     state.selection.remove(rowID)
                 }
             } catch {
@@ -860,18 +970,43 @@ final class LibraryWindowModel {
         }
     }
 
+    @ObservationIgnored private var noticeUndo: (token: UndoToken?, sets: [String])?
+    private var noticeSerial = 0
+
+    private func showNotice(_ kinds: [ItemKind], sets: [String], token: UndoToken?) {
+        guard !sets.isEmpty else { return }
+        noticeSerial += 1
+        noticeUndo = (token, sets)
+        state.notice = .movedToTrash(kinds, serial: noticeSerial)
+    }
+
+    /// The notice's Undo: the same change as Edit › Undo Move to Trash, which it removes, so the two never both run.
+    func undoNotice() {
+        state.notice = nil
+        guard let pending = noticeUndo else { return }
+        noticeUndo = nil
+        if let token = pending.token { undoManager()?.removeAllActions(withTarget: token) }
+        let sets = pending.sets
+        revert(name: "Put Back") { sets }
+    }
+
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the
     /// change sets it recorded, in order. Its sheet or confirmation has already closed, so a refusal the window could
     /// not predict (a name taken since, a folder child's name) is reported by the toast owner.
     private func write(
-        _ name: String?, onSuccess: @escaping @MainActor () -> Void = {},
+        _ name: String?, onSuccess: @escaping @MainActor () -> Void = {}, notice kinds: [ItemKind] = [],
+        touchesDictations: Bool = false,
         _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
         guard let store else { return }
         Task {
             do {
                 let sets = try await operation(store, Date())
-                if let name, !sets.isEmpty { registerUndo(name: name) { sets } }
+                if let name, !sets.isEmpty {
+                    let token = registerUndo(name: name) { sets }
+                    if !kinds.isEmpty { showNotice(kinds, sets: sets, token: token) }
+                }
+                if touchesDictations { host.dictationsChanged() }
                 onSuccess()
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")

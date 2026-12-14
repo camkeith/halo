@@ -77,6 +77,15 @@
             return window
         }
 
+        /// Dictations right after a Move to Trash: the Undo notice at the bottom of the detail column, and Trash in
+        /// the sidebar (add-trash-everywhere D7).
+        static func movedToTrashWindow() -> NSWindow {
+            var state = windowState(.list)
+            state.trash = Array(LibraryFixtures.trashedDictations.prefix(1))
+            state.notice = LibraryUndoNotice(text: "Moved to Trash", serial: 1)
+            return LibraryFixtures.window(state, ownerView: LibraryOwnerViews.fixed(Self.state(.list)))
+        }
+
         /// Opens part of the detail once the window has laid it out (a popover needs the words on screen).
         private static func openDetail(
             _ window: NSWindow, _ open: @escaping @MainActor (DictationDetailScrollView) -> Void

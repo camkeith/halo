@@ -32,7 +32,13 @@ import Testing
         #expect(S.historyTitle == "Dictation history")
         #expect(S.keepTitle == "Keep dictations")
         #expect(S.audioTitle == "Keep dictation audio")
-        #expect(S.historyFooter == "Encrypted on this Mac. Deleting removes the text, its index and its audio key.")
+        #expect(
+            S.historyFooter
+                == "Encrypted on this Mac. Deleted dictations wait in Trash for 30 days; erasing removes the text, "
+                + "its index and its audio key.")
+        #expect(S.movedToTrash(12) == "Moved 12 dictations to Trash. Halo erases them in 30 days.")
+        #expect(S.movedToTrash(1) == "Moved 1 dictation to Trash. Halo erases it in 30 days.")
+        #expect(S.deleteAllMoveToTrash == "Move to Trash" && S.deleteAllErase == "Erase Immediately")
         #expect(S.deleteAllTitle == "Delete All Dictations…")
         #expect(S.shortenDictations(count: 12, window: "7 days") == "Delete 12 dictations older than 7 days now?")
         #expect(S.shortenDictations(count: 1, window: "24 hours") == "Delete 1 dictation older than 24 hours now?")

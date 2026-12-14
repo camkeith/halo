@@ -136,7 +136,7 @@ import Testing
         try #require(model.state.selection == [rowID])
         try #require(window.makeFirstResponder(table) && window.firstResponder === table)
         window.sendEvent(key.event(in: window))
-        try await waitUntil { model.state.alert == .deleteNow(id: note) }
+        try await waitUntil { model.state.alert == .deleteNow(id: note, kind: .note) }
         #expect(Set(try await store.store.trashRows().map(\.id)) == [note, other])
     }
 

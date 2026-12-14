@@ -12,37 +12,20 @@ public struct DictationListView: View {
     private let focusSearch: @MainActor () -> Void
 
     @Environment(\.libraryLens) private var lens
-    @State private var pendingDelete: String?
     @State private var showSkeleton = false
     @Environment(\.dictationTimelineViewport) private var viewport
 
     /// The rows inside the Lens range.
     private var state: DictationsViewState { allRows.within(lens.range) }
 
-    /// `deleting` opens the Delete confirmation for that dictation; the snapshot fixtures use it.
-    public init(
-        state: DictationsViewState, actions: DictationsActions, focusSearch: @escaping @MainActor () -> Void,
-        deleting: String? = nil
-    ) {
+    public init(state: DictationsViewState, actions: DictationsActions, focusSearch: @escaping @MainActor () -> Void) {
         allRows = state
         self.actions = actions
         self.focusSearch = focusSearch
-        _pendingDelete = State(initialValue: deleting)
     }
 
     public var body: some View {
         content
-            // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119, #177).
-            .sheet(isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
-                HaloDestructiveConfirmation(
-                    title: DictationsCopy.deleteTitle, message: DictationsCopy.deleteMessage,
-                    confirmTitle: DictationsCopy.deleteButton,
-                    cancel: { pendingDelete = nil },
-                    confirm: {
-                        if let id = pendingDelete { actions.delete(id) }
-                        pendingDelete = nil
-                    })
-            }
     }
 
     @ViewBuilder private var content: some View {
@@ -185,7 +168,9 @@ public struct DictationListView: View {
                     .keyboardShortcut("e", modifiers: .command)
             case .delete:
                 Divider()
-                Button(item.title, role: .destructive) { pendingDelete = row.id }
+                Button(item.title) { actions.delete(row.id) }
+            case .deleteImmediately:
+                Button(item.title, role: .destructive) { actions.deleteImmediately(row.id) }
             }
         }
     }
@@ -213,9 +198,9 @@ public struct DictationListView: View {
         case .playPause:
             guard let selected, let play = state.detail?.play, state.detail?.id == selected.id else { return false }
             if play.isPlaying { actions.pause() } else { actions.play(selected.id) }
-        case .confirmDelete:
+        case .moveToTrash:
             guard let selected, selected.menu.contains(.delete) else { return false }
-            pendingDelete = selected.id
+            actions.delete(selected.id)
         case .search:
             focusSearch()
         }

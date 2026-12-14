@@ -39,18 +39,28 @@ extension LocalStore: HistorySettingsStore {}
     /// True after a shorter choice was refused because the library is not open.
     private var needsLibrary = false
     private var deletion = DictationDeletion.finished
+    /// The last Move to Trash from the pane, while its Undo is offered (add-trash-everywhere D8).
+    private var moved: DictationTrashResult?
 
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let deleteAllDictations: @MainActor () async -> DictationDeletion
+    /// Move to Trash.
+    @ObservationIgnored private let trashAllDictations: @MainActor () async -> DictationsTrashOutcome
+    /// Undo of a Move to Trash: true when they came back.
+    @ObservationIgnored private let undoTrash: @MainActor (String) async -> Bool
 
     init(
         settings: DictationHistorySettings, now: @escaping @MainActor () -> Date = { Date() },
-        deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished }
+        deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished },
+        trashAll: @escaping @MainActor () async -> DictationsTrashOutcome = { .nothing },
+        undoTrash: @escaping @MainActor (String) async -> Bool = { _ in true }
     ) {
         self.settings = settings
         self.now = now
         self.deleteAllDictations = deleteAll
+        self.trashAllDictations = trashAll
+        self.undoTrash = undoTrash
     }
 
     /// The section as the pane draws it: a held choice shows in its picker while its question is open.
@@ -61,7 +71,7 @@ extension LocalStore: HistorySettingsStore {}
         return PrivacySettingsViewState.History(
             keep: keep.rawValue, audio: audio.rawValue, audioChoices: choices.map(\.rawValue),
             confirmation: pending?.question, canDeleteAll: store != nil, deletion: deletion,
-            needsLibrary: needsLibrary)
+            needsLibrary: needsLibrary, movedToTrash: moved?.count)
     }
 
     var showFineness: Bool { settings.showFineness }
@@ -177,9 +187,33 @@ extension LocalStore: HistorySettingsStore {}
         pending = nil
     }
 
-    /// Delete All Dictations, after the pane's confirmation.
+    /// Delete All Dictations, Move to Trash (the confirmation's default; add-trash-everywhere D8).
+    func trashAll() async {
+        guard store != nil else { return }
+        switch await trashAllDictations() {
+        case .moved(let result):
+            deletion = .finished
+            moved = result
+        case .nothing:
+            deletion = .finished
+            moved = nil
+        case .failed:
+            deletion = .failed
+            moved = nil
+        }
+    }
+
+    /// The pane's Undo after Move to Trash: puts them back. When nothing came back the line and its Undo stay.
+    func undoTrashAll() async {
+        guard let pending = moved else { return }
+        moved = nil
+        if !(await undoTrash(pending.changeSetID)) { moved = pending }
+    }
+
+    /// Delete All Dictations, Erase Immediately, after the pane's confirmation.
     func deleteAll() async {
         guard store != nil else { return }
+        moved = nil
         deletion = await deleteAllDictations()
     }
 

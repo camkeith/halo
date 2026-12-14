@@ -100,7 +100,7 @@ import Testing
                     personal?.checker.answers(for: words, language: language) ?? CommonWords()
                 },
                 learnFromCorrections: { personal?.learn.on ?? true },
-                personalization: { personal?.store }),
+                personalization: { personal?.store }, movedToTrash: movedToTrash),
             cleanup: cleanup)
         await model.attach(store)
         if showsDetail { model.detailShown(model.selection) }
@@ -328,17 +328,47 @@ import Testing
         #expect(model.state.selection == newer)
     }
 
-    @Test func deleteRemovesTheRowAndItsAudio() async throws {
+    /// add-trash-everywhere D2: Delete moves the dictation to Trash with its audio and reports it to the window.
+    @Test func deleteMovesTheRowToTrashWithItsAudio() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let keep = DictationHistory.key(try await dictate(fixture.store, "keep this", minutesAgo: 10))
         let gone = DictationHistory.key(try await dictate(fixture.store, "delete this", minutesAgo: 5))
-        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        final class Reports { var results: [DictationTrashResult] = [] }
+        let reported = Reports()
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber) {
+            reported.results.append($0)
+        }
         #expect(fixture.audioFiles().count == 2)
         await model.delete(id: gone)
         #expect(model.state.orderedIDs == [keep])
-        #expect(fixture.audioFiles().count == 1)
-        #expect(try await fixture.store.dictation(id: gone) == nil)
+        #expect(fixture.audioFiles().count == 2)
+        #expect(try await fixture.store.dictation(id: gone) != nil)
+        #expect(try await fixture.store.trashRows().map(\.id) == [gone])
+        #expect(reported.results.map(\.count) == [1])
+        _ = try await fixture.store.undoChangeSet(id: try #require(reported.results.first).changeSetID, at: Date())
+        await model.reload()
+        #expect(model.state.orderedIDs == [gone, keep])
+    }
+
+    /// add-trash-everywhere D8: Delete All Dictations moves every dictation to Trash, and Undo brings them back.
+    @Test func trashAllAndItsUndo() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let first = DictationHistory.key(try await dictate(fixture.store, "first", minutesAgo: 10))
+        let second = DictationHistory.key(try await dictate(fixture.store, "second", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber)
+        let outcome = await model.trashAll()
+        guard case .moved(let result) = outcome else {
+            Issue.record("expected moved, got \(outcome)")
+            return
+        }
+        #expect(result.count == 2)
+        #expect(model.state.orderedIDs.isEmpty)
+        #expect(fixture.audioFiles().count == 2)
+        #expect(await model.trashAll() == .nothing)
+        #expect(await model.undoTrash(changeSetID: result.changeSetID))
+        #expect(model.state.orderedIDs == [second, first])
     }
 
     @Test func undoAIEditShowsTheRawTextAndFollowsPasteLast() async throws {
@@ -1270,6 +1300,15 @@ final class FailingList: DictationsStore {
     func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> {
         try await store.deleteAllDictations(onCommit: onCommit)
     }
+    func trashDictations(ids: [String], at time: Date) async throws -> DictationTrashResult? {
+        try await store.trashDictations(ids: ids, at: time)
+    }
+    func trashAllDictations(at time: Date) async throws -> DictationTrashResult? {
+        try await store.trashAllDictations(at: time)
+    }
+    func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
+        try await store.undoChangeSet(id: id, at: time)
+    }
 }
 
 /// The library with gated reads, so a test can act while a play reads audio or a Copy reads the record.
@@ -1345,6 +1384,15 @@ final class GatedReads: DictationsStore {
     func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> {
         try await store.deleteAllDictations(onCommit: onCommit)
     }
+    func trashDictations(ids: [String], at time: Date) async throws -> DictationTrashResult? {
+        try await store.trashDictations(ids: ids, at: time)
+    }
+    func trashAllDictations(at time: Date) async throws -> DictationTrashResult? {
+        try await store.trashAllDictations(at: time)
+    }
+    func undoChangeSet(id: String, at time: Date) async throws -> UndoResult {
+        try await store.undoChangeSet(id: id, at: time)
+    }
 }
 
 /// The library, except that deletes fail.
@@ -1388,6 +1436,9 @@ struct FailingStore: DictationsStore {
     }
     func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws { throw Failure() }
     func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> { throw Failure() }
+    func trashDictations(ids: [String], at time: Date) async throws -> DictationTrashResult? { throw Failure() }
+    func trashAllDictations(at time: Date) async throws -> DictationTrashResult? { throw Failure() }
+    func undoChangeSet(id: String, at time: Date) async throws -> UndoResult { throw Failure() }
 }
 
 /// Holds callers until opened.

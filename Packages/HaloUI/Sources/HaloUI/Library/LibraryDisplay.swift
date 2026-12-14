@@ -18,7 +18,7 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     ) {
         itemID = id
         self.kind = kind
-        self.title = title
+        self.title = title.isEmpty && kind == .dictation ? DictationsCopy.audioOnly : title
         trashedDate = LibraryFormat.numericDate(trashedAt, calendar: calendar)
         let remaining = eraseAt.timeIntervalSince(now)
         if remaining < 24 * 3600 {
@@ -33,7 +33,7 @@ public struct TrashRowState: Equatable, Sendable, Identifiable {
     public var trashedText: String { "Trashed " + trashedDate }
 
     public var accessibilityLabel: String {
-        "\(title), \(kind.title), \(trashedText), \(erasedText)"
+        "\(title), \(kind.singular), \(trashedText), \(erasedText)"
     }
 }
 
@@ -294,7 +294,7 @@ public struct EmptyStateCopy: Equatable, Sendable {
                 title: "No notes yet", sentence: "Notes you write stay on this Mac, encrypted, with their history.",
                 action: .newNote)
         case .trash:
-            let kinds = [ItemKind.note, .meeting].filter(registry.visibleKinds.contains)
+            let kinds = [ItemKind.note, .meeting, .chat, .dictation].filter(registry.visibleKinds.contains)
             let names = kinds.isEmpty ? "Notes" : list(kinds.map(\.plural))
             return EmptyStateCopy(
                 title: "Trash is empty",

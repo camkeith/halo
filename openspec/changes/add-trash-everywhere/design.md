@@ -69,6 +69,17 @@ The owner decision "learned words are removed when the owner deletes the dictati
 
 No new log line. Trash titles are previews and are never logged; the library's existing `library write failed reason=` and `history delete failed reason=` cover failures. The Privacy Policy states that a deleted dictation stays in Trash, encrypted, for 30 days or until its Keep dictations window ends, whichever is first, that Put Back restores it with its audio, and what Delete Immediately, Delete Now, Empty Trash and Erase Immediately do.
 
+### D13. Choices made while building
+
+- A dictation trashed before it was transcribed has no words; its Trash row says "Audio only", as the lists do, and Delete Now asks "Delete this dictation now?" instead of quoting a title.
+- Show Trash stays in the Command-K palette in the shipping build: Trash ships, so the command can always act, even when Trash is empty and its sidebar row is hidden.
+- Restore, Delete Now and Move to Trash take kind-prefixed row ids (`dictation:<id>`), the same shapes the meeting composite uses (see Integration).
+- File › Move to Trash and Delete Immediately… act on the shown note or dictation, else the Dictations list's selection on its Timeline (`LibraryWindowModel.Host.dictationsSelection`), else the selected rows of the collection; nothing in Trash, where Put Back and Delete Now are the commands.
+- Any write that moves, puts back or erases dictations from the main window, and any Undo or Redo there, tells dictation history (`Host.dictationsChanged`, a `reloaded` event), so the Dictations list reads its rows again. A reload that no longer lists the dictation being replayed stops the replay, so audio never keeps playing from memory after it left Dictations.
+- The notice keeps its change sets even when the window has no undo manager, so its Undo always reverts.
+- Settings' Undo after Delete All keeps its line when the revert brings nothing back, so it can be tried again; a failed Move to Trash shows the existing failure line.
+- Edit › Undo and Redo after a Move to Trash in the Dictations section are the window's (the section lives in the main window), registered by `LibraryWindowModel.dictationsMovedToTrash`.
+
 ## Integration with in-flight changes
 
 - `add-meeting-capture` (#49, `codex/meeting-capture-resume`) adds `meeting.trashed_at`, `TrashRow.kind` (default `.note`), `deleteTrashedItem(id:kind:)`, `TrashRowState.itemID` with a kind-prefixed `id`, `LibraryTrashItem.kind`, `LibraryAlert.deleteNow(rowID:)` and `selectedTrashIDs`. This change adds the same names and shapes for dictations, so the merge keeps one copy of each and unions the `trashRows()` SQL. Its Restore becomes Put Back.
@@ -81,4 +92,5 @@ No new log line. Trash titles are previews and are never logged; the library's e
 
 - A trashed dictation still uses disk until the purge. Mitigation: retention expiry still applies; Empty Trash and Delete Now are one click away; Trash says when each item goes.
 - Owners used to immediate delete may expect space back at once. Mitigation: the Privacy Policy and the Delete All confirmation say so; Erase Immediately exists.
-- Undo notice and Edit › Undo racing. Mitigation: both revert the same change set, and `undoChangeSet` of an already-undone set writes nothing.
+- Undo notice and Edit › Undo racing. Mitigation: the notice's Undo removes the Edit › Undo registration before it reverts, and Edit › Undo clears the notice, so only one of them runs; a later revert of the same set keeps the newer value (compare-and-swap) and says so.
+- `docs/research/14-second-brain.md` still says a deleted meeting's audio is shredded at once. The synthesis wins and is amended here; the research report is kept as written.

@@ -22,7 +22,10 @@ import Testing
         let shipping = LibrarySectionRegistry.shipping
         // Ask ships with add-ask, Meetings with add-meeting-capture, and Notes with its library group (add-notes-editor
         // D18). Trash is in the library group, with no digit, and the live sidebar shows it only while it holds something.
+        // Dictations can move to Trash (add-trash-everywhere).
         #expect(shipping.visibleSections == [.home, .ask, .notes, .meetings, .dictations, .folders, .tags, .trash])
+        #expect(shipping.showsTrashActions)
+        #expect(shipping.showsMoveToTrash)
         #expect(shipping.primaryShortcutDigit(for: .home) == 1)
         #expect(shipping.primaryShortcutDigit(for: .ask) == 2)
         #expect(shipping.primaryShortcutDigit(for: .notes) == 3)

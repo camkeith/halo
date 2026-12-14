@@ -1,5 +1,10 @@
 import SwiftUI
 
+/// Chats and dictations say Put Back. Notes and meetings say Restore.
+private func trashRestoreTitle(_ rows: [TrashRowState]) -> String {
+    rows.allSatisfy { $0.kind == .chat || $0.kind == .dictation } ? "Put Back" : "Restore"
+}
+
 /// Trash: newest trash first, the title over the kind, "Trashed <date>" and when Halo erases the item. A meeting keeps
 /// its audio in Trash and Restore returns it (add-meeting-capture D6).
 /// Restore, Delete Now… and Empty Trash… from the context menu; Restore and Empty Trash… from the toolbar; Delete
@@ -31,7 +36,7 @@ struct TrashView: View {
             .contextMenu(forSelectionType: String.self) { ids in
                 let rows = state.restorableTrashRows(in: ids)
                 if !rows.isEmpty {
-                    Button(rows.first?.kind == .chat ? "Put Back" : "Restore") { actions.restore(rows.map(\.id)) }
+                    Button(trashRestoreTitle(rows)) { actions.restore(rows.map(\.id)) }
                 }
                 if rows.count == 1, let row = rows.first {
                     Button("Delete Now…") { state.alert = .deleteNow(id: row.itemID, kind: row.kind) }
@@ -56,7 +61,7 @@ struct TrashView: View {
     }
 }
 
-/// Trash's toolbar actions: Restore acts on the selection; Empty Trash… on everything, as a text button as in Finder,
+/// Trash's toolbar actions: Put Back acts on the selection; Empty Trash… on everything, as a text button as in Finder,
 /// so it never sits as a second trash glyph beside another. Delete Now… is in the row menu and on the Delete key.
 struct TrashToolbar: ToolbarContent {
     @Binding var state: LibraryWindowState
@@ -64,7 +69,7 @@ struct TrashToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         let rows = state.restorableTrashRows(in: state.selection)
-        let restoreTitle = rows.first?.kind == .chat ? "Put Back" : "Restore"
+        let restoreTitle = trashRestoreTitle(rows)
         ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 actions.restore(rows.map(\.id))

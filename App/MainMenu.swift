@@ -182,6 +182,7 @@ enum MainMenu {
             ])
     }
 
+    /// Open Quickly and New Folder only with Notes. Move to Trash covers notes, chats and dictations.
     private static func fileMenu(registry: LibrarySectionRegistry) -> NSMenu {
         var items: [NSMenuItem] = []
         if registry.showsNoteActions {
