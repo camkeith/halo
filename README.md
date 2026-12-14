@@ -296,9 +296,10 @@ Other targets:
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
 | `make design-contrast-check` | the contrast checker's own fixture tests (`Scripts/design-contrast/test_check.py`), no app needed; CI runs it |
 | `make personalization-eval-data` | opt-in: download and prepare the Earnings-22 dev split for the term-recall harness (needs `uv`; never in CI) |
+| `make release-local` | lead only: build Release, sign it with Developer ID, notarize and staple the app and a DMG in `build/release-local/` (needs `TEAM_ID`, `SIGN_IDENTITY` and `NOTARY_PROFILE`; publishes nothing) |
 | `make clean` | remove `build/` |
 
-Release builds, signing, notarization and the DMG are planned (`add-release-pipeline`). Debug builds are signed with the local identity once `make dev-signing` has run; every other build is signed ad hoc until `add-release-pipeline` adds Developer ID signing.
+The release pipeline (`add-release-pipeline`: Sparkle updates, publishing) is planned. `make release-local` signs a Release build with Developer ID and notarizes and staples it and a DMG on this Mac, without publishing anything. Debug builds are signed with the local identity once `make dev-signing` has run; `make build` signs every other build ad hoc.
 
 ## Benchmarks
 
