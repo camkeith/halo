@@ -477,9 +477,9 @@ import Testing
         let menu = Self.menu(Dictation(speech: Self.ultraReady))
         var starts = 0
         menu.actions = StatusItemController.Actions(
-            start: { starts += 1 }, stop: {}, togglePause: {}, pasteLast: {}, copyLast: {})
+            start: { starts += 1 }, stop: {}, togglePause: {}, pasteLast: {}, copyLast: { false })
         let layout = StatusItemController.Layout.make(attention: false, onboardingComplete: true)
-        let content = Content.make(Dictation(speech: Self.ultraReady), now: Self.now)
+        let content = Content.make(Dictation(speech: Self.ultraReady))
 
         menu.chord = nil
         menu.subtitle = "VoiceOver uses\nControl and Option"
@@ -503,7 +503,8 @@ import Testing
         #expect(idle.dictationItem.keyEquivalentModifierMask == [.control, .option])
         let listening = Self.menu(
             Dictation(state: .listening(.toggle, sessionID: Self.session)), shortcuts: .fixed(menuKeys: keys))
-        #expect(listening.dictationItem.title == "Stop Dictation")
+        // A running dictation's lead item is Insert Now (improve-notch-island D21), on the same Toggle chord.
+        #expect(listening.dictationItem.title == DialCatalog.menuTitle(.insert))
         #expect(listening.dictationItem.keyEquivalent == "d")
         keys[.toggleDictation] = nil
         #expect(Self.menu(Dictation(), shortcuts: .fixed(menuKeys: keys)).dictationItem.keyEquivalent == "")

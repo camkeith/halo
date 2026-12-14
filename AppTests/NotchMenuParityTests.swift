@@ -122,7 +122,9 @@ import Testing
                 #expect(item.keyEquivalent == idle.pasteItem.keyEquivalent)
                 #expect(item.keyEquivalentModifierMask == [.control, .command, .option])
             case .cancel:
-                #expect(item.keyEquivalent.isEmpty, "Esc is a session key, never a menu key equivalent")
+                // Menus list their shortcuts (add-onboarding-shortcuts D13); Esc also stays a session key.
+                #expect(item.keyEquivalent == KeyChord.escape)
+                #expect(item.keyEquivalentModifierMask == [])
             case .microphone:
                 #expect(item.keyEquivalent.isEmpty)
                 #expect(item.submenu?.title == "Microphone")
