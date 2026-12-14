@@ -108,6 +108,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // below; with it the pane's ground runs under the toolbar and the tabs sit on glass (measured 2026-12-04).
         window.titlebarAppearsTransparent = true
         window.contentViewController = tabs
+        // VoiceOver, the Window menu and Mission Control name the window by the selected pane; the tabs keep it current.
         window.title = tabs.selection.label ?? ""
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
@@ -117,9 +118,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private static func item(_ view: some View, label: String, symbol: String, size: NSSize) -> NSTabViewItem {
         let hosting = NSHostingController(rootView: view)
-        // The tab view controller passes the selected pane's title up to the window, which names it for VoiceOver and
-        // the Window menu.
-        hosting.title = label
         // The window keeps its token size: the tab view controller would otherwise resize it to SwiftUI's fit.
         hosting.sizingOptions = []
         hosting.preferredContentSize = size
