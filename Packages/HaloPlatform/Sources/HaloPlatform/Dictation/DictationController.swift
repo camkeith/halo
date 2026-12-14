@@ -448,6 +448,8 @@ public struct InputEnvironment: Sendable, Equatable {
         let open = Mutex(true)
     }
     @ObservationIgnored private var pendingPastes: [UUID: (session: UUID?, permit: PastePermit)] = [:]
+    /// Pastes that have not finished; tests read it.
+    var pendingPasteCount: Int { pendingPastes.count }
     @ObservationIgnored private var shownOutcome: DictationState?
     @ObservationIgnored private var outcomeTimer: Task<Void, Never>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -674,7 +676,10 @@ public struct InputEnvironment: Sendable, Equatable {
         if let composer = inProcessTarget?() {
             insertionTail = Task { [weak self] in
                 await previous?.value
-                guard let current = self?.inProcessTarget?(), current.id == composer.id else { return }
+                guard let self else { return }
+                defer { pendingPastes[id] = nil }
+                guard permit.open.withLock({ $0 }), let current = inProcessTarget?(), current.id == composer.id
+                else { return }
                 _ = current.insert(text)
             }
             return

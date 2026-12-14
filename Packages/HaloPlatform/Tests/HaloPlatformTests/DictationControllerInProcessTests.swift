@@ -1,6 +1,7 @@
 import Foundation
-import HaloPlatform
 import Testing
+
+@testable import HaloPlatform
 
 /// Dictation into Halo's own field, the Ask composer (add-ask D13), through `DictationController` with fakes for every
 /// seam: the provider is consulted before every target read, and an in-process session never touches the clipboard,
@@ -228,6 +229,29 @@ struct DictationControllerInProcessTests {
         #expect(composer.words == ["hello there"])
         #expect(rig.ax.targetReads == 1)
         #expect(rig.world.snapshot.value.value == "Hi hello there")
+    }
+
+    /// Paste Last into the composer waits behind an insertion still running; deleting the dictation meanwhile revokes
+    /// the words, as it does for another app's field.
+    @Test func deletingTheDictationRevokesAPasteLastQueuedForTheComposer() async throws {
+        controller.startListening()
+        await dictate()
+        try #require(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        let session = try #require(controller.lastTranscript?.sessionID)
+        composer.focused = false
+        rig.ax.hold()
+        defer { rig.ax.release() }
+        controller.pasteLast()
+        try #require(await eventually { rig.ax.targetReads == 1 })
+
+        composer.focused = true
+        controller.pasteLast()
+        #expect(controller.pendingPasteCount == 2)
+        controller.forgetDictations([session])
+        rig.ax.release()
+        #expect(await eventually { controller.pendingPasteCount == 0 })
+        #expect(composer.words == ["hello there"])
+        #expect(rig.world.snapshot.value.value == "Hi ")
     }
 
     @Test func noProviderTargetRunsTheSystemPath() async {
