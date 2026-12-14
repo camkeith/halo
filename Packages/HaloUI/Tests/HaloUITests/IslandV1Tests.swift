@@ -36,6 +36,22 @@ enum IslandFixtures {
         #expect(failedRetry.highPriority)
     }
 
+    /// QA F3: a held dictation was neither typed nor copied, so the island never says "Couldn't type into" or
+    /// "copied instead" for it, and a password field offers no Paste.
+    @Test(arguments: IslandHold.allCases)
+    func aHeldDictationSaysWhyAndNeverClaimsACopy(hold: IslandHold) {
+        var machine = listening()
+        _ = machine.handle(.release(over150ms: true))
+        let step = machine.handle(.held(hold))
+        #expect(step.capture == .fault(.held(hold)))
+        #expect(step.announcement == hold.notice.message)
+        #expect(step.highPriority)
+        #expect(!(step.announcement ?? "").localizedCaseInsensitiveContains("copied"))
+        #expect(!hold.title.localizedCaseInsensitiveContains("copied"))
+        #expect(hold.offersPaste == (hold != .secureField))
+        #expect(machine.handle(.noticeEnded).capture == .rest)
+    }
+
     @Test func captureRows() {
         expect(.listening, 56, .morph) {
             $0.handle(.hotkey(modelCold: false, microphoneReady: true, accessibilityTrusted: true, appName: "Slack"))

@@ -13,6 +13,8 @@ public indirect enum Route: Sendable, Equatable {
     case paste(keyCode: CGKeyCode)
     /// Post the text as Unicode key events.
     case typing
+    /// Halo's own window: the text view's own insertion on the main actor, never AX or keys (`OwnWindowText`).
+    case ownWindow
 
     public var code: String {
         switch self {
@@ -21,6 +23,7 @@ public indirect enum Route: Sendable, Equatable {
         case .axWrite: "axWrite"
         case .paste: "paste"
         case .typing: "typing"
+        case .ownWindow: "ownWindow"
         }
     }
 }

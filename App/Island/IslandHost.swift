@@ -426,11 +426,21 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
                 return
             }
             post(step)
-        case .copiedInstead(_, let appName), .notInserted(_, let appName):
+        case .notInserted(.focusChanged, _): driveHold(.focusChanged)
+        case .notInserted(.pausedTooLong, _): driveHold(.pausedTooLong)
+        case .notInserted(.interrupted, _): driveHold(.interrupted)
+        case .notInserted(.secureField, _): driveHold(.secureField)
+        case .copiedInstead(_, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
             post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
         }
         armNotice()
+    }
+
+    /// A dictation held for Paste Last: nothing was typed or copied, so it is not "Couldn't type into".
+    private func driveHold(_ hold: IslandHold) {
+        guard machine.capture != .fault(.held(hold)) else { return }
+        post(machine.handle(.held(hold)))
     }
 
     private func post(_ step: IslandStep) {
@@ -560,6 +570,10 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .pasteboardRejected:
             return Notice(
                 kind: .couldNotType, title: "Couldn't write to the clipboard.", action: "Paste", effect: .paste)
+        case .held(let hold):
+            return Notice(
+                kind: .couldNotType, title: hold.title, action: hold.offersPaste ? "Paste" : "OK",
+                effect: hold.offersPaste ? .paste : .dismiss)
         case .noField:
             let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
             let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
