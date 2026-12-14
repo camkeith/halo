@@ -307,4 +307,5 @@ Implementation run 1 (2026-12-13, Part A). No lead answer to open questions 2, 5
 
 ## Snapshot review
 
-(Filled during implementation.)
+- Run 2 (2026-12-13): `make snapshots` waited in the machine-wide GUI slot behind a dozen other worktrees' snapshot runs and did not get it, so the nine `dictations-player-*` entries (`dictations-player-sticky` added this run) are still not rendered as whole windows. Instead, the hosted detail was rendered offscreen (`cacheDisplay`, light and dark, not committed) at rest and scrolled 700 points: at rest the row sits between the header and the text; scrolled, it holds at the top of the column on the `ground` token and the text passes under it with no band, stroke or shadow; the played contour is ink, the unplayed contour ink-3, nothing is gold, and "0:40 / 2:00" and "1×" are not truncated. Still to review in the real snapshots: the toolbar band above the stuck row, the speed popover and the 3 s and 45 minute contours.
+- Seen in passing, not this change's: the detail header shows "02:02 PM" because `LibraryFormat.time` uses `.hour(.twoDigits(amPM:))`; the CLOCK TIMES rule wants "2:02 PM". Left for the library views' owner.
