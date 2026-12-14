@@ -180,7 +180,6 @@ struct LibraryTimelineView: View {
                     }
                 }
             }
-            await viewport.waitForList(of: rail)
             guard !Task.isCancelled else { return }
             // `.top` puts the row under the pinned day, which covers the band below the Lens bar (D7).
             if let restore { viewport.place(restore, underPinnedBandIn: rail) }
@@ -434,13 +433,6 @@ private struct RailFilter: Equatable {
         return (scrollView, table)
     }
 
-    /// Waits up to 200 ms for the list's scroll view and rows: macOS 27 hands them over after the opening scroll.
-    func waitForList(of rail: TimelineRail) async {
-        for _ in 0..<50 where list(for: rail) == nil && !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(4))
-        }
-    }
-
     /// The top of the readable area in the table: the clip's top under the top inset.
     private static func readableTop(_ scrollView: NSScrollView) -> CGFloat {
         scrollView.contentView.bounds.minY + scrollView.contentInsets.top
@@ -572,7 +564,8 @@ private struct ScrollViewLocator: NSViewRepresentable {
             var views = content.subviews
             while let view = views.popLast() {
                 if let scrollView = view as? NSScrollView, scrollView.documentView is NSTableView,
-                    scrollView.convert(scrollView.bounds, to: nil).intersection(frame).height >= frame.height - 1
+                    // Both sides: the sidebar's list is as tall and touches this frame's leading edge.
+                    scrollView.convert(scrollView.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(frame)
                 {
                     found(scrollView)
                     return
