@@ -627,6 +627,12 @@ struct IslandFullScreenState {
         return selector.surface(pointerMetrics: pointer, builtInMetrics: builtIn, clamshell: false)
     }
 
+    /// Whether this Mac can show the island at all, for Settings' Notch rows (QA F15).
+    static func islandAvailable() -> Bool {
+        SurfaceSelector.islandAvailable(
+            modelIdentifier: modelIdentifier(), builtInMetrics: builtInScreen().flatMap { NotchMetrics.live($0) })
+    }
+
     /// The notched built-in screen, unless it mirrors another display (mirroring goes to the bar, D3).
     private static func builtInScreen() -> NSScreen? {
         NSScreen.screens.first { screen in

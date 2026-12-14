@@ -92,6 +92,8 @@ enum FloatingBarStateMap {
     private let dictation: DictationController
     private let displays: () -> [FloatingBarPanel.Display]
     private let pointer: () -> CGPoint
+    /// The recorded pause chord ("⌃⇧Space"), named in the Pause tag; nil when none is recorded.
+    private let pauseShortcut: @MainActor () -> String?
     /// The notices' owner: it hands the bar the notice posted for it and runs its action (D16).
     private let notices: NoticeCenter
     /// The presentation `NoticeCenter` shows on the bar, nil when none.
@@ -106,18 +108,22 @@ enum FloatingBarStateMap {
     private var hide = FloatingBarHide()
     private var panel: FloatingBarPanel?
     private var writingTask: Task<Void, Never>?
+    /// Syncs once when a running timer reaches an hour, so the bar widens for h:mm:ss.
+    private var hourTask: Task<Void, Never>?
     nonisolated(unsafe) private var reduceMotionObserver: NSObjectProtocol?
     nonisolated(unsafe) private var displayObserver: NSObjectProtocol?
 
     init(
         dictation: DictationController, notices: NoticeCenter,
         displays: @escaping () -> [FloatingBarPanel.Display] = { FloatingBarPanel.Display.live() },
-        pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }
+        pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation },
+        pauseShortcut: @escaping @MainActor () -> String? = { nil }
     ) {
         self.dictation = dictation
         self.notices = notices
         self.displays = displays
         self.pointer = pointer
+        self.pauseShortcut = pauseShortcut
         reduceMotionObserver = NotificationCenter.default.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: NSWorkspace.shared, queue: .main
@@ -203,6 +209,7 @@ enum FloatingBarStateMap {
             writingTask?.cancel()
             writingTask = nil
         }
+        scheduleHourCheck()
         let suppressed = hide.note(session: FloatingBarStateMap.sessionID(state))
         let showHiddenNotice = presentation.isUserHidden && model.notice != nil
         if suppressed && !showHiddenNotice {
@@ -218,8 +225,24 @@ enum FloatingBarStateMap {
         model = .hidden
         writingTask?.cancel()
         writingTask = nil
+        hourTask?.cancel()
+        hourTask = nil
         panel?.orderOutImmediately()
         panel?.update(model: .hidden, level: { FloatingBarMotion.loudnessFloorDBFS }, pause: {}, hide: {}, open: {})
+    }
+
+    /// A listening bar's timer turns h:mm:ss at an hour; one sync then widens the bar (DESIGN.md state table).
+    private func scheduleHourCheck() {
+        hourTask?.cancel()
+        hourTask = nil
+        guard case .listening = model.kind, model.frozenElapsed == nil else { return }
+        let remaining = FloatingBarFrame.hour - model.elapsed(at: Date())
+        guard remaining > 0 else { return }
+        hourTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(remaining + 0.05))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { self?.sync() }
+        }
     }
 
     private func scheduleWritingCheck() {
@@ -255,7 +278,7 @@ enum FloatingBarStateMap {
                     self.presentation.allowsNotice(notice)
                 else { return }
                 self.notices.actOnCard(notice, presentationID: presentationID, surface: .floatingBar)
-            })
+            }, pauseShortcut: pauseShortcut())
         panel.place(model: model, usableFrame: usableFrame(forNotice: model.notice != nil))
         if !panel.isVisible || panel.isDismissing {
             panel.present(reduceMotion: model.reduceMotion, interactive: !model.markOnly)
@@ -370,23 +393,26 @@ enum FloatingBarStateMap {
         animationBehavior = .none
         acceptsMouseMovedEvents = true
         sharingType = .none
+        // Halo stays inactive while you dictate into another app, so the controls' tags need this to show.
+        allowsToolTipsWhenApplicationIsInactive = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentView = hosting
     }
 
     func update(
         model: FloatingBarModel, level: @escaping @MainActor () -> Double, pause: @escaping () -> Void,
-        hide: @escaping () -> Void, open: @escaping () -> Void
+        hide: @escaping () -> Void, open: @escaping () -> Void, pauseShortcut: String? = nil
     ) {
         #if DEBUG
             noticeAction = model.notice?.action == nil ? nil : open
         #endif
-        hosting.rootView = FloatingBarView(model: model, level: level, pause: pause, hide: hide, open: open)
+        hosting.rootView = FloatingBarView(
+            model: model, level: level, pause: pause, hide: hide, open: open, pauseShortcut: pauseShortcut)
     }
 
     /// Fits the bar on its selected display. Repeated samples at the same frame do not move it.
     func place(model: FloatingBarModel, usableFrame: CGRect) {
-        let bar = FloatingBarFrame.frame(usable: usableFrame, size: model.size, avoiding: nil)
+        let bar = FloatingBarFrame.frame(usable: usableFrame, size: model.size(at: Date()), avoiding: nil)
         let frame = FloatingBarFrame.panelFrame(around: bar)
         guard frame != placedFrame || !isVisible else { return }
         placedFrame = frame

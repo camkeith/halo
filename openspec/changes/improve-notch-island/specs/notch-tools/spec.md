@@ -236,6 +236,17 @@ Settings › Dictation › Notch SHALL contain Show Halo in, Hide While Presenti
 - **WHEN** the user sets Open the notch to On click
 - **THEN** a 300 ms hover over the housing shows Aware but no dial, and a click opens the dial
 
+### Requirement: Notch rows only where they act
+No Notch row SHALL be shown where it can do nothing. While Show Halo in is Floating bar, only Show Halo in and Hide While Presenting SHALL show. On a Mac that cannot show the island (no notched built-in display, a mirrored one, or a `systemIslandModels` Mac), the section SHALL be titled Presenting and hold only Hide While Presenting, whose footer says screen sharing can capture the floating bar.
+
+#### Scenario: Floating bar chosen
+- **WHEN** Show Halo in is Floating bar
+- **THEN** the section shows Show Halo in and Hide While Presenting, and no Open the notch, Trackpad feedback, latency, last dictation or recent dictations row
+
+#### Scenario: Mac without the island
+- **WHEN** the Mac has no notched built-in display the island can use
+- **THEN** Settings › Dictation shows a Presenting section with only Hide While Presenting
+
 ### Requirement: One-time presenting hint
 The first time the dial opens, its meta row SHALL read "Presenting? <chord> hides Halo" with the bound Hide While Presenting chord, once ever; later opens SHALL show the normal meta row.
 

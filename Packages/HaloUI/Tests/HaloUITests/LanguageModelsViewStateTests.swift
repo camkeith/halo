@@ -250,7 +250,7 @@ import Testing
         let cases: [(I.DownloadFailure, String)] = [
             (.offline, "Halo is Offline. Turn off Offline in Settings > Privacy to download. 1.3 GB of 3.1 GB kept."),
             (.network, "Couldn't reach Hugging Face. 1.3 GB of 3.1 GB kept."),
-            (.checksum, "A file didn't match its SHA-256, so Halo deleted it. 1.3 GB of 3.1 GB kept."),
+            (.checksum, "A file didn't match its SHA-256. Resume downloads it again. 1.3 GB of 3.1 GB kept."),
             (.diskFull, "The disk filled up. 1.3 GB of 3.1 GB kept."),
         ]
         for (failure, sentence) in cases {
@@ -417,16 +417,17 @@ import Testing
 
     // MARK: Best for this Mac
 
-    private func ranked(_ models: [I.Model], best: String, alternatives: [String], more: Int = 0, stale: Bool = false)
-        -> S
-    {
+    private func ranked(
+        _ models: [I.Model], best: String, alternatives: [String], more: Int = 0, stale: Bool = false,
+        locale: Locale = Locale(identifier: "en_US")
+    ) -> S {
         let ranking = I.Ranking(
             best: best, alternatives: alternatives, moreCount: more, slowerThanTarget: false,
             labRunDate: labDate, stale: stale)
         return S.make(
             I(
                 offerEnabled: true, memory: .budget(Self.devBudget), models: models, pickID: best,
-                ranking: ranking))
+                ranking: ranking, locale: locale))
     }
 
     @Test func bestCollapsesWhenItIsTheMainModel() {
@@ -458,15 +459,20 @@ import Testing
         #expect(row?.evidence == "6.0 GB · Ask 9/11 lab · notes 0.83 lab · 2.1 s per answer est.")
         #expect(row?.installState == nil)
         #expect(row?.canDownload == true)
-        #expect(state.best?.labLine == "Tested in Halo's lab · lab run 6 Dec 2026")
+        #expect(state.best?.labLine == "Tested in Halo's lab · lab run Dec 6, 2026")
         #expect(state.best?.moreLine == nil)
+        // The lab date follows the Mac's locale, never a fixed pattern.
+        let british = ranked(models, best: mid, alternatives: [], locale: Locale(identifier: "en_GB"))
+        #expect(british.best?.labLine == "Tested in Halo's lab · lab run 6 Dec 2026")
     }
 
     @Test func staleLabLineHasNoUpdateInstruction() {
         var models = three(small: .ready)
         models[0].main = true
         let state = ranked(models, best: mid, alternatives: [], stale: true)
-        #expect(state.best?.labLine == "Lab results from 6 Dec 2026.")
+        #expect(state.best?.labLine == "Lab results from Dec 6, 2026.")
+        let british = ranked(models, best: mid, alternatives: [], stale: true, locale: Locale(identifier: "en_GB"))
+        #expect(british.best?.labLine == "Lab results from 6 Dec 2026.")
         #expect(!(state.best?.labLine.lowercased().contains("update") ?? true))
     }
 

@@ -65,7 +65,7 @@ On insertion the mark SHALL fill the lower lobe and turn 180 degrees in 240 ms, 
 - **THEN** the lower lobe fills, the mark turns once, "0.38 s" appears in ink-2, and the wings land with no notice
 
 ### Requirement: One trailing reading during capture
-During capture the trailing wing SHALL show one reading, and SHALL stay empty until the focused-field read returns (a read that times out leaves it empty until the timer): the destination glyph (`character.cursor.ibeam` into a field, `tray.and.arrow.down` when saving to Dictations) for the first 5 s, then the `mm:ss` timer in ink-2; after 2.5 s of digital silence `mic.slash`; while paused, the frozen timer.
+During capture the trailing wing SHALL show one reading, and SHALL stay empty until the focused-field read returns (a read that times out leaves it empty until the timer): the destination glyph (`character.cursor.ibeam` into a field, `tray.and.arrow.down` when saving to Dictations) for the first 5 s, then the `mm:ss` timer in ink-2 (`h:mm:ss` from an hour, which fits the capturing wing); after 2.5 s of digital silence `mic.slash`; while paused, the frozen timer.
 
 #### Scenario: No text field
 - **WHEN** a dictation starts with no focused text field and history on
@@ -90,6 +90,17 @@ The first wing frame SHALL appear within two display frames of the dictation key
 #### Scenario: Hotkey while the dial is open
 - **WHEN** the user presses the dictation key with the dial open and the pointer outside it
 - **THEN** the leading mark switches to Warming or Listening on the first frame and the body retracts to the 299 pt capture shape
+
+### Requirement: Showing Halo again shows the dictation as it is now
+While Hide Halo or Hide While Presenting hides the island, the dictation SHALL go on, and the island SHALL track its state without drawing. When the island shows again it SHALL show the capture the dictation is in at that moment: rest when the dictation ended, was cancelled or was inserted while hidden (no Ready flourish), and Listening or Paused when it is still running.
+
+#### Scenario: Dictation ends while hidden
+- **WHEN** the user hides Halo while listening, the dictation is inserted or cancelled, and the user chooses Show Halo
+- **THEN** the island is at rest, with no capture wings
+
+#### Scenario: Pause while hidden
+- **WHEN** the user hides Halo while listening, pauses, and chooses Show Halo
+- **THEN** the island shows the paused capture
 
 ### Requirement: One spring, from the current state
 Every shape change SHALL animate w, d, e and r together on one spring without crossing a target it is approaching, starting from the current position and velocity, never from the last target. The base timings are `detent` 0.16 s, `morph` 0.28 s, `unfold` 0.32 s for expanding and `retract` 0.22 s for collapsing. An interrupted transition may shorten the shared spring response to preserve the target bound without resetting velocity.

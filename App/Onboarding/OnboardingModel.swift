@@ -363,9 +363,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     /// Download in the ledger after Download Later (or on Try it), and Settings' Download Models. Stores consent
-    /// and installs the checked models. A removed model that is still checked comes back (D8).
-    func downloadModels() {
-        let ids = choice.installOrder
+    /// and installs the checked models. A removed model that is still checked comes back (D8). The ledger
+    /// downloads only the first-run models it shows; Settings passes its whole checked selection.
+    func downloadModels(_ selection: [String]? = nil) {
+        let ids = selection ?? choice.firstRunOrder
         guard installs.download(ids) else { return }
         consent = true
         let ultra = ModelRegistry.parakeetUltra.id

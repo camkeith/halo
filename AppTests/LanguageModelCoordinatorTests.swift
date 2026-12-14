@@ -409,4 +409,18 @@ private final class FakeLanguageModelService: LanguageModelService {
         #expect(LanguageModelCoordinator.chipProfile("Apple M4 Pro") == .m4)
         #expect(LanguageModelCoordinator.chipProfile("Apple M9") == .m1)
     }
+
+    /// QA MODELS-6: Show in Finder on an installed copy that failed its check reveals its folder, still on disk.
+    @Test func showInFinderRevealsAnInstallThatFailedItsCheck() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "halo-finder-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spec = ModelRegistry.qwen35_4B
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        let failed = ModelReadiness.failed(.integrity(.sizeMismatch(path: "model.safetensors", expected: 2, actual: 1)))
+        #expect(LanguageModelActions.finderURL(spec.id, specs: [spec], readiness: failed, root: root) == nil)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #expect(LanguageModelActions.finderURL(spec.id, specs: [spec], readiness: failed, root: root) == directory)
+        let ready = URL(filePath: "/models/ready")
+        #expect(LanguageModelActions.finderURL(spec.id, specs: [], readiness: .ready(ready), root: root) == ready)
+    }
 }

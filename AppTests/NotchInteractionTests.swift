@@ -931,7 +931,8 @@ import Testing
         rig.update { $0.state = .finalizing(sessionID: session) }
         rig.update { $0.state = .inserted(.verified, appName: "Notes") }
         let deadline = ContinuousClock.now + timingBudget(.milliseconds(1_500))
-        while rig.host.capture != .rest, ContinuousClock.now < deadline {
+        // While hidden the island tracks the dictation without drawing, so it stays `.hidden` (no Ready hold).
+        while rig.host.capture != .rest, rig.host.capture != .hidden, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
         rig.update { $0.state = .idle }

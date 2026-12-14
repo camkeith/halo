@@ -69,12 +69,14 @@ public struct DictationSettingsView: View {
 
     /// The Notch rows (improve-notch-island D20). Each footer sits under its own row, so it reads with its control.
     private var notch: some View {
-        Section(S.notchTitle) {
-            Picker(selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
-                ForEach(DictationSettingsViewState.HaloIn.allCases) { Text($0.title).tag($0) }
-            } label: {
-                Text(S.showHaloInTitle)
-                Text(S.showHaloInFootnote)
+        Section(state.notchSectionTitle) {
+            if state.showsShowHaloIn {
+                Picker(selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
+                    ForEach(DictationSettingsViewState.HaloIn.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Text(S.showHaloInTitle)
+                    Text(S.showHaloInFootnote)
+                }
             }
             LabeledContent {
                 recorder(.hideWhilePresenting)
@@ -82,22 +84,25 @@ public struct DictationSettingsView: View {
                 Text(S.presentingTitle)
                 Text(state.presentingFootnote)
             }
-            Picker(selection: binding(state.openNotch, actions.setOpenNotch)) {
-                ForEach(S.OpenNotch.allCases) { Text($0.title).tag($0) }
-            } label: {
-                Text(S.openNotchTitle)
-                Text(state.openNotchFootnote)
+            if state.showsNotchToggles {
+                Picker(selection: binding(state.openNotch, actions.setOpenNotch)) {
+                    ForEach(S.OpenNotch.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Text(S.openNotchTitle)
+                    Text(state.openNotchFootnote)
+                }
+                Toggle(S.trackpadFeedbackTitle, isOn: binding(state.trackpadFeedback, actions.setTrackpadFeedback))
+                Toggle(S.showLatencyTitle, isOn: binding(state.showLatency, actions.setShowLatency))
+                Toggle(S.showLastDictationTitle, isOn: binding(state.showLastDictation, actions.setShowLastDictation))
+                Toggle(
+                    isOn: binding(
+                        state.showRecentDictations && state.showRecentEnabled, actions.setShowRecentDictations)
+                ) {
+                    Text(S.showRecentTitle)
+                    if !state.showRecentEnabled { Text(S.showRecentOffLine) }
+                }
+                .disabled(!state.showRecentEnabled)
             }
-            Toggle(S.trackpadFeedbackTitle, isOn: binding(state.trackpadFeedback, actions.setTrackpadFeedback))
-            Toggle(S.showLatencyTitle, isOn: binding(state.showLatency, actions.setShowLatency))
-            Toggle(S.showLastDictationTitle, isOn: binding(state.showLastDictation, actions.setShowLastDictation))
-            Toggle(
-                isOn: binding(state.showRecentDictations && state.showRecentEnabled, actions.setShowRecentDictations)
-            ) {
-                Text(S.showRecentTitle)
-                if !state.showRecentEnabled { Text(S.showRecentOffLine) }
-            }
-            .disabled(!state.showRecentEnabled)
         }
     }
 
