@@ -1,48 +1,5 @@
 import SwiftUI
 
-/// Timeline (design.md D5): the day ledger as one `List` with native selection, arrow keys, Return and
-/// type-select. Day headers are plain rows (not floating section headers, which would draw a band), rows are
-/// separated by rules, and the Lens bar is a pinned row inside the same scroll view. No gold. Named so SwiftUI's
-/// `TimelineView` stays visible inside HaloUI.
-struct LibraryTimelineView: View {
-    @Binding var state: LibraryWindowState
-    let actions: LibraryActions
-    let canOpen: (LibraryRoute) -> Bool
-
-    var body: some View {
-        List(selection: $state.selection) {
-            if let header = state.homeHeader {
-                HomeHeaderRow(header: header)
-            }
-            ForEach(state.timelineDays) { day in
-                DayHeaderRow(header: day.header, date: day.date)
-                ForEach(day.rows) { row in
-                    let open = libraryRowOpen(row.id, state: $state, canOpen: canOpen)
-                    TimelineRowView(
-                        time: row.time, title: AttributedString(row.title),
-                        caption: row.caption.isEmpty ? nil : .text(row.caption), ledger: row.ledger,
-                        copied: state.copied.contains(row.id), label: row.accessibilityLabel,
-                        copy: copyAction(row.hasCopyText, id: row.itemID, actions: actions),
-                        open: open
-                    )
-                    .ledgerRow(selected: state.selection.contains(row.id), open: open)
-                    .tag(row.id)
-                    .draggable(row.id)
-                }
-            }
-        }
-        .libraryListChrome()
-        .safeAreaInset(edge: .top, spacing: 0) { LensBar(state: $state) }
-        .contextMenu(forSelectionType: String.self) { ids in
-            RowMenu(ids: ids, state: $state, actions: actions, canOpen: canOpen)
-        } primaryAction: { ids in
-            openFirst(ids, state: &state, canOpen: canOpen)
-        }
-        .onCopyCommand(perform: copySelectionCommand(state: $state, actions: actions))
-    }
-
-}
-
 /// A day header in the ledger: "Today", "Yesterday" or the weekday, and the short date on the trailing edge.
 struct DayHeaderRow: View {
     let header: String
@@ -84,17 +41,18 @@ struct DayHeaderLabel: View {
 
 /// Home's header above its Timeline: the dictation key as a keycap with how to use it, and this week's dictations
 /// and time spoken in the right-hand Martian Mono column, so Home is where dictating starts, not a second copy of
-/// the Dictations list.
+/// the Dictations list. It sits in the Timeline's top inset above the Lens bar, not in the list (improve-timeline
+/// D2), so it stays in view whatever the scroll position.
 struct HomeHeaderRow: View {
     let header: HomeHeader
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            Keycap(name: header.keyName)
-            Text(HomeHeader.instruction)
+            if let keyName = header.keyName { Keycap(name: keyName) }
+            Text(header.instructionText)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                .lineLimit(1)
+                .lineLimit(header.keyName == nil ? 2 : 1)
             Spacer(minLength: HaloTokens.Spacing.md)
             VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xxs) {
                 Text(header.week)
@@ -111,9 +69,7 @@ struct HomeHeaderRow: View {
         }
         .padding(.top, HaloTokens.Spacing.lg)
         .padding(.bottom, HaloTokens.Spacing.xs)
-        .listRowInsets(LedgerInsets.row)
-        .listRowSeparator(.hidden)
-        .selectionDisabled()
+        .padding(.horizontal, HaloTokens.Layout.contentInset)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(header.accessibilityLabel)
         .accessibilityAddTraits(.isHeader)
@@ -176,11 +132,24 @@ struct TimelineRowView: View {
     /// The time gutter's width; grouped search results widen it for a date.
     var gutter: CGFloat = HaloTokens.Layout.transcriptTimestampGutter
     var copy: (@MainActor () -> Void)?
+    /// The row's mark and links on the Timeline rail (improve-timeline D6); nil draws the plain ledger row.
+    var rail: RailCell? = nil
+    /// The dictation arrived live: the rail extends, then the mark, then the text (D8). Rail rows only.
+    var arriving = false
+    /// The row draws in on a visit after this delay (D8); nil draws it at once. Rail rows only.
+    var drawInDelay: TimeInterval? = nil
+    /// Reduce Motion, as the window state carries it (D8): an arrival is one fade and a draw-in shows at once.
+    var reduceMotion = false
     var open: (@MainActor () -> Void)?
 
     @Environment(\.ledgerSelected) private var selected
     @Environment(\.ledgerOnGraphite) private var onGraphite
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+    /// How much of the rail's segments an arrival has drawn, top to bottom.
+    @State private var extended: CGFloat = 0
+    @State private var markShown = false
+    @State private var textShown = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
@@ -190,59 +159,154 @@ struct TimelineRowView: View {
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink3))
-                .frame(minWidth: gutter, alignment: .leading)
-            VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
-                Text(onSelection(title))
-                    .haloTextStyle(excerptTitle ? HaloTokens.Typography.body : HaloTokens.Typography.headline)
-                    .foregroundStyle(RowInk(token: titleInk))
-                    .lineLimit(excerptTitle ? 2 : 1)
-                    .truncationMode(.tail)
-                switch caption {
-                case .text(let text):
-                    Text(text)
-                        .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(1)
-                case .excerpt(let excerpt):
-                    Text(onSelection(excerpt))
-                        .haloTextStyle(HaloTokens.Typography.caption)
-                        .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
-                        .lineLimit(2)
-                case nil:
-                    EmptyView()
-                }
+                // Right-aligned in the gutter on every row: 12-hour times are not padded ("9:41 AM" over
+                // "10:02 AM"), so their colons and AM or PM line up only from the trailing edge.
+                .frame(minWidth: gutter, maxWidth: rail == nil ? nil : gutter, alignment: .trailing)
+                .opacity(textOpacity)
+            if let rail {
+                RailMarkColumn(mark: rail.mark, lineStyle: titleStyle, shown: markShown || !inMotion, scales: scales)
+                titleStack
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    .opacity(textOpacity)
+            } else {
+                titleStack
             }
-            .layoutPriority(1)
             Spacer(minLength: HaloTokens.Spacing.md)
             if !ledger.isEmpty {
                 LedgerColumn(ledger: ledger)
+                    .opacity(textOpacity)
             }
             Color.clear.frame(width: Self.trailingSlot, height: 0)
         }
         .padding(.vertical, HaloTokens.Spacing.sm)
+        .backgroundPreferenceValue(RailMarkBounds.self) { bounds in
+            if let rail, let bounds {
+                GeometryReader { proxy in
+                    let mark = proxy[bounds]
+                    RailSegments(
+                        x: mark.midX, markTop: mark.midY - rail.mark.extent / 2,
+                        markBottom: mark.midY + rail.mark.extent / 2, above: rail.linksAbove, below: rail.linksBelow
+                    )
+                    .trim(from: 0, to: segmentsDrawn)
+                    .stroke(RowInk(token: HaloTokens.Color.ink3), lineWidth: 1)
+                    .opacity(segmentsOpacity)
+                }
+                .accessibilityHidden(true)
+            }
+        }
         .padding(.horizontal, HaloTokens.Layout.contentInset)
         .background {
-            if hovering, !selected, open != nil {
-                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
-                    .fill(HaloTokens.Color.selection.color.opacity(0.6))
-                    .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
-                    .allowsHitTesting(false)
-            }
+            // The hover fill fades over `quick`, as the copy glyph beside it does (owner hover rule).
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
+                .opacity(hovering && !selected && open != nil ? 1 : 0)
+                .animation(
+                    reduceMotion
+                        ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                        : .easeInOut(duration: HaloTokens.Motion.quick),
+                    value: hovering
+                )
+                .allowsHitTesting(false)
         }
         .overlay(alignment: .trailing) {
             trailingSlot
+                .opacity(textOpacity)
                 .padding(.trailing, HaloTokens.Layout.contentInset)
         }
         .onHover { hovering = $0 }
         .listRowInsets(EdgeInsets())
         .listRowSeparatorTint(HaloTokens.Color.rule.color)
-        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + HaloTokens.Layout.contentInset }
+        // A rail row's rule starts at its title (the guide the title sets); every other row's at the content inset.
+        .alignmentGuide(.listRowSeparatorLeading) { dimensions in
+            rail == nil
+                ? dimensions[.leading] + HaloTokens.Layout.contentInset : dimensions[.listRowSeparatorLeading]
+        }
         .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - HaloTokens.Layout.contentInset }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityActions {
             if let open { Button("Open", action: open) }
             if let copy { Button("Copy", action: copy) }
+        }
+        .onChange(of: motionKey, initial: true) { startMotion() }
+    }
+
+    private var titleStyle: TypeStyle {
+        excerptTitle ? HaloTokens.Typography.body : HaloTokens.Typography.headline
+    }
+
+    private var titleStack: some View {
+        VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+            // A rail row wraps its title in full (owner: no truncation where space allows); other lists keep one line.
+            Text(onSelection(title))
+                .haloTextStyle(titleStyle)
+                .foregroundStyle(RowInk(token: titleInk))
+                .lineLimit(rail != nil ? nil : excerptTitle ? 2 : 1)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: rail != nil)
+            switch caption {
+            case .text(let text):
+                Text(text)
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                    .lineLimit(1)
+            case .excerpt(let excerpt):
+                Text(onSelection(excerpt))
+                    .haloTextStyle(HaloTokens.Typography.caption)
+                    .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+                    .lineLimit(2)
+            case nil:
+                EmptyView()
+            }
+        }
+        .layoutPriority(1)
+    }
+
+    // MARK: Rail motion (D8)
+
+    /// What starts a motion: an arrival, or a draw-in delay handed to the row.
+    private struct MotionKey: Equatable {
+        let arriving: Bool
+        let drawInDelay: TimeInterval?
+    }
+
+    private var motionKey: MotionKey { MotionKey(arriving: arriving, drawInDelay: drawInDelay) }
+
+    /// The row is in a motion: a rail row that arrives, or draws in without Reduce Motion. Every other row is drawn
+    /// at once, whatever its motion state, so a row scrolled back into view never animates.
+    private var inMotion: Bool {
+        rail != nil && (arriving || (drawInDelay != nil && !reduceMotion))
+    }
+
+    /// An arrival without Reduce Motion: the rail extends and the mark scales in.
+    private var extends: Bool { inMotion && arriving && !reduceMotion }
+    private var scales: Bool { extends }
+    private var textOpacity: Double { !inMotion || textShown ? 1 : 0 }
+    private var segmentsDrawn: CGFloat { extends ? extended : 1 }
+    /// The segments fade with the mark on a draw-in and a Reduce Motion arrival; an arrival trims them instead.
+    private var segmentsOpacity: Double { !inMotion || extends || markShown ? 1 : 0 }
+
+    private func startMotion() {
+        guard inMotion else { return }
+        if arriving {
+            for step in RailMotion.arrival(reduceMotion: reduceMotion) {
+                withAnimation(RailMotion.enter(duration: step.duration).delay(step.start)) {
+                    switch step.phase {
+                    case .extend: extended = 1
+                    case .mark: markShown = true
+                    case .text: textShown = true
+                    case .fade:
+                        markShown = true
+                        textShown = true
+                    }
+                }
+            }
+        } else if let drawInDelay {
+            withAnimation(RailMotion.enter(duration: HaloTokens.Motion.quick).delay(drawInDelay)) {
+                markShown = true
+                textShown = true
+            }
         }
     }
 
@@ -616,10 +680,13 @@ struct LibraryTableView: View {
     }
 }
 
-/// The Lens bar (D5): the range menu, the tag tokens and Home's kinds menu (each only when it can act, D2), and
-/// Clear when the Lens is not All time with no tags. A pinned row on opaque `ground`, never glass.
+/// The Lens bar (D5): the range menu, the tag tokens and Home's kinds menu (each only when it can act, D2), Clear
+/// when the Lens is not All time with no tags, and, trailing, Now while the Timeline draws the now line off screen
+/// (improve-timeline D9), so it never shows where it cannot act. A pinned row on opaque `ground`, never glass.
 struct LensBar: View {
     @Binding var state: LibraryWindowState
+    /// The rail's now line is in view: Now would do nothing, so it hides.
+    var nowOnScreen = false
     @State private var customShown = false
 
     var body: some View {
@@ -681,6 +748,15 @@ struct LensBar: View {
                     state.lens.tagPaths = []
                 }
                 .buttonStyle(HaloButtonStyle(.plain, size: .small))
+            }
+            if state.timelineShowsNow && !nowOnScreen {
+                // "Now", not "Today": the range menu beside it already offers a Today range (improve-timeline D9).
+                // Bordered like the Calendar's Today, the other way back to the present; trailing, so Clear never
+                // moves when it shows or hides.
+                Button("Now") { state.scrollTimelineToNow() }
+                    .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                    .help("Scroll to Now")
+                    .accessibilityLabel("Scroll to Now")
             }
         }
         .haloTextStyle(HaloTokens.Typography.body)

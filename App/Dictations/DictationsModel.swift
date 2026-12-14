@@ -6,6 +6,8 @@ import HaloPlatform
 import HaloUI
 import Observation
 
+typealias DictationDeleteCommit = @MainActor @Sendable (Set<String>) -> Void
+
 /// The store operations the Dictations section uses. `LocalStore` conforms; tests pass a temporary one.
 protocol DictationsStore: Sendable {
     func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary]
@@ -20,8 +22,8 @@ protocol DictationsStore: Sendable {
     func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String?
     func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark?
     func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String?
-    func deleteDictation(id: String) async throws
-    func deleteAllDictations() async throws
+    func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws
+    func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String>
 }
 
 extension LocalStore: DictationsStore {}
@@ -34,18 +36,28 @@ extension LocalStore: DictationsStore {}
 @MainActor @Observable final class DictationsModel {
     /// What the model reads from the rest of the app. Tests pass fixed values.
     struct Environment {
-        /// The active dictation chord's spoken name for the current VoiceOver state.
-        var chord: @MainActor (Bool) -> String = { _ in "Fn" }
+        /// The active chord's spoken name, or nil when VoiceOver uses the selected chord.
+        var chord: @MainActor (Bool) -> String? = { _ in "Fn" }
         /// The controller's last transcript session, for Paste Last Transcript (D7).
         var lastTranscriptID: @MainActor () -> UUID? = { nil }
         var replaceLastTranscript: @MainActor (UUID, String) -> Void = { _, _ in }
+        var dictationsDeleted: @MainActor (Set<String>) -> Void = { _ in }
+        /// The last transcript's AI edit was undone (true) or redone, so the notch's More menu offers the other
+        /// (improve-notch-island D13).
+        var lastAIEditChanged: @MainActor (UUID, Bool) -> Void = { _, _ in }
+        var lastCorrectionChanged: @MainActor (UUID, Bool) -> Void = { _, _ in }
         var openPrivacySettings: @MainActor () -> Void = {}
-        var openDiagnostics: @MainActor () -> Void = {}
+        var openDictationSettings: @MainActor () -> Void = {}
+        /// The library's Try Again: opens the store that failed to open (QA RES-1).
+        var tryAgain: @MainActor () -> Void = {}
+        /// The library failed to open and its disk is nearly full (QA RES-3).
+        var libraryOutOfSpace: @MainActor () -> Bool = { false }
         /// True while a dictation is capturing, so replay never starts into the microphone (D8).
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
+        var postLibraryOutcome: @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in }
         var copyClock: any Clock<Duration> = ContinuousClock()
-        /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
+        /// Speaks a copy or a transcription starting and ending to VoiceOver.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
         /// common-word answers for a set of words (add-personalization D5, D23). Empty until the library opens.
@@ -74,8 +86,6 @@ extension LocalStore: DictationsStore {}
     /// The latest successful Copy, retained for callers that show a single confirmation.
     private(set) var copiedID: String?
     private(set) var copiedIDs: Set<String> = []
-    /// The dictation whose last delete failed.
-    private(set) var deleteFailedID: String?
     /// Retries and transcriptions running or failed, by dictation id.
     private(set) var transcriptions: [String: DictationTranscription] = [:]
     /// Dictations launch recovery is transcribing now (D4).
@@ -90,6 +100,8 @@ extension LocalStore: DictationsStore {}
     private var addedTerms: Set<String> = []
     /// False until the first load ends; the store being nil after `attach` means the library is locked.
     private var loaded = false
+    /// The first load could not read the list: the section shows why, with Try Again, never a skeleton that stays.
+    private var loadFailed = false
     private var rowFineness: [String: DictationFineness] = [:]
     private var detailFineness: DictationFineness?
     /// Retry engines by "language|engine", refreshed with each load.
@@ -102,7 +114,7 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private let retry: DictationRetry
     @ObservationIgnored private let player: DictationPlayer
     @ObservationIgnored private let history: DictationHistory?
-    @ObservationIgnored private let pasteboard: PasteboardWriter
+    @ObservationIgnored private let pasteboard: any PasteboardWriting
     @ObservationIgnored private let settings: DictationHistorySettings
     @ObservationIgnored private let environment: Environment
     /// Cleans a retry's words (add-dictation-cleanup D11); nil keeps them as transcribed.
@@ -114,7 +126,7 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private var reloadsInFlight = 0
 
     init(
-        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: PasteboardWriter,
+        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: any PasteboardWriting,
         settings: DictationHistorySettings, environment: Environment = Environment(),
         cleanup: DictationRetryCleanup? = nil
     ) {
@@ -152,9 +164,9 @@ extension LocalStore: DictationsStore {}
                     self.recovering.remove(id)
                     await self.refresh(id: id)
                 case .removed(let id): await self.refresh(id: id)
-                case .reloaded: await self.reload()
+                case .deletedAll, .reloaded: await self.reload()
                 case .transcribing(let id): self.recovering.insert(id)
-                case .recoveredNotice: break
+                case .recoveredNotice, .notSaved: break
                 }
             }
         }
@@ -183,6 +195,11 @@ extension LocalStore: DictationsStore {}
             }
         } catch {
             HaloLog.app.notice("history list failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            // A list already shown stays; a first load that fails says so instead of loading forever (QA F12).
+            if generation == loadGeneration, !loaded || loadFailed {
+                loadFailed = true
+                loaded = true
+            }
             return
         }
         // A row's text changes only through a `changed` refresh, which measures it again; known rows keep theirs.
@@ -206,6 +223,7 @@ extension LocalStore: DictationsStore {}
         rowFineness = fineness
         retryOptions = options
         loaded = true
+        loadFailed = false
         // The detail column is never blank while rows exist: the newest is selected when nothing (or a deleted
         // row) was.
         if selection.map({ id in !all.contains { $0.id == id } }) ?? true { selection = all.first?.id }
@@ -220,6 +238,7 @@ extension LocalStore: DictationsStore {}
             await reload()
             return
         }
+        let generation = loadGeneration
         let summary: DictationSummary?
         do {
             summary = try await store.dictationSummary(id: id)
@@ -232,12 +251,9 @@ extension LocalStore: DictationsStore {}
             fineness = await self.fineness(of: id, store: store)
         }
         if let summary, summary.state == .done, summary.hasAudio {
-            let key = Self.optionsKey(language: summary.language, engine: summary.engine)
-            if retryOptions[key] == nil {
-                retryOptions[key] = await engineOptions(language: summary.language, engine: summary.engine)
-            }
+            await refreshRetryOptions(language: summary.language, engine: summary.engine)
         }
-        guard reloadsInFlight == 0 else {
+        guard generation == loadGeneration, reloadsInFlight == 0 else {
             await reload()
             return
         }
@@ -261,6 +277,23 @@ extension LocalStore: DictationsStore {}
         await retry.retryOptions(language: Self.language(language), current: engine.flatMap(SpeechEngineID.init))
     }
 
+    /// Fills the retry engines for one language and engine when they are missing, and reads every known set again
+    /// while a speech model is still loading, so an engine that finishes loading after the list loaded is offered at
+    /// the next selection or change (QA F3).
+    private func refreshRetryOptions(language: String?, engine: String?) async {
+        let key = Self.optionsKey(language: language, engine: engine)
+        let stale = await retry.engineMayArrive()
+        guard retryOptions[key] == nil || stale else { return }
+        retryOptions[key] = await engineOptions(language: language, engine: engine)
+        guard stale else { return }
+        var read: Set<String> = [key]
+        for summary in summaries where summary.state == .done && summary.hasAudio {
+            let other = Self.optionsKey(language: summary.language, engine: summary.engine)
+            guard read.insert(other).inserted else { continue }
+            retryOptions[other] = await engineOptions(language: summary.language, engine: summary.engine)
+        }
+    }
+
     /// A retry or a transcription of `id` is running here or in launch recovery.
     private func isRunning(_ id: String) -> Bool {
         transcriptions[id] == .running || recovering.contains(id)
@@ -272,7 +305,7 @@ extension LocalStore: DictationsStore {}
     /// shows, so Home words a dictation as this list does, and the creation instants of the rows this list shows
     /// (nil before the first load), so the toolbar counts them.
     var libraryInputs: (fineness: [String: DictationFineness], showFineness: Bool, rowDates: [Date]?) {
-        let rowDates: [Date]? = !loaded ? nil : store == nil ? [] : summaries.map(\.createdAt)
+        let rowDates: [Date]? = !loaded || loadFailed ? nil : store == nil ? [] : summaries.map(\.createdAt)
         return (rowFineness, settings.showFineness, rowDates)
     }
 
@@ -284,9 +317,17 @@ extension LocalStore: DictationsStore {}
     func state(voiceOverRunning: Bool) -> DictationsViewState {
         let clock = environment.clock()
         let availability: DictationsAvailability =
-            if !loaded { .loading } else if store == nil { .libraryLocked } else if settings.keep == .off {
+            if !loaded {
+                .loading
+            } else if store == nil {
+                environment.libraryOutOfSpace() ? .libraryOutOfSpace : .libraryLocked
+            } else if loadFailed {
+                .unavailable
+            } else if settings.keep == .off {
                 .historyOff
-            } else { .ready }
+            } else {
+                .ready
+            }
         let rows = summaries.map(rowInput)
         return DictationsViewState.build(
             rows: rows, selection: selection, detail: record.map(detailInput), availability: availability,
@@ -308,7 +349,8 @@ extension LocalStore: DictationsStore {}
             toggleAIEdit: { [weak self] id in Task { await self?.toggleAIEdit(id: id) } },
             restorePrevious: { [weak self] id in Task { await self?.restorePrevious(id: id) } },
             openPrivacySettings: { [weak self] in self?.environment.openPrivacySettings() },
-            openDiagnostics: { [weak self] in self?.environment.openDiagnostics() },
+            openDictationSettings: { [weak self] in self?.environment.openDictationSettings() },
+            tryAgain: { [weak self] in self?.tryAgain() },
             undoReplacement: { [weak self] id, ordinal in
                 Task { await self?.undoReplacement(id: id, ordinal: ordinal) }
             },
@@ -353,7 +395,7 @@ extension LocalStore: DictationsStore {}
             isLastTranscript: environment.lastTranscriptID().map(DictationHistory.key) == record.id,
             isPlaying: playing && player.isPlaying, playbackPosition: playing ? player.position : 0,
             transcription: recovering.contains(record.id) ? .running : transcriptions[record.id] ?? .idle,
-            copied: copiedIDs.contains(record.id), deleteFailed: deleteFailedID == record.id,
+            copied: copiedIDs.contains(record.id),
             correctedText: record.correctedText.map { DictationShownText.nonblank($0) ?? "" },
             replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
@@ -381,9 +423,8 @@ extension LocalStore: DictationsStore {}
         if record.audioUnreadable { return .unreadable }
         if record.hasAudio { return .available }
         guard record.state == .done else { return .unreadable }
-        if settings.audio == .untilTranscribed { return .deletedWhenTranscribed }
-        let window = settings.audio == .sameAsDictations ? settings.keep.title : settings.audio.title
-        return .deletedAfter(window)
+        // The window that deleted the audio is not stored, and the current setting may differ from it (QA F8).
+        return .deleted
     }
 
     private func languageName(_ raw: String?) -> String? {
@@ -392,6 +433,13 @@ extension LocalStore: DictationsStore {}
     }
 
     // MARK: Actions
+
+    /// The empty state's Try Again: a library that is not open is opened again by the app (QA RES-1); an open
+    /// library whose list could not be read reads it again here (QA F12).
+    func tryAgain() {
+        guard store != nil else { return environment.tryAgain() }
+        Task { await reload() }
+    }
 
     func select(id: String?) async {
         guard id != selection else { return }
@@ -455,6 +503,21 @@ extension LocalStore: DictationsStore {}
         await runTranscription(id: id, engine: nil)
     }
 
+    /// The notice's in-place Retry (improve-notch-island D10, D16): the same history pass with Automatic routing,
+    /// silent here because `NoticeCenter` announces its result. The stored dictation on success, nil on failure.
+    func retryInPlace(id: String) async -> DictationRecord? {
+        guard let fields = await runTranscription(id: id, engine: nil, announces: false),
+            transcriptions[id] == nil, let store, let record = try? await store.dictation(id: id),
+            transcriptions[id] == nil, record.state == .done, !record.aiEditUndone, record.correctedText == nil,
+            record.rawText == fields.rawText, record.cleanedText == (fields.cleanedText ?? fields.rawText),
+            record.engine == fields.engine, record.language == fields.language,
+            record.decodeMilliseconds == fields.decodeMilliseconds, record.cleanupModel == fields.cleanupModel,
+            record.cleanupMilliseconds == fields.cleanupMilliseconds,
+            !record.shownText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return record
+    }
+
     func copy(id: String) async {
         let text: String?
         if let record, record.id == id {
@@ -462,7 +525,21 @@ extension LocalStore: DictationsStore {}
         } else {
             text = try? await store?.dictation(id: id)?.shownText
         }
-        guard let text, !text.isEmpty, pasteboard.copyPlain(text) else { return }
+        guard let text, !text.isEmpty else { return }
+        writeCopy(text, id: id)
+    }
+
+    /// Shelf eligibility depends on the stored outcome, not on the cached detail or the drawn preview.
+    func copyFromShelf(id: String, isEligible: @MainActor () -> Bool) async {
+        guard isEligible(), let record = try? await store?.dictation(id: id),
+            record.state == .done, NotchShelf.showsPreview(RecentDictationsCache.outcome(record.outcome)),
+            !record.shownText.isEmpty, isEligible()
+        else { return }
+        writeCopy(record.shownText, id: id)
+    }
+
+    private func writeCopy(_ text: String, id: String) {
+        guard pasteboard.copyPlain(text) else { return }
         copiedTasks[id]?.cancel()
         copiedID = id
         copiedIDs.insert(id)
@@ -476,66 +553,96 @@ extension LocalStore: DictationsStore {}
         }
     }
 
-    func delete(id: String) async {
-        guard let store, !isRunning(id) else { return }
-        if player.loadedID == id { player.stop() }
-        do {
-            try await store.deleteDictation(id: id)
-        } catch {
-            HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            deleteFailedID = id
-            environment.announce(DictationsCopy.deleteFailed)
-            return
+    @discardableResult func delete(id: String) async -> DictationDeletion? {
+        guard let store, !isRunning(id) else { return nil }
+        let result = await performDeletion { try await store.deleteDictation(id: id, onCommit: $0) }
+        switch result {
+        case .failed: environment.postLibraryOutcome(.dictationDeleteRefused(session: UUID(uuidString: id)))
+        case .cleanupIncomplete: environment.postLibraryOutcome(.dictationCleanupIncomplete)
+        case .finished: break
         }
-        if deleteFailedID == id { deleteFailedID = nil }
-        transcriptions[id] = nil
-        if selection == id {
-            selection = nil
-            record = nil
-        }
-        await history?.post(.removed(id: id))
-        await refresh(id: id)
+        return result
     }
 
-    /// Settings › Privacy › Delete All Dictations. False when the store failed, so Settings can say so.
-    @discardableResult func deleteAll() async -> Bool {
-        guard let store else { return false }
-        player.stop()
+    /// Settings › Privacy › Delete All Dictations.
+    func deleteAll() async -> DictationDeletion {
+        guard let store else { return .failed }
+        return await performDeletion { _ = try await store.deleteAllDictations(onCommit: $0) }
+    }
+
+    private func performDeletion(_ operation: (DictationDeleteCommit?) async throws -> Void) async
+        -> DictationDeletion
+    {
+        // The store calls this synchronously on the main actor after commit, before checkpointing or unlinking.
+        @MainActor final class Commit { var ids: Set<String>? }
+        let commit = Commit()
+        let result: DictationDeletion
         do {
-            try await store.deleteAllDictations()
+            try await operation { ids in
+                commit.ids = ids
+                self.evictDeleted(ids)
+            }
+            result = .finished
         } catch {
-            HaloLog.app.notice("history delete failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return false
+            let phase = commit.ids == nil ? "delete" : "delete cleanup"
+            let reason = DictationHistory.reason(error)
+            HaloLog.app.notice("history \(phase, privacy: .public) failed reason=\(reason, privacy: .public)")
+            result = commit.ids == nil ? .failed : .cleanupIncomplete
         }
-        deleteFailedID = nil
-        transcriptions = [:]
-        selection = nil
-        record = nil
-        await history?.post(.reloaded)
-        await reload()
-        return true
+        if let ids = commit.ids, !ids.isEmpty {
+            if ids.count == 1, let id = ids.first {
+                await history?.post(.removed(id: id))
+            } else {
+                await history?.post(.deletedAll)
+            }
+            await reload()
+        }
+        return result
+    }
+
+    private func evictDeleted(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        loadGeneration += 1
+        summaries.removeAll { ids.contains($0.id) }
+        for id in ids {
+            transcriptions[id] = nil
+            recovering.remove(id)
+            rowFineness[id] = nil
+            copiedTasks.removeValue(forKey: id)?.cancel()
+            copiedIDs.remove(id)
+        }
+        if let copiedID, ids.contains(copiedID) { self.copiedID = nil }
+        if let loadedID = player.loadedID, ids.contains(loadedID) { player.stop() }
+        if let selection, ids.contains(selection) {
+            self.selection = nil
+            record = nil
+        }
+        environment.dictationsDeleted(ids)
     }
 
     /// Undo or Redo AI Edit (D7); Paste Last Transcript follows the shown text when this is the last transcript.
-    func toggleAIEdit(id: String) async {
+    /// Returns whether the AI edit is now undone, or nil when nothing changed.
+    @discardableResult func toggleAIEdit(id: String) async -> Bool? {
         guard let store, let found = try? await store.dictation(id: id), found.correctedText == nil,
             let cleaned = DictationShownText.nonblank(found.cleanedText), cleaned != found.rawText
         else {
-            return
+            return nil
         }
         let undone = !found.aiEditUndone
         do {
             try await store.setAIEditUndone(id: id, undone)
         } catch {
             HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
-            return
+            return nil
         }
         if let session = UUID(uuidString: id), environment.lastTranscriptID() == session {
             let text = undone ? (DictationShownText.nonblank(found.rawText) ?? "") : cleaned
             environment.replaceLastTranscript(session, text)
+            environment.lastAIEditChanged(session, undone)
         }
         await history?.post(.changed(id: id))
         await refresh(id: id)
+        return undone
     }
 
     /// Swaps the current and previous transcripts, and registers the same swap as its undo.
@@ -662,7 +769,7 @@ extension LocalStore: DictationsStore {}
             HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
-        followLastTranscript(id: id, text: corrected)
+        followLastTranscript(id: id, text: corrected, corrected: true)
         learned = nil
         if environment.learnFromCorrections(), let personal = environment.personalization() {
             let words = SnapPass.lookupWords(before).union(SnapPass.lookupWords(corrected))
@@ -700,7 +807,7 @@ extension LocalStore: DictationsStore {}
             HaloLog.app.notice("history edit failed reason=\(DictationHistory.reason(error), privacy: .public)")
             return
         }
-        followLastTranscript(id: id, text: shown)
+        followLastTranscript(id: id, text: shown, corrected: text != nil)
         await history?.post(.changed(id: id))
         await refresh(id: id)
     }
@@ -726,8 +833,9 @@ extension LocalStore: DictationsStore {}
     }
 
     /// Paste Last Transcript gets `text` when `id` is the last dictation.
-    private func followLastTranscript(id: String, text: String) {
+    private func followLastTranscript(id: String, text: String, corrected: Bool? = nil) {
         if let session = UUID(uuidString: id), environment.lastTranscriptID() == session {
+            if let corrected { environment.lastCorrectionChanged(session, corrected) }
             environment.replaceLastTranscript(session, text)
         }
     }
@@ -755,29 +863,31 @@ extension LocalStore: DictationsStore {}
             }
         guard selection == self.selection else { return }
         if let found, found.state == .done, found.hasAudio {
-            let key = Self.optionsKey(language: found.language, engine: found.engine)
-            if retryOptions[key] == nil {
-                retryOptions[key] = await retry.retryOptions(
-                    language: Self.language(found.language), current: found.engine.flatMap(SpeechEngineID.init))
-            }
+            await refreshRetryOptions(language: found.language, engine: found.engine)
+            // While a model loads, each selection asks the service again, so a newer selection can finish first.
+            guard selection == self.selection else { return }
         }
         record = found
         detailFineness = fineness
     }
 
-    private func runTranscription(id: String, engine: SpeechEngineID?) async {
+    @discardableResult
+    private func runTranscription(id: String, engine: SpeechEngineID?, announces: Bool = true) async
+        -> DictationTextFields?
+    {
+        func announce(_ text: String) { if announces { environment.announce(text) } }
         // Marked running before the first await, so a second request for this item is refused at once.
-        guard let store, !isRunning(id) else { return }
+        guard let store, !isRunning(id) else { return nil }
         let previous = transcriptions[id]
         transcriptions[id] = .running
         guard let found = try? await store.dictation(id: id), let recordingID = found.recordingID, found.hasAudio,
             !found.audioUnreadable
         else {
             transcriptions[id] = previous
-            return
+            return nil
         }
         let failedName = engine?.displayName ?? found.engine.flatMap(SpeechEngineID.init)?.displayName ?? "Halo"
-        environment.announce(DictationsCopy.transcribing)
+        announce(DictationsCopy.transcribing)
         let result: Result<Transcript, DictationRetry.Failure>
         do {
             let samples = try await store.readSamples(recordingID: recordingID)
@@ -789,9 +899,9 @@ extension LocalStore: DictationsStore {}
             !transcript.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
             transcriptions[id] = .failed(engine: failedName)
-            environment.announce(DictationsCopy.retryFailed(engine: failedName))
+            announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
-            return
+            return nil
         }
         // The current dictionary and snippets apply, with no names on screen and no boosting (D23).
         let fields = await DictationRetryCleanup.fields(
@@ -806,20 +916,25 @@ extension LocalStore: DictationsStore {}
             } else {
                 // False when launch recovery stored text first; that transcript stands and the row is re-read.
                 let audioExpiresAt = DictationHistory.windows(settings, start: found.createdAt).audioExpiresAt
-                _ = try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
+                guard try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt) else {
+                    transcriptions[id] = nil
+                    await refresh(id: id)
+                    return nil
+                }
             }
         } catch {
             HaloLog.app.notice("history retry failed reason=\(DictationHistory.reason(error), privacy: .public)")
             transcriptions[id] = .failed(engine: failedName)
-            environment.announce(DictationsCopy.retryFailed(engine: failedName))
+            announce(DictationsCopy.retryFailed(engine: failedName))
             await loadRecord()
-            return
+            return nil
         }
         transcriptions[id] = nil
         if learned?.dictationID == id { learned = nil }
-        environment.announce(DictationsCopy.transcribed)
+        announce(DictationsCopy.transcribed)
         await history?.post(.changed(id: id))
         await refresh(id: id)
+        return fields
     }
 
     /// Swaps the current and previous transcripts in the store. False when there was nothing to swap.
@@ -927,7 +1042,8 @@ extension LocalStore: DictationsStore {}
 
     nonisolated static func chordName(
         key: DictationKey, globeFree: Bool, controlOption: Bool, voiceOverRunning: Bool
-    ) -> String {
-        key == .fn && !globeFree && controlOption && !voiceOverRunning ? "Control and Option" : key.displayName
+    ) -> String? {
+        if key == .controlOption && voiceOverRunning { return nil }
+        return key == .fn && !globeFree && controlOption && !voiceOverRunning ? "Control and Option" : key.displayName
     }
 }
