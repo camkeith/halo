@@ -125,6 +125,17 @@ public enum HaloTokens {
         public static let unfold: Double = 0.32
         public static let wind: Double = 0.12
     }
+    public enum LiveSurface {
+        public static let attack: CGFloat = 0.03
+        public static let cycles: CGFloat = 1.5
+        public static let deadRate: CGFloat = 1.4
+        public static let decay: CGFloat = 0.045
+        public static let driftWidthsPerSecond: CGFloat = 0.3
+        public static let flatRatio: CGFloat = 0.125
+        public static let fullRate: CGFloat = 4
+        public static let maxAmplitude: CGFloat = 1.25
+        public static let rateWindow: CGFloat = 0.03
+    }
     public enum Island {
         public static let aware: CGFloat = 10
         public static let axMessagingTimeoutSeconds: CGFloat = 0.1
