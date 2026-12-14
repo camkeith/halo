@@ -421,21 +421,23 @@ import Testing
         #expect((record?.state == .done) == !failFinish)
         let words = try #require(fixture.dictation.lastTranscript?.text)
         #expect(fixture.copiedWords == (failCopy ? nil : words))
-        if !failFinish {
+        if failCopy {
+            // A rejected copy is `pasteboardRejected` whether or not the dictation was saved (add-app-notification-toasts
+            // D13): the toast offers Paste and never claims the words were copied.
+            #expect(notice.row == .pasteboardRejected)
+            #expect(notice.action?.effect == .pasteLast)
+            #expect(notice.detail?.contains("Copied") != true)
+        } else if !failFinish {
             #expect(notice.row == .d2)
             #expect(notice.action?.effect == .openLastDictation)
-        } else if failCopy {
-            #expect(notice.row != .d2 && notice.row != .d3)
-            #expect(notice.action?.effect != .openLastDictation)
-            #expect(notice.detail?.contains("Copied") != true)
         } else {
             #expect(notice.row == .d3)
             #expect(notice.action == nil)
         }
         try #require(await eventually { link.host.snapshot.lastTranscript?.sessionID == session })
         let expected =
-            !failFinish
-            ? DialCatalog.Prefix.saved : (failCopy ? DialCatalog.Prefix.notInserted : DialCatalog.Prefix.copied)
+            failCopy
+            ? DialCatalog.Prefix.notInserted : (failFinish ? DialCatalog.Prefix.copied : DialCatalog.Prefix.saved)
         #expect(link.host.lastDictationInput?.status == .pasteable(prefix: expected))
     }
 
