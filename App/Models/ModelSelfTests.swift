@@ -93,6 +93,9 @@ struct SelfTestService: Sendable {
 
     /// False only while S1-mini's latest check failed; the app's `DictationCleaner` reads it (D10).
     nonisolated let cleanupModelAllowed: @Sendable () -> Bool
+    /// Called with a model's id when its check ends in a failure that says something lasting about the model, so the
+    /// app can show one in-app notice (D11). A lost connection or a load that outlasted the wait does not call it.
+    @ObservationIgnored var onFailure: @MainActor (String) -> Void = { _ in }
 
     enum Reason: String {
         case install, missing, stale, retry, fallback
@@ -126,7 +129,8 @@ struct SelfTestService: Sendable {
         /// that outlasted the wait, or a speech pass with no sample. It shows now and the next launch checks again.
         case finished(ModelSelfTestRecord.Outcome, detail: String? = nil, persist: Bool = true)
         case requeue
-        /// S1-mini answered after its deadline on a busy Mac: no result yet; it runs again after a growing wait.
+        /// S1-mini answered after its deadline, or the speech sample timed out or came back empty, on a busy Mac: no
+        /// result yet; it runs again after a growing wait.
         case slow
         case gone
     }
@@ -143,6 +147,8 @@ struct SelfTestService: Sendable {
     ]
     /// English routing order (`SpeechServiceStatus.engine(for:)`).
     private static let speechOrder: [SpeechEngineID] = [.ultra, .parakeetV2, .appleSpeech]
+    /// Further tries after a sample that timed out or came back empty, before the check passes without a time (D2).
+    private static let sampleRetries = 2
 
     @ObservationIgnored private let installs: any SelfTestInstalls
     @ObservationIgnored private let service: SelfTestService
@@ -590,12 +596,17 @@ struct SelfTestService: Sendable {
         let sample: [Float]
         do {
             sample = try await makeSample()
-        } catch SelfTestSampleError.noVoice {
+        } catch {
             if let stop = interrupted(token) { return stop }
+            // A busy Mac can stall the synthesizer once, so a timeout or an empty stream gets two more tries; after
+            // that, as with no English voice at once, the check cannot judge the model and the engine's ready state
+            // is the proof (D2 step 4). A missing sample never fails a good model or leaves Try it waiting.
+            let isFinal =
+                error as? SelfTestSampleError == .noVoice
+                || slowAttempts[id, default: 0] >= Self.sampleRetries
+            guard isFinal else { return .slow }
             log("sample=unavailable")
             return .finished(.passed(milliseconds: nil, engine: engine), persist: false)
-        } catch {
-            return interrupted(token) ?? .slow
         }
         if let stop = interrupted(token) { return stop }
         let sessionID = UUID()
@@ -760,6 +771,7 @@ struct SelfTestService: Sendable {
         }
         setPhase(ModelCheckPhase(outcome), for: id)
         if priority == id { priority = nil }
+        if persist, case .failed = outcome { onFailure(id) }
         let engine: String
         if case .speech(let speech)? = Self.subject(for: id) { engine = speech.rawValue } else { engine = "cleanup" }
         switch outcome {

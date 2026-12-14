@@ -221,12 +221,16 @@ import Testing
             ModelSelfTestStore(defaults: defaults, osBuild: osBuild, appBuild: "1")
         }
 
+        /// Model ids `onFailure` reported, in order.
+        private(set) var reportedFailures: [String] = []
+
         @discardableResult func start(osBuild: String = "25B78", quietGate: QuietGate? = nil) -> ModelSelfTests {
             let model = ModelSelfTests(
                 installs: installs, service: service.service, store: makeStore(osBuild: osBuild),
                 quiet: quietGate ?? quiet.gate,
                 tryIt: tryIt.gate, speechPin: { [unowned self] in pin },
                 makeSample: { [unowned self] in try sample.get() }, clock: clock)
+            model.onFailure = { [unowned self] in reportedFailures.append($0) }
             self.model = model
             model.start()
             return model
@@ -274,6 +278,8 @@ import Testing
         harness.service.update { $0.transcripts[.ultra] = "hello there how are you" }
         harness.start()
         #expect(await eventually { harness.phase(Self.ultra) == .failed(.transcriptMismatch) })
+        // A lasting failure tells the app once, so it can show its in-app notice (D11).
+        #expect(harness.reportedFailures == [Self.ultra])
     }
 
     @Test("load failure is recorded on the first status read") func loadFailureOnFirstRead() async {
@@ -320,8 +326,9 @@ import Testing
         }
         harness.clock.advance(by: .seconds(181))
         #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadTimedOut) })
-        // A load that outlasted the wait says nothing lasting about the model: nothing is stored.
+        // A load that outlasted the wait says nothing lasting about the model: nothing is stored, and no notice.
         #expect(harness.makeStore().records[Self.ultra] == nil)
+        #expect(harness.reportedFailures.isEmpty)
     }
 
     @Test("a connection failure is not stored and the next launch checks again")
@@ -387,6 +394,26 @@ import Testing
         #expect(await eventually { harness.phase(Self.ultra) == Self.passed(71, .ultra) })
         #expect(harness.begins == 1)
         #expect(harness.makeStore().records[Self.ultra]?.outcome == .passed(milliseconds: 71, engine: .ultra))
+    }
+
+    @Test(
+        "a sample that keeps failing passes without a time after two more tries",
+        arguments: [
+            SelfTestSampleError.timedOut, .empty,
+        ])
+    func repeatedSynthesisErrorPassesWithoutATime(_ error: SelfTestSampleError) async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.sample = .failure(error)
+        harness.start()
+        try #require(await eventually { harness.phase(Self.ultra) == .queued && harness.clock.sleepers == 1 })
+        harness.clock.advance(by: .seconds(5))
+        try #require(await eventually { harness.phase(Self.ultra) == .queued && harness.clock.sleepers == 1 })
+        harness.clock.advance(by: .seconds(10))
+        // The third failure ends the check: the engine's ready state is the proof, and Try it stops waiting.
+        #expect(await eventually { harness.phase(Self.ultra) == Self.passed(nil, .ultra) })
+        #expect(harness.begins == 0)
+        #expect(harness.makeStore().records[Self.ultra] == nil)
     }
 
     // MARK: Triggers (D6)
