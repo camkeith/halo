@@ -251,6 +251,7 @@
             ("dictations-player-triple", { D.window(.playerTriple) }),
             ("dictations-player-speed", { D.window(.playerSpeed) }),
             ("dictations-player-chapters", { D.window(.playerChapters) }),
+            ("dictations-player-sticky", { D.window(.playerSticky) }),
             ("floating-bar-learned", { B.window(.personal(B.personal("learned"))) }),
             ("floating-bar-teach-confirm", { B.window(.personal(B.personal("teach-confirm"))) }),
             ("floating-bar-teach-needs-selection", { B.window(.personal(B.personal("teach-needs-selection"))) }),

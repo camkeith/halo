@@ -19,7 +19,7 @@
             case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
             /// The transcript player (add-transcript-player D17).
             case playerIdle, playerLoading, playerPaused, playerShort, playerLong, playerTriple, playerSpeed
-            case playerChapters
+            case playerChapters, playerSticky
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations.
@@ -33,6 +33,11 @@
                 state, ownerView: LibraryOwnerViews.fixed(Self.state(sample), actions: actions))
             switch sample {
             case .playerSpeed: openDetail(window) { $0.playerView.speedChip.openPopover() }
+            case .playerSticky:
+                openDetail(window) { detail in
+                    detail.contentView.scroll(to: NSPoint(x: 0, y: 260))
+                    detail.reflectScrolledClipView(detail.contentView)
+                }
             case .changes: openDetail(window) { $0.changesExpanded = true }
             case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
@@ -80,7 +85,7 @@
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
                 .learned, .corrected, .playerIdle, .playerLoading, .playerPaused, .playerShort, .playerLong,
-                .playerTriple, .playerSpeed, .playerChapters:
+                .playerTriple, .playerSpeed, .playerChapters, .playerSticky:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
             case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
             }
@@ -175,7 +180,8 @@
             case .playerPaused, .playerSpeed:
                 build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 3) }
             case .playerShort: build(selection: messages.id) { $0.player = player(messages, engaged: true) }
-            case .playerLong: build(selection: notes.id) { $0.player = player(notes, engaged: true, duration: 2_700) }
+            case .playerLong, .playerSticky:
+                build(selection: notes.id) { $0.player = player(notes, engaged: true, duration: 2_700) }
             case .playerTriple:
                 build(selection: mail.id) { $0.player = player(mail, isPlaying: true, engaged: true, notch: 7) }
             case .playerChapters:
@@ -482,7 +488,7 @@
                 switch sample {
                 case .playerIdle, .playerLoading: 0
                 case .playerShort: 1.6
-                case .playerLong: 1_210
+                case .playerLong, .playerSticky: 1_210
                 default: 14.2
                 }
             let source = PlayerFixtureSource(text: detail.shownText, duration: player.duration, position: position)

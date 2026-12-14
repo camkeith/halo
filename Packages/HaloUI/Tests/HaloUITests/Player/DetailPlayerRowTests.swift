@@ -1,0 +1,346 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import HaloUI
+
+/// The player in the Dictations detail (add-transcript-player D11, D12): the sticky row, reading highlight, the glide
+/// planner and word clicks. Reduce Motion is pinned per test through `PlayerMotion.override`.
+@Suite(.serialized) @MainActor struct DetailPlayerRowTests {
+    private static let clock = DictationsClock(
+        now: Date(timeIntervalSince1970: 1_796_310_000), locale: Locale(identifier: "en_GB"),
+        timeZone: TimeZone(secondsFromGMT: 0)!)
+
+    private func state(text: String, player: TranscriptPlayerState?) -> DictationDetailState {
+        let input = DictationDetailInput(
+            id: "a", createdAt: Date(timeIntervalSince1970: 1_796_306_520), rawText: text, appName: "Notes",
+            audioMilliseconds: 12_000, language: "English", engine: "Parakeet Ultra", decodeMilliseconds: 210,
+            player: player)
+        return DictationsViewState.detail(input, showFineness: true, clock: Self.clock)
+    }
+
+    private func host(_ text: String, player: TranscriptPlayerState?) throws -> (NSWindow, DictationDetailScrollView) {
+        let hosting = NSHostingView(
+            rootView: DictationDetailView(state: state(text: text, player: player), actions: DictationsActions()))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled, .resizable],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+        hosting.layoutSubtreeIfNeeded()
+        let scroll = try #require(Self.all(DictationDetailScrollView.self, in: hosting).first)
+        scroll.layoutSubtreeIfNeeded()
+        return (window, scroll)
+    }
+
+    private static func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        var found: [T] = []
+        if let match = view as? T { found.append(match) }
+        for child in view.subviews { found += all(type, in: child) }
+        return found
+    }
+
+    private static let longText = (1...120).map { "Line \($0) of the dictation about the harbor report." }
+        .joined(separator: "\n")
+
+    // MARK: Sticky row
+
+    @Test func thePlayerRowSticksUnderTheTopWhileTheTextScrolls() throws {
+        let (window, scroll) = try host(Self.longText, player: TranscriptPlayerState(id: "a", duration: 12))
+        defer { window.close() }
+        let row = scroll.playerRow
+        #expect(!row.isHidden)
+        #expect(row.superview === scroll.documentView)
+        #expect(scroll.playerView.isDescendant(of: row))
+        #expect(!row.isStuck)
+        let resting = row.frame.minY
+        let top = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        #expect(resting > top)
+
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 900))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        let visibleTop = scroll.contentView.bounds.minY + scroll.contentInsets.top
+        #expect(row.isStuck)
+        #expect(abs(row.frame.minY - visibleTop) < 0.5)
+        #expect(row.frame.height == TranscriptPlayerView.height + 2 * StickyPlayerRow.padding)
+
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(!row.isStuck)
+        #expect(abs(row.frame.minY - resting) < 0.5)
+        // Still one scroll view and TextKit 2.
+        #expect(Self.all(NSScrollView.self, in: try #require(window.contentView)).count == 1)
+        #expect(scroll.textView.textLayoutManager != nil)
+    }
+
+    @Test func theRowHasNoStrokeOrShadowAndTheGroundFill() throws {
+        let (window, scroll) = try host(Self.longText, player: TranscriptPlayerState(id: "a", duration: 12))
+        defer { window.close() }
+        let row = scroll.playerRow
+        row.updateLayer()
+        let layer = try #require(row.layer)
+        #expect(layer.borderWidth == 0)
+        #expect(layer.shadowOpacity == 0)
+        var ground: CGColor?
+        row.effectiveAppearance.performAsCurrentDrawingAppearance {
+            ground = HaloTokens.Color.ground.nsColor.cgColor
+        }
+        #expect(layer.backgroundColor == ground)
+    }
+
+    @Test func withoutAudioThereIsNoRow() throws {
+        let (window, scroll) = try host("Send the report today.", player: nil)
+        defer { window.close() }
+        #expect(scroll.playerRow.isHidden)
+    }
+
+    @Test func voiceOverReadsThePlayerBetweenTheHeaderAndTheText() throws {
+        let (window, scroll) = try host(Self.longText, player: TranscriptPlayerState(id: "a", duration: 12))
+        defer { window.close() }
+        let stack = try #require(scroll.documentView)
+        let children = try #require(stack.accessibilityChildren()).compactMap { $0 as? NSObject }
+        let playerIndex = try #require(
+            children.firstIndex { ($0 as? NSView)?.isDescendant(of: scroll.playerRow) == true })
+        let textIndex = try #require(children.firstIndex { $0 === scroll.textView })
+        #expect(playerIndex < textIndex)
+    }
+
+    // MARK: Reading highlight
+
+    /// The rendering foreground color at each UTF-16 location, nil where none is set.
+    private static func renderedColors(_ reading: ReadingTextView) -> [Int: NSColor] {
+        guard let manager = reading.textLayoutManager, let content = manager.textContentManager else { return [:] }
+        var colors: [Int: NSColor] = [:]
+        let length = (reading.string as NSString).length
+        for location in 0..<length {
+            guard let at = content.location(content.documentRange.location, offsetBy: location) else { continue }
+            manager.enumerateRenderingAttributes(from: at, reverse: false) { _, attributes, range in
+                if let color = attributes[.foregroundColor] as? NSColor,
+                    range.contains(at) || range.location.compare(at) == .orderedSame
+                {
+                    colors[location] = color
+                }
+                return false
+            }
+        }
+        return colors
+    }
+
+    private static func reading(_ text: String, width: CGFloat = 600) -> ReadingTextView {
+        let reading = ReadingTextView(usingTextLayoutManager: true)
+        reading.frame = NSRect(x: 0, y: 0, width: width, height: 400)
+        reading.textContainer?.lineFragmentPadding = 0
+        reading.textContainer?.widthTracksTextView = true
+        reading.wantsLayer = true
+        reading.string = text
+        reading.timed = true
+        return reading
+    }
+
+    /// Dynamic colors compare by their resolved light components.
+    private static func isInk2(_ color: NSColor?) -> Bool {
+        guard let color else { return false }
+        var same = false
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            let a = color.usingColorSpace(.sRGB)
+            let b = HaloTokens.Color.ink2.nsColor.usingColorSpace(.sRGB)
+            same = a != nil && a == b
+        }
+        return same
+    }
+
+    @Test func playedWordsTurnInkAndTheTextStorageIsUnchanged() throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let reading = Self.reading("Send the report today")
+        let before = try #require(reading.textStorage?.copy() as? NSAttributedString)
+        reading.apply(ReadingHighlight(playedUpperBound: 8, current: NSRange(location: 5, length: 3)), rate: 1)
+        var colors = Self.renderedColors(reading)
+        #expect(colors[0] == nil)
+        #expect(colors[7] == nil)
+        #expect(Self.isInk2(colors[9]))
+        #expect(Self.isInk2(colors[20]))
+        // The playhead moves on: only the delta changes.
+        reading.apply(ReadingHighlight(playedUpperBound: 15, current: NSRange(location: 9, length: 6)), rate: 1)
+        colors = Self.renderedColors(reading)
+        #expect(colors[12] == nil)
+        #expect(Self.isInk2(colors[16]))
+        // A seek back turns played words light again.
+        reading.apply(ReadingHighlight(playedUpperBound: 4, current: NSRange(location: 0, length: 4)), rate: 1)
+        colors = Self.renderedColors(reading)
+        #expect(Self.isInk2(colors[6]))
+        #expect(reading.textStorage?.isEqual(to: before) == true)
+        // End of playback: plain ink again.
+        reading.apply(nil, rate: 1)
+        #expect(Self.renderedColors(reading).isEmpty)
+        #expect(reading.appliedBound == -1)
+    }
+
+    @Test func aNewShownTextStartsPlain() throws {
+        PlayerMotion.override = true
+        defer { PlayerMotion.override = nil }
+        let player = TranscriptPlayerState(id: "a", duration: 12, isEngaged: true)
+        let (window, scroll) = try host("Send the report today", player: player)
+        defer { window.close() }
+        scroll.reading.apply(ReadingHighlight(playedUpperBound: 8, current: NSRange(location: 5, length: 3)), rate: 1)
+        #expect(!Self.renderedColors(scroll.reading).isEmpty)
+        // Undo AI Edit, a Retry or Correct… changes the shown text.
+        scroll.update(state: state(text: "Send the report to Ana today", player: player), actions: DictationsActions())
+        #expect(scroll.reading.appliedBound == -1)
+        #expect(Self.renderedColors(scroll.reading).isEmpty)
+        #expect(scroll.textView.string == "Send the report to Ana today")
+    }
+
+    @Test func engagingFadesTheTextExceptUnderReduceMotion() {
+        PlayerMotion.override = false
+        defer { PlayerMotion.override = nil }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let moving = Self.reading("Send the report today")
+        window.contentView?.wantsLayer = true
+        window.contentView?.addSubview(moving)
+        #expect(moving.layer != nil)
+        moving.apply(ReadingHighlight(playedUpperBound: 4, current: NSRange(location: 0, length: 4)), rate: 1)
+        // Core Animation files every transition under kCATransition, whatever key it was added with.
+        #expect(moving.layer?.animation(forKey: kCATransition) is CATransition)
+        // Disengaging (the end of playback) fades back to plain ink.
+        moving.layer?.removeAllAnimations()
+        moving.apply(nil, rate: 1)
+        #expect(moving.layer?.animation(forKey: kCATransition) is CATransition)
+
+        PlayerMotion.override = true
+        let still = Self.reading("Send the report today")
+        window.contentView?.addSubview(still)
+        #expect(still.layer != nil)
+        still.apply(ReadingHighlight(playedUpperBound: 4, current: NSRange(location: 0, length: 4)), rate: 1)
+        #expect(still.layer?.animationKeys() == nil)
+    }
+
+    // MARK: Glide planner
+
+    @Test func theFillJumpsToAWordOnTheNextLineFragment() throws {
+        let reading = Self.reading("alpha beta gamma delta epsilon zeta eta theta", width: 90)
+        let text = reading.string as NSString
+        let first = try #require(reading.rect(ofTextRange: text.range(of: "alpha")))
+        let neighbor = try #require(reading.rect(ofTextRange: text.range(of: "beta")))
+        let nextLine = try #require(reading.rect(ofTextRange: text.range(of: "theta")))
+        #expect(abs(first.midY - neighbor.midY) < 1)
+        #expect(nextLine.midY > first.midY + 1)
+        #expect(GlidePlanner.glide(from: first, to: neighbor, milliseconds: 400, rate: 1, reduceMotion: false) == 0.14)
+        #expect(GlidePlanner.glide(from: first, to: nextLine, milliseconds: 400, rate: 1, reduceMotion: false) == nil)
+    }
+
+    @Test func theGlideIsCappedAndJumpsWhenTooShort() {
+        let a = CGRect(x: 0, y: 0, width: 40, height: 20)
+        let b = CGRect(x: 50, y: 0, width: 40, height: 20)
+        #expect(GlidePlanner.glide(from: a, to: b, milliseconds: 2_000, rate: 1, reduceMotion: false) == 0.14)
+        // 240 ms at 1x is on screen 240 ms: half is 120 ms.
+        #expect(GlidePlanner.glide(from: a, to: b, milliseconds: 240, rate: 1, reduceMotion: false) == 0.12)
+        // At 3x the same word is on screen 80 ms: half is 40 ms, under 50 ms, so it jumps.
+        #expect(GlidePlanner.glide(from: a, to: b, milliseconds: 240, rate: 3, reduceMotion: false) == nil)
+        #expect(GlidePlanner.glide(from: nil, to: b, milliseconds: 400, rate: 1, reduceMotion: false) == nil)
+        #expect(GlidePlanner.glide(from: a, to: b, milliseconds: 400, rate: 1, reduceMotion: true) == nil)
+    }
+
+    // MARK: Word clicks
+
+    private final class Clicks {
+        var actions: [(Int, Bool)] = []
+        var scheduled: [DispatchWorkItem] = []
+
+        /// Runs what the main queue would run once the double-click interval passed.
+        func elapse() {
+            for work in scheduled where !work.isCancelled { work.perform() }
+            scheduled = []
+        }
+    }
+
+    private static func clickable(playing: Bool) -> (ReadingTextView, Clicks) {
+        let reading = reading("Send the report today")
+        let clicks = Clicks()
+        reading.isPlaying = playing
+        reading.wordAction = { clicks.actions.append(($0, $1)) }
+        reading.schedule = { _, work in clicks.scheduled.append(work) }
+        return (reading, clicks)
+    }
+
+    @Test func anIdleClickMovesOnlyThePlayheadAfterTheDoubleClickInterval() {
+        let (reading, clicks) = Self.clickable(playing: false)
+        reading.clicked(at: 10, clickCount: 1, plain: true)
+        #expect(clicks.actions.isEmpty)
+        clicks.elapse()
+        #expect(clicks.actions.count == 1)
+        #expect(clicks.actions.first?.0 == 10)
+        #expect(clicks.actions.first?.1 == false)
+    }
+
+    @Test func anIdleDoubleClickSelectsTheWordAndLeavesThePlayheadAndTextAlone() {
+        let (reading, clicks) = Self.clickable(playing: false)
+        reading.clicked(at: 10, clickCount: 1, plain: true)
+        // The second mouse-down of the double-click, then its click after the selection loop selected the word.
+        reading.cancelPendingClick()
+        reading.setSelectedRange(NSRange(location: 9, length: 6))
+        reading.clicked(at: 10, clickCount: 2, plain: true)
+        clicks.elapse()
+        #expect(clicks.actions.isEmpty)
+        #expect(reading.appliedBound == -1)
+        #expect(reading.selectedRange() == NSRange(location: 9, length: 6))
+    }
+
+    @Test func aClickWhilePlayingSeeksAtOnceAndKeepsPlaying() {
+        let (reading, clicks) = Self.clickable(playing: true)
+        reading.clicked(at: 10, clickCount: 1, plain: true)
+        #expect(clicks.scheduled.isEmpty)
+        #expect(clicks.actions.count == 1)
+        #expect(clicks.actions.first?.1 == true)
+    }
+
+    @Test func aDragSelectionOrAModifiedClickSeeksNowhere() {
+        let (reading, clicks) = Self.clickable(playing: true)
+        reading.setSelectedRange(NSRange(location: 0, length: 4))
+        reading.clicked(at: 2, clickCount: 1, plain: true)
+        reading.setSelectedRange(NSRange(location: 2, length: 0))
+        reading.clicked(at: 2, clickCount: 1, plain: false)
+        #expect(clicks.actions.isEmpty)
+        #expect(clicks.scheduled.isEmpty)
+    }
+
+    // MARK: Following and keys
+
+    @Test func aUserScrollWhilePlayingStopsFollowingAndAWordClickResumesIt() throws {
+        let (window, scroll) = try host(
+            Self.longText, player: TranscriptPlayerState(id: "a", duration: 12, isPlaying: true, isEngaged: true))
+        defer { window.close() }
+        #expect(scroll.following)
+        let wheel = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0))
+        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        #expect(!scroll.following)
+        #expect(!scroll.jumpButton.isHidden)
+        scroll.reading.wordAction(5, true)
+        #expect(scroll.following)
+        #expect(scroll.jumpButton.isHidden)
+
+        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        #expect(!scroll.following)
+        scroll.jumpToPlaying(nil)
+        #expect(scroll.following)
+    }
+
+    @Test func spaceInTheReadingTextPlaysOrPauses() throws {
+        let (window, scroll) = try host(Self.longText, player: TranscriptPlayerState(id: "a", duration: 12))
+        defer { window.close() }
+        var toggles = 0
+        scroll.reading.togglePlay = { toggles += 1 }
+        let space = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        scroll.reading.keyDown(with: space)
+        #expect(toggles == 1)
+    }
+}
