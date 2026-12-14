@@ -7,6 +7,11 @@ import HaloCore
 public struct MeetingRecoveryBatch: Equatable, Sendable {
     public let count: Int
     public let newestID: String
+
+    public init(count: Int, newestID: String) {
+        self.count = count
+        self.newestID = newestID
+    }
 }
 
 /// A recording of a meeting track that was journaling when the app stopped.
