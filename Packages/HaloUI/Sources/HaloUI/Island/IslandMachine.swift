@@ -109,6 +109,9 @@ public struct IslandMachine: Sendable, Equatable {
     /// Capture kept while the hull is hidden (C25).
     public var underlying: IslandCapture
 
+    /// The capture the dictation is in, hidden or not: `underlying` while Hide Halo hides the hull.
+    public var tracked: IslandCapture { capture == .hidden ? underlying : capture }
+
     public init(showLatency: Bool = true, reduceMotion: Bool = false) {
         capture = .rest
         elapsed = 0
@@ -133,6 +136,7 @@ public struct IslandMachine: Sendable, Equatable {
 
     @discardableResult
     public mutating func handle(_ event: IslandEvent) -> IslandStep {
+        if capture == .hidden, event != .hide, event != .show { return whileHidden(event) }
         switch event {
         case .hotkey(let cold, let mic, let name):
             if !mic {
@@ -226,6 +230,19 @@ public struct IslandMachine: Sendable, Equatable {
             destination = .empty
             return apply(.rest, token: shape(.land), destination: .empty, wings: (0, 0))
         }
+    }
+
+    /// Hide Halo hides the hull, not the dictation: an event moves the kept capture as it would the shown one, so
+    /// Show Halo returns to where the dictation is now, never to a capture that ended while hidden. A Ready reached
+    /// while hidden lands at rest, since its flourish was never seen. Nothing draws.
+    private mutating func whileHidden(_ event: IslandEvent) -> IslandStep {
+        capture = underlying
+        let step = handle(event)
+        underlying = capture == .ready ? .rest : capture
+        capture = .hidden
+        var hidden = current(token: .none)
+        hidden.notice = step.notice
+        return hidden
     }
 
     /// Commits the hotkey animation and flushes it before capture work (design.md D4).

@@ -891,7 +891,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchTools = tools
         let notices = makeNotices(wiring)
         self.notices = notices
-        let bar = FloatingBarController(dictation: controller, notices: notices)
+        let bar = FloatingBarController(
+            dictation: controller, notices: notices,
+            pauseShortcut: { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.pauseDictation)) })
         floatingBar = bar
         notices.bar = bar
         notices.toast = notificationToasts
@@ -1185,6 +1187,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the engine line may still change: no engine serves the language yet, or an engine is loading.
+    static func speechStatusNeedsRefresh(_ status: SpeechServiceStatus, language: DictationLanguage) -> Bool {
+        status.engine(for: language) == nil || status.engines.values.contains(.loading)
+    }
+
     static func isReady(_ readiness: ModelReadiness?) -> Bool {
         if case .ready = readiness { true } else { false }
     }
@@ -1195,11 +1202,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isReady && wasReady == false
     }
 
-    /// When the launch status has no engine for the dictation language (a model still loading), asks the service
-    /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    /// When the launch status has no engine for the dictation language, or an engine is still loading (Apple Speech
+    /// serves while Parakeet loads), asks the service again as the menu opens, so the engine line catches up. Nothing
+    /// is asked before the launch `prepare` answered.
     private func refreshSpeechStatusIfNotReady() {
         guard let speechClient, let dictation, let speechStatus,
-            speechStatus.engine(for: dictation.settings.language) == nil
+            Self.speechStatusNeedsRefresh(speechStatus, language: dictation.settings.language)
         else { return }
         Task {
             guard let status = try? await speechClient.prepare() else { return }

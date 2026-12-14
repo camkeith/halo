@@ -234,10 +234,35 @@ import Testing
         #expect(FloatingBarFrame.edgeMargin == 12)
     }
 
+    /// Icon-only bar controls carry a tag naming the action and its shortcut (QA F12).
+    @Test func iconButtonTagsNameTheActionAndShortcut() {
+        let listening = FloatingBarModel(kind: .listening(labeled: true))
+        #expect(listening.pauseHelp(shortcut: "⌃⇧Space") == "Pause dictation (⌃⇧Space)")
+        #expect(listening.pauseHelp(shortcut: nil) == "Pause dictation")
+        let paused = FloatingBarModel(kind: .paused(labeled: true))
+        #expect(paused.pauseHelp(shortcut: "⌃⇧Space") == "Resume dictation (⌃⇧Space)")
+        #expect(!listening.hideHelp.isEmpty)
+    }
+
+    /// A labeled bar widens when its timer reads h:mm:ss, so neither the label nor the timer is cut (QA F14).
+    @Test func labeledBarWidensPastAnHour() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let model = FloatingBarModel(kind: .listening(labeled: true), startedAt: start)
+        #expect(model.size(at: start.addingTimeInterval(3_599)).width == FloatingBarFrame.labeledWidth)
+        #expect(model.size(at: start.addingTimeInterval(3_600)).width == FloatingBarFrame.labeledHourWidth)
+        let paused = FloatingBarModel(kind: .paused(labeled: true), startedAt: start, frozenElapsed: 3_725)
+        #expect(paused.size(at: start).width == FloatingBarFrame.labeledHourWidth)
+        let narrow = FloatingBarModel(kind: .listening(labeled: false), startedAt: start)
+        #expect(narrow.size(at: start.addingTimeInterval(4_000)).width == FloatingBarFrame.narrowWidth)
+    }
+
     @Test func timerTextPadsSeconds() {
         #expect(FloatingBarReducer.timerText(0) == "0:00")
         #expect(FloatingBarReducer.timerText(5) == "0:05")
         #expect(FloatingBarReducer.timerText(65) == "1:05")
+        #expect(FloatingBarReducer.timerText(3_599) == "59:59")
+        #expect(FloatingBarReducer.timerText(62 * 60 + 10) == "1:02:10")
+        #expect(FloatingBarReducer.timerText(3_600 + 5) == "1:00:05")
     }
 
     @Test func writingHoldKeepsTheRibbonWhenCaptureStops() {

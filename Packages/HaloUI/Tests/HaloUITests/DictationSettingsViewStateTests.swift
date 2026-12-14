@@ -17,6 +17,29 @@ import Testing
         return state
     }
 
+    /// No Notch controls where they can do nothing (QA F15); Hide While Presenting stays for the bar.
+    @Test func notchRowsNeedAnIslandAndTheNotchChosen() {
+        #expect(state().showsShowHaloIn)
+        #expect(state().showsNotchToggles)
+        #expect(state().notchSectionTitle == S.notchTitle)
+        let noIsland = state { $0.notchAvailable = false }
+        #expect(!noIsland.showsShowHaloIn)
+        #expect(!noIsland.showsNotchToggles)
+        #expect(noIsland.notchSectionTitle == S.presentingSectionTitle)
+        #expect(noIsland.presentingFootnote.hasPrefix("Screen sharing can capture the floating bar."))
+        #expect(state().presentingFootnote.hasPrefix("Screen sharing can capture the notch."))
+        #expect(state { $0.showHaloIn = .floatingBar }.showsShowHaloIn)
+        #expect(!state { $0.showHaloIn = .floatingBar }.showsNotchToggles)
+        #expect(state { $0.showHaloIn = .notch }.showsNotchToggles)
+    }
+
+    @Test func islandAvailabilityNeedsANotchAndNoSystemIsland() {
+        let notched = NotchMetrics.thisMac
+        #expect(SurfaceSelector.islandAvailable(modelIdentifier: "Mac16,5", builtInMetrics: notched))
+        #expect(!SurfaceSelector.islandAvailable(modelIdentifier: "Mac16,5", builtInMetrics: nil))
+        #expect(!SurfaceSelector.islandAvailable(modelIdentifier: "Mac17,10", builtInMetrics: notched))
+    }
+
     @Test func statusHiddenWhenNothingNeedsAttention() {
         #expect(state().statusRows.isEmpty)
         #expect(
