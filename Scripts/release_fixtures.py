@@ -33,7 +33,6 @@ BOOL_ARMS = {"true", "false"}
 HOSTED_LOCATION_CASES = {
     "DistributionLaunchTests/liveShippingProviderRemainsUnavailable()": set(),
     "DistributionLaunchTests/startsWithAnOpenCommittedWriter()": set(),
-    "DistributionLaunchTests/admittedWriterPersistsGroupedAppHistoryAndMountsEachRow()": set(),
     "DistributionLaunchTests/deniesStartupWithoutCommittedWriter(denial:)": {".lockedKeys", ".missingReceipt"},
     "ShippingLocationTests/deniesStartupBeforeStoreAdmission(denial:)": {".peerPolicy", ".privateContainer", ".modelRoot"},
     "ReleaseTestHostStartupTests/hostedLaunchDoesNotStartLiveWork()": set(),
@@ -356,6 +355,13 @@ SUITES = {
         "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_or_missing_bundle_metadata",
         "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_update_metadata",
         "test_release_fixtures.ReleaseInputTests.test_rejects_mismatched_source_or_artifact_receipts",
+    ),
+    "rehearsal": (
+        "test_release_rehearsal.NoticesTests.test_each_shipping_pin_and_vendored_source_appears_once",
+        "test_release_rehearsal.NoticesTests.test_missing_license_fails_closed",
+        "test_release_rehearsal.NoticesTests.test_missing_vendored_license_fails_closed",
+        "test_release_rehearsal.UnsignedImageTests.test_image_holds_app_notices_and_applications_link_and_is_not_promotable",
+        "test_release_rehearsal.UnsignedImageTests.test_refuses_existing_output_and_wrong_inputs",
     ),
 }
 

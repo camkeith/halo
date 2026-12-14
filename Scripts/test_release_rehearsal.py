@@ -1,0 +1,106 @@
+"""Credential-free rehearsal fixtures: the notices draft and the unsigned DMG."""
+
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+import unittest
+
+import release_rehearsal
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class NoticesTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.checkouts = self.root / "checkouts"
+        for _, relative in release_rehearsal.VENDORED:
+            write(self.root / relative, f"license for {relative}\n")
+        for relative in release_rehearsal.PINNED_LICENSES.values():
+            write(self.root / relative, "Sparkle license\n")
+
+    def resolved(self, *pins):
+        path = self.root / "Package.resolved"
+        path.write_text(json.dumps({"pins": [
+            {"identity": identity, "location": location, "state": {"revision": "a" * 40, "version": "1.0.0"}}
+            for identity, location in pins
+        ]}))
+        return path
+
+    def test_each_shipping_pin_and_vendored_source_appears_once(self):
+        write(self.checkouts / "KeyboardShortcuts/LICENSE", "MIT for shortcuts\n")
+        write(self.checkouts / "swift-jinja/LICENSE.md", "jinja license\n")
+        resolved = self.resolved(
+            ("keyboardshortcuts", "https://github.com/sindresorhus/KeyboardShortcuts"),
+            ("swift-jinja", "https://github.com/huggingface/swift-jinja.git"),
+            ("sparkle", "https://github.com/sparkle-project/Sparkle"),
+            ("swift-syntax", "https://github.com/swiftlang/swift-syntax.git"),
+        )
+        text = release_rehearsal.notices(resolved, self.checkouts, self.root)
+        self.assertIn("MIT for shortcuts", text)
+        self.assertIn("jinja license", text)
+        self.assertIn("Sparkle license", text)
+        self.assertNotIn("swift-syntax", text)
+        for name, _ in release_rehearsal.VENDORED:
+            self.assertEqual(text.count(f"{name} ("), 1)
+        self.assertIn("Counsel approves", text)
+
+    def test_missing_license_fails_closed(self):
+        resolved = self.resolved(("yyjson", "https://github.com/ibireme/yyjson.git"))
+        (self.checkouts / "yyjson").mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, "missing license for: yyjson"):
+            release_rehearsal.notices(resolved, self.checkouts, self.root)
+
+    def test_missing_vendored_license_fails_closed(self):
+        (self.root / release_rehearsal.VENDORED[0][1]).unlink()
+        with self.assertRaisesRegex(ValueError, "missing license for: GRDB"):
+            release_rehearsal.notices(self.resolved(), self.checkouts, self.root)
+
+
+class UnsignedImageTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.app = self.root / "Halo.app"
+        (self.app / "Contents/MacOS").mkdir(parents=True)
+        with (self.app / "Contents/Info.plist").open("wb") as stream:
+            plistlib.dump({"CFBundleIdentifier": "io.github.camkeith.halo"}, stream)
+        (self.app / "Contents/MacOS/Halo").write_bytes(b"\0" * 64)
+        self.notices = self.root / release_rehearsal.NOTICES
+        self.notices.write_text("notices\n")
+
+    def test_image_holds_app_notices_and_applications_link_and_is_not_promotable(self):
+        out = self.root / "out"
+        receipt = release_rehearsal.unsigned_dmg(self.app, self.notices, out)
+        self.assertEqual(receipt["promotable"], False)
+        self.assertEqual(receipt["signed"], False)
+        self.assertEqual(receipt["bundle_identifier"], "io.github.camkeith.halo")
+        self.assertEqual(json.loads((out / "rehearsal.json").read_text()), receipt)
+        self.assertEqual(receipt["dmg_sha256"], release_rehearsal.sha256(out / release_rehearsal.IMAGE))
+        listing = subprocess.run(
+            ["/usr/bin/hdiutil", "imageinfo", out / release_rehearsal.IMAGE],
+            check=True, capture_output=True, text=True).stdout
+        self.assertIn("UDZO", listing)
+
+    def test_refuses_existing_output_and_wrong_inputs(self):
+        out = self.root / "out"
+        out.mkdir()
+        with self.assertRaises(FileExistsError):
+            release_rehearsal.unsigned_dmg(self.app, self.notices, out)
+        with self.assertRaisesRegex(ValueError, "Halo.app"):
+            release_rehearsal.unsigned_dmg(self.root, self.notices, self.root / "other")
+        self.notices.write_text("")
+        with self.assertRaisesRegex(ValueError, "RELEASE_NOTICES"):
+            release_rehearsal.unsigned_dmg(self.app, self.notices, self.root / "other")
+
+
+if __name__ == "__main__":
+    unittest.main()

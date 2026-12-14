@@ -30,6 +30,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	g0 g0-check personalization-eval-data release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
+	release-notices release-dmg-rehearsal \
 	release-archive release-export
 
 bootstrap:
@@ -113,6 +114,11 @@ release-stage-pins:
 # Offline preflight and layout fixture; never signs, launches or promotes an app.
 release-preflight release-offline:
 	$(PYTHON) -I -B Scripts/release_preflight.py $@
+
+# Credential-free rehearsals (never promotable): a third-party notices draft from Package.resolved and the
+# bundled sources for counsel, and an unsigned UDZO image of RELEASE_APP read back mounted into REHEARSAL_DIR.
+release-notices release-dmg-rehearsal:
+	$(PYTHON) -I -B Scripts/release_rehearsal.py $@
 
 # Owner-authorized packaging of a signed export only. No publication.
 release-app-notary release-dmg release-verify:
