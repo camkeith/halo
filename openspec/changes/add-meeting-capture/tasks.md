@@ -125,7 +125,7 @@ Conventions for every task:
   Keyed review done 2026-12-13 (Records, task 11.2 (wave 1)). Two findings, both fixed and captured again: the production bar host was washed out (task 17.7), and the meeting page showed 24-hour times.
 - [x] 11.3 `App/G0/MeetingLoad.swift` (D20): the load with a fixture `MeetingMicSource` looping g0's first fixture and Debug-only fixture playback for Others, its registration for `G0_LOAD=meeting`, and an `AppTests` case that starts and stops it with a fake service and reports one step per decoded window. Verify: `make test` passes `G0MeetingLoadTests`.
 
-## 12. Real-world acceptance (idle-Mac run)
+## 12. Real-world acceptance (idle-Mac run; owner acceptance)
 
 - [ ] 12.1 Real tap smoke in the app: start a meeting with a video playing in Safari for Others and speech for Me, headphones on; captions labelled Me and Others; dictate once mid-meeting and see "You dictated here"; `pmset -g assertions` shows "Halo is recording a meeting"; stop; post pass within 3 s per 10 minutes.
   Deferred (2026-12-06): runs when the Mac is idle; lead-scheduled.
