@@ -259,8 +259,8 @@ import Testing
             LibraryItem(id: "c", title: "Dictation", createdAt: created.addingTimeInterval(-120), preview: "Three"),
         ])
         let state = LibraryViewState(section: .home, snapshot: snapshot)
-        let days = state.timeline(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
-        #expect(days[0].rows[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
+        let rail = state.rail(lens: .allTime, kinds: [.dictation], calendar: enUS, now: LibraryTestSupport.now)
+        #expect(rail.rows.last?.accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let list = state.list(lens: .allTime, kinds: [.dictation], sort: ListSort(), calendar: enUS)
         #expect(list[0].accessibilityLabel == "3:42 PM, Send the pricing deck, dictation")
         let grid = CalendarGrid.month(containing: created, calendar: enUS, items: state.items)

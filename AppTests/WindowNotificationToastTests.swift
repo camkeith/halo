@@ -493,8 +493,8 @@ import Testing
             let text = AXTree.accessibleText(role: role) { attributes[$0] }
             let path = parent + "/" + role + (text.label.isEmpty ? "" : "(\(text.label))")
             return AXNode(
-                role: role, subrole: "", label: text.label, textValues: text.values, path: path, isHeader: false,
-                inner: [])
+                role: role, subrole: "", label: text.label, value: attributes[kAXValueAttribute] ?? "", frame: nil,
+                focused: false, textValues: text.values, path: path, isHeader: false, inner: [])
         }
         var message = [kAXDescriptionAttribute: "Public outcome"]
         if let privateAttribute { message[privateAttribute] = sentinel }

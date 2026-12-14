@@ -15,12 +15,14 @@ public struct PaletteContext: Equatable, Sendable {
     public var askWorking: Bool
     /// The registered Quick Ask chord as text, or nil while it is not registered.
     public var quickAskHint: String?
+    /// True when the window draws a Timeline rail with the now line (improve-timeline D9).
+    public var canScrollToNow: Bool
 
     public init(
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
         availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
-        copyLastTranscriptHint: String? = nil,
-        askWorking: Bool = false, quickAskHint: String? = nil
+        copyLastTranscriptHint: String? = nil, askWorking: Bool = false, quickAskHint: String? = nil,
+        canScrollToNow: Bool = false
     ) {
         self.registry = registry
         self.section = section
@@ -30,6 +32,7 @@ public struct PaletteContext: Equatable, Sendable {
         self.copyLastTranscriptHint = copyLastTranscriptHint
         self.askWorking = askWorking
         self.quickAskHint = quickAskHint
+        self.canScrollToNow = canScrollToNow
     }
 }
 
@@ -45,6 +48,8 @@ public enum PaletteCommand: Hashable, Sendable {
     case previousPeriod
     case nextPeriod
     case today
+    /// Scrolls the Timeline rail back to the now line (improve-timeline D9). Not "Today", which is a Lens range.
+    case scrollToNow
     case openSettings
     case diagnostics
     case copyLastTranscript
@@ -62,6 +67,7 @@ public enum PaletteCommand: Hashable, Sendable {
         case .previousPeriod: "Previous Period"
         case .nextPeriod: "Next Period"
         case .today: "Today"
+        case .scrollToNow: "Scroll to Now"
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
         case .copyLastTranscript: "Copy Last Transcript"
@@ -82,7 +88,8 @@ public enum PaletteCommand: Hashable, Sendable {
         case .copyLastTranscript: context.copyLastTranscriptHint
         case .newChat: LibraryShortcuts.newAskChat.display
         case .quickAsk: context.quickAskHint
-        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .diagnostics, .stopAllReplies: nil
+        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .scrollToNow, .diagnostics, .stopAllReplies:
+            nil
         }
     }
 
@@ -98,6 +105,7 @@ public enum PaletteCommand: Hashable, Sendable {
         if context.mode == .calendar && modes.contains(.calendar) {
             commands += [.previousPeriod, .nextPeriod, .today]
         }
+        if context.canScrollToNow { commands.append(.scrollToNow) }
         commands += [.openSettings, .diagnostics]
         if context.hasLastTranscript { commands.append(.copyLastTranscript) }
         if registry.shipped.contains(.ask) {

@@ -5,6 +5,15 @@ import HaloUI
 /// items come from the section registry (add-library-views D14): a command this build can never act on is not in the
 /// menu. `AppDelegate` answers them at the end of the responder chain.
 enum MainMenu {
+    /// AppKit adds Start Dictation (Apple's dictation) and Emoji & Symbols to the Edit menu as the app launches. Halo
+    /// is the dictation app, so Apple's item would offer a second dictation beside Halo's own (QA DIAG-14); the
+    /// registered default turns it off before AppKit builds the menu. Nothing is written to the defaults domain.
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: [disabledDictationKey: true])
+    }
+
+    static let disabledDictationKey = "NSDisabledDictationMenuItem"
+
     static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry) -> NSMenu {
         // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
         // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
