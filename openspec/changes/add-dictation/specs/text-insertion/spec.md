@@ -7,15 +7,19 @@ Defines how Halo puts a transcript into another app: the route chosen per target
 ## ADDED Requirements
 
 ### Requirement: Route order
-For every insertion Halo SHALL choose one route, logged as a code, in this order: refuse a focused `AXSecureTextField`; clipboard only when typing is not granted, when a Choose Apps target is not trusted or AX returns `kAXErrorAPIDisabled`, or when no element is focused; AX write for native AppKit text; paste when a Command-V key exists; typing outside terminals with no input mode; otherwise clipboard only.
+For every insertion Halo SHALL choose one route, logged as a code, in this order: a target in Halo's own process takes the `ownWindow` route, whatever the control scope; refuse a focused `AXSecureTextField`; clipboard only when typing is not granted, when a Choose Apps target is not trusted or AX returns `kAXErrorAPIDisabled`, or when no element is focused; AX write for native AppKit text; paste when a Command-V key exists; typing outside terminals with no input mode; otherwise clipboard only.
 
 #### Scenario: Password field
 - **WHEN** the focused element at insertion is an `AXSecureTextField`
 - **THEN** nothing is inserted, nothing is copied and the outcome is `notInserted(secureField)`
 
 #### Scenario: Typing not granted
-- **WHEN** the control scope is not granted
+- **WHEN** the control scope is not granted and the target is another app
 - **THEN** the text is put on the clipboard and the outcome is `copiedInstead(typingOff)`
+
+#### Scenario: Halo's own text field
+- **WHEN** the target is a text field in one of Halo's own windows, such as the library search field, whatever the control scope
+- **THEN** the route is `ownWindow`: the key window's text view inserts the text at its selection on the main thread with no AX call, no key event and no clipboard write, and the outcome is `inserted(verified)`; a password field refuses with `notInserted(secureField)`, and with no editable text view focused the text is copied with `copiedInstead(noTextField)`
 
 #### Scenario: App not chosen on 27.3
 - **WHEN** the scope is Choose Apps and the target's bundle id is not trusted

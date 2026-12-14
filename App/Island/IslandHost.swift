@@ -426,10 +426,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
                 return
             }
             post(step)
-        case .notInserted(.focusChanged, _): driveHold(.focusChanged)
-        case .notInserted(.pausedTooLong, _): driveHold(.pausedTooLong)
-        case .notInserted(.interrupted, _): driveHold(.interrupted)
-        case .notInserted(.secureField, _): driveHold(.secureField)
+        case .notInserted:
+            if let hold = IslandHold(failure) { driveHold(hold) }
         case .copiedInstead(_, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
             post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
@@ -981,5 +979,20 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let floor = MicrophoneCapture.floor
         let clamped = min(0, max(floor, db))
         return (clamped - floor) / (0 - floor)
+    }
+}
+
+extension IslandHold {
+    /// The hold a dictation failure is: a dictation kept for Paste Last with nothing typed or copied. Nil for every
+    /// other failure, including a refused clipboard write (QA round 1 F3: holds were shown as "Couldn't type into").
+    init?(_ failure: DictationFailure) {
+        guard case .notInserted(let reason, _) = failure else { return nil }
+        switch reason {
+        case .focusChanged: self = .focusChanged
+        case .pausedTooLong: self = .pausedTooLong
+        case .interrupted: self = .interrupted
+        case .secureField: self = .secureField
+        case .pasteboardRejected: return nil
+        }
     }
 }

@@ -211,6 +211,21 @@ On failure (the target is unchanged after read-back, the paste failed, transcrip
 - **WHEN** the paste into Figma fails and the text is copied instead
 - **THEN** the fill freezes, the gold leaves, and a notice "Couldn't type into Figma." with "Copied instead." and a Paste action drops below the notch; VoiceOver announces it at high priority
 
+### Requirement: Held dictation ending
+When a dictation is held for Paste Last Transcript and nothing was typed or copied (the user switched apps, paused too long, the Mac slept, or the field became a password field), the island SHALL end as a failure with a notice that says why, and SHALL NOT say "Couldn't type into" or "copied instead". Its action SHALL be Paste (Paste Last Transcript), or OK for a password field. VoiceOver SHALL hear the floating bar's sentence at high priority.
+
+#### Scenario: Switched apps during a hold
+- **WHEN** a push-to-talk dictation is held because the user switched apps before it was inserted
+- **THEN** the notice "Not inserted: you switched apps." with a Paste action drops below the notch, nothing is copied, and VoiceOver says "Not inserted: you switched apps. Use Paste Last Transcript." at high priority
+
+#### Scenario: Paused too long or interrupted
+- **WHEN** a dictation is held because it stayed paused too long, or because the Mac slept
+- **THEN** the notice is "Paused too long, so not inserted." or "Interrupted by sleep." with a Paste action, and VoiceOver hears the floating bar's sentence ending "Use Paste Last Transcript."
+
+#### Scenario: Password field
+- **WHEN** a dictation is held because the field became a password field
+- **THEN** the notice "Not typed into a password field." offers OK and no Paste
+
 ### Requirement: No-field and cancel endings
 When no text field was focused, the chamber SHALL complete, no latency figure SHALL appear, and an info notice "No text field. Saved to Dictations." SHALL drop instead of the close into the housing. On cancel (Esc) or when nothing was heard, the wings SHALL retract with no fill.
 
@@ -447,7 +462,7 @@ When a notice replaces the open dial, the body SHALL stay at least as tall as th
 - **THEN** the body stays tall enough that the pointer is still over the island, a click within 300 ms does nothing and does not reach the window below, and the body shrinks to the notice once the pointer moves up into the notice or leaves
 
 ### Requirement: Notices
-Notices (could not type, no text field, transcription failed, microphone unavailable, Accessibility missing, heard nothing, and background events) SHALL drop below the notch with a semantic glyph, a one-line title and detail, and one action. A notice SHALL stay 4 s, pause its countdown while the pointer is over it, and close 240 ms after the pointer leaves once hovered. Notices SHALL never be gold.
+Notices (could not type, held for Paste Last, no text field, transcription failed, microphone unavailable, Accessibility missing, heard nothing, and background events) SHALL drop below the notch with a semantic glyph, a one-line title and detail, and one action. A notice SHALL stay 4 s, pause its countdown while the pointer is over it, and close 240 ms after the pointer leaves once hovered. Notices SHALL never be gold.
 
 #### Scenario: Notice under the pointer
 - **WHEN** a notice appears and the user moves the pointer onto it

@@ -106,16 +106,33 @@ struct OwnWindowInsertionTests {
         #expect(elsewhere.focus == .unreadable)
     }
 
+    /// A window's text fields share one field editor, so the target is the field it edits, not the editor.
     @Test func twoFieldsSharingTheFieldEditorAreDifferentTargets() {
         let first = NSTextField()
         let second = NSTextField()
-        let one = ownWindow(Self.fieldEditor(editing: first)).focus()
-        let two = ownWindow(Self.fieldEditor(editing: second)).focus()
-        guard case .focused(let a) = one, case .focused(let b) = two else {
+        let editor = Self.fieldEditor(editing: first)
+        let window = ownWindow(editor)
+        let one = window.focus()
+        let again = window.focus()
+        editor.setValue(second, forKey: "delegate")
+        let two = window.focus()
+        guard case .focused(let a) = one, case .focused(let b) = again, case .focused(let c) = two else {
             Issue.record("Expected focused elements")
             return
         }
         #expect(a.role == "AXTextField")
-        #expect(a.token != b.token)
+        #expect(a.token == b.token)
+        #expect(a.token != c.token)
+    }
+
+    @Test func wordsThatReplaceAnIdenticalSelectionAreInsertedNotCopied() async {
+        let view = Self.textView("say hello")
+        view.setSelectedRange(NSRange(location: 4, length: 5))
+        let result = await inserter(view).insert("hello", into: fakeTarget(.native))
+        #expect(result.route == .ownWindow)
+        #expect(result.outcome == .inserted(.verified))
+        #expect(view.string == "say hello")
+        #expect(view.selectedRange() == NSRange(location: 9, length: 0))
+        #expect(world.snapshot.clip == .user)
     }
 }

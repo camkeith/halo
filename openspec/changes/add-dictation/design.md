@@ -171,6 +171,7 @@ Pause applies to locked sessions only: in push-to-talk the pause chord is not re
 
 | Condition, in order | Route |
 |---|---|
+| the target is Halo's own process (D20) | `ownWindow`: `OwnWindowText` inserts at the key window's text view selection on the main actor, whatever the scope; a password field refuses, no editable text view copies (`noTextField`) |
 | focused subrole `AXSecureTextField` at insertion time | `refused` (`notInserted(.secureField)`, nothing copied) |
 | scope `notGranted` | `clipboardOnly(.typingOff)` |
 | scope `chosenAppsOnly` and `ControlPermission.trusted(forBundleID:)` false (through the `dlsym`-resolved `ControlPermission.targetKey`, never the constant as a symbol, which the macOS 26.0 SDK does not declare), or any AX call returns `kAXErrorAPIDisabled` | `clipboardOnly(.appNotAllowed)` (no retry loop, [gap-macos-27-3 section 12.2 item 4]) |
@@ -199,7 +200,7 @@ Pause applies to locked sessions only: in push-to-talk the pause chord is not re
 
 **Chromium and Electron:** on `NSWorkspace.didActivateApplicationNotification` for an app of class `chromium`, when typing is allowed for it, the AX queue reads the app element's `AXRole` once per activation (12 to 28 ms later the tree is ready). `AXManualAccessibility` and `AXEnhancedUserInterface` are never set (lint guard 9).
 
-**Threads:** `AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)` once at startup; every AX call on the AX queue; the chord on the poster's queue; clipboard reads on the snapshotter's queue; the main actor never blocks on any of them.
+**Threads:** `AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)` once at startup; every AX call on another app on the AX queue (a call on Halo's own pid on the main thread, D20); the chord on the poster's queue; clipboard reads on the snapshotter's queue; the main actor never blocks on any of them.
 
 **Clipboard-only** writes the text as a plain string with the markers and `.currentHostOnly`. An accepted copy leaves the text on the clipboard. **Paste last** goes through the same engine with the current target and no focus-change rule.
 

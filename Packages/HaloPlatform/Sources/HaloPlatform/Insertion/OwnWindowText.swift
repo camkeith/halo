@@ -44,8 +44,14 @@ public struct OwnWindowText: Sendable {
         guard let view = focusedTextView(), view.isEditable else { return .noTextField }
         guard !Self.isSecure(view) else { return .secureField }
         let before = view.string
+        let selection = view.selectedRange()
         view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        return view.string == before ? .unchanged : .inserted
+        if view.string != before { return .inserted }
+        // Words that replace an identical selection leave the string as it was; the caret then sits after them.
+        let replacedIdentical =
+            selection.length > 0 && (before as NSString).substring(with: selection) == text
+            && view.selectedRange() == NSRange(location: selection.upperBound, length: 0)
+        return replacedIdentical ? .inserted : .unchanged
     }
 
     /// The live client mints tokens counting up from 1, so it never reaches this bit.
