@@ -49,8 +49,8 @@
             "capture-no-input", "capture-paused", "capture-writing", "capture-ready", "capture-hover",
             "capture-hover-m0", "capture-hover-reduced", "notice-compact-info", "notice-compact-warning",
             "notice-compact-error", "notice-hover", "notice-hover-m0", "notice-hover-reduced", "notice-d1-word",
-            "notice-d5", "notice-m4-wide", "notice-b1", "notice-d12", "dial", "dial-caption", "dial-short",
-            "dial-password", "dial-outcome-d1", "dial-outcome-d2", "dial-outcome-d6", "dial-outcome-d10",
+            "notice-d5", "notice-m4-wide", "notice-b1", "notice-d9", "notice-d12", "dial", "dial-caption",
+            "dial-short", "dial-password", "dial-outcome-d1", "dial-outcome-d2", "dial-outcome-d6", "dial-outcome-d10",
             "dial-capturing-toggle", "dial-capturing-ptt", "dial-writing", "dial-figure-download", "dial-figure-p2",
             "dial-figure-unseen-p1", "dial-pinned-focus", "dial-presenting-hint", "dial-undone",
             "dial-outcome-cancelled", "notice-d13", "notice-t1-tip", "notice-c2", "hub-focus-copy", "hub-3", "hub-2",
@@ -197,6 +197,7 @@
                     modelID: "parakeet-ultra", modelName: "Parakeet Ultra", neededGB: 2.4, freeGB: 0.8)
                 return notice(m4, metrics: metrics, expanded: true)
             case "notice-b1": return notice(NoticeCatalog.b1(), metrics: metrics, expanded: true)
+            case "notice-d9": return notice(NoticeCatalog.d9(), metrics: metrics, expanded: true)
             case "notice-d12": return notice(NoticeCatalog.d12(), metrics: metrics, expanded: true)
             case "notice-d13": return notice(NoticeCatalog.d13(app: "Slack"), metrics: metrics, expanded: true)
             case "notice-t1-tip":

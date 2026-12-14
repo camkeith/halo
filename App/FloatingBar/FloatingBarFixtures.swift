@@ -9,6 +9,8 @@
             case listening, writing, ready, paused, notice, savedToDictations, recovered
             // improve-notch-island task 15.1: the card's longest notices and O16's capture-only state.
             case noticeD12, noticeB2Long, noticeD5Word, noticeM4, pttHiddenIndicator
+            /// A dictation refused at a password field (fix-secure-field-history D5).
+            case secureField
             /// Listening past an hour: the timer reads h:mm:ss and the bar is 256 pt wide.
             case listeningHour
         }
@@ -52,6 +54,8 @@
                 return FloatingBarModel(kind: .notice(NoticeCatalog.d2()))
             case .recovered:
                 return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
+            case .secureField:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d9()))
             case .noticeD12:
                 return FloatingBarModel(kind: .notice(NoticeCatalog.d12()))
             case .noticeB2Long:

@@ -2,6 +2,7 @@ import AppKit
 import HaloCore
 import HaloPlatform
 import HaloUI
+import Synchronization
 import Testing
 
 @testable import Halo
@@ -558,13 +559,16 @@ import Testing
         }
     }
 
-    @Test func passwordFieldWordsStayOffTheDialAfterAnEmptyDictation() async throws {
-        let privateWords = "Synthetic cobalt orchard phrase"
+    /// A dictation refused at a password field never becomes the last transcript, so the dial has no words of it, and
+    /// the dictation before it stays pasteable (fix-secure-field-history D4).
+    @Test func passwordFieldWordsNeverReachTheDial() async throws {
         let ordinaryWords = "Synthetic ordinary words"
         let speech = ScriptedSpeech([
-            .success(privateWords), .success(""), .success(ordinaryWords), .success("New words"),
+            .success("Synthetic cobalt orchard phrase"), .success(""), .success(ordinaryWords),
+            .success("Synthetic cobalt meadow phrase"), .success("New words"),
         ])
-        let fixture = BarFixture(speech: speech.transcriber, noTextField: true, focus: PasswordOnRelease())
+        let focus = PasswordOnRelease()
+        let fixture = BarFixture(speech: speech.transcriber, noTextField: true, focus: focus)
         let controller = fixture.dictation
         let settings = DictationSettings(defaults: NotchRig.scratchDefaults(), globe: { .doNothing })
         let tools = NotchTools(
@@ -582,11 +586,15 @@ import Testing
             fixture.stop()
         }
 
-        func dictate() async throws -> UUID {
+        func dictate(towardAPasswordField: Bool = false) async throws -> UUID {
             let previous = controller.lastOutcomeSessionID
+            let reads = focus.reads
             controller.startFromMenu()
+            try #require(await eventually { focus.reads == reads + 1 })
+            focus.password = towardAPasswordField
             controller.stop()
             try #require(await eventually { controller.lastOutcomeSessionID != previous })
+            focus.password = false
             return try #require(controller.lastOutcomeSessionID)
         }
 
@@ -601,34 +609,30 @@ import Testing
             host.showControls()
         }
 
-        let secure = try await dictate()
-        try #require(controller.lastOutcome == .failed(.notInserted(.secureField, appName: "Notes")))
-        try #require(controller.lastTranscript?.sessionID == secure)
-        try #require(controller.lastTranscript?.rawText == privateWords)
+        let refused = DictationOutcome.failed(.notInserted(.secureField, appName: "Notes"))
+        let spokenTitle = "Copy Last Transcript as Spoken"
+        let secure = try await dictate(towardAPasswordField: true)
+        try #require(controller.lastOutcome == refused)
+        #expect(controller.lastTranscript == nil)
         openDial()
+        #expect(host.committed == .dial(withText: false))
         #expect(host.lastDictationInput?.status == .passwordField)
+        #expect(host.committedContent?.accessibilityValue == DialCatalog.Prefix.passwordField)
         host.dialKey(.close)
 
         let empty = try await dictate()
         try #require(empty != secure && controller.lastOutcome == .failed(.nothingHeard))
-        try #require(controller.lastTranscript?.sessionID == secure)
-        controller.replaceLastTranscript(id: secure, text: "Cleaned synthetic cobalt phrase")
+        #expect(controller.lastTranscript == nil)
         openDial()
         #expect(host.committed == .dial(withText: false))
-        #expect(host.lastDictationInput?.status == .passwordField)
-        let hiddenContent = try #require(host.committedContent)
-        guard case .dial(let hiddenDial) = hiddenContent.body else {
+        guard case .dial(let hiddenDial)? = host.committedContent?.body else {
             Issue.record("Expected the short dial")
             return
         }
-        // The same value feeds both the transcript label and its help tag.
         #expect(hiddenDial.text == nil)
         #expect(hiddenDial.hallmark == nil)
         #expect(hiddenDial.slots[1...3].allSatisfy { $0 == nil })
-        #expect(hiddenContent.accessibilityValue == DialCatalog.Prefix.passwordField)
-        let spokenTitle = "Copy Last Transcript as Spoken"
-        let menu = tools.moreMenu()
-        #expect(menu.item(withTitle: spokenTitle) == nil)
+        #expect(tools.moreMenu().item(withTitle: spokenTitle) == nil)
         host.perform(.copyLast, transcriptSession: secure)
         #expect(fixture.copiedWords == nil)
         host.dialKey(.close)
@@ -654,6 +658,22 @@ import Testing
         let action = try #require(spoken.action)
         #expect(NSApp.sendAction(action, to: spoken.target, from: spoken))
         #expect(fixture.copiedWords == ordinaryWords)
+
+        host.dialKey(.close)
+        let second = try await dictate(towardAPasswordField: true)
+        try #require(second != ordinary && controller.lastOutcome == refused)
+        #expect(controller.lastTranscript?.sessionID == ordinary)
+        openDial()
+        #expect(host.committed == .dial(withText: true))
+        #expect(host.lastDictationInput?.status == .pasteable(prefix: nil))
+        guard case .dial(let keptDial)? = host.committedContent?.body else {
+            Issue.record("Expected the full dial")
+            return
+        }
+        #expect(keptDial.text == "Cleaned ordinary words")
+        #expect(host.canUseTranscript(ordinary))
+        host.dialKey(.right)
+        try #require(host.committedContent?.focus == .slot(2))
 
         let newer = try await dictate()  // Deliberately leave the ordinary dial mounted with its old session.
         controller.replaceLastTranscript(id: newer, text: "Newer cleaned words")
@@ -884,12 +904,21 @@ import Testing
         func selectedText(token: ElementToken) async -> String? { nil }
     }
 
-    private actor PasswordOnRelease: AccessibilityClient {
-        private var reads = 0
+    /// No text field, or a password field while `password` is set. `reads` counts the target reads.
+    private final class PasswordOnRelease: AccessibilityClient {
+        private let state = Mutex((password: false, reads: 0))
+        var password: Bool {
+            get { state.withLock { $0.password } }
+            set { state.withLock { $0.password = newValue } }
+        }
+        var reads: Int { state.withLock { $0.reads } }
 
         func focusedTarget(pid: pid_t) -> FocusRead {
-            reads += 1
-            guard reads == 2 else { return .noFocusedElement }
+            let password = state.withLock { state in
+                state.reads += 1
+                return state.password
+            }
+            guard password else { return .noFocusedElement }
             return .focused(
                 FocusedElement(
                     token: ElementToken(rawValue: 1), window: nil, role: "AXTextField", subrole: "AXSecureTextField",
