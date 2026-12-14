@@ -16,7 +16,7 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     public let caption: String
     /// The trailing column: a dictation's length ("0:12") over its marker or fineness.
     public let ledger: DictationLedger
-    /// "03:42 PM, Send the pricing deck, dictation" (D21).
+    /// "3:42 PM, Send the pricing deck, dictation" (D21).
     public let accessibilityLabel: String
 
     /// Every fact in words ("Mail · 0:12 · Recovered"); empty when there is nothing to say.
@@ -183,7 +183,7 @@ extension LibraryViewState {
                 title: "Nothing of this kind", sentence: "There are no \(names) yet.", action: .showAllKinds))
     }
 
-    /// "03:42 PM, Send the pricing deck, dictation" (D21).
+    /// "3:42 PM, Send the pricing deck, dictation" (D21).
     public static func rowLabel(time: String, title: String, kind: ItemKind) -> String {
         "\(time), \(title), \(kind.singular)"
     }

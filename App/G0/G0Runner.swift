@@ -7,9 +7,10 @@
     /// launch. It starts the speech client and nothing else of dictation, waits for Parakeet and S1-mini (180 s cap),
     /// opens the G0 Target window, and runs a separate `DictationController` over the live transcriber, cleaner,
     /// inserter and accessibility client with a `FixtureCapture` and a `FixtureKeySource`. Each trial holds Fn for the
-    /// fixture's length, releases it and waits for the settled signal. Trials run in ABBA pairs, the load started
-    /// 500 ms before its trial and stopped after it; each trial and load step becomes one JSON line in the plan's
-    /// output, and the run prints `g0 done` (or `g0 failed: <reason>`) and exits.
+    /// fixture's length, releases it and waits for the settled signal; it presses and releases only while the G0
+    /// Target window is the frontmost app's key window, and otherwise fails the run. Trials run in ABBA pairs, the
+    /// load started 500 ms before its trial and stopped after it; each trial and load step becomes one JSON line in
+    /// the plan's output, and the run prints `g0 done` (or `g0 failed: <reason>`) and exits.
     final class G0Runner {
         private struct Fixture {
             var name: String
@@ -94,9 +95,11 @@
                 capture.samples = fixture.samples
                 await condition.start()
                 try await Task.sleep(for: .milliseconds(500))
-                keys.press()
-                try await Task.sleep(for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate))
-                keys.release()
+                try await Self.hold(
+                    keys, for: .milliseconds(fixture.samples.count * 1_000 / SpeechAudioFormat.sampleRate)
+                ) {
+                    target.refusal(frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                }
                 let settled = try await Self.nextSettled(&signals)
                 await condition.stop()
                 let codes = DictationController.codes(settled.outcome)
@@ -112,6 +115,19 @@
                 try output.write(contentsOf: Data(text.utf8))
                 try await Task.sleep(for: .milliseconds(plan.gapMilliseconds))
             }
+        }
+
+        /// Holds Fn for `duration`, checking the G0 Target window before the press and again before the release
+        /// (#174). A refusal throws before the press, or with the key still held so the trial is never released into
+        /// a window the run does not own; the run then fails with the refusal's reason.
+        static func hold(
+            _ keys: FixtureKeySource, for duration: Duration, refusal: () -> G0TargetRefusal?
+        ) async throws {
+            if let refusal = refusal() { throw refusal }
+            keys.press()
+            try await Task.sleep(for: duration)
+            if let refusal = refusal() { throw refusal }
+            keys.release()
         }
 
         /// Waits until a Parakeet engine and the cleanup model are ready, asking the service once a second.
@@ -130,7 +146,8 @@
         }
 
         /// The run's only target is the G0 Target window: the frontmost app the controller sees is Halo and its text
-        /// view is the field, so no trial types into another app, even when macOS refuses Halo's activation.
+        /// view is the field, so no trial types into another app. A trial also runs only while that window really is
+        /// the frontmost app's key window (`hold`), so a refused activation stops the run instead (#174).
         private func makeController(defaults: UserDefaults) -> DictationController {
             let accessibility = LiveAccessibilityClient()
             let clock = SystemInsertionClock()

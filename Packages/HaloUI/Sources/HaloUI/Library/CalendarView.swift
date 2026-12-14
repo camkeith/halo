@@ -99,7 +99,7 @@ struct CalendarView: View {
     private func periodTitle(_ grid: CalendarGrid) -> String {
         switch grid.period {
         case .month:
-            return LibraryFormat.english(grid.interval.start, "MMMM yyyy", calendar: state.calendar)
+            return LibraryFormat.words(grid.interval.start, "MMMMyyyy", calendar: state.calendar)
         case .week:
             let phrase = LibraryFormat.rangePhrase(grid.interval, calendar: state.calendar, now: state.now)
             return String(phrase.drop { $0 != " " }.dropFirst())

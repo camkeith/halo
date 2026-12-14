@@ -163,14 +163,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                     DictionaryPaneModel.boosting(
                         readiness: coordinator?.readiness[boosting], service: live.speech?.boosting)
                 },
-                downloadBoosting: {
-                    switch coordinator?.readiness[boosting] {
-                    case .failed, .ready: _ = coordinator?.redownload(boosting)
-                    // A paused download resumes; a queued one stays in place (add-llm-service D12).
-                    case .missing, .queued, .paused, .downloading, .verifying, .none:
-                        _ = coordinator?.install(boosting)
-                    }
-                },
+                // A paused download resumes and a queued one stays in place behind the running one (D12, MODELS-8).
+                downloadBoosting: { coordinator?.requestDownload(boosting) },
                 cancelBoosting: { coordinator?.cancel(boosting) },
                 chooseFile: { [weak self] in await self?.chooseImportFile(snippets: false) },
                 postOutcome: sources.postPaneOutcome))
@@ -637,17 +631,8 @@ private struct ModelsHost: View {
                 choice: sources.downloadChoice, modelDownloadsOffline: sources.network?.isOffline ?? false),
             actions: ModelsSettingsActions(
                 setChoice: { sources.settings.speechPin = SpeechChoiceMap.pin($0) },
-                download: { id in
-                    // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
-                    switch sources.coordinator?.readiness[id] {
-                    case .ready, .failed:
-                        _ = sources.coordinator?.redownload(id)
-                    case .queued, .paused:
-                        _ = sources.coordinator?.resume(id)
-                    case .missing, .downloading, .verifying, .none:
-                        _ = sources.coordinator?.install(id)
-                    }
-                },
+                // Resume and a first download keep staged bytes. Re-download replaces a copy already on disk.
+                download: { sources.coordinator?.requestDownload($0) },
                 verify: { id in
                     let coordinator = sources.coordinator
                     Task { await coordinator?.verify(id) }
