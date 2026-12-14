@@ -168,4 +168,4 @@ Run each on the dev Mac with a `make build` Debug app at `build/DerivedData/Buil
 
 ## 15. QA round 1 tail
 
-- [ ] 15.1 #189: the engine poll asks `prepare()` once, then reads `status()` while the load runs. Verify: `OnboardingModelTests/aFailedEngineLoadIsNotRestartedByThePoll` fails before the change and passes after it.
+- [x] 15.1 #189: the engine poll asks `prepare()` once, then reads `status()` while the load runs. Verify: `OnboardingModelTests/aFailedEngineLoadIsNotRestartedByThePoll` fails before the change and passes after it.
