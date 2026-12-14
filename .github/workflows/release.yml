@@ -96,8 +96,21 @@ jobs:
         run: |
           [ "$HAS_IDENTITY" = true ] && [ "$HAS_NOTARY" = true ] || { echo "::error::signing secrets missing"; exit 1; }
       - run: make bootstrap
+      # A disposable keychain on this runner only: the identity and notary profile never touch a login keychain,
+      # the temporary .p12 and .p8 files are removed right after import, and the last step deletes the keychain.
+      - name: Create the disposable signing keychain
+        env:
+          HALO_DEVELOPER_ID_P12_BASE64: ${{ secrets.HALO_DEVELOPER_ID_P12_BASE64 }}
+          HALO_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.HALO_DEVELOPER_ID_P12_PASSWORD }}
+          HALO_NOTARY_KEY_P8: ${{ secrets.HALO_NOTARY_KEY_P8 }}
+          HALO_NOTARY_KEY_ID: ${{ secrets.HALO_NOTARY_KEY_ID }}
+          HALO_NOTARY_ISSUER_ID: ${{ secrets.HALO_NOTARY_ISSUER_ID }}
+        run: /usr/bin/python3 -I -B Scripts/release_keychain.py create "$RUNNER_TEMP/signing" --search-list
       # Refuses until task 7.1 registers the authorized lane; archive, export and notarization follow it.
       - run: make release-preflight MODE=authorized
+      - name: Delete the disposable signing keychain
+        if: always()
+        run: /usr/bin/python3 -I -B Scripts/release_keychain.py delete "$RUNNER_TEMP/signing"
 
   promote:
     needs: [gate, signed]

@@ -101,12 +101,14 @@ test-core:
 release-fixtures:
 	$(PYTHON) -I -B Scripts/release_fixtures.py "$$SUITE"
 
-# Source and synthetic policy checks only. Built products, mounts and hosted peers are separate lanes.
+# Source and synthetic policy checks only (keychain uses a throwaway identity in a temporary keychain). Built
+# products, mounts and hosted peers are separate lanes.
 release-fixtures-ci:
 	$(PYTHON) -I -B Scripts/release_fixtures.py harness
 	$(PYTHON) -I -B Scripts/release_fixtures.py distribution-graph
 	$(PYTHON) -I -B Scripts/release_fixtures.py lane-policy
 	$(PYTHON) -I -B Scripts/release_fixtures.py location-confinement
+	$(PYTHON) -I -B Scripts/release_fixtures.py keychain
 
 # Explicit network warmup, separate from the offline lane. Stages archives only.
 release-stage-pins:

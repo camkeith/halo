@@ -387,6 +387,12 @@ SUITES = {
         "test_release_rehearsal.UnsignedImageTests.test_image_holds_app_notices_and_applications_link_and_is_not_promotable",
         "test_release_rehearsal.UnsignedImageTests.test_refuses_existing_output_and_wrong_inputs",
     ),
+    "keychain": (
+        "test_release_keychain.DisposableKeychainTests.test_create_imports_one_identity_privately_and_delete_removes_it",
+        "test_release_keychain.DisposableKeychainTests.test_notary_profile_is_stored_in_the_disposable_keychain_only",
+        "test_release_keychain.DisposableKeychainTests.test_refusals_leave_nothing_behind",
+        "test_release_keychain.DisposableKeychainTests.test_an_existing_directory_is_never_reused_or_removed",
+    ),
 }
 
 

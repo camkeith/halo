@@ -216,7 +216,7 @@ class FixtureGateTests(unittest.TestCase):
         self.assertIn("      - run: make release-fixtures-ci", workflow[bootstrap + 1:])
         recipe = subprocess.check_output(["/usr/bin/make", "-n", "release-fixtures-ci"], cwd=ROOT, text=True)
         suites = [shlex.split(line)[-1] for line in recipe.splitlines() if "Scripts/release_fixtures.py" in line]
-        self.assertEqual(suites, ["harness", "distribution-graph", "lane-policy", "location-confinement"])
+        self.assertEqual(suites, ["harness", "distribution-graph", "lane-policy", "location-confinement", "keychain"])
 
 
 class HostedPeerGateTests(unittest.TestCase):
