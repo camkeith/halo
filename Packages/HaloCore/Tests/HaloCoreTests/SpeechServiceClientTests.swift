@@ -13,6 +13,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         var cancelled: [String] = []
         var vocabularies: [Data] = []
         var boostingPrepares: [Bool] = []
+        var finishes: [String] = []
     }
 
     static let transcript = Transcript(
@@ -51,6 +52,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 
     func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.finishes.append(sessionID) }
         let outcome: TranscriptionOutcome =
             sessionID == SpeechServiceClientTests.unknownSession.uuidString
             ? .failed(.sessionNotFound) : .transcribed(Self.transcript)
@@ -241,6 +243,34 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         await client.connectionInterrupted()
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         #expect(responder.record.withLock { $0.boostingPrepares } == [true, true, false])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// QA RES-4: a session open when the service crashed is gone with it. Its finish fails at once instead of waiting
+    /// for the relaunched service to load its models and answer `sessionNotFound`, and its audio is not sent there.
+    @Test func interruptionFailsTheOpenSessionsFast() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let lost = UUID()
+        let later = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: lost, language: .en))
+        await client.connectionInterrupted()
+        await client.appendAudio(sessionID: lost, samples: [0.5])
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: lost)
+        }
+
+        // A session begun after the interruption is served as usual.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: later, language: .en))
+        await client.appendAudio(sessionID: later, samples: [0.25])
+        #expect(try await client.finishSession(sessionID: later) == RecordingSpeechResponder.transcript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.finishes == [later.uuidString])
+        #expect(record.chunkFirstSamples == [0.25])
         withExtendedLifetime(delegate) {}
     }
 }

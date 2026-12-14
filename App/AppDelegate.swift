@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
-            libraryModel.storeOpenFailed()
+            libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
             await dictations?.attach(nil)
             return
         }
@@ -242,7 +242,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
-                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                tryAgain: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.libraryModel.tryAgain() }
+                },
+                libraryOutOfSpace: { [weak self] in self?.libraryModel.state.outOfSpace ?? false },
                 isCapturing: {
                     switch controller.state {
                     case .listening, .paused, .finalizing: true
@@ -344,6 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .recoveredNotice(let count, let newestID):
                     guard let self, self.recoveredNotice.take() else { continue }
                     self.showRecovered(count: count, newestID: newestID)
+                case .notSaved:
+                    self?.showPersonal(PersonalNotice(.notSaved(outOfSpace: store.isLowOnSpace)))
                 }
             }
         }

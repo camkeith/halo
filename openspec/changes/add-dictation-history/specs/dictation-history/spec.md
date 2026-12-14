@@ -207,7 +207,7 @@ The Dictations section SHALL show a real state for every condition, with no plac
 
 #### Scenario: Library locked
 - **WHEN** the encrypted library cannot be opened
-- **THEN** the section shows "The library is locked." with "Open Diagnostics"
+- **THEN** the section shows "Couldn't open your library" with "Try Again", which opens the library again (QA RES-1), or "Your Mac is out of space" with "Try Again" when the library's disk is nearly full (QA RES-3)
 
 #### Scenario: Hostable
 - **WHEN** the library window hosts the list view as the Dictations section root and the detail view as a pushed dictation

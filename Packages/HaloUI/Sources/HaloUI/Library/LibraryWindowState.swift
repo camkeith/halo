@@ -152,6 +152,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var snapshot: LibrarySnapshot
     public var trash: [LibraryTrashItem]
     public var load: LibraryLoadState
+    /// The library could not open and its disk is nearly full: the unavailable state says so (QA RES-3).
+    public var outOfSpace = false
     public var destination: LibraryDestination
     /// The last mode per section; a missing entry is the section's default (D4).
     public var modes: [LibrarySection: LibraryViewMode]
@@ -361,7 +363,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public func body(elapsed: TimeInterval) -> LibraryBody {
         if load == .loading { return elapsed >= skeletonDelay ? .skeleton : .blank }
         return LibraryBody.resolve(
-            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry)
+            load: load, elapsed: elapsed, content: content, empty: emptyCopy, registry: registry,
+            outOfSpace: outOfSpace)
     }
 
     public var timelineDays: [TimelineDay] {

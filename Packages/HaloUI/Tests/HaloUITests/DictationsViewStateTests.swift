@@ -301,9 +301,24 @@ import Testing
             rows: [row("a", Self.at1402)], selection: nil, detail: nil, availability: .libraryLocked,
             clock: Self.clockGB)
         #expect(locked.emptyKind == .libraryLocked)
-        #expect(locked.emptyKind.title == "The library is locked.")
-        #expect(locked.emptyKind.action == .openDiagnostics)
-        #expect(locked.emptyKind.actionTitle == "Open Diagnostics")
+        // QA RES-1: the same words and the same Try Again as Home's unavailable state, never a dead end.
+        #expect(locked.emptyKind.title == "Couldn't open your library")
+        #expect(
+            locked.emptyKind.sentence
+                == "Your dictations are still on this Mac. New dictations aren't kept until it opens.")
+        #expect(locked.emptyKind.action == .tryAgain)
+        #expect(locked.emptyKind.actionTitle == "Try Again")
+
+        // QA RES-3: a full disk is named, with what to do.
+        let full = DictationsViewState.build(
+            rows: [], selection: nil, detail: nil, availability: .libraryOutOfSpace, clock: Self.clockGB)
+        #expect(full.emptyKind == .libraryOutOfSpace)
+        #expect(full.emptyKind.title == "Your Mac is out of space")
+        #expect(
+            full.emptyKind.sentence
+                == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(full.emptyKind.action == .tryAgain)
+        #expect(full.sections.isEmpty)
 
         let loading = DictationsViewState.build(
             rows: [], selection: nil, detail: nil, availability: .loading, clock: Self.clockGB)
@@ -312,7 +327,9 @@ import Testing
 
     /// The states with no list take the whole section.
     @Test func statesWithNoListFillTheSection() {
-        for kind in [DictationsEmptyKind.empty(chord: "Fn", windowWords: nil), .historyOff, .libraryLocked] {
+        for kind in [
+            DictationsEmptyKind.empty(chord: "Fn", windowWords: nil), .historyOff, .libraryLocked, .libraryOutOfSpace,
+        ] {
             #expect(kind.fillsSection, "\(kind)")
         }
         for kind in [DictationsEmptyKind.none, .historyOffWithRecovered, .loading] {
@@ -429,7 +446,7 @@ import Testing
         }
         let kinds: [DictationsEmptyKind] = [
             .empty(chord: "Fn", windowWords: "30 days"), .empty(chord: "Fn", windowWords: nil), .historyOff,
-            .historyOffWithRecovered, .libraryLocked,
+            .historyOffWithRecovered, .libraryLocked, .libraryOutOfSpace,
         ]
         for kind in kinds { strings += [kind.title, kind.sentence, kind.actionTitle].compactMap { $0 } }
         strings += [

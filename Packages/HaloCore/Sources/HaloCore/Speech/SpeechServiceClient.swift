@@ -13,6 +13,11 @@ public actor SpeechServiceClient {
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
+    /// Sessions the service accepted and the client has not finished or cancelled.
+    private var openSessions: Set<UUID> = []
+    /// Sessions that were open when the service was interrupted: they died with it, so their audio is dropped and
+    /// their finish fails at once instead of waiting behind the relaunched service's model loads (QA RES-4).
+    private var lostSessions: Set<UUID> = []
 
     /// The speech service embedded in the running app.
     public static func embedded() -> SpeechServiceClient {
@@ -57,13 +62,16 @@ public actor SpeechServiceClient {
             service.beginSession(data, withReply: reply)
         }
         switch outcome {
-        case .started(let engine): return engine
+        case .started(let engine):
+            openSessions.insert(request.sessionID)
+            return engine
         case .failed(let error): throw error
         }
     }
 
-    /// One way: 16 kHz mono samples for an open session.
+    /// One way: 16 kHz mono samples for an open session. A session lost in an interruption takes no more audio.
     public func appendAudio(sessionID: UUID, samples: [Float]) {
+        guard !lostSessions.contains(sessionID) else { return }
         proxy()?.appendAudio(sessionID: sessionID.uuidString, samples: SpeechAudioFormat.data(from: samples))
     }
 
@@ -71,6 +79,8 @@ public actor SpeechServiceClient {
     /// `endOfSpeechToText` signpost and logs `historyPass` instead, so it never mixes into dictation latency
     /// (add-dictation-history D9).
     public func finishSession(sessionID: UUID, kind: SpeechSessionKind = .dictation) async throws -> Transcript {
+        openSessions.remove(sessionID)
+        if lostSessions.remove(sessionID) != nil { throw SpeechServiceError.sessionNotFound }
         let endInterval = kind == .history ? nil : latencyInterval("endOfSpeechToText")
         defer { endInterval?() }
         let clock = ContinuousClock()
@@ -104,6 +114,8 @@ public actor SpeechServiceClient {
 
     /// One way: drops an open session.
     public func cancelSession(sessionID: UUID) {
+        openSessions.remove(sessionID)
+        if lostSessions.remove(sessionID) != nil { return }
         proxy()?.cancelSession(sessionID: sessionID.uuidString)
     }
 
@@ -121,9 +133,13 @@ public actor SpeechServiceClient {
     }
 
     /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption"), boosting's
-    /// included when it was enabled.
+    /// included when it was enabled. The sessions open at the interruption are marked lost (QA RES-4).
     func connectionInterrupted() {
-        HaloLog.xpc.error("connection interrupted service=speech, sending prepare")
+        HaloLog.xpc.error(
+            "connection interrupted service=speech lostSessions=\(self.openSessions.count, privacy: .public), sending prepare"
+        )
+        lostSessions.formUnion(openSessions)
+        openSessions.removeAll()
         let service = proxy()
         service?.prepare { _ in }
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }

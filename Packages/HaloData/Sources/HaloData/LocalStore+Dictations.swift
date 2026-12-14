@@ -623,6 +623,12 @@ extension LocalStore {
         } catch {
             journal.failed = true
             try? journal.handle.close()
+            // A write fails mostly on a full disk: give the audio's space back at once, so the words still fit when
+            // the dictation finishes (QA RES-2). Unlink, because on a full APFS volume a truncate fails with ENOSPC
+            // and keeps the blocks. The finish commits no audio and drops the row's wrapped key, as for any journal
+            // with no audio, and the next open deletes a cut-off journal whose file is gone, so no shortened
+            // "recovered" dictation stands in for words that were already inserted.
+            try? removeRelative(journal.relativePath)
             HaloLog.store.notice("history journal failed reason=fileSystem")
             throw StoreError.fileSystem
         }
