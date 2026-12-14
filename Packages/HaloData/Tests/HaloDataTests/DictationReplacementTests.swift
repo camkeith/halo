@@ -119,7 +119,9 @@ import Testing
         }
     }
 
-    @Test func restoreClearsTheCorrectionAndTheLog() async throws {
+    /// Restore swaps the corrected texts and the replacement logs with the words (QA F2): the replaced transcript
+    /// comes back with its own log and no correction, and swapping again brings back the retry's correction.
+    @Test func restoreSwapsTheCorrectionAndTheLog() async throws {
         try await withReplacementStore { store in
             let id = try await finished(store, "Hello Siobhan", [twoSiobhans[0]])
             try await store.retryDictation(id: id, fields: textFields("Hello Siobhan again"))
@@ -127,8 +129,51 @@ import Testing
             #expect(try await store.restorePreviousTranscript(id: id))
             let record = try #require(try await store.dictation(id: id))
             #expect(record.correctedText == nil)
-            #expect(record.replacements.isEmpty)
+            #expect(record.replacements.map(\.replacement) == ["Siobhan"])
             #expect(record.shownText == "Hello Siobhan")
+            #expect(try await store.restorePreviousTranscript(id: id))
+            let again = try #require(try await store.dictation(id: id))
+            #expect(again.correctedText == "Hello again")
+            #expect(again.replacements.isEmpty)
+            #expect(again.shownText == "Hello again")
+        }
+    }
+
+    /// Retry then Restore shows exactly what the dictation showed before (QA F2): the corrected text and the
+    /// replacement log with its undone marks, not the raw words.
+    @Test func retryThenRestoreKeepsTheCorrectionAndTheLog() async throws {
+        try await withReplacementStore { store in
+            let id = try await finished(store, "Siobhan met Siobhan", twoSiobhans)
+            _ = try await store.undoReplacement(dictationID: id, ordinal: 1)
+            try await store.setCorrectedText(id: id, text: "Call Siobhan.")
+            var fields = textFields("Hello Eoin", engine: "parakeetV2")
+            fields.replacements = [
+                StoredReplacement(original: "Owen", replacement: "Eoin", occurrence: 0, kind: .exact, source: .learned)
+            ]
+            try await store.retryDictation(id: id, fields: fields)
+            #expect(try await store.restorePreviousTranscript(id: id))
+            let record = try #require(try await store.dictation(id: id))
+            #expect(record.shownText == "Call Siobhan.")
+            #expect(record.correctedText == "Call Siobhan.")
+            #expect(record.rawText == "Siobhan met Siobhan")
+            #expect(record.replacements.map(\.undone) == [false, true])
+            #expect(record.replacements.map(\.ordinal) == [0, 1])
+            #expect(record.previousText == "Hello Eoin")
+        }
+    }
+
+    @Test func deletingADictationRemovesItsPreviousReplacements() async throws {
+        try await withReplacementStore { store in
+            let id = try await finished(store, "Hello Siobhan", [twoSiobhans[0]])
+            try await store.retryDictation(id: id, fields: textFields("Hello Siobhan again"))
+            let previous = {
+                try await store.withDatabase { db in
+                    try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM dictation_previous_replacement") ?? -1
+                }
+            }
+            #expect(try await previous() == 1)
+            try await store.deleteDictation(id: id)
+            #expect(try await previous() == 0)
         }
     }
 

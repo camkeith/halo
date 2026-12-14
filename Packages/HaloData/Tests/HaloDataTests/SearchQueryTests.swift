@@ -25,7 +25,7 @@ import Testing
         ("or not", "\"or\" AND \"not\"*"),
         ("((deep OR (er)", "\"deep\" OR \"er\""),
         ("a) b", "\"a\" AND \"b\"*"),
-        ("content:\"launch plan\"", "{raw_text cleaned_text} : \"launch plan\""),
+        ("content:\"launch plan\"", "{raw_text cleaned_text corrected_text} : \"launch plan\""),
     ])
     func emitsQuotedFts(query: String, expected: String) {
         #expect(match(query) == expected)
@@ -50,7 +50,7 @@ import Testing
         #expect(match("file:launch", .meeting) == "{title} : \"launch\"")
         #expect(SearchQuery.parse("file:launch", visibleKinds: all).plan(for: .dictation) == nil)
         #expect(match("content:launch", .note) == "{body} : \"launch\"")
-        #expect(match("content:launch", .dictation) == "{raw_text cleaned_text} : \"launch\"")
+        #expect(match("content:launch", .dictation) == "{raw_text cleaned_text corrected_text} : \"launch\"")
         #expect(SearchQuery.parse("content:launch", visibleKinds: all).plan(for: .meeting) == nil)
         #expect(match("file:launch OR budget", .dictation) == "\"budget\"*")
         #expect(match("file:\"launch plan\"", .note) == "{title} : \"launch plan\"")

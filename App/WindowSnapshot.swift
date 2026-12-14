@@ -220,6 +220,7 @@
             ("dictations-locked", { D.window(.locked) }),
             ("dictations-out-of-space", { D.window(.outOfSpace) }),
             ("dictations-loading", { D.window(.loading) }),
+            ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-detail", { D.window(.detail) }),
