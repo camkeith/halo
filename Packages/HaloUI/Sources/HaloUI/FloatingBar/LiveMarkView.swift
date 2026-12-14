@@ -20,14 +20,19 @@ public struct LiveMarkView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
     private let ribbonHeight: CGFloat
+    private let rehearsal: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(model: FloatingBarModel, level: @escaping @MainActor () -> Double, ribbonHeight: CGFloat = 18) {
+    public init(
+        model: FloatingBarModel, level: @escaping @MainActor () -> Double, ribbonHeight: CGFloat = 18,
+        rehearsal: Bool = false
+    ) {
         self.model = model
         self.level = level
         self.ribbonHeight = ribbonHeight
+        self.rehearsal = rehearsal
     }
 
     static func rendition(ribbonHeight: CGFloat, reduceMotion: Bool) -> Rendition {
@@ -38,11 +43,13 @@ public struct LiveMarkView: View {
     public var body: some View {
         switch Self.rendition(ribbonHeight: ribbonHeight, reduceMotion: reduceMotion || model.reduceMotion) {
         case .glyphStills:
-            ReducedMotionMark(kind: model.kind, dark: colorScheme == .dark)
+            ReducedMotionMark(
+                kind: model.kind, dark: colorScheme == .dark,
+                tint: HourglassPalette.of(rehearsal: rehearsal).stillTint(for: model.kind))
         case .reduced:
             reducedMark
         case .live:
-            HourglassMark(model: model, level: level, ribbonHeight: ribbonHeight)
+            HourglassMark(model: model, level: level, ribbonHeight: ribbonHeight, rehearsal: rehearsal)
         }
     }
 
@@ -52,7 +59,7 @@ public struct LiveMarkView: View {
         still.reduceMotion = true
         let token = ReducedMotionMark.token(model.kind, dark: colorScheme == .dark)
         return ZStack {
-            HourglassMark(model: still, level: level, ribbonHeight: ribbonHeight)
+            HourglassMark(model: still, level: level, ribbonHeight: ribbonHeight, rehearsal: rehearsal)
                 .id(token)
                 .transition(.opacity)
         }
@@ -65,14 +72,13 @@ public struct LiveMarkView: View {
 struct ReducedMotionMark: View {
     var kind: FloatingBarKind
     var dark: Bool
+    var tint: ColorToken?
 
     var body: some View {
         let token = Self.token(kind, dark: dark)
         ZStack {
             if let image = FloatingBarGlyph.image(for: kind, dark: dark) {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
+                still(image)
                     .frame(width: 28, height: 28)
                     .id(token)
                     .transition(.opacity)
@@ -81,6 +87,20 @@ struct ReducedMotionMark: View {
         .frame(width: 28, height: 28)
         .animation(.easeOut(duration: FloatingBarMotion.reduceMotion), value: token)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func still(_ image: NSImage) -> some View {
+        if let tint {
+            Image(nsImage: image)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .foregroundStyle(tint.color)
+        } else {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.high)
+        }
     }
 
     static func token(_ kind: FloatingBarKind, dark: Bool) -> String {
@@ -102,11 +122,13 @@ struct HourglassMark: NSViewRepresentable {
     var model: FloatingBarModel
     var level: @MainActor () -> Double
     var ribbonHeight: CGFloat = HourglassSamples.canvas
+    var rehearsal = false
 
     func makeNSView(context: Context) -> HourglassMarkView {
         let view = HourglassMarkView(frame: .zero)
         view.appearance = Self.appearance(context.environment)
         view.ribbonHeight = ribbonHeight
+        view.rehearsal = rehearsal
         view.level = level
         view.apply(model)
         return view
@@ -115,6 +137,7 @@ struct HourglassMark: NSViewRepresentable {
     func updateNSView(_ view: HourglassMarkView, context: Context) {
         view.appearance = Self.appearance(context.environment)
         view.ribbonHeight = ribbonHeight
+        view.rehearsal = rehearsal
         view.level = level
         view.apply(model)
     }

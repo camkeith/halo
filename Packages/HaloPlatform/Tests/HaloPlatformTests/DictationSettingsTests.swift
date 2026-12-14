@@ -70,6 +70,30 @@ struct DictationSettingsTests {
         #expect(!settings(globe: .doNothing).controlOption)
     }
 
+    @Test func availableInstructionKeyPreservesTheConfiguredKeyWhileVoiceOverChanges() {
+        let settings = settings(globe: .emojiAndSymbols)
+        settings.key = .controlOption
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == .controlOption)
+        #expect(settings.availableInstructionKey(voiceOverRunning: true) == nil)
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == .controlOption)
+        #expect(suite.defaults.string(forKey: DictationSettings.Key.key) == "controlOption")
+
+        settings.key = .fn
+        settings.controlOption = true
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == .controlOption)
+        #expect(settings.availableInstructionKey(voiceOverRunning: true) == .fn)
+        #expect(settings.controlOption)
+        #expect(settings.key == .fn)
+    }
+
+    @Test(arguments: [DictationKey.fn, .rightOption, .rightCommand])
+    func availableInstructionKeyKeepsUnaffectedKeys(_ key: DictationKey) {
+        let settings = settings()
+        settings.key = key
+        #expect(settings.availableInstructionKey(voiceOverRunning: false) == key)
+        #expect(settings.availableInstructionKey(voiceOverRunning: true) == key)
+    }
+
     @Test func explicitControlOptionWinsOverTheGlobeDefault() {
         settings(globe: .emojiAndSymbols).controlOption = false
         #expect(!settings(globe: .emojiAndSymbols).controlOption)
@@ -109,6 +133,58 @@ struct DictationSettingsTests {
         second.microphone = .automatic
         #expect(settings().microphone == .automatic)
         #expect(suite.defaults.string(forKey: DictationSettings.Key.microphone) == "automatic")
+    }
+
+    // MARK: Control and Option as the key (add-onboarding-shortcuts D2, D20)
+
+    @Test func controlOptionKeyRoundTrips() {
+        let first = settings()
+        #expect(!first.hasStoredKey)
+        first.key = .controlOption
+        #expect(first.hasStoredKey)
+        #expect(suite.defaults.string(forKey: DictationSettings.Key.key) == "controlOption")
+        let second = settings()
+        #expect(second.key == .controlOption)
+        #expect(second.hasStoredKey)
+    }
+
+    @Test func unknownStoredKeyReadsFnButCountsAsStored() {
+        suite.defaults.set("leftShift", forKey: DictationSettings.Key.key)
+        let settings = settings()
+        #expect(settings.key == .fn)
+        #expect(settings.hasStoredKey)
+    }
+
+    @Test func controlOptionReadsTrueForTheKeyAndKeepsTheStoredChoice() {
+        let settings = settings(globe: .doNothing)
+        settings.controlOption = false
+        settings.key = .controlOption
+        #expect(settings.controlOption)
+        #expect(!settings.keySpace)
+        #expect(suite.defaults.object(forKey: DictationSettings.Key.controlOption) as? Bool == false)
+        settings.key = .rightOption
+        #expect(!settings.controlOption)
+        settings.controlOption = true
+        settings.key = .rightCommand
+        #expect(settings.controlOption)
+    }
+
+    @Test func instructedKey() {
+        let acting = settings(globe: .emojiAndSymbols)
+        #expect(acting.instructedKey(globeActs: true) == .controlOption)
+        acting.controlOption = false
+        #expect(acting.instructedKey(globeActs: true) == .fn)
+        acting.controlOption = true
+        #expect(acting.instructedKey(globeActs: false) == .fn)
+        for key in [DictationKey.rightOption, .rightCommand, .controlOption] {
+            acting.key = key
+            #expect(acting.instructedKey(globeActs: true) == key)
+            #expect(acting.instructedKey(globeActs: false) == key)
+        }
+        // The no-argument form reads the Globe key's own action.
+        acting.key = .fn
+        #expect(acting.instructedKey == .controlOption)
+        #expect(settings(globe: .doNothing).instructedKey == .fn)
     }
 
     @Test func unknownStoredValuesFallBackToTheDefaults() {

@@ -264,8 +264,11 @@ public struct EmptyStateCopy: Equatable, Sendable {
     public let sentence: String
     public let action: Action?
 
-    /// A section with no items at all. `keyName` is the configured dictation key ("Fn", "Right Option").
-    public static func section(_ section: LibrarySection, registry: LibrarySectionRegistry, keyName: String)
+    static let voiceOverDictationInstruction =
+        "VoiceOver uses Control and Option. Choose another key in Dictation Settings."
+
+    /// A section with no items at all. A nil key means the selected chord is reserved by VoiceOver.
+    public static func section(_ section: LibrarySection, registry: LibrarySectionRegistry, keyName: String?)
         -> EmptyStateCopy
     {
         let dictationAction: Action? = registry.visibleKinds.contains(.dictation) ? .dictationSettings : nil
@@ -302,9 +305,9 @@ public struct EmptyStateCopy: Equatable, Sendable {
     }
 
     /// No dictations: how to make one, with the key that starts it.
-    static func dictations(keyName: String) -> EmptyStateCopy {
-        EmptyStateCopy(
-            title: "No dictations yet", sentence: "Hold \(keyName) in any app and speak.", action: .dictationSettings)
+    static func dictations(keyName: String?) -> EmptyStateCopy {
+        let sentence = keyName.map { "Hold \($0) in any app and speak." } ?? voiceOverDictationInstruction
+        return EmptyStateCopy(title: "No dictations yet", sentence: sentence, action: .dictationSettings)
     }
 
     /// A folder with no notes.

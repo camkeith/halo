@@ -226,7 +226,7 @@ final class LibraryWindowModel {
 
     /// The footer's model, the dictation key the empty states name, and the palette's Copy Last Transcript row.
     func setInputs(
-        modelName: String?, dictationKeyName: String, hasLastTranscript: Bool, copyLastTranscriptHint: String?,
+        modelName: String?, dictationKeyName: String?, hasLastTranscript: Bool, copyLastTranscriptHint: String?,
         recordMeetingHint: String? = nil
     ) {
         let footer = LibraryFooter(modelName: modelName)

@@ -116,11 +116,11 @@ struct HomeHeaderRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            Keycap(name: header.keyName)
-            Text(HomeHeader.instruction)
+            if let keyName = header.keyName { Keycap(name: keyName) }
+            Text(header.instructionText)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                .lineLimit(1)
+                .lineLimit(header.keyName == nil ? 2 : 1)
             Spacer(minLength: HaloTokens.Spacing.md)
             VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xxs) {
                 Text(header.week)

@@ -175,7 +175,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private func copyReport() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(DiagnosticsInputs.reportText(live.inputs), forType: .string)
+        let inputs = live.inputs(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        pasteboard.setString(DiagnosticsInputs.reportText(inputs), forType: .string)
     }
 
     /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
@@ -210,19 +211,28 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         self.dictation = dictation
     }
 
-    var inputs: DiagnosticsInputs {
-        DiagnosticsInputs(
+    func inputs(voiceOverRunning: Bool) -> DiagnosticsInputs {
+        let key: DictationKey? =
+            if let dictation {
+                dictation.settings.availableInstructionKey(voiceOverRunning: voiceOverRunning)
+            } else {
+                .fn
+            }
+        return DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+            key: key, listener: dictation?.controller.listener ?? .off)
     }
 }
 
 private struct DiagnosticsHost: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+
     let live: DiagnosticsLive
     let actions: DiagnosticsActions
 
     var body: some View {
-        DiagnosticsView(state: DiagnosticsInputs.makeState(live.inputs), actions: actions)
+        DiagnosticsView(
+            state: DiagnosticsInputs.makeState(live.inputs(voiceOverRunning: voiceOverRunning)), actions: actions)
     }
 }

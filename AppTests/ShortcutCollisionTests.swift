@@ -33,6 +33,16 @@ import Testing
         #expect(fixture.contains(LibraryShortcuts.section(digit: 4)))
     }
 
+    /// Help › Keyboard Shortcuts holds Command-/ once (add-onboarding-shortcuts D12).
+    @Test func keyboardShortcutsHoldsCommandSlashOnce() {
+        let items = menuItems(registry: .shipping).filter {
+            ShortcutCollisions.chord($0) == LibraryShortcuts.keyboardShortcuts
+        }
+        #expect(items.map(\.title) == ["Keyboard Shortcuts"])
+        #expect(items.first?.action == #selector(AppDelegate.showKeyboardShortcuts(_:)))
+        #expect(items.first?.menu?.title == "Help")
+    }
+
     @Test func globalRowsMatchDictationDefaults() {
         let rows = LibraryShortcuts.table(registry: .shipping).filter {
             $0.status == .global && ["add-dictation", "add-meeting-capture"].contains($0.owner)
