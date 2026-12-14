@@ -544,7 +544,9 @@ public struct InputEnvironment: Sendable, Equatable {
     // MARK: Signals
 
     /// A new stream per subscriber: every `keyDown` is followed by exactly one `settled` for the same session id,
-    /// delivered in order from the main actor (D10). DictationGuard (synthesis row 13) subscribes here.
+    /// delivered in order from the main actor (D10), with one exception: a dictation the user cancelled with Esc and
+    /// Halo then refused at a password field settles as cancelled first and as `notInserted(.secureField)` after it
+    /// (fix-secure-field-history D1, D15). DictationGuard (synthesis row 13) subscribes here.
     public func signals() -> AsyncStream<DictationSignal> {
         let (stream, continuation) = AsyncStream.makeStream(of: DictationSignal.self)
         let key = UUID()
@@ -1030,7 +1032,8 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Esc after 300 ms or while finishing: the result is finished in the background and kept for Paste Last,
-    /// flagged cancelled, never inserted (D5, D9).
+    /// flagged cancelled, never inserted (D5, D9). A password field at key-down or at the Esc keeps nothing
+    /// (fix-secure-field-history D15).
     private func cancelKeepingTranscript(_ number: SessionNumber) {
         guard let session = sessions[number] else { return }
         session.cancelled = true
@@ -1041,9 +1044,17 @@ public struct InputEnvironment: Sendable, Equatable {
         stopCapture(session, tail: false)
         // A finishing session's queued delivery keeps the transcript.
         guard !session.delivering else { return }
+        let check = passwordFieldCheck(session)
         let completion = transcribe(session)
         serviceTail = Task { _ = await completion.value }
         Task { [weak self] in
+            if let secure = await check.value {
+                guard let self else { return }
+                // The Esc settled the session as cancelled; the refusal replaces that outcome and its notice (D15).
+                publishSettled(session, outcome: refuseSecure(session, secure))
+                refreshState()
+                return
+            }
             let result = await completion.value
             guard let self else { return }
             switch result {
@@ -1051,18 +1062,27 @@ public struct InputEnvironment: Sendable, Equatable {
                 let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !words.isEmpty else { return historyEnded(session, keepingAudio: false) }
                 let start = await session.targetRead?.value
-                // A key-down read that found a password field after Esc keeps nothing (fix-secure-field-history D1).
-                guard start?.isSecure != true else { return historyEnded(session, keepingAudio: false) }
                 let personalized = await personalize(
                     session, transcript, bundleID: start?.app.bundleID, context: nil)
                 historyTranscribed(session, transcript, words: words, personalized: personalized)
                 keep(personalized, language: transcript.language, session: session, cancelled: true)
                 historySettled(session, .cancelled)
             case .failure:
-                // A password field at key-down keeps no audio to transcribe later (fix-secure-field-history D1).
-                let start = await session.targetRead?.value
-                historyEnded(session, keepingAudio: start?.isSecure != true)
+                historyEnded(session, keepingAudio: true)
             }
+        }
+    }
+
+    /// Reads the key-down target and the focus now, and discards the journal at once when either is a password field
+    /// (fix-secure-field-history D7, D15). Returns that field.
+    private func passwordFieldCheck(_ session: Session) -> Task<InsertionTarget?, Never> {
+        Task { [weak self] in
+            let start = await session.targetRead?.value
+            guard let self else { return nil }
+            let released = await releaseTarget(start: start)
+            guard let secure = [released, start].compactMap({ $0 }).first(where: \.isSecure) else { return nil }
+            historyEnded(session, keepingAudio: false)
+            return secure
         }
     }
 
@@ -1083,14 +1103,7 @@ public struct InputEnvironment: Sendable, Equatable {
         // A password field at key release (or a key-down read that found one late) discards the journal now, not
         // after this transcription and any earlier delivery, so a quit or crash meanwhile leaves nothing to recover
         // (fix-secure-field-history D7).
-        session.releaseCheck = Task { [weak self] in
-            let start = await session.targetRead?.value
-            guard let self else { return nil }
-            let released = await releaseTarget(start: start)
-            guard let secure = [released, start].compactMap({ $0 }).first(where: \.isSecure) else { return nil }
-            historyEnded(session, keepingAudio: false)
-            return secure
-        }
+        session.releaseCheck = passwordFieldCheck(session)
         let completion = transcribe(session)
         serviceTail = Task { _ = await completion.value }
         let previous = insertionTail
@@ -1295,7 +1308,7 @@ public struct InputEnvironment: Sendable, Equatable {
         return .failed(.notInserted(.secureField, appName: target?.app.name))
     }
 
-    /// The frontmost target at release (or the key-down app's, when nothing is frontmost), read for the password field
+    /// The frontmost target at release or Esc (or the key-down app's, when nothing is frontmost), read for the password field
     /// check (fix-secure-field-history D1).
     private func releaseTarget(start: InsertionTarget?) async -> InsertionTarget? {
         guard let app = frontmost() ?? start?.app else { return nil }
@@ -1619,6 +1632,14 @@ public struct InputEnvironment: Sendable, Equatable {
 
     private func settledSignal(_ number: SessionNumber, outcome: DictationOutcome) {
         guard let session = sessions[number] else { return }
+        publishSettled(session, outcome: outcome)
+        guard !session.delivering else { return }
+        logDone(session, outcome: outcome, insertion: nil)
+        sessions[number] = nil
+    }
+
+    /// Publishes the settle and shows its outcome.
+    private func publishSettled(_ session: Session, outcome: DictationOutcome) {
         if lastTranscript?.sessionID == session.id {
             if case .failed(.notInserted(.secureField, _)) = outcome {
                 lastTranscriptDisposition = .passwordField
@@ -1638,9 +1659,6 @@ public struct InputEnvironment: Sendable, Equatable {
         case .cancelled: announcer.cancelled()
         case .discarded: break
         }
-        guard !session.delivering else { return }
-        logDone(session, outcome: outcome, insertion: nil)
-        sessions[number] = nil
     }
 
     /// `session` is nil for a rejected Paste Last write, which no dictation session owns.

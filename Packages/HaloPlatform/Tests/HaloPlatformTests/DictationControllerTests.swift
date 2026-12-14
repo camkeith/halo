@@ -1429,6 +1429,60 @@ struct DictationControllerTests {
         #expect(rig.world.snapshot.value.value == "Hi first note")
     }
 
+    /// The focus moves to a password field while a hands-free dictation listens, and Esc comes before it is stopped:
+    /// the focus at the Esc refuses the words while they are still being transcribed, and a transcription that then
+    /// fails keeps no audio either (D15).
+    @Test(arguments: [false, true])
+    func anEscWhileListeningAtAPasswordFieldKeepsNothing(transcriptionFails: Bool) async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        rig.controller.startListening()
+        let first = await dictateFirstNote(rig)
+        let requests = rig.cleanup.requests.count
+        let log = SignalLog(rig.controller.signals())
+        rig.speech.setText("secret words", forSession: 2)
+        if transcriptionFails { rig.speech.holdBegin() } else { rig.speech.holdFinish() }
+        let reads = rig.ax.targetReads
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { rig.ax.targetReads == reads + 1 })
+        rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+        rig.advance(.seconds(3))
+        rig.escape()
+        // Discarded and refused while the words are still being transcribed.
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(await eventually { log.settled.map(\.outcome) == [.cancelled, Self.refusedInNotes] })
+        #expect(await rig.waitFor { $0 == Self.refusedState })
+        #expect(rig.controller.lastOutcome == Self.refusedInNotes)
+        if transcriptionFails {
+            #expect(await eventually { rig.speech.beginsWaiting == 1 })
+            rig.speech.releaseBegin(throwing: .noEngine(.en))
+        } else {
+            #expect(await eventually { rig.speech.count("finishStart 2") == 1 })
+            rig.speech.releaseFinish()
+            #expect(await eventually { rig.speech.count("finish ") == 2 })
+        }
+        // The next dictation waits for this one's transcription, so nothing of it can still be on its way.
+        rig.ax.setFocus(focus(.native, token: 3), pid: DictationRig.notes.pid)
+        rig.speech.setText("next note", forSession: 3)
+        rig.controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitFor(isListening(.toggle)))
+        #expect(await eventually { rig.ax.targetReads == reads + 3 })
+        #expect(rig.controller.lastTranscript?.text == "first note")
+        #expect(rig.controller.lastTranscript?.cancelled == false)
+        #expect(rig.controller.lastTranscript?.sessionID == first)
+        rig.controller.shortcutPressed(.toggleDictation)
+        // A speech service without an engine fails the next dictation too, which keeps its own audio.
+        #expect(await eventually { history.texts.count + history.untranscribed.count == 2 })
+        #expect(
+            history.texts.map(\.text.transcript.text)
+                == (transcriptionFails ? ["first note"] : ["first note", "next note"]))
+        #expect(history.discarded == [history.began[1]])
+        #expect(history.untranscribed == (transcriptionFails ? [history.began[2]] : []))
+        #expect(rig.cleanup.requests.count <= requests + 1)
+        #expect(rig.learnedPairs.isEmpty)
+    }
+
     /// The journal of a dictation released into a password field is discarded at key release, while the words are
     /// still being transcribed, so a quit or crash meanwhile leaves nothing for recovery (D7).
     @Test func aPasswordFieldAtReleaseIsDiscardedBeforeTranscriptionEnds() async {
