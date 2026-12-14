@@ -403,7 +403,8 @@ import Testing
         let library = try await TemporaryStore()
         defer { library.remove() }
         let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
-        await history.attach(DictationHistoryTests.StoreDouble(library.store, failFinish: failFinish))
+        await history.attach(
+            DictationHistoryTests.StoreDouble(library.store, failFinish: failFinish ? .fileSystem : nil))
         let fixture = BarFixture(history: history.sink, noTextField: true, failCopy: failCopy)
         let link = fixture.liveLink(
             workspace: NotificationCenter(), keeps: { history.isKeeping },

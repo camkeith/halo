@@ -47,7 +47,7 @@ extension LocalStore: RecentDictationsStore {}
     /// Evict an explicit removal before yielding to either the shelf read or the library reload (D14).
     func record(_ change: DictationHistoryChange) -> UInt64? {
         switch change {
-        case .transcribing, .recoveredNotice: return nil
+        case .transcribing, .recoveredNotice, .notSaved: return nil
         case .changed, .removed, .deletedAll, .reloaded: revision &+= 1
         }
         let current = revision
@@ -57,7 +57,7 @@ extension LocalStore: RecentDictationsStore {}
             if let session = lastSession(), DictationHistory.key(session) == id { onLastDeleted(session) }
         case .reloaded:
             needsLastLookup = true
-        case .changed, .deletedAll, .transcribing, .recoveredNotice:
+        case .changed, .deletedAll, .transcribing, .recoveredNotice, .notSaved:
             break
         }
         return current

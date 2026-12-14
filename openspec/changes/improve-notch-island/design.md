@@ -289,6 +289,13 @@ Merge with `develop` at `b49757c2` (2026-12-13; `add-onboarding-shortcuts`, `onb
 - **The status menu's Cancel shows Esc as its key equivalent** (add-onboarding-shortcuts D13, the owner's rule that menus list their shortcuts); Esc also stays a session key, and the item is still hidden unless a dictation can be cancelled. This replaces this change's earlier "no menu key equivalent for Esc" check in `NotchMenuParityTests`. While a dictation runs, its lead item stays Insert Now (D21) on the Toggle chord.
 - **The Touchstone contrast check follows the v2 tokens.** `RIBBON` is `island_ghost` with the ghost endpoints only (the processing ribbon and its two opacities are retired, D24), and the notch pairs are named by policy (`hallmark_on_sunken_dark`, `badge_on_island_hull`, `notch_edges_on_island_hull`, fixed-dark) instead of an `appearance` key. `on_graphite_4.5` was dropped because `text_on_graphite_4.5` already covers it in every appearance, and `border-hc` is the `border` token's darkHC slot.
 
+Merge with `develop` at `fafa155a` (2026-12-14; QA round 1 fixes #168, #172, #173). Decisions, each the lead default with a one-line rationale:
+
+- **Held dictations keep this change's D6 to D9 toasts; `IslandHold` and its `island-held-*` snapshots are not ported.** v2 already maps each `notInserted` reason to its own notice ("Not inserted." with the reason, Paste Into the current app, and no Paste for a password field), so QA F3's "never copied" rule holds without the v1 machine's fault.
+- **A dictation whose words could not be written posts a P1 error toast** ("Not saved to Dictations", with "Use Paste Last Transcript."; "Your Mac is out of space." first when the disk is full) under the feature key `dictation.notSaved.<id>`. It replaces QA RES-2's floating bar and island notice, which this change retires (toasts own transient notices).
+- **Copy Last keeps returning whether the clipboard accepted the write** (the dial's checkmark needs it) and adds QA F4: "Copied" for VoiceOver on success, and a refusal goes through the shared rejection path, so the clipboard toast and its announcement post as for Paste Last. A pending Paste Last still checks its permit, and inserts into Halo's own fields through the `ownWindow` route.
+- **The island's full-screen read of Halo's own window comes from AppKit** (add-dictation D20) in `IslandLiveLink`, the v2 owner of that read.
+
 ## Dependencies
 
 No new dependency. Reused and re-checked on 2026-12-07:

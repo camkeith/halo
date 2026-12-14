@@ -581,6 +581,12 @@ struct IslandFullScreenState {
         guard let frame = fullScreenReferenceFrame(),
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         else { return .timeout }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            // Halo's own window is read from AppKit, never through AX: macOS answers an AX read of Halo's own pid in
+            // process on the reader's thread, where AppKit must not run (add-dictation D20).
+            return IslandFullScreenProbe.ownFact(
+                keyWindowIsFullScreen: NSApp.keyWindow?.styleMask.contains(.fullScreen))
+        }
         let outcome = await axReader.read(pid: pid) { IslandFullScreenProbe.fact(pid: pid, screen: frame) }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
             fullScreenReferenceFrame() == frame, case .value(let fact) = outcome

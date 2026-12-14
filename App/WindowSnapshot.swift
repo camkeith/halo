@@ -39,6 +39,7 @@
             ("library-shipping-footer-no-model", { L.window(L.noModel) }),
             ("library-shipping-loading", { L.window(L.load(.loading)) }),
             ("library-shipping-unavailable", { L.window(L.load(.unavailable)) }),
+            ("library-shipping-out-of-space", { L.window(L.outOfSpace) }),
             ("library-home-timeline", { L.window(L.state()) }),
             ("library-home-timeline-lens", { L.window(L.lensed) }),
             ("library-home-list", { L.window(L.state(mode: .list)) }),
@@ -204,6 +205,7 @@
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
             ("dictations-locked", { D.window(.locked) }),
+            ("dictations-out-of-space", { D.window(.outOfSpace) }),
             ("dictations-loading", { D.window(.loading) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
@@ -294,6 +296,7 @@
             ("notification-toast-teach-needs-copy", { personalToastWindow(.teachHaloNeedsCopy) }),
             ("notification-toast-teach-too-long", { personalToastWindow(.teachHaloTooLong) }),
             ("notification-toast-two-actions", { twoActionToastWindow() }),
+            ("notification-toast-not-saved", { notSavedToastWindow() }),
         ]
 
         private static func dictionaryRefusalWindow() -> NSWindow {
@@ -323,6 +326,17 @@
                 message: "Recording stopped", detail: "Your Mac went to sleep.", actionTitle: "Resume",
                 onAction: {}, secondaryAction: .init(title: "Delete", hint: "Move this meeting to Trash.") {},
                 onDismiss: {})
+            let host = WindowNotificationToast()
+            precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
+            return window
+        }
+
+        /// The toast a dictation whose words could not be written posts (QA RES-2), on a nearly full disk.
+        private static func notSavedToastWindow() -> NSWindow {
+            let window = MainWindowController.makeWindow()
+            let notice = AppDelegate.notSavedToast(id: "fixture", outOfSpace: true)
+            let toast = NotificationToast(
+                message: notice.title, detail: notice.detail, actionTitle: nil, onAction: {}, onDismiss: {})
             let host = WindowNotificationToast()
             precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
             return window

@@ -251,6 +251,8 @@ public enum DictationsAvailability: Equatable, Sendable {
     case historyOff
     /// The encrypted library is not open (R3).
     case libraryLocked
+    /// The encrypted library is not open and its disk is nearly full (QA RES-3).
+    case libraryOutOfSpace
 }
 
 /// Formatting context: tests pass fixed values; the App passes the user's.
@@ -503,15 +505,18 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     /// The list shows, under `DictationsCopy.historyOffLine`.
     case historyOffWithRecovered
     case libraryLocked
+    case libraryOutOfSpace
     case loading
 
-    public enum Action: Equatable, Sendable { case openPrivacySettings, openDictationSettings, openDiagnostics }
+    /// Try Again opens the library again, as Home's does (QA RES-1).
+    public enum Action: Equatable, Sendable { case openPrivacySettings, openDictationSettings, tryAgain }
 
     public var title: String? {
         switch self {
         case .empty: "No dictations yet"
         case .historyOff: "History is off"
-        case .libraryLocked: "The library is locked."
+        case .libraryLocked: EmptyStateCopy.unavailableTitle
+        case .libraryOutOfSpace: EmptyStateCopy.outOfSpaceTitle
         case .none, .historyOffWithRecovered, .loading: nil
         }
     }
@@ -526,7 +531,9 @@ public enum DictationsEmptyKind: Equatable, Sendable {
             return "VoiceOver uses Control and Option. Choose another dictation key in Settings. \(kept)"
         case .historyOff: return "Halo doesn't keep dictations. Turn history on in Settings \u{203A} Privacy."
         case .libraryLocked:
-            return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
+            return "Your dictations are still on this Mac. New dictations aren't kept until it opens."
+        case .libraryOutOfSpace:
+            return "Your dictations are still on this Mac. \(EmptyStateCopy.outOfSpaceAdvice)"
         case .historyOffWithRecovered: return DictationsCopy.historyOffLine
         case .none, .loading: return nil
         }
@@ -536,7 +543,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch self {
         case .empty(chord: nil, windowWords: _): .openDictationSettings
         case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
-        case .libraryLocked: .openDiagnostics
+        case .libraryLocked, .libraryOutOfSpace: .tryAgain
         case .none, .loading: nil
         }
     }
@@ -545,7 +552,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         switch action {
         case .openPrivacySettings: "Open Privacy Settings"
         case .openDictationSettings: "Open Dictation Settings"
-        case .openDiagnostics: "Open Diagnostics"
+        case .tryAgain: EmptyStateCopy.Action.tryAgain.title
         case nil: nil
         }
     }
@@ -562,7 +569,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     /// takes the whole content area instead of a narrow list column beside an empty detail.
     public var fillsSection: Bool {
         switch self {
-        case .empty, .historyOff, .libraryLocked: true
+        case .empty, .historyOff, .libraryLocked, .libraryOutOfSpace: true
         default: false
         }
     }
@@ -745,6 +752,7 @@ public struct DictationsViewState: Equatable, Sendable {
         let emptyKind: DictationsEmptyKind
         switch availability {
         case .libraryLocked: emptyKind = .libraryLocked
+        case .libraryOutOfSpace: emptyKind = .libraryOutOfSpace
         case .loading: emptyKind = .loading
         case .historyOff where rows.isEmpty: emptyKind = .historyOff
         case .ready where rows.isEmpty: emptyKind = .empty(chord: chord, windowWords: keepWindow)
@@ -1038,7 +1046,8 @@ public struct DictationsActions: Sendable {
     public var restorePrevious: @MainActor @Sendable (String) -> Void
     public var openPrivacySettings: @MainActor @Sendable () -> Void
     public var openDictationSettings: @MainActor @Sendable () -> Void
-    public var openDiagnostics: @MainActor @Sendable () -> Void
+    /// Opens the library again after it failed to open (QA RES-1).
+    public var tryAgain: @MainActor @Sendable () -> Void
     /// Dictation id and the replacement's ordinal (add-personalization D10).
     public var undoReplacement: @MainActor @Sendable (String, Int) -> Void
     public var undoAllReplacements: @MainActor @Sendable (String) -> Void
@@ -1068,7 +1077,7 @@ public struct DictationsActions: Sendable {
         restorePrevious: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
         openDictationSettings: @escaping @MainActor @Sendable () -> Void = {},
-        openDiagnostics: @escaping @MainActor @Sendable () -> Void = {},
+        tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         undoReplacement: @escaping @MainActor @Sendable (String, Int) -> Void = { _, _ in },
         undoAllReplacements: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         addToDictionary: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
@@ -1090,7 +1099,7 @@ public struct DictationsActions: Sendable {
         self.restorePrevious = restorePrevious
         self.openPrivacySettings = openPrivacySettings
         self.openDictationSettings = openDictationSettings
-        self.openDiagnostics = openDiagnostics
+        self.tryAgain = tryAgain
         self.undoReplacement = undoReplacement
         self.undoAllReplacements = undoAllReplacements
         self.addToDictionary = addToDictionary

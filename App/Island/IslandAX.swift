@@ -6,8 +6,16 @@ import HaloUI
 
 /// Full-screen read for hover and notices. Runs on `AXReader`'s serial thread.
 /// Sets a 0.1 s messaging timeout on the application element and on the focused window it returns.
-/// Never calls `AXUIElementSetMessagingTimeout` on the system-wide element.
+/// Never calls `AXUIElementSetMessagingTimeout` on the system-wide element. Never used for Halo's own pid, whose key
+/// window is read from AppKit on the main actor (`ownFact`, add-dictation D20).
 enum IslandFullScreenProbe: Sendable {
+    /// Halo's own frontmost window: full screen, a normal window, or no key window (unknown, so click-only like a
+    /// timed-out read).
+    static func ownFact(keyWindowIsFullScreen: Bool?) -> IslandFullScreenFact {
+        guard let keyWindowIsFullScreen else { return .timeout }
+        return keyWindowIsFullScreen ? .attributeTrue : .normalWindow
+    }
+
     nonisolated static func fact(pid: pid_t, screen: CGRect) -> IslandFullScreenFact {
         guard pid > 0 else { return .timeout }
         let application = AXUIElementCreateApplication(pid)

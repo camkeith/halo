@@ -564,8 +564,7 @@ extension LocalStore {
         do {
             try header.write(to: staging, options: [.atomic])
         } catch {
-            HaloLog.store.notice("history journal failed reason=fileSystem")
-            throw StoreError.fileSystem
+            throw Self.journalFileFailure(error)
         }
         try setMode(0o600, at: staging)
         let wrapped = try wrap(fileKey: fileKey, audioKey: audioKey)
@@ -604,9 +603,9 @@ extension LocalStore {
             handle = try FileHandle(forWritingTo: staging)
             try handle.seekToEnd()
         } catch {
-            HaloLog.store.notice("history journal failed reason=fileSystem")
+            let failure = Self.journalFileFailure(error)
             try await deleteDictationNow(id: id)
-            throw StoreError.fileSystem
+            throw failure
         }
         openJournals[id] = OpenJournal(
             recordingID: recordingID, recordingUUID: recordingUUID, relativePath: relative, handle: handle,
@@ -627,11 +626,20 @@ extension LocalStore {
                 journal.pending.removeFirst(AudioFile.samplesPerFrame)
             }
         } catch {
+            // The file stays: if the app stops before the words commit, the next open recovers the frames written
+            // before the failure (the finish runs before insertion, so a cut-off journal's words may never have
+            // reached a text field). The finish unlinks it before its commit (QA RES-2).
             journal.failed = true
             try? journal.handle.close()
-            HaloLog.store.notice("history journal failed reason=fileSystem")
-            throw StoreError.fileSystem
+            throw Self.journalFileFailure(error)
         }
+    }
+
+    /// Logs a journal file failure and returns the error to throw: `diskFull` for a full disk, else `fileSystem`.
+    static func journalFileFailure(_ error: any Error) -> StoreError {
+        let failure: StoreError = StoreError.isDiskFull(error) ? .diskFull : .fileSystem
+        HaloLog.store.notice("history journal failed reason=\(failure.reason, privacy: .public)")
+        return failure
     }
 
     private func finishJournalNow(id: String, text: DictationTextFields) async throws {
@@ -682,7 +690,16 @@ extension LocalStore {
         guard var journal = openJournals.removeValue(forKey: id) else { throw StoreError.invalidJournal }
         defer { journal.fileKey.resetBytes(in: 0..<journal.fileKey.count) }
         let noAudio = JournalEnd.noAudio(recordingID: journal.recordingID, relativePath: journal.relativePath)
-        if journal.failed || journal.journaledSamples == 0 {
+        if journal.failed {
+            try? journal.handle.close()
+            // A failed write is mostly a full disk: give the audio's space back before the words' commit, so they
+            // still fit (QA RES-2). Unlink, because on a full APFS volume a truncate fails with ENOSPC and keeps the
+            // blocks. This is the one file unlinked before its commit; the ciphertext only goes sooner. If the
+            // commit then fails, the next open deletes the cut-off journal, as it does any journal with no audio.
+            try? removeRelative(journal.relativePath)
+            return noAudio
+        }
+        if journal.journaledSamples == 0 {
             try? journal.handle.close()
             return noAudio
         }

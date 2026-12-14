@@ -93,6 +93,8 @@ public final class TextInserter {
     private let pasteKey: @MainActor () -> CGKeyCode?
     private let inputMode: @MainActor () -> Bool
     private let osVersion: OperatingSystemVersion
+    /// Halo's own windows, which take the words on the main actor (`OwnWindowText`).
+    public let ownWindow: OwnWindowText
 
     public init(
         accessibility: any AccessibilityClient,
@@ -104,7 +106,8 @@ public final class TextInserter {
         trusted: @escaping @MainActor (String) -> Bool,
         pasteKey: @escaping @MainActor () -> CGKeyCode?,
         inputMode: @escaping @MainActor () -> Bool,
-        osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+        osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+        ownWindow: OwnWindowText = .live
     ) {
         self.accessibility = accessibility
         self.pasteboard = pasteboard
@@ -116,10 +119,13 @@ public final class TextInserter {
         self.pasteKey = pasteKey
         self.inputMode = inputMode
         self.osVersion = osVersion
+        self.ownWindow = ownWindow
     }
 
     /// The live engine over `NSPasteboard.general` and the current keyboard layout.
-    public static func live(sourceBundleID: String, accessibility: any AccessibilityClient) -> TextInserter {
+    public static func live(
+        sourceBundleID: String, accessibility: any AccessibilityClient, ownWindow: OwnWindowText = .live
+    ) -> TextInserter {
         let resolver = PasteKeyResolver()
         return TextInserter(
             accessibility: accessibility,
@@ -130,7 +136,8 @@ public final class TextInserter {
             scope: ControlPermission.liveScope,
             trusted: ControlPermission.trusted(forBundleID:),
             pasteKey: { resolver.current() },
-            inputMode: InputSourceState.isInputMode)
+            inputMode: InputSourceState.isInputMode,
+            ownWindow: ownWindow)
     }
 
     /// Inserts `text` into `target` (captured at insertion time) by the D8 route.
@@ -150,12 +157,15 @@ public final class TextInserter {
         proceed: @escaping @Sendable () -> Bool = { true }
     ) async -> InsertionResult {
         let currentScope = scope()
-        let route = InsertionPlanner.route(
-            target: target.plannerTarget,
-            scope: currentScope,
-            trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
-            pasteKey: pasteKey(),
-            inputMode: inputMode())
+        let route =
+            target.app.pid == ownWindow.pid
+            ? .ownWindow
+            : InsertionPlanner.route(
+                target: target.plannerTarget,
+                scope: currentScope,
+                trusted: currentScope == .chosenAppsOnly && target.app.bundleID.map(trusted) == true,
+                pasteKey: pasteKey(),
+                inputMode: inputMode())
         var (result, restore) = await run(route, text: text, target: target, snapshot: snapshot, proceed: proceed)
         if restore == nil { snapshot?.cancel() }
         result.receipt = pasteboard.promiseServed
@@ -202,7 +212,8 @@ public final class TextInserter {
         ClipboardPolicy.mayRestore(osVersion: osVersion, accessBehavior: pasteboard.accessBehavior)
     }
 
-    /// Copy Last Transcript (D9): a normal string with no markers, because the user chose to copy.
+    /// Copy Last Transcript (D9): a normal string with no markers, because the user chose to copy. False when the
+    /// pasteboard refused the write.
     public func copy(_ text: String) -> Bool {
         pasteboard.copyPlain(text)
     }
@@ -225,6 +236,8 @@ public final class TextInserter {
         let appName = target.app.name
         var result = InsertionResult(route: route, appClass: target.appClass, outcome: .failed(.nothingHeard))
         switch route {
+        case .ownWindow:
+            return insertOwn(text, target: target, snapshot: snapshot, proceed: proceed)
         case .refused:
             result.outcome = .failed(.notInserted(.secureField, appName: appName))
         case .clipboardOnly(let reason):
@@ -299,6 +312,31 @@ public final class TextInserter {
             } else {
                 settle(verify, &result)
             }
+        }
+        return (result, nil)
+    }
+
+    /// Halo's own window: the focused text view takes the words on the main actor, a password field refuses them, and
+    /// with no text field they go on the clipboard. An AX call here would run AppKit off the main thread.
+    private func insertOwn(
+        _ text: String, target: InsertionTarget, snapshot: PendingSnapshot?, proceed: () -> Bool
+    ) -> (InsertionResult, PlannedRestore?) {
+        let appName = target.app.name
+        var result = InsertionResult(route: .ownWindow, appClass: target.appClass, outcome: .failed(.nothingHeard))
+        guard proceed() else { return stopped(&result) }
+        switch ownWindow.insert(text) {
+        case .inserted:
+            result.dispatchedAt = clock.now
+            settle(.verified, &result)
+        case .secureField:
+            result.route = .refused
+            result.outcome = .failed(.notInserted(.secureField, appName: appName))
+        case .noTextField:
+            result.route = .clipboardOnly(.noTextField)
+            copyInstead(text, reason: .noTextField, appName: appName, snapshot: snapshot, &result)
+        case .unchanged:
+            result.verify = .failed
+            copyInstead(text, reason: .couldNotType, appName: appName, snapshot: snapshot, &result)
         }
         return (result, nil)
     }

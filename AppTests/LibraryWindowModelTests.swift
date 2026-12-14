@@ -822,6 +822,27 @@ import Testing
         }
     }
 
+    /// QA RES-3: a failed open on a nearly full disk says so; a successful Try Again clears it.
+    @Test func outOfSpaceIsNamedAndClearedByTryAgain() async throws {
+        let keys = FailingOnceKeyStore()
+        let store = try await LibraryTestStore(keys: keys, open: false)
+        defer { store.remove() }
+        let model = LibraryWindowModel(store: store.store, defaults: LibraryTestStore.defaults())
+        _ = try? await store.store.open()
+        model.storeOpenFailed(outOfSpace: true)
+        guard case .unavailable(let copy) = model.state.body(elapsed: .infinity) else {
+            Issue.record("expected the unavailable state, got \(model.state.body(elapsed: .infinity))")
+            return
+        }
+        #expect(copy.title == "Your Mac is out of space")
+        #expect(copy.sentence == "Your dictations are still on this Mac. Free up some space, then try again.")
+        #expect(copy.action == .tryAgain)
+
+        await model.tryAgain()
+        #expect(model.state.load == .ready)
+        #expect(!model.state.outOfSpace)
+    }
+
     // MARK: Helpers
 
     private func modeItem(_ mode: LibraryViewMode) -> NSMenuItem {

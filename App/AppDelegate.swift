@@ -225,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // LocalStore.open logs the case name. History drops its events and says so (R3); Dictations shows the
             // locked state, and the library its unavailable state with Try Again (add-library-views D20).
-            libraryModel.storeOpenFailed()
+            libraryModel.storeOpenFailed(outOfSpace: store.isLowOnSpace)
             notices?.storeOpened(false)
             await dictations?.attach(nil)
             return
@@ -280,7 +280,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastCorrectionChanged: { [weak self] in self?.notchTools?.noteCorrection($0, corrected: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
                 openDictationSettings: { [weak self] in self?.showSettings(tab: "Dictation") },
-                openDiagnostics: { [weak self] in self?.showDiagnostics(nil) },
+                tryAgain: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.libraryModel.tryAgain() }
+                },
+                libraryOutOfSpace: { [weak self] in self?.libraryModel.state.outOfSpace ?? false },
                 isCapturing: {
                     switch controller.state {
                     case .listening, .paused, .finalizing: true
@@ -347,6 +351,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices?.postPersonal(notice)
     }
 
+    /// A finished dictation's words could not be written to Dictations (QA RES-2). The bar may already have said
+    /// "Saved to Dictations", so a toast says it was not, and how to get the words.
+    private func showNotSaved(id: String, outOfSpace: Bool) {
+        notices?.postToast(Self.notSavedToast(id: id, outOfSpace: outOfSpace))
+    }
+
+    static func notSavedToast(id: String, outOfSpace: Bool) -> NoticeCenter.FeatureToast {
+        NoticeCenter.FeatureToast(
+            key: "dictation.notSaved.\(id)",
+            title: outOfSpace ? "Your Mac is out of space. Not saved to Dictations." : "Couldn't save to Dictations.",
+            detail: "Use Paste Last Transcript.", tier: .p1, role: .error)
+    }
+
     /// What Halo learned, with Undo of that change set (D12, D13).
     private func showLearned(term: String, alias: String?, changeSetID: String?) {
         let personal = personalizationStore
@@ -377,6 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showRecovered: { [weak self] count, newestID in
                     guard let self, self.recoveredNotice.take() else { return }
                     self.showRecovered(count: count, newestID: newestID)
+                },
+                showNotSaved: { [weak self] id, diskFull in
+                    self?.showNotSaved(id: id, outOfSpace: diskFull || store.isLowOnSpace)
                 })
         }
         let retention = HistoryRetention(settings: historySettings) { windows in
@@ -416,7 +436,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func consumeHistoryChanges(
         _ changes: AsyncStream<DictationHistoryChange>, store: any RecentDictationsStore,
         recent: RecentDictationsCache?, reloadLibrary: @escaping @MainActor @Sendable () async -> Void,
-        showRecovered: @MainActor (Int, String) -> Void
+        showRecovered: @MainActor (Int, String) -> Void,
+        showNotSaved: @MainActor (String, Bool) -> Void = { _, _ in }
     ) async {
         // Reads must not hold up removal events. Each worker keeps at most one pending refresh.
         let (shelfUpdates, shelf) = AsyncStream.makeStream(of: UInt64.self, bufferingPolicy: .bufferingNewest(1))
@@ -434,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .changed, .removed, .deletedAll, .reloaded: library.yield(())
             case .transcribing: break
             case .recoveredNotice(let count, let newestID): showRecovered(count, newestID)
+            case .notSaved(let id, let diskFull): showNotSaved(id, diskFull)
             }
         }
         shelf.finish()

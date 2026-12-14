@@ -614,14 +614,12 @@ public struct InputEnvironment: Sendable, Equatable {
             defer { pendingPastes[id] = nil }
             guard permit.open.withLock({ $0 }) else { return }
             let target = await InsertionTarget.capture(
-                app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                ownWindow: inserter.ownWindow)
             let result = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
             guard case .failed(let failure) = result.outcome, case .notInserted(.pasteboardRejected, _) = failure
             else { return }
-            // No session owns this outcome; an identical retry is still a fresh attempt with a new rejection ID.
-            recordOutcome(result.outcome, session: nil)
-            show(.failed(failure))
-            refreshState()
+            showRejection(failure)
         }
     }
 
@@ -639,10 +637,24 @@ public struct InputEnvironment: Sendable, Equatable {
     }
 
     /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
-    /// `asSpoken` copies the raw words instead of the cleaned text. Returns true only after an accepted write.
+    /// `asSpoken` copies the raw words instead of the cleaned text. Returns true only after an accepted write. A copy
+    /// the clipboard refused shows the same notice as a refused Paste Last; VoiceOver hears "Copied" when it worked.
     @discardableResult public func copyLast(asSpoken: Bool = false) -> Bool {
         guard let last = lastTranscript else { return false }
-        return inserter.copy(asSpoken ? last.rawText : last.text)
+        guard inserter.copy(asSpoken ? last.rawText : last.text) else {
+            showRejection(.notInserted(.pasteboardRejected, appName: nil))
+            return false
+        }
+        announcer.post(DictationAnnouncer.Announcement("Copied", priority: .medium))
+        return true
+    }
+
+    /// Shows a rejected clipboard write from Paste Last or Copy Last. No session owns this outcome; an identical
+    /// retry is still a fresh attempt with a new rejection ID.
+    private func showRejection(_ failure: DictationFailure) {
+        recordOutcome(.failed(failure), session: nil)
+        show(.failed(failure))
+        refreshState()
     }
 
     // MARK: Events
@@ -888,7 +900,8 @@ public struct InputEnvironment: Sendable, Equatable {
         session.targetRead = Task { [weak self] in
             guard let app, let self else { return nil }
             let target = await InsertionTarget.capture(
-                app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                ownWindow: inserter.ownWindow)
             targetRead(target, for: session)
             return target
         }
@@ -1115,7 +1128,8 @@ public struct InputEnvironment: Sendable, Equatable {
                 var now: InsertionTarget?
                 if !session.cancelled, holding == nil, let app = frontmost() ?? start?.app {
                     now = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                        ownWindow: inserter.ownWindow)
                 }
                 // Personalization waits for the session's one context read, so names on screen apply and the caret
                 // context comes from the same read (add-personalization D1, D21).
@@ -1130,7 +1144,8 @@ public struct InputEnvironment: Sendable, Equatable {
                     let app = frontmost() ?? start?.app
                 {
                     let fresh = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                        ownWindow: inserter.ownWindow)
                     if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
                         now = fresh
                         if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
@@ -1352,7 +1367,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func contextOptions(for target: InsertionTarget) -> ContextReadOptions {
         let app = target.app
         guard let bundleID = app.bundleID, typingAllowed(app), !target.isSecure, target.appClass != .terminal,
-            app.pid != ProcessInfo.processInfo.processIdentifier,
+            app.pid != inserter.ownWindow.pid,
             !Self.browserBundleIDs.contains(bundleID) || target.element?.hasWebAreaAncestor == true
         else { return ContextReadOptions() }
         let caret = readsCaretContext(target)

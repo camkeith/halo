@@ -129,9 +129,17 @@
             }
         }
 
+        /// The run's only target is the G0 Target window: the frontmost app the controller sees is Halo and its text
+        /// view is the field, so no trial types into another app, even when macOS refuses Halo's activation.
         private func makeController(defaults: UserDefaults) -> DictationController {
             let accessibility = LiveAccessibilityClient()
             let clock = SystemInsertionClock()
+            let ownWindow = OwnWindowText(pid: ProcessInfo.processInfo.processIdentifier) {
+                [textView = target.textView] in
+                textView
+            }
+            let ownApp = FrontmostApp(
+                pid: ownWindow.pid, bundleID: Bundle.main.bundleIdentifier, name: target.window.title, bundleURL: nil)
             return DictationController(
                 DictationController.Dependencies(
                     source: keys,
@@ -145,11 +153,13 @@
                     cleaner: .live(speech),
                     cleanupSettings: CleanupSettings(defaults: defaults),
                     lowPower: { ProcessInfo.processInfo.isLowPowerModeEnabled },
-                    inserter: .live(sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility),
+                    inserter: .live(
+                        sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility,
+                        ownWindow: ownWindow),
                     accessibility: accessibility,
                     scope: ControlPermission.liveScope,
                     trusted: ControlPermission.trusted(forBundleID:),
-                    frontmost: { FrontmostApp.current() },
+                    frontmost: { ownApp },
                     isActive: { NSApp.isActive },
                     voiceOverRunning: { false },
                     announcer: .silent(clock: clock),
