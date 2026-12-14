@@ -17,6 +17,7 @@ Contents/Resources/HaloData_HaloData.bundle/Contents/Resources/Migrations/v2.sql
 Contents/Resources/HaloData_HaloData.bundle/Contents/Resources/Migrations/v3.sql
 Contents/Resources/HaloData_HaloData.bundle/Contents/Resources/Migrations/v4-library-views.sql
 Contents/Resources/HaloData_HaloData.bundle/Contents/Resources/Migrations/v5-personalization.sql
+Contents/Resources/HaloData_HaloData.bundle/Contents/Resources/Migrations/v6-retry-previous.sql
 Contents/Resources/HaloUI_HaloUI.bundle/Contents/Info.plist
 Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Brand/halo-mark-small-on-light.svg
 Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Brand/halo-mark-small.svg

@@ -322,14 +322,18 @@ import Testing
         #expect(Content.make(Dictation(speech: loading)).engineLine == "Speech model not ready")
     }
 
-    /// The engine line asks again while Parakeet still loads behind Apple Speech (QA F9).
-    @Test func engineLineRefreshesWhileAnEngineLoads() {
-        let loading = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.en])
-        #expect(Content.make(Dictation(speech: loading)).engineLine.hasPrefix("Apple"))
-        #expect(AppDelegate.speechStatusNeedsRefresh(loading, language: .en))
-        #expect(!AppDelegate.speechStatusNeedsRefresh(Self.ultraReady, language: .en))
-        let none = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
-        #expect(AppDelegate.speechStatusNeedsRefresh(none, language: .en))
+    /// Apple Speech serves English while Parakeet Ultra loads, so the launch status already has an engine; the app keeps
+    /// asking while Ultra loads, or the menu would say Apple Speech for the whole session (QA DIAG-5, bar-notch F9).
+    @Test func speechStatusSettlesOnlyOnceNothingLoads() {
+        let appleWhileUltraLoads = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.en])
+        #expect(appleWhileUltraLoads.engine(for: .en) == .appleSpeech)
+        #expect(Content.make(Dictation(speech: appleWhileUltraLoads)).engineLine.hasPrefix("Apple"))
+        #expect(AppDelegate.speechStatusIsSettling(appleWhileUltraLoads, language: .en))
+        #expect(!AppDelegate.speechStatusIsSettling(Self.ultraReady, language: .en))
+        let nothing = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [])
+        #expect(AppDelegate.speechStatusIsSettling(nothing, language: .en))
+        let appleOnly = SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: [.en])
+        #expect(!AppDelegate.speechStatusIsSettling(appleOnly, language: .en))
     }
 
     @Test func chordsComeFromTheLookup() {

@@ -80,7 +80,7 @@ Every term and phrase SHALL reach FTS5 as a quoted string with inner double quot
 
 ### Requirement: Field and filter meaning
 
-`file:` SHALL match titles only and exclude dictations. `content:` SHALL match note bodies and dictation raw and cleaned text and exclude meetings. `tag:x` SHALL match notes tagged `x` or any descendant `x/...`, compared without regard to case, with `_` matched literally. `path:x` SHALL match notes whose folder path starts with the segments of `x`. A leading `-` on `tag:`, `path:` or `type:` SHALL exclude.
+`file:` SHALL match titles only and exclude dictations. `content:` SHALL match note bodies and dictation raw, cleaned and corrected text and exclude meetings. `tag:x` SHALL match notes tagged `x` or any descendant `x/...`, compared without regard to case, with `_` matched literally. `path:x` SHALL match notes whose folder path starts with the segments of `x`. A leading `-` on `tag:`, `path:` or `type:` SHALL exclude.
 
 #### Scenario: Nested tag
 - **WHEN** a note is tagged `project/halo` and the query is `tag:Project`

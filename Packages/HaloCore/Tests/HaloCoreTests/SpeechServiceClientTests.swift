@@ -8,6 +8,7 @@ import os
 private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Sendable {
     struct Record {
         var prepares = 0
+        var statuses = 0
         var prewarms: [String] = []
         var chunkFirstSamples: [Float] = []
         var cancelled: [String] = []
@@ -36,6 +37,11 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
             $0.prepares += 1
             $0.events.append("prepare")
         }
+        reply((try? Self.status.jsonData()) ?? Data())
+    }
+
+    func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        record.withLock { $0.statuses += 1 }
         reply((try? Self.status.jsonData()) ?? Data())
     }
 
@@ -98,6 +104,64 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
             text: text, failure: text == nil ? .modelFailed : nil, modelMilliseconds: text == nil ? nil : 7)
         reply((try? answer.jsonData()) ?? Data())
     }
+}
+
+/// The engine's load rules over XPC (add-speech-service D3): `prepare` marks every model that is not installed or
+/// failed loading again and replies at once, while `status` starts nothing. Ultra loads for `ultraReads` status reads,
+/// then is ready; Parakeet v2 is not installed, so its check ends at once.
+private final class LoadingSpeechResponder: NSObject, HaloSpeechServiceXPC, Sendable {
+    struct State {
+        var engines: [SpeechEngineID: SpeechEngineState] = [.ultra: .notInstalled, .parakeetV2: .notInstalled]
+        var ultraReads = 0
+        var prepares = 0
+        var statuses = 0
+    }
+
+    let state: OSAllocatedUnfairLock<State>
+
+    init(ultraReads: Int) {
+        state = OSAllocatedUnfairLock(initialState: State(ultraReads: ultraReads))
+    }
+
+    private static func reply(_ engines: [SpeechEngineID: SpeechEngineState], _ reply: (Data) -> Void) {
+        let status = SpeechServiceStatus(engines: engines, appleLanguages: [.en])
+        reply((try? status.jsonData()) ?? Data())
+    }
+
+    func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
+        reply((try? PingReply(kind: .speech, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+    }
+
+    func prepare(withReply reply: @escaping @Sendable (Data) -> Void) {
+        let engines = state.withLock { state in
+            state.prepares += 1
+            for (engine, value) in state.engines where value != .ready { state.engines[engine] = .loading }
+            return state.engines
+        }
+        Self.reply(engines, reply)
+    }
+
+    func status(withReply reply: @escaping @Sendable (Data) -> Void) {
+        let engines = state.withLock { state in
+            state.statuses += 1
+            // v2's check ends at once: it is not installed.
+            if state.engines[.parakeetV2] == .loading { state.engines[.parakeetV2] = .notInstalled }
+            if state.engines[.ultra] == .loading {
+                if state.ultraReads > 0 { state.ultraReads -= 1 } else { state.engines[.ultra] = .ready }
+            }
+            return state.engines
+        }
+        Self.reply(engines, reply)
+    }
+
+    func prewarm(language: String, preferredEngine: String) {}
+    func beginSession(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
+    func appendAudio(sessionID: String, samples: Data) {}
+    func finishSession(sessionID: String, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
+    func cancelSession(sessionID: String) {}
+    func setVocabulary(_ request: Data) {}
+    func prepareBoosting(enabled: Bool) {}
+    func cleanup(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) { reply(Data()) }
 }
 
 extension SpeechServiceClient {
@@ -169,6 +233,7 @@ extension SpeechServiceClient {
         let session = UUID()
 
         #expect(try await client.prepare() == RecordingSpeechResponder.status)
+        #expect(try await client.status() == RecordingSpeechResponder.status)
         await client.prewarm(.de)
         #expect(try await client.beginSession(SpeechSessionRequest(sessionID: session, language: .en)) == .ultra)
         #expect(try await client.finishSession(sessionID: session) == RecordingSpeechResponder.transcript)
@@ -180,6 +245,8 @@ extension SpeechServiceClient {
                 == CleanupModelReply(text: "SEND IT", failure: nil, modelMilliseconds: 7))
 
         let record = responder.record.withLock { $0 }
+        #expect(record.prepares == 2)
+        #expect(record.statuses == 1)
         #expect(record.prewarms == ["de"])
         #expect(record.cancelled == [session.uuidString])
         withExtendedLifetime(delegate) {}
@@ -479,6 +546,49 @@ extension SpeechServiceClient {
         let record = responder.record.withLock { $0 }
         #expect(!record.finishes.contains(open.uuidString))
         #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// The launch `prepare` marks the missing Parakeet v2 loading. Following the loads reads `status`, which starts
+    /// nothing, so it ends once Ultra is ready and v2's check is over; polling `prepare` would mark v2 loading on every
+    /// read and never end (QA DIAG-5).
+    @Test func followingLoadsEndsWhenTheLoadsEnd() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 2)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+
+        let launch = try await client.prepare()
+        #expect(launch.engines == [.ultra: .loading, .parakeetV2: .loading])
+        let noted = OSAllocatedUnfairLock<[SpeechServiceStatus]>(initialState: [])
+        await client.followLoads(from: launch, interval: .milliseconds(5)) { status in
+            noted.withLock { $0.append(status) }
+        }
+
+        let statuses = noted.withLock { $0 }
+        #expect(statuses.last?.engines == [.ultra: .ready, .parakeetV2: .notInstalled])
+        #expect(statuses.dropLast().allSatisfy { $0.isLoading })
+        #expect(statuses.count == 3)
+        let counts = responder.state.withLock { ($0.prepares, $0.statuses) }
+        #expect(counts.0 == 1)
+        #expect(counts.1 == 3)
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// Nothing loading: there is nothing to follow, and nothing is asked.
+    @Test func followingASettledStatusAsksNothing() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 0)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let settled = SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: .notInstalled], appleLanguages: [])
+        #expect(!settled.isLoading)
+        await client.followLoads(from: settled, interval: .milliseconds(5)) { _ in Issue.record("noted a status") }
+        #expect(responder.state.withLock { $0.statuses } == 0)
         withExtendedLifetime(delegate) {}
     }
 }

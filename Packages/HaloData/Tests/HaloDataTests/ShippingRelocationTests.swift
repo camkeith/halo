@@ -2041,7 +2041,9 @@ import Testing
     }
 
     @Test func refusesFutureMigration() async throws {
-        try await expectRefusal(["v1", "v2", "v3", "v4-library-views", "v5-personalization", "v99-future"])
+        try await expectRefusal([
+            "v1", "v2", "v3", "v4-library-views", "v5-personalization", "v6-retry-previous", "v99-future",
+        ])
     }
 
     @Test func refusesFutureMigrationCommittedOnlyInWAL() async throws {

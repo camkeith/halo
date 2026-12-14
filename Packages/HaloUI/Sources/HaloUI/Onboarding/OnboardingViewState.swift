@@ -281,6 +281,19 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
         }
     }
 
+    /// The glyph beside the remove control: the ready check only once the model is ready; a model that is still
+    /// loading shows the pending glyph. Nil when the row has no remove control.
+    public var removalStatus: HealthStatus? {
+        switch phase {
+        case .ready: .ready
+        case .loading: .pending
+        default: nil
+        }
+    }
+
+    /// The icon-only remove control's tooltip; the ellipsis says a confirmation follows.
+    public var removeHelp: String { "Remove \(name)\u{2026}" }
+
     /// Posted when the row changes to it: download completion and failures.
     public var announcement: String? {
         switch phase {
@@ -530,8 +543,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     // MARK: Copy (design.md D13)
 
     private var microphoneDoesLine: String {
-        "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
-            + "The audio stays on this Mac."
+        "Halo listens only when you ask it to: while you hold its key or test it here. The audio stays on this Mac."
     }
 
     private var microphoneShowsProof: Bool {
@@ -692,8 +704,16 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var doesLine: String? {
         switch currentStep {
         case .welcome:
-            return "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. "
-                + "Setup continues while they download."
+            // The checked selection, so unchecking a model changes the figure; nothing to say when none is checked
+            // or every model is already on this Mac.
+            let chosen = checkedDownloadBytes
+            guard !chosen.isEmpty else { return nil }
+            let size = ModelDownloadCopy.size(chosen.reduce(0, +))
+            return chosen.count == 1
+                ? "Get Started downloads the checked model (\(size), once) from Hugging Face. Setup continues while "
+                    + "it downloads."
+                : "Get Started downloads the checked models (\(size), once) from Hugging Face. Setup continues "
+                    + "while they download."
         case .microphone:
             return permission == .granted ? nil : microphoneDoesLine
         case .typing:
@@ -927,7 +947,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var secondaryButtons: [OnboardingButton] {
         switch currentStep {
         case .welcome:
-            return [.downloadLater]
+            // With nothing checked to download, Download Later would do the same as Get Started.
+            return checkedDownloadBytes.isEmpty ? [] : [.downloadLater]
         case .microphone:
             switch permission {
             case .waiting: return []
@@ -1005,6 +1026,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         guard checked == recommended else { return nil }
         // Fixtures with no checklist and no tier ids do not invent a recommendation.
         guard !boxes.isEmpty || !recommendedIDs.isEmpty else { return nil }
+        // Every model is already on this Mac, so there is nothing to recommend.
+        guard ledger.contains(where: { !$0.isDownloaded }) else { return nil }
         return memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine
     }
 
@@ -1032,12 +1055,16 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     private var selectedDownloadTitle: String {
-        let chosen = ledger.filter { $0.showsCheckbox && $0.checked }
-        let bytes = chosen.reduce(Int64(0)) { total, row in
-            guard case .notDownloaded(let size) = row.phase else { return total }
-            return total + size
+        let chosen = checkedDownloadBytes
+        return ModelDownloadCopy.title(count: chosen.count, bytes: chosen.reduce(0, +))
+    }
+
+    /// The size of each checked model that is not downloaded yet.
+    private var checkedDownloadBytes: [Int64] {
+        ledger.compactMap { row in
+            guard row.checked, case .notDownloaded(let size) = row.phase else { return nil }
+            return size
         }
-        return ModelDownloadCopy.title(count: chosen.count, bytes: bytes)
     }
 
     // MARK: Announcements (design.md D14)

@@ -43,6 +43,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private var guide: SettingsGuidePanel?
     private var liveToken: HealthMonitor.LiveToken?
     private var speechTask: Task<Void, Never>?
+    /// Turns Copy Report's "Copied" back after a moment.
+    private var copiedTask: Task<Void, Never>?
     /// Typing and hotkey panes opened from a fix; checked again after Halo comes back (D5 "Known caches").
     private var openedPanes: Set<SystemSettingsPane> = []
     private var activationObserver: (any NSObjectProtocol)?
@@ -69,6 +71,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     isolated deinit {
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         speechTask?.cancel()
+        copiedTask?.cancel()
     }
 
     func show() {
@@ -103,19 +106,24 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// Asks the speech service for its status now, then once a second while an engine is loading.
+    /// Asks the speech service for its status now (`prepare`, which starts any load not yet running), then reads it
+    /// once a second while an engine is loading.
     private func refreshSpeech() {
         guard let speech, speechTask == nil else { return }
         speechTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let status = try? await speech.prepare()
-                guard let self else { return }
-                live.speech = status
-                live.speechAnswered = true
-                guard status?.engines.values.contains(.loading) == true else { break }
-                try? await Task.sleep(for: .seconds(1))
+            let status = try? await speech.prepare()
+            guard let self, !Task.isCancelled else { return }
+            live.speech = status
+            live.speechAnswered = true
+            // Follows the loads with `status()`: `prepare` would mark a missing Parakeet v2 or a failed model loading
+            // again on every call, so the window would ask every second while open and restart a failed load.
+            if let status {
+                await speech.followLoads(from: status) { @MainActor [weak self] next in
+                    self?.live.speech = next
+                }
             }
-            self?.speechTask = nil
+            // A closed window cancelled this task and cleared it; a reopened one may already run the next.
+            if !Task.isCancelled { speechTask = nil }
         }
     }
 
@@ -172,12 +180,23 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         copyReport()
     }
 
-    private func copyReport() {
-        let pasteboard = NSPasteboard.general
+    /// Copies the report, then confirms: the button reads "Copied" for a moment and VoiceOver hears it (QA DIAG-9).
+    func copyReport(to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
         let inputs = live.inputs(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
         pasteboard.setString(DiagnosticsInputs.reportText(inputs), forType: .string)
+        live.copied = true
+        DictationsModel.postAnnouncement(DiagnosticsViewState.copiedTitle)
+        copiedTask?.cancel()
+        copiedTask = Task { [weak self] in
+            try? await Task.sleep(for: DiagnosticsViewState.copiedDuration)
+            guard !Task.isCancelled else { return }
+            self?.live.copied = false
+        }
     }
+
+    /// Copy Report's confirmation is showing (tests read it).
+    var reportCopied: Bool { live.copied }
 
     /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
     private func checkStaleAfterReturn() {
@@ -200,6 +219,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var speechAnswered = false
     var stale: Set<SystemSettingsPane> = []
+    var copied = false
 
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let coordinator: ResourceCoordinator?
@@ -222,7 +242,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
             key: key, listener: dictation?.controller.listener ?? .off,
-            menuBarIconHidden: StatusItemPlacement.current.hidden)
+            menuBarIconHidden: StatusItemPlacement.current.hidden, copied: copied)
     }
 }
 
