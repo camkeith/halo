@@ -716,12 +716,22 @@ import Testing
     }
 
     @Test func footer() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
+        var us = Calendar(identifier: .gregorian)
+        us.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        us.locale = Locale(identifier: "en_US")
+        var gb = us
+        gb.locale = Locale(identifier: "en_GB")
         let date = try #require(
-            calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 2, second: 31)))
+            us.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 2, second: 31)))
+        let morning = try #require(
+            us.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 6, minute: 2, second: 31)))
         let state = DiagnosticsViewState(sections: [], checkedAt: date)
-        #expect(state.checkedAtText == "Checked at 14:02:31")
+        // The Mac's hour cycle and locale, never a hard-coded 24-hour pattern or a padded 12-hour hour.
+        #expect(state.checkedAtText(calendar: us) == "Checked at 2:02:31 PM")
+        #expect(state.checkedAtText(calendar: gb) == "Checked at 14:02:31")
+        let early = DiagnosticsViewState(sections: [], checkedAt: morning)
+        #expect(early.checkedAtText(calendar: us) == "Checked at 6:02:31 AM")
+        #expect(early.checkedAtText(calendar: gb) == "Checked at 06:02:31")
         #expect(state.copyReportTitle == "Copy Report")
         #expect(DiagnosticsViewState.sectionTitles == ["Permissions", "Keyboard", "Models and speech", "System"])
     }
