@@ -32,7 +32,7 @@ protocol MeetingStore: Sendable {
     func recoverMeeting(id: String) async throws -> Bool
     func meeting(id: String) async throws -> MeetingRecord?
     func meetingIDs(in states: [MeetingState]) async throws -> [String]
-    func readSamples(recordingID: String) async throws -> [Float]
+    func readFrames(recordingID: String, first: Int, count: Int) async throws -> [Float]
 }
 
 extension LocalStore: MeetingStore {}

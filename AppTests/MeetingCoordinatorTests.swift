@@ -625,6 +625,69 @@ import Testing
         #expect(try await rig.meeting(id)?.state == .processing)
     }
 
+    /// The main window over the rig's store and coordinator, with Trash loaded.
+    private func library(_ rig: MeetingRig) async -> LibraryWindowModel {
+        let store = rig.temporary.store
+        let library = LibraryWindowModel(
+            store: store, registry: LibraryFixtures.registry, defaults: LibraryTestStore.defaults())
+        library.meetingPages = MeetingPageContext(
+            store: store, coordinator: rig.coordinator, languageSupport: { _ in .live },
+            echoModel: { .notDownloaded }, downloadEchoModel: {}, openMeetingAudio: {}, onChanged: {})
+        await library.storeOpened()
+        return library
+    }
+
+    /// Delete on the stop notice trashes the meeting while its final pass runs and cancels the pass. Restore queues
+    /// it again, so the meeting gets its final transcript instead of staying in the writing state.
+    @Test func restoringAMeetingDeletedFromItsNoticeWritesItsFinalTranscript() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.holdRepass()
+        let id = try await startManual(rig)
+        await rig.tick(3)
+        _ = await rig.until { rig.speech.snapshot.updates.values.reduce(0, +) >= 1 }
+        await rig.tick(1, dateStep: 15 * 60)
+        try #require(rig.notices.last == .stopped(.silence, nobodySpoke: true))
+        try #require(await rig.until { rig.speech.heldRepasses == 1 })
+        await rig.coordinator.perform(.delete)
+        rig.speech.releaseRepass()
+        #expect(await rig.until { rig.coordinator.postPass.isIdle })
+        #expect(try await rig.meeting(id)?.state == .processing)
+
+        let library = await library(rig)
+        await library.reload()
+        try #require(library.state.trash.map(\.id) == [id])
+        library.restore([LibraryWindowState.rowID(.meeting, id)])
+        #expect(await rig.state(id, is: .done))
+        #expect(try await rig.meeting(id)?.trashedAt == nil)
+        #expect(rig.speech.snapshot.begins.filter { $0.kind == .meetingRepass }.count >= 2)
+    }
+
+    /// Undo of Delete Meeting… on the page brings the meeting back with its final pass queued again.
+    @Test func undoingADeleteFromThePageWritesTheFinalTranscript() async throws {
+        let rig = try await MeetingRig()
+        defer { rig.remove() }
+        rig.speech.holdRepass()
+        let id = try await startCall(rig)
+        await rig.tick(2)
+        await rig.coordinator.stop(reason: .owner)
+        try #require(await rig.until { rig.speech.heldRepasses == 1 })
+        let library = await library(rig)
+        let undo = UndoManager()
+        library.undoManager = { undo }
+        let page = MeetingPageModel(id: id, context: try #require(library.meetingPages))
+        page.connectDeletion(to: library)
+        await page.delete()
+        rig.speech.releaseRepass()
+        #expect(await rig.until { rig.coordinator.postPass.isIdle })
+        #expect(try await rig.meeting(id)?.state == .processing)
+
+        try #require(undo.undoActionName == "Delete Meeting")
+        undo.undo()
+        #expect(await rig.state(id, is: .done))
+        #expect(try await rig.meeting(id)?.trashedAt == nil)
+    }
+
     @Test func aSaveCutOffBySleepIsRecoveredAtWake() async throws {
         let rig = try await MeetingRig(gateFinishes: true)
         defer { rig.remove() }

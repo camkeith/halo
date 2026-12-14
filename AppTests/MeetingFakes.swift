@@ -427,8 +427,8 @@ final class GatedMeetingStore: MeetingStore {
         try await base.meetingIDs(in: states)
     }
 
-    func readSamples(recordingID: String) async throws -> [Float] {
-        try await base.readSamples(recordingID: recordingID)
+    func readFrames(recordingID: String, first: Int, count: Int) async throws -> [Float] {
+        try await base.readFrames(recordingID: recordingID, first: first, count: count)
     }
 }
 
