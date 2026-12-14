@@ -309,6 +309,9 @@ import protocol SwiftUI.View
         #expect(LibraryFormat.headerDate(instant, calendar: us, now: instant) == "Fri, Dec 4")
         #expect(LibraryFormat.headerDate(instant, calendar: gb, now: instant) == "Fri 4 Dec")
         #expect(LibraryFormat.headerDate(lastYear, calendar: us, now: instant) == "Thu, Nov 27, 2025")
+        // The calendar's month title comes from the locale's template, not a fixed pattern.
+        #expect(LibraryFormat.words(instant, "MMMMyyyy", calendar: us) == "December 2026")
+        #expect(LibraryFormat.words(instant, "MMMMyyyy", calendar: gb) == "December 2026")
     }
 
     @Test func hiddenKindsStayOutOfTheTimeline() {
