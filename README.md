@@ -278,12 +278,22 @@ Other targets:
 | `make design` | regenerate the Swift design tokens and accent color from `Design/System/tokens.json` |
 | `make docs-check` | check that README.md and CLAUDE.md match the repository |
 | `make catalog` | maintainers: run Halo's language model gate on the installed tier defaults with an optimized build and rewrite the bundled catalog (Debug only, needs the models installed) |
+| `make bench-data` | download pinned public sets from huggingface.co and prepare local clips (network, opt-in) |
+| `make bench` | transcribe the selected prepared sets with installed models and score the run (opt-in) |
+| `make bench-check` | run offline scoring and publication checks on fixtures (CI) |
+| `make bench-publish` | validate a completed run and write aggregate results locally |
+| `make bench-golden` | regenerate scorer parity fixtures with regex and kaldialign from PyPI through uv (network, opt-in) |
+| `make bench-latency` | measure end of speech to insertion in a scratch TextEdit document (opt-in) |
 | `make g0` | the dictation-under-load gate: builds an optimized Debug app, makes three spoken fixtures with `say`, runs `G0_PAIRS` (default 200) idle and `G0_LOAD` (default `spin`) dictations in ABBA order into Halo's own test window, and prints the gate report from `build/g0/g0.jsonl`; it takes the screen for about 30 minutes |
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
 | `make personalization-eval-data` | opt-in: download and prepare the Earnings-22 dev split for the term-recall harness (needs `uv`; never in CI) |
 | `make clean` | remove `build/` |
 
 Release builds, signing, notarization and the DMG are planned (`add-release-pipeline`). Debug builds are signed with the local identity once `make dev-signing` has run; every other build is signed ad hoc until `add-release-pipeline` adds Developer ID signing.
+
+## Benchmarks
+
+Halo measures speech recognition accuracy before and after cleanup on AMI meetings, Earnings-22 calls, Monsoon Indian-English conversations and VoxPopuli speeches. The published results record the test Mac and date. Idle-Mac throughput and end-of-speech insertion latency are pending. To reproduce the accuracy run, prepare the package cache with `make build`, install the models, run `make bench-data`, then run `make bench` once per set as shown in the operator guide. The opt-in download is about 4 GB and the prepared clips need another 2 GB. [Methodology](docs/benchmarks/methodology.md) · [Operator guide](Evals/asr-bench/README.md)
 
 ## Website
 
