@@ -67,10 +67,9 @@ import Testing
         while origin.duration(to: .now) < .milliseconds(140) {
             let elapsed = origin.duration(to: .now)
             let seconds = Self.seconds(elapsed)
-            let phase = gate.handle(
-                HoverGate.Sample(
-                    time: seconds, location: CGPoint(x: 80, y: 8), insideSensor: true, insideKeepZone: true))
-            if phase == .peek || phase == .open {
+            let phase = gate.pointerMoved(
+                HoverGate.Sample(time: seconds, location: CGPoint(x: 80, y: 8), region: .target))
+            if phase == .aware || phase == .open {
                 peeked = elapsed
                 break
             }

@@ -188,11 +188,11 @@ import Testing
         #expect(state(.tryIt) { $0.tryPhase = .result(text: "a", hallmark: "h", caption: nil) }.paragraph == nil)
     }
 
-    @Test func globeHeadlineSwitch() {
+    @Test func globeAdviceDoesNotReplaceInstructedFn() {
         #expect(state(.tryIt) { $0.globeKey = .doNothing }.headline == "Hold Fn and say hello.")
         #expect(state(.tryIt) { $0.globeKey = .doNothing }.globeLine == nil)
         for key in GlobeKey.allCases where key != .doNothing {
-            #expect(state(.tryIt) { $0.globeKey = key }.headline == "Hold Control and Option and say hello.")
+            #expect(state(.tryIt) { $0.globeKey = key }.headline == "Hold Fn and say hello.")
             #expect(state(.tryIt) { $0.globeKey = key }.inlineButton == .openKeyboardSettings)
         }
         #expect(
@@ -203,6 +203,27 @@ import Testing
             state(.tryIt) { $0.globeKey = .emojiAndSymbols }.globeLine
                 == "Your Globe key opens Emoji & Symbols. Set it to Do Nothing to use Fn with Halo."
         )
+    }
+
+    /// Try it uses the resolved key name. Globe advice applies only when the instructed key is Fn.
+    @Test func tryItNamesTheKey() {
+        func tryIt(_ key: String, globe: GlobeKey = .doNothing) -> OnboardingViewState {
+            state(.tryIt) {
+                $0.dictationKey = key
+                $0.globeKey = globe
+            }
+        }
+        #expect(tryIt("Fn").headline == "Hold Fn and say hello.")
+        #expect(tryIt("Right Option").headline == "Hold Right Option and say hello.")
+        #expect(tryIt("Right Command").headline == "Hold Right Command and say hello.")
+        #expect(tryIt("Control and Option").headline == "Hold Control and Option and say hello.")
+        #expect(
+            tryIt("Control and Option", globe: .emojiAndSymbols).headline == "Hold Control and Option and say hello.")
+        #expect(tryIt("Control and Option", globe: .emojiAndSymbols).globeLine == nil)
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).headline == "Hold Right Option and say hello.")
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).globeLine == nil)
+        #expect(tryIt("Right Option", globe: .emojiAndSymbols).inlineButton == nil)
+        #expect(tryIt("Fn").doesLine == "Or click the button to start and click again to stop.")
     }
 
     @Test func microphoneProof() {
@@ -512,6 +533,35 @@ import Testing
         #expect(OnboardingViewState.modifiersOnlyLine == line)
     }
 
+    /// The hotkey step names the key Halo tells the user to press (add-onboarding-shortcuts D19).
+    @Test func hotkeyStepNamesTheKey() {
+        func hotkey(_ key: String, granted: Bool = false, globe: GlobeKey = .doNothing) -> OnboardingViewState {
+            state(.hotkey, protectionOverride: true) {
+                $0.dictationKey = key
+                $0.globeKey = globe
+                if granted { $0.permission = .granted }
+            }
+        }
+        #expect(hotkey("Fn").headline == "Let Halo notice the Fn key.")
+        #expect(hotkey("Fn", granted: true).headline == "Halo can notice the Fn key.")
+        #expect(hotkey("Right Option").headline == "Let Halo notice the Right Option key.")
+        #expect(hotkey("Right Option", granted: true).headline == "Halo can notice the Right Option key.")
+        #expect(hotkey("Control and Option").headline == "Let Halo notice Control and Option.")
+        #expect(hotkey("Control and Option", granted: true).headline == "Halo can notice Control and Option.")
+        #expect(hotkey("Fn", globe: .emojiAndSymbols).headline == "Let Halo notice the Fn key.")
+        #expect(
+            hotkey("Right Option").doesLine
+                == "When you're not dictating, Halo sees only modifier keys like Right Option, never the letters you "
+                + "type.")
+        #expect(
+            hotkey("Control and Option").doesLine
+                == "When you're not dictating, Halo sees only modifier keys like Control and Option, never the "
+                + "letters you type.")
+        #expect(
+            hotkey("Right Option").paragraph
+                == "Input Monitoring lets Halo start dictation when you hold Right Option in any app.")
+    }
+
     /// Every Any app phase's headline, primary and secondary titles and announcement (add-dictation D12, D14).
     @Test func anywhereCopy() {
         func any(_ phase: AnywherePhase, done: Bool = false, globe: GlobeKey = .doNothing, key: String = "Fn")
@@ -544,7 +594,12 @@ import Testing
             ),
             (any(.notNoticed), "Halo didn't notice the Fn key.", "Open System Settings", [.skip]),
             (
-                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Control and Option keys.",
+                any(.notNoticed, globe: .emojiAndSymbols), "Halo didn't notice the Fn key.", "Open System Settings",
+                [.skip]
+            ),
+            (
+                any(.notNoticed, globe: .emojiAndSymbols, key: "Control and Option"),
+                "Halo didn't notice the Control and Option keys.",
                 "Open System Settings", [.skip]
             ),
             (any(.microphoneNeeded(denied: false)), "Halo can't hear you yet.", "Allow Microphone", [.skip]),
@@ -557,6 +612,10 @@ import Testing
             #expect(state.primaryTitle == primary, "\(state.anywherePhase)")
             #expect(state.secondaryButtons == secondary, "\(state.anywherePhase)")
         }
+        #expect(
+            any(.ready, globe: .emojiAndSymbols).paragraph
+                == "Click into a text field in another app, like Notes or Mail. Hold Fn, speak, and let go. "
+                + "Halo types your words there.")
         #expect(OnboardingButton.openPracticeNote.title == "Open a Practice Note")
         #expect(OnboardingButton.allowTyping.title == "Allow Typing")
         #expect(any(.listening(app: "Notes", elapsed: 2.4)).paragraph == "Let go when you're done.")
@@ -729,20 +788,22 @@ import Testing
     }
 
     @Test func footer() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = .current
+        var us = Calendar(identifier: .gregorian)
+        us.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        us.locale = Locale(identifier: "en_US")
+        var gb = us
+        gb.locale = Locale(identifier: "en_GB")
         let date = try #require(
-            calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 2, second: 31)))
-        let state = DiagnosticsViewState(sections: [], checkedAt: date)
-        // QA onb-1: the Mac's hour cycle, never a fixed 24-hour pattern, and no padded hour.
-        #expect(
-            state.checkedAtText(locale: Locale(identifier: "en_US"), timeZone: .current) == "Checked at 2:02:31 PM")
-        #expect(state.checkedAtText(locale: Locale(identifier: "en_GB"), timeZone: .current) == "Checked at 14:02:31")
+            us.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 14, minute: 2, second: 31)))
         let morning = try #require(
-            calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 6, minute: 2, second: 31)))
-        #expect(
-            DiagnosticsViewState(sections: [], checkedAt: morning)
-                .checkedAtText(locale: Locale(identifier: "en_US"), timeZone: .current) == "Checked at 6:02:31 AM")
+            us.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 6, minute: 2, second: 31)))
+        let state = DiagnosticsViewState(sections: [], checkedAt: date)
+        // The Mac's hour cycle and locale, never a hard-coded 24-hour pattern or a padded 12-hour hour.
+        #expect(state.checkedAtText(calendar: us) == "Checked at 2:02:31 PM")
+        #expect(state.checkedAtText(calendar: gb) == "Checked at 14:02:31")
+        let early = DiagnosticsViewState(sections: [], checkedAt: morning)
+        #expect(early.checkedAtText(calendar: us) == "Checked at 6:02:31 AM")
+        #expect(early.checkedAtText(calendar: gb) == "Checked at 06:02:31")
         #expect(state.copyReportTitle == "Copy Report")
         #expect(DiagnosticsViewState.sectionTitles == ["Permissions", "Keyboard", "Models and speech", "System"])
     }

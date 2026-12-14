@@ -1,20 +1,45 @@
 import Foundation
+import Synchronization
 
 /// The library's date and time text (design.md D5). Times and numeric dates follow the calendar's locale and hour
 /// cycle; words (weekdays, months in sentences) are English like the rest of Halo's copy, in the order the locale
 /// puts them ("Friday, December 4" in en_US, "Friday 4 December" in en_GB). The calendar carries the time zone and
 /// locale, so tests pin both.
 public enum LibraryFormat {
-    /// The start time in the user's hour cycle with a two-digit hour, so a column of times lines up: "03:42 PM" in
-    /// en_US, "15:42" in en_GB.
+    /// The start time in the Mac's hour cycle and the locale's own pattern (template `jmm`), never a padded 12-hour
+    /// hour: "6:41 AM" and "3:42 PM" in en_US, "06:41" and "15:42" in en_GB.
     public static func time(_ date: Date, calendar: Calendar) -> String {
-        var style = Date.FormatStyle().hour(.twoDigits(amPM: .abbreviated)).minute(.twoDigits)
-        style.locale = calendar.locale ?? .current
-        style.calendar = calendar
-        style.timeZone = calendar.timeZone
-        // ICU puts a narrow no-break space before the day period; labels and Martian Mono read a plain space.
-        return date.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
+        clockTime(date, template: "jmm", calendar: calendar)
     }
+
+    /// A time of day as the calendar's locale writes `template` (a `DateFormatter` template: "jmm", or "jmmss" with
+    /// seconds). `j` takes the locale's hour cycle, the Mac's 24-hour setting included, so no pattern is hard-coded
+    /// (owner rule: clock times follow the Mac).
+    public static func clockTime(_ date: Date, template: String, calendar: Calendar) -> String {
+        let locale = calendar.locale ?? .current
+        // The hour cycle is in the key because the Mac's 24-hour switch can change it without changing the identifier.
+        let key = [
+            locale.identifier, String(describing: locale.hourCycle), "\(calendar.identifier)",
+            calendar.timeZone.identifier, template,
+        ].joined(separator: "|")
+        let text = clockFormatters.withLock { cache in
+            let formatter = cache[key] ?? DateFormatter()
+            if cache[key] == nil {
+                formatter.calendar = calendar
+                formatter.locale = locale
+                formatter.timeZone = calendar.timeZone
+                formatter.setLocalizedDateFormatFromTemplate(template)
+                cache[key] = formatter
+            }
+            return formatter.string(from: date)
+        }
+        // ICU puts a narrow no-break space before the day period; labels and Martian Mono read a plain space.
+        return text.replacingOccurrences(of: "\u{202F}", with: " ")
+    }
+
+    /// Clock formatters by locale, hour cycle, calendar, time zone and template: a Timeline names a time per row, and
+    /// making a formatter costs far more than using one.
+    private static let clockFormatters = Mutex<[String: DateFormatter]>([:])
 
     /// A fixed-width localized numeric date: "12/04/2026" in en_US, "04/12/2026" in en_GB.
     public static func numericDate(_ date: Date, calendar: Calendar) -> String {

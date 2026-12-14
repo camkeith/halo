@@ -2,8 +2,8 @@
     import AppKit
 
     /// The `make g0` insertion target (add-dictation-cleanup design.md D13): a Debug-only window in Halo with a native
-    /// `NSTextView`, key and first responder, so dictation inserts through the real planner and AX write into Halo's
-    /// own window and never types into another app.
+    /// `NSTextView`. The runner hands the controller this window as the frontmost app and its text view as the field,
+    /// so the real inserter writes into it on the main actor (`OwnWindowText`) and never types into another app.
     final class G0TargetWindow {
         let window: NSWindow
         let textView: NSTextView
@@ -34,6 +34,40 @@
             textView.string = ""
             if !window.isKeyWindow || !NSApp.isActive { show() }
             window.makeFirstResponder(textView)
+        }
+
+        /// Why this window cannot take a dictation now, or nil when Halo is the frontmost app, this window is its key
+        /// window and the text view has focus (#174). `frontmostPID` is the frontmost app's process id.
+        func refusal(frontmostPID: pid_t?) -> G0TargetRefusal? {
+            G0TargetRefusal.check(
+                frontmostPID: frontmostPID, ownPID: ProcessInfo.processInfo.processIdentifier,
+                isKeyWindow: window.isKeyWindow, textViewHasFocus: window.firstResponder === textView)
+        }
+    }
+
+    /// Why `make g0` stops instead of dictating (#174): macOS can refuse Halo's activation, and a run that went on
+    /// would measure a window the owner is not looking at, with another app taking the keyboard.
+    nonisolated enum G0TargetRefusal: Error, Equatable, CustomStringConvertible {
+        case notFrontmost
+        case notKeyWindow
+        case notFocused
+
+        /// The first check that fails, in this order: Halo frontmost, the G0 Target window key, its text view focused.
+        static func check(
+            frontmostPID: pid_t?, ownPID: pid_t, isKeyWindow: Bool, textViewHasFocus: Bool
+        ) -> G0TargetRefusal? {
+            guard frontmostPID == ownPID else { return .notFrontmost }
+            guard isKeyWindow else { return .notKeyWindow }
+            guard textViewHasFocus else { return .notFocused }
+            return nil
+        }
+
+        var description: String {
+            switch self {
+            case .notFrontmost: "target not frontmost: another app is frontmost, so no trial runs"
+            case .notKeyWindow: "target not frontmost: the G0 Target window is not Halo's key window"
+            case .notFocused: "target not frontmost: the G0 Target text view does not have focus"
+            }
         }
     }
 #endif

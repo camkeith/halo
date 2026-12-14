@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import HaloCore
 import Observation
+import Synchronization
 import os
 
 /// Whether any key event arrived while Halo was not the active app since the listener started (add-dictation
@@ -19,23 +20,6 @@ public enum ListenerState: Sendable, Equatable {
     case listening
     /// Creating the modifier tap failed.
     case failed
-}
-
-/// The single source of dictation announcements to VoiceOver (D11): the floating bar and the notch island render
-/// the state but never announce it again.
-public struct Announcer: Sendable {
-    public var announce: @MainActor @Sendable (String) -> Void
-
-    public init(announce: @escaping @MainActor @Sendable (String) -> Void) {
-        self.announce = announce
-    }
-
-    /// `NSAccessibility.post(element:notification:userInfo:)` with `.announcementRequested` at high priority.
-    public static let live = Announcer { text in
-        NSAccessibility.post(
-            element: NSApplication.shared, notification: .announcementRequested,
-            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-    }
 }
 
 /// `mach_timebase_info` as a value: ticks times `numer` over `denom` is nanoseconds (125/3 on Apple silicon).
@@ -121,7 +105,8 @@ public struct InputEnvironment: Sendable, Equatable {
         /// Halo is the active app (for `backgroundDelivery`).
         public var isActive: @MainActor () -> Bool
         public var voiceOverRunning: @MainActor () -> Bool
-        public var announcer: Announcer
+        /// The one poster of capture announcements (improve-notch-island D18).
+        public var announcer: DictationAnnouncer
         /// Timers, the outcome display and the cleanup deadline (add-dictation-cleanup D9).
         public var clock: any InsertionClock
         public var timebase: MachTimebase
@@ -160,7 +145,7 @@ public struct InputEnvironment: Sendable, Equatable {
             frontmost: @escaping @MainActor () -> FrontmostApp?,
             isActive: @escaping @MainActor () -> Bool,
             voiceOverRunning: @escaping @MainActor () -> Bool,
-            announcer: Announcer,
+            announcer: DictationAnnouncer,
             clock: any InsertionClock,
             timebase: MachTimebase = .live,
             history: DictationHistorySink = .none,
@@ -233,12 +218,16 @@ public struct InputEnvironment: Sendable, Equatable {
     public private(set) var state = DictationState.idle
     /// How the last session ended or a Paste Last write was rejected. Remains readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
+    @ObservationIgnored public private(set) var lastOutcomeSessionID: UUID?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
     /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts.
     public private(set) var pasteboardRejectionID: UUID?
     /// The most recent transcript (D9); in memory only.
     public private(set) var lastTranscript: LastTranscript?
+    /// Display eligibility follows the buffered transcript, not a subsequent session's outcome.
+    public enum TranscriptDisposition: Equatable, Sendable { case pending, available, passwordField }
+    public private(set) var lastTranscriptDisposition: TranscriptDisposition = .pending
     /// The target read at the current or last session's key-down (add-notch-island D3 input 4).
     public private(set) var target: InsertionTarget?
     public private(set) var backgroundDelivery = BackgroundDelivery.unknown
@@ -256,11 +245,12 @@ public struct InputEnvironment: Sendable, Equatable {
     /// The capture's smoothed level in dBFS, for a display link; not observable at display rate (D10).
     public var level: Double { capture.level }
 
+    /// The session-key chords registered right now, which onboarding's conflict probe skips
+    /// (add-onboarding-shortcuts D7).
+    public var sessionHotkeys: Set<SessionHotkey> { registrar?.registeredHotkeys ?? [] }
+
     /// Dual-band levels, gate-open edge and digital silence (add-notch-island D3 inputs 2 and 3).
     public var meterReading: CaptureMeterReading { capture.meterReading }
-
-    /// When the notch island is the surface, it posts the capture announcements and this controller stays quiet.
-    public var islandOwnsAnnouncements = false
 
     /// Runs on the main actor at the start of `startCapture`, before the microphone starts (add-notch-island D4).
     public var beforeCapturePaint: (@MainActor () -> Void)?
@@ -384,7 +374,8 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private let frontmost: @MainActor () -> FrontmostApp?
     @ObservationIgnored private let isActive: @MainActor () -> Bool
     @ObservationIgnored private let voiceOverRunning: @MainActor () -> Bool
-    @ObservationIgnored private let announcer: Announcer
+    /// Posts each capture change once, whichever surface draws it (improve-notch-island D18).
+    @ObservationIgnored public let announcer: DictationAnnouncer
     @ObservationIgnored private let clock: any InsertionClock
     @ObservationIgnored private let timebase: MachTimebase
     @ObservationIgnored private let history: DictationHistorySink
@@ -404,6 +395,11 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var inputQueue: [MachineInput] = []
     @ObservationIgnored private var feeding = false
     @ObservationIgnored private var keyTapRunning = false
+    /// The notch dial is pinned (improve-notch-island D17): its six keys are registered and the listen-only key tap
+    /// runs, so the first other key-down unpins it.
+    @ObservationIgnored public private(set) var dialPinned = false
+    /// A pinned dial's key: an arrow, Return, Esc, or `.close` for any other key-down (D17).
+    @ObservationIgnored public var onDialKey: (@MainActor (DialKey) -> Void)?
     /// The key-down event of the session the next `beginSession` effect creates.
     @ObservationIgnored private var pendingKeyMachTime: UInt64?
     /// The app a menu start targets.
@@ -418,6 +414,10 @@ public struct InputEnvironment: Sendable, Equatable {
     @ObservationIgnored private var serviceTail: Task<Void, Never>?
     /// The last queued insertion; results insert one at a time in session order (D7).
     @ObservationIgnored private var insertionTail: Task<Void, Never>?
+    private final class PastePermit: Sendable {
+        let open = Mutex(true)
+    }
+    @ObservationIgnored private var pendingPastes: [UUID: (session: UUID?, permit: PastePermit)] = [:]
     @ObservationIgnored private var shownOutcome: DictationState?
     @ObservationIgnored private var outcomeTimer: Task<Void, Never>?
     @ObservationIgnored private var capTimer: Task<Void, Never>?
@@ -576,6 +576,14 @@ public struct InputEnvironment: Sendable, Equatable {
         feed(.pause)
     }
 
+    /// The notch dial was pinned or unpinned (D17). Registers or unregisters the dial's keys before returning.
+    public func setDialPinned(_ pinned: Bool) {
+        guard pinned != dialPinned else { return }
+        dialPinned = pinned
+        applySessionKeys()
+        updateKeyTap()
+    }
+
     /// A recorded shortcut fired (KeyboardShortcuts' always-on handlers, `DictationShortcuts.live.install`).
     public func shortcutPressed(_ action: ShortcutAction) {
         guard !suspended else { return }
@@ -584,6 +592,8 @@ public struct InputEnvironment: Sendable, Equatable {
         case .pasteLastTranscript: pasteLast()
         case .copyLastTranscript: copyLast()
         case .pauseDictation: break  // registered by Halo itself, only during a locked session
+        // The App's own actions (improve-notch-island D20), dispatched by `ShortcutHandlers`.
+        case .showHaloControls, .hideWhilePresenting, .undoAIEdit, .openDictations: break
         case .teachHalo: break  // the app runs `TeachHalo` with the store (add-personalization D13)
         }
     }
@@ -594,36 +604,70 @@ public struct InputEnvironment: Sendable, Equatable {
     public func pasteLast(asSpoken: Bool = false) {
         guard let last = lastTranscript, let app = frontmost() else { return }
         let text = asSpoken ? last.rawText : last.text
+        let id = UUID()
+        let permit = PastePermit()
+        pendingPastes[id] = (last.sessionID, permit)
         let previous = insertionTail
         insertionTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
+            defer { pendingPastes[id] = nil }
+            guard permit.open.withLock({ $0 }) else { return }
             let target = await InsertionTarget.capture(
-                app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-            let result = await inserter.insert(text, into: target)
+                app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                ownWindow: inserter.ownWindow)
+            let result = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
             guard case .failed(let failure) = result.outcome, case .notInserted(.pasteboardRejected, _) = failure
             else { return }
-            let failed = DictationState.failed(failure)
-            let alreadyShowing = state == failed
-            recordOutcome(result.outcome)
-            show(failed)
-            refreshState()
-            // An identical retry is still a fresh attempt. The Island observes the new rejection ID.
-            if alreadyShowing { announce(from: failed, to: failed) }
+            showRejection(failure)
+        }
+    }
+
+    /// Revoke in-memory words and pending explicit pastes only for rows the user actually deleted.
+    public func forgetDictations(_ sessions: Set<UUID>) {
+        for (session, permit) in pendingPastes.values {
+            if let session, sessions.contains(session) { permit.open.withLock { $0 = false } }
+        }
+        if let session = lastTranscript?.sessionID, sessions.contains(session) { lastTranscript = nil }
+        if let session = lastOutcomeSessionID, sessions.contains(session) {
+            lastOutcomeSessionID = nil
+            lastOutcome = nil
+            lastOutcomeDate = nil
         }
     }
 
     /// Puts the last transcript on the clipboard as a normal string (D9). Does nothing when none is stored.
-    /// `asSpoken` copies the raw words instead of the cleaned text.
-    public func copyLast(asSpoken: Bool = false) {
-        guard let last = lastTranscript else { return }
-        inserter.copy(asSpoken ? last.rawText : last.text)
+    /// `asSpoken` copies the raw words instead of the cleaned text. Returns true only after an accepted write. A copy
+    /// the clipboard refused shows the same notice as a refused Paste Last; VoiceOver hears "Copied" when it worked.
+    @discardableResult public func copyLast(asSpoken: Bool = false) -> Bool {
+        guard let last = lastTranscript else { return false }
+        guard inserter.copy(asSpoken ? last.rawText : last.text) else {
+            showRejection(.notInserted(.pasteboardRejected, appName: nil))
+            return false
+        }
+        announcer.post(DictationAnnouncer.Announcement("Copied", priority: .medium))
+        return true
+    }
+
+    /// Shows a rejected clipboard write from Paste Last or Copy Last. No session owns this outcome; an identical
+    /// retry is still a fresh attempt with a new rejection ID.
+    private func showRejection(_ failure: DictationFailure) {
+        recordOutcome(.failed(failure), session: nil)
+        show(.failed(failure))
+        refreshState()
     }
 
     // MARK: Events
 
     private func handle(_ event: KeyEvent) {
         if !isActive(), backgroundDelivery == .unknown { backgroundDelivery = .seen }
+        // A key-down that is not one of the pinned dial's keys reaches the frontmost app and closes the dial (D17).
+        if dialPinned, case .keyDown(let keyCode, let flags, _, _) = event,
+            !SessionKeys.isPinnedDialKey(keyCode: keyCode, flags: flags)
+        {
+            setDialPinned(false)
+            onDialKey?(.close)
+        }
         guard !suspended else { return }
         mapper.key = settings.key
         mapper.controlOption = settings.controlOption
@@ -652,10 +696,11 @@ public struct InputEnvironment: Sendable, Equatable {
 
     private func sessionHotkeyPressed(_ hotkey: SessionHotkey) {
         guard !suspended, let key = registrar?.key(for: hotkey) else { return }
-        switch key {
-        case .space: feed(.space)
-        case .escape: feed(.escape)
+        switch SessionKeys.route(key, dialPinned: dialPinned) {
+        case .lockHandsFree: feed(.space)
+        case .cancel: feed(.escape)
         case .pause: feed(.pause)
+        case .dial(let dialKey): onDialKey?(dialKey)
         }
     }
 
@@ -665,9 +710,10 @@ public struct InputEnvironment: Sendable, Equatable {
         updateKeyTap()
     }
 
-    /// The key tap exists only while the dictation key or the chord is held (D3).
+    /// The key tap exists only while the dictation key or the chord is held (D3), or while the notch dial is pinned
+    /// (improve-notch-island D17). It is listen-only either way.
     private func updateKeyTap() {
-        let wanted = mapper.isHeld && listener == .listening
+        let wanted = (mapper.isHeld || dialPinned) && listener == .listening
         guard wanted != keyTapRunning else { return }
         keyTapRunning = wanted
         if wanted { source.startKeyTap() } else { source.stopKeyTap() }
@@ -740,10 +786,7 @@ public struct InputEnvironment: Sendable, Equatable {
     /// After every transition: the published state, the session keys and the reconcile check.
     private func afterTransition() {
         refreshState()
-        registrar?.pauseChord = shortcuts.chord(.pauseDictation)
-        let desired = SessionKeys.desired(
-            for: machine.snapshot, keySpace: settings.keySpace, key: settings.key, chordHeld: mapper.chordHeld)
-        registrar?.apply(suspended ? [] : desired)
+        applySessionKeys()
         let listening = machine.snapshot.active.map { $0.mode == .pushToTalk && !$0.isPaused } ?? false
         if listening, reconcileTask == nil {
             reconcileTask = Task { [weak self, clock] in
@@ -757,6 +800,15 @@ public struct InputEnvironment: Sendable, Equatable {
             task.cancel()
             reconcileTask = nil
         }
+    }
+
+    /// Registers exactly the session keys the machine and the pinned dial need now.
+    private func applySessionKeys() {
+        registrar?.pauseChord = shortcuts.chord(.pauseDictation)
+        let desired = SessionKeys.desired(
+            for: machine.snapshot, keySpace: settings.keySpace, key: settings.key, chordHeld: mapper.chordHeld,
+            dialPinned: dialPinned)
+        registrar?.apply(suspended ? [] : desired)
     }
 
     private func refreshState() {
@@ -784,7 +836,7 @@ public struct InputEnvironment: Sendable, Equatable {
         case .finalizing: break
         }
         refreshCaptureDot()
-        announce(from: previous, to: next)
+        announcer.stateChanged(from: previous, to: next)
     }
 
     private func refreshCaptureDot() {
@@ -797,27 +849,6 @@ public struct InputEnvironment: Sendable, Equatable {
         case .paused, .finalizing: captureDot = .attention
         case .failed: captureDot = .attention
         case .idle, .inserted: captureDot = .idle
-        }
-    }
-
-    /// "Listening", "Dictation paused", "Text inserted into <App>", "Couldn't type here. Copied instead." (D11,
-    /// DESIGN.md "Accessibility").
-    private func announce(from previous: DictationState, to next: DictationState) {
-        if islandOwnsAnnouncements { return }
-        switch next {
-        case .listening:
-            if case .listening = previous { return }
-            announcer.announce("Listening")
-        case .paused:
-            announcer.announce("Dictation paused")
-        case .inserted(_, let appName):
-            announcer.announce(appName.map { "Text inserted into \($0)" } ?? "Text inserted")
-        case .failed(.copiedInstead):
-            announcer.announce("Couldn't type here. Copied instead.")
-        case .failed(.notInserted(.pasteboardRejected, _)):
-            announcer.announce("Couldn't write to the clipboard. Use Paste Last Transcript.")
-        case .idle, .finalizing, .failed:
-            break
         }
     }
 
@@ -869,7 +900,8 @@ public struct InputEnvironment: Sendable, Equatable {
         session.targetRead = Task { [weak self] in
             guard let app, let self else { return nil }
             let target = await InsertionTarget.capture(
-                app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                ownWindow: inserter.ownWindow)
             targetRead(target, for: session)
             return target
         }
@@ -1096,7 +1128,8 @@ public struct InputEnvironment: Sendable, Equatable {
                 var now: InsertionTarget?
                 if !session.cancelled, holding == nil, let app = frontmost() ?? start?.app {
                     now = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                        ownWindow: inserter.ownWindow)
                 }
                 // Personalization waits for the session's one context read, so names on screen apply and the caret
                 // context comes from the same read (add-personalization D1, D21).
@@ -1111,7 +1144,8 @@ public struct InputEnvironment: Sendable, Equatable {
                     let app = frontmost() ?? start?.app
                 {
                     let fresh = await InsertionTarget.capture(
-                        app: app, readFocus: typingAllowed(app), accessibility: accessibility)
+                        app: app, readFocus: typingAllowed(app), accessibility: accessibility,
+                        ownWindow: inserter.ownWindow)
                     if fresh.app.pid != before.app.pid || fresh.element?.token != before.element?.token {
                         now = fresh
                         if session.mode == .pushToTalk, Self.targetMoved(from: before, to: fresh) {
@@ -1190,6 +1224,7 @@ public struct InputEnvironment: Sendable, Equatable {
     ) {
         let text = personalized.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        lastTranscriptDisposition = cancelled ? .available : .pending
         lastTranscript = LastTranscript(
             text: text, rawText: personalized.rawText, language: language, time: Date(), cancelled: cancelled,
             sessionID: session.id)
@@ -1232,6 +1267,22 @@ public struct InputEnvironment: Sendable, Equatable {
     public func replaceLastTranscript(id: UUID, text: String) {
         guard lastTranscript?.sessionID == id else { return }
         lastTranscript?.text = text
+    }
+
+    /// A retry result is current only while its own failure is still the last outcome and no dictation is active.
+    public func canFinishRetry(sessionID: UUID) -> Bool {
+        machine.snapshot.isIdle && lastOutcomeSessionID == sessionID && lastOutcome == .failed(.transcriptionFailed)
+    }
+
+    /// Acknowledge adoption only after the retried words become the last transcript for Paste Last.
+    public func adoptRetriedTranscript(_ transcript: LastTranscript) -> Bool {
+        guard let session = transcript.sessionID, canFinishRetry(sessionID: session) else { return false }
+        lastTranscriptDisposition = .available
+        lastTranscript = transcript
+        lastOutcome = nil
+        lastOutcomeDate = nil
+        lastOutcomeSessionID = nil
+        return true
     }
 
     // MARK: Personalization (add-personalization D1, D6, D8, D9)
@@ -1316,7 +1367,7 @@ public struct InputEnvironment: Sendable, Equatable {
     private func contextOptions(for target: InsertionTarget) -> ContextReadOptions {
         let app = target.app
         guard let bundleID = app.bundleID, typingAllowed(app), !target.isSecure, target.appClass != .terminal,
-            app.pid != ProcessInfo.processInfo.processIdentifier,
+            app.pid != inserter.ownWindow.pid,
             !Self.browserBundleIDs.contains(bundleID) || target.element?.hasWebAreaAncestor == true
         else { return ContextReadOptions() }
         let caret = readsCaretContext(target)
@@ -1471,30 +1522,41 @@ public struct InputEnvironment: Sendable, Equatable {
         outcomeTimer?.cancel()
         outcomeTimer = nil
         shownOutcome = nil
+        announcer.keyDown()
         publish(.keyDown(sessionID: session.id, uptimeNanoseconds: timebase.nanoseconds(session.keyMachTime)))
     }
 
     private func settledSignal(_ number: SessionNumber, outcome: DictationOutcome) {
         guard let session = sessions[number] else { return }
+        if lastTranscript?.sessionID == session.id {
+            if case .failed(.notInserted(.secureField, _)) = outcome {
+                lastTranscriptDisposition = .passwordField
+            } else {
+                lastTranscriptDisposition = .available
+            }
+        }
         let endToInsert = endToInsertMilliseconds(session)
         publish(
             .settled(
                 sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
                 cleanupModel: session.cleaned?.modelID))
-        recordOutcome(outcome)
+        recordOutcome(outcome, session: session.id)
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))
-        case .cancelled, .discarded: break
+        case .cancelled: announcer.cancelled()
+        case .discarded: break
         }
         guard !session.delivering else { return }
         logDone(session, outcome: outcome, insertion: nil)
         sessions[number] = nil
     }
 
-    private func recordOutcome(_ outcome: DictationOutcome) {
+    /// `session` is nil for a rejected Paste Last write, which no dictation session owns.
+    private func recordOutcome(_ outcome: DictationOutcome, session: UUID?) {
         lastOutcome = outcome
         lastOutcomeDate = Date()
+        lastOutcomeSessionID = session
         if case .failed(.notInserted(.pasteboardRejected, _)) = outcome {
             pasteboardRejectionID = UUID()
         }

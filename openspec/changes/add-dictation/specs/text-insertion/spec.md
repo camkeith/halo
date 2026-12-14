@@ -7,15 +7,19 @@ Defines how Halo puts a transcript into another app: the route chosen per target
 ## ADDED Requirements
 
 ### Requirement: Route order
-For every insertion Halo SHALL choose one route, logged as a code, in this order: refuse a focused `AXSecureTextField`; clipboard only when typing is not granted, when a Choose Apps target is not trusted or AX returns `kAXErrorAPIDisabled`, or when no element is focused; AX write for native AppKit text; paste when a Command-V key exists; typing outside terminals with no input mode; otherwise clipboard only.
+For every insertion Halo SHALL choose one route, logged as a code, in this order: a target in Halo's own process takes the `ownWindow` route, whatever the control scope; refuse a focused `AXSecureTextField`; clipboard only when typing is not granted, when a Choose Apps target is not trusted or AX returns `kAXErrorAPIDisabled`, or when no element is focused; AX write for native AppKit text; paste when a Command-V key exists; typing outside terminals with no input mode; otherwise clipboard only.
 
 #### Scenario: Password field
 - **WHEN** the focused element at insertion is an `AXSecureTextField`
 - **THEN** nothing is inserted, nothing is copied and the outcome is `notInserted(secureField)`
 
 #### Scenario: Typing not granted
-- **WHEN** the control scope is not granted
+- **WHEN** the control scope is not granted and the target is another app
 - **THEN** the text is put on the clipboard and the outcome is `copiedInstead(typingOff)`
+
+#### Scenario: Halo's own text field
+- **WHEN** the target is a text field in one of Halo's own windows, such as the library search field, whatever the control scope
+- **THEN** the route is `ownWindow`: the key window's text view inserts the text at its selection on the main thread with no AX call, no key event and no clipboard write, and the outcome is `inserted(verified)`; a password field refuses with `notInserted(secureField)`, and with no editable text view focused the text is copied with `copiedInstead(noTextField)`
 
 #### Scenario: App not chosen on 27.3
 - **WHEN** the scope is Choose Apps and the target's bundle id is not trusted
@@ -136,11 +140,18 @@ Halo SHALL type Unicode characters only when no Command-V key exists, in chunks 
 - **THEN** the route is paste
 
 ### Requirement: AX threading
-Halo SHALL set a 0.25 s AX messaging timeout on the system-wide element once, run every AX call on one dedicated queue, and SHALL NOT block the main thread on AX or on the target while its pasteboard promise may be served. Halo SHALL read the focused element from the target app's element, never from the system-wide `AXFocusedApplication`.
+Halo SHALL set a 0.25 s AX messaging timeout on the system-wide element once, run every AX call on another app's elements on one dedicated queue, and SHALL NOT block the main thread on AX or on the target while its pasteboard promise may be served. Halo SHALL read the focused element from the target app's element, never from the system-wide `AXFocusedApplication`.
 
 #### Scenario: Slow app
 - **WHEN** the target app does not answer an AX call
 - **THEN** the call returns within 0.25 s with an error and the main thread keeps serving events
+
+### Requirement: AX calls on Halo's own elements
+Halo SHALL run every AX call on its own process's elements on the main thread and SHALL NOT make one from the AX queue or any other background thread, because macOS answers such a call in process on the calling thread.
+
+#### Scenario: Teach Halo while Halo is frontmost
+- **WHEN** the user presses the Teach Halo shortcut with a word selected in one of Halo's own text fields
+- **THEN** the focus read and the selection read run on the main thread and none runs on the AX queue
 
 ### Requirement: Chromium and Electron accessibility
 When a Chromium or Electron app becomes active and typing is allowed for it, Halo SHALL read its `AXRole` once. Halo SHALL NOT set `AXManualAccessibility` or `AXEnhancedUserInterface`.

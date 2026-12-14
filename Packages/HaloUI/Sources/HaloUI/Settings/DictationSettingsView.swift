@@ -67,15 +67,37 @@ public struct DictationSettingsView: View {
         }
     }
 
+    /// The Notch rows (improve-notch-island D20). Each footer sits under its own row, so it reads with its control.
     private var notch: some View {
-        Section("Notch") {
-            Picker("Show Halo in", selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
+        Section(S.notchTitle) {
+            Picker(selection: binding(state.showHaloIn, actions.setShowHaloIn)) {
                 ForEach(DictationSettingsViewState.HaloIn.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Text(S.showHaloInTitle)
+                Text(S.showHaloInFootnote)
             }
-            Toggle("Show the latency after each dictation", isOn: binding(state.showLatency, actions.setShowLatency))
+            LabeledContent {
+                recorder(.hideWhilePresenting)
+            } label: {
+                Text(S.presentingTitle)
+                Text(state.presentingFootnote)
+            }
+            Picker(selection: binding(state.openNotch, actions.setOpenNotch)) {
+                ForEach(S.OpenNotch.allCases) { Text($0.title).tag($0) }
+            } label: {
+                Text(S.openNotchTitle)
+                Text(state.openNotchFootnote)
+            }
+            Toggle(S.trackpadFeedbackTitle, isOn: binding(state.trackpadFeedback, actions.setTrackpadFeedback))
+            Toggle(S.showLatencyTitle, isOn: binding(state.showLatency, actions.setShowLatency))
+            Toggle(S.showLastDictationTitle, isOn: binding(state.showLastDictation, actions.setShowLastDictation))
             Toggle(
-                "Show last dictation in the notch", isOn: binding(state.showLastDictation, actions.setShowLastDictation)
-            )
+                isOn: binding(state.showRecentDictations && state.showRecentEnabled, actions.setShowRecentDictations)
+            ) {
+                Text(S.showRecentTitle)
+                if !state.showRecentEnabled { Text(S.showRecentOffLine) }
+            }
+            .disabled(!state.showRecentEnabled)
         }
     }
 
@@ -87,9 +109,11 @@ public struct DictationSettingsView: View {
             Picker(state.keyBehaviorTitle, selection: binding(state.keyBehavior, actions.setKeyBehavior)) {
                 ForEach(S.KeyBehavior.allCases) { Text($0.title).tag($0) }
             }
-            Toggle(isOn: binding(state.controlOption, actions.setControlOption)) {
-                Text(S.controlOptionTitle)
-                Text(S.controlOptionFootnote)
+            if state.showsControlOption {
+                Toggle(isOn: binding(state.controlOption, actions.setControlOption)) {
+                    Text(S.controlOptionTitle)
+                    Text(S.controlOptionFootnote)
+                }
             }
             if state.showsKeySpace { Toggle(S.keySpaceTitle, isOn: binding(state.keySpace, actions.setKeySpace)) }
             if let globe = state.globeLine {
@@ -105,6 +129,11 @@ public struct DictationSettingsView: View {
                 }
             }
             LabeledContent(S.cancelTitle, value: S.cancelValue)
+            // A push button: a borderless button in a grouped form draws in a secondary color that reads as disabled.
+            HStack {
+                Button(S.showAllShortcutsTitle, action: actions.showAllShortcuts)
+                Spacer(minLength: 0)
+            }
         }
     }
 

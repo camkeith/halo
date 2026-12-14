@@ -6,6 +6,9 @@ public enum DictationKey: String, Sendable, Codable, CaseIterable {
     case fn
     case rightOption
     case rightCommand
+    /// Control and Option held together (add-onboarding-shortcuts D2): no key code of its own, so
+    /// it reaches the machine only through the chord path.
+    case controlOption
 
     /// The key as Diagnostics, Settings and onboarding name it ("<Key>" in add-dictation design.md D14).
     public var displayName: String {
@@ -13,6 +16,20 @@ public enum DictationKey: String, Sendable, Codable, CaseIterable {
         case .fn: "Fn"
         case .rightOption: "Right Option"
         case .rightCommand: "Right Command"
+        case .controlOption: "Control and Option"
+        }
+    }
+
+    /// Whether this key is down in `flags`, the one key test shared by the dictation hotkey and the
+    /// onboarding key caps (add-onboarding-shortcuts D2): Fn by the function flag, Right Option and
+    /// Right Command by their device bits (the left keys never count), Control and Option when both
+    /// device-independent flags are set.
+    public func isDown(in flags: CGEventFlags) -> Bool {
+        switch self {
+        case .fn: flags.contains(.maskSecondaryFn)
+        case .rightOption: flags.rawValue & KeyMapper.rightOptionBit != 0
+        case .rightCommand: flags.rawValue & KeyMapper.rightCommandBit != 0
+        case .controlOption: flags.contains(.maskControl) && flags.contains(.maskAlternate)
         }
     }
 }
@@ -62,8 +79,8 @@ public struct KeyMapper: Sendable {
         case .flags(let keyCode, let flags, let machTime):
             let wasHeld = isHeld
             if keyCode == Self.keyCode(for: key) {
-                keyHeld = Self.isDown(key, flags)
-            } else if keyHeld && !Self.isDown(key, flags) {
+                keyHeld = key.isDown(in: flags)
+            } else if keyHeld && !key.isDown(in: flags) {
                 keyHeld = false
             }
             chordHeld = chordAllowed && flags.contains(.maskControl) && flags.contains(.maskAlternate)
@@ -95,21 +112,17 @@ public struct KeyMapper: Sendable {
         return isHeld ? [] : [.keyUp(at: machTime)]
     }
 
-    private var chordAllowed: Bool { controlOption && !voiceOverRunning }
+    /// The chord counts when the fallback is on or Control and Option is the key itself, and
+    /// never while VoiceOver runs.
+    private var chordAllowed: Bool { (controlOption || key == .controlOption) && !voiceOverRunning }
 
-    static func keyCode(for key: DictationKey) -> CGKeyCode {
+    /// The key's own key code; nil for Control and Option, so `keyHeld` never becomes true for it.
+    static func keyCode(for key: DictationKey) -> CGKeyCode? {
         switch key {
         case .fn: CGKeyCode(kVK_Function)
         case .rightOption: CGKeyCode(kVK_RightOption)
         case .rightCommand: CGKeyCode(kVK_RightCommand)
-        }
-    }
-
-    static func isDown(_ key: DictationKey, _ flags: CGEventFlags) -> Bool {
-        switch key {
-        case .fn: flags.contains(.maskSecondaryFn)
-        case .rightOption: flags.rawValue & rightOptionBit != 0
-        case .rightCommand: flags.rawValue & rightCommandBit != 0
+        case .controlOption: nil
         }
     }
 
@@ -118,6 +131,7 @@ public struct KeyMapper: Sendable {
         case .fn: .maskSecondaryFn
         case .rightOption: .maskAlternate
         case .rightCommand: .maskCommand
+        case .controlOption: []
         }
     }
 }

@@ -104,8 +104,16 @@ private struct DiagnosticsRowView: View {
             .accessibilityLabel(row.accessibilityLabel)
             .accessibilityValue(row.accessibilityValue)
             if let rowFix = row.fix {
-                Button(rowFix.title) { fix(rowFix.id) }
-                    .buttonStyle(HaloButtonStyle(.secondary))
+                Button {
+                    fix(rowFix.id)
+                } label: {
+                    if let symbol = rowFix.symbol {
+                        Label(rowFix.title, systemImage: symbol)
+                    } else {
+                        Text(rowFix.title)
+                    }
+                }
+                .buttonStyle(HaloButtonStyle(.secondary))
             }
         }
     }

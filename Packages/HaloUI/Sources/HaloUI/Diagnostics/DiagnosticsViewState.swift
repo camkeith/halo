@@ -54,10 +54,13 @@ public struct DiagnosticsViewState: Sendable, Equatable {
     public struct Fix: Sendable, Equatable {
         public var id: String
         public var title: String
+        /// A symbol before the title, `arrow.up.forward.app` for a fix that leaves Halo.
+        public var symbol: String?
 
-        public init(id: String, title: String) {
+        public init(id: String, title: String, symbol: String? = nil) {
             self.id = id
             self.title = title
+            self.symbol = symbol
         }
     }
 
@@ -72,17 +75,13 @@ public struct DiagnosticsViewState: Sendable, Equatable {
 
     public static let sectionTitles = ["Permissions", "Keyboard", "Models and speech", "System"]
 
-    /// "Checked at 2:02:31 PM" on a 12-hour Mac, "Checked at 14:02:31" on a 24-hour one, in the Mac's time zone.
-    public var checkedAtText: String { checkedAtText(locale: .autoupdatingCurrent, timeZone: .current) }
+    /// "Checked at 2:02:31 PM" on a 12-hour Mac, "Checked at 14:02:31" on a 24-hour one: the Mac's hour cycle,
+    /// locale and time zone (template `jmmss`).
+    public var checkedAtText: String { checkedAtText(calendar: .autoupdatingCurrent) }
 
-    /// The footer in `locale`'s hour cycle (and the Mac's 24-hour setting, which the current locale carries).
-    public func checkedAtText(locale: Locale, timeZone: TimeZone) -> String {
-        var style = Date.FormatStyle().hour(.defaultDigits(amPM: .abbreviated)).minute(.twoDigits).second(.twoDigits)
-        style.locale = locale
-        style.timeZone = timeZone
-        // ICU puts a narrow no-break space before the day period; the footer reads a plain space.
-        let time = checkedAt.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
-        return "Checked at \(time)"
+    /// `checkedAtText` in `calendar`'s locale and time zone, so tests pin both.
+    public func checkedAtText(calendar: Calendar) -> String {
+        "Checked at " + LibraryFormat.clockTime(checkedAt, template: "jmmss", calendar: calendar)
     }
 
     public var copyReportTitle: String { "Copy Report" }

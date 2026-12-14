@@ -42,11 +42,16 @@ public struct InsertionTarget: Sendable, Equatable {
 
     /// Reads the app's focused element on the AX queue when `readFocus` (typing is allowed for
     /// this target) and classifies it; without `readFocus` the focus is `unreadable` and no AX
-    /// call is made.
+    /// call is made. Halo's own focus is read on the main actor and never through AX (`OwnWindowText`).
     public static func capture(
-        app: FrontmostApp, readFocus: Bool, accessibility: any AccessibilityClient
+        app: FrontmostApp, readFocus: Bool, accessibility: any AccessibilityClient, ownWindow: OwnWindowText = .live
     ) async -> InsertionTarget {
-        let focus = readFocus ? await accessibility.focusedTarget(pid: app.pid) : .unreadable
+        let focus: FocusRead
+        if app.pid == ownWindow.pid {
+            focus = await ownWindow.focus()
+        } else {
+            focus = readFocus ? await accessibility.focusedTarget(pid: app.pid) : .unreadable
+        }
         let element: FocusedElement? = if case .focused(let element) = focus { element } else { nil }
         let appClass = AppClass.classify(
             bundleID: app.bundleID,
