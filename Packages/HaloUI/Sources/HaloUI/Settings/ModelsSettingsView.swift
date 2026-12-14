@@ -237,6 +237,7 @@ private struct ModelRowView: View {
                             .help(ModelCheckCopy.fallbackHelp(title) ?? "")
                     }
                 }
+                .controlSize(.small)
             }
             buttons
             if let reason = row.removeReason {

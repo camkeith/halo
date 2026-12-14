@@ -140,6 +140,6 @@ Conventions for every task:
 
 ## 17. Merge of 2026-12-14
 
-- [ ] 17.1 Merge `origin/develop` at `0b68bde4` and resolve every conflict per D19. Verify: `git diff --name-only --diff-filter=U` prints nothing, `make build` succeeds, `swift test --package-path Packages/HaloUI` passes, and the focused `make test` suites named in Records pass.
-- [ ] 17.2 Docs: the snapshot totals in CLAUDE.md and README.md equal the registry; `make lint`, `make docs-check` and `openspec validate add-model-self-test --strict` pass.
-- [ ] 17.3 Snapshots: review `notification-toast-model-damaged`, `notification-toast-model-damaged-offline`, `notification-toast-model-check-failed`, `floating-bar-getting-ready`, `notch-dial-getting-ready` and the onboarding check entries in light and dark (they replace the bar and island notice entries of 15.5 and 16.4).
+- [x] 17.1 Merge `origin/develop` at `0b68bde4`, then at `cbe8493d` (#191), and resolve every conflict per D19. Verify: `git diff --name-only --diff-filter=U` prints nothing, `make build` succeeds, `swift test --package-path Packages/HaloUI` passes, and the focused `make test` suites named in Records pass.
+- [x] 17.2 Docs: the snapshot totals in CLAUDE.md and README.md equal the registry; `make lint`, `make docs-check` and `openspec validate add-model-self-test --strict` pass.
+- [x] 17.3 Snapshots: review `notification-toast-model-damaged`, `notification-toast-model-damaged-offline`, `notification-toast-model-check-failed`, `floating-bar-getting-ready`, `notch-dial-getting-ready` and the onboarding check entries in light and dark (they replace the bar and island notice entries of 15.5 and 16.4).
