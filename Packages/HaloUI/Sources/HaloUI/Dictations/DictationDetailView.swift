@@ -132,7 +132,7 @@ public final class DictationDetailScrollView: NSScrollView {
         jumpButton.imagePosition = .imageLeading
         jumpButton.toolTip = "Scroll back to the words being played."
         jumpButton.target = self
-        jumpButton.action = #selector(jumpToPlaying)
+        jumpButton.action = #selector(jumpToPlaying(_:))
         jumpButton.isHidden = true
         jumpButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(jumpButton)
@@ -250,7 +250,8 @@ public final class DictationDetailScrollView: NSScrollView {
         }
     }
 
-    @objc func jumpToPlaying() {
+    /// Jump to Playing (the button, and Controls › Jump to Playing through the responder chain).
+    @objc public func jumpToPlaying(_ sender: Any?) {
         following = true
         jumpButton.isHidden = true
         playerView.refreshPosition()

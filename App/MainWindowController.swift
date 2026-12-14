@@ -111,9 +111,36 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         LibraryOwnerViews.correctableDictation(library: model, dictations: dictations)
     }
 
+    // MARK: Controls (add-transcript-player D13)
+
+    @objc func togglePlayback(_ sender: Any?) { dictations?.togglePlayback() }
+    @objc func skipBackPlayback(_ sender: Any?) { dictations?.skipPlayback(by: -5) }
+    @objc func skipForwardPlayback(_ sender: Any?) { dictations?.skipPlayback(by: 5) }
+    @objc func slowerPlayback(_ sender: Any?) { dictations?.player.slower() }
+    @objc func fasterPlayback(_ sender: Any?) { dictations?.player.faster() }
+
+    static let playbackActions: Set<Selector> = [
+        #selector(togglePlayback(_:)), #selector(skipBackPlayback(_:)), #selector(skipForwardPlayback(_:)),
+        #selector(slowerPlayback(_:)), #selector(fasterPlayback(_:)),
+    ]
+
+    /// The Controls items act on Dictations only while no text is being edited and no other control has focus, so
+    /// Space and the brackets reach a search field, a sheet or a focused button as usual.
+    static func playbackEnabled(canControl: Bool, firstResponder: NSResponder?) -> Bool {
+        guard canControl else { return false }
+        if let text = firstResponder as? NSTextView { return !text.isEditable }
+        if firstResponder is NSControl { return false }
+        return true
+    }
+
     /// Text being edited in this window or in the key window keeps Command-Delete (D14).
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(AppDelegate.correctDictation(_:)) { return correctableDictation != nil }
+        if let action = menuItem.action, Self.playbackActions.contains(action) {
+            guard NSApp.keyWindow === window else { return false }
+            return Self.playbackEnabled(
+                canControl: dictations?.canControlPlayback ?? false, firstResponder: window.firstResponder)
+        }
         let editing = window.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText
         return model.validate(menuItem, editingText: editing)
     }

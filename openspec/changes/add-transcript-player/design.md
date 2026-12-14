@@ -301,6 +301,8 @@ Implementation run 1 (2026-12-13, Part A). No lead answer to open questions 2, 5
 - A4.2 and A6.3 (2026-12-13): the word timing cache is `WordTimingCache` in `App/Dictations/DictationsModel.swift` (64 entries, least recently used out, keyed by recording id, memory only), not a separate file. The dwell clock is injected (`Environment.dwellClock`); Play, a contour hover and a word click start the waiting pass at once. Marker ranges are not passed as provenance ranges yet (the timeline aligns with an empty list), so a replaced word takes its time from the recognized words it replaced in the same gap.
 - A5, A6 (2026-12-13): the player row is an arranged subview of the detail's flipped stack between the header and the text, so it scrolls with the text; the sticky reposition on scroll is not built. Highlighting changes only the delta range's rendering attributes; the current-word fill is a layer behind the glyphs with the capped glide (`glideDuration`: min of 140 ms and half the word's on-screen time at the rate, a jump under 50 ms, across line fragments and under Reduce Motion).
 
+- A6.4 (2026-12-13): Controls › Play or Pause has no Space key equivalent. `LibraryShortcutsTests.noChordAppearsTwice` rejects a second Space row (add-library-views reserves view-scope Space for Quick Look), and a bare Space menu equivalent would take the key from a focused SwiftUI button that the validation cannot see. Space still plays or pauses in the Dictations list, the reading text and the focused contour. Skip Back and Forward (⌥⌘← ⌥⌘→), Slower (`[`) and Faster (`]`) are menu chords, disabled while editable text or another control has focus.
+
 ## Snapshot review
 
 (Filled during implementation.)

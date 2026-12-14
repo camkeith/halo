@@ -513,6 +513,28 @@ struct WordTimingCache {
         player.play()
     }
 
+    /// A playable dictation is shown or selected (the Controls menu, add-transcript-player D13).
+    var canControlPlayback: Bool {
+        if player.loadedID != nil { return true }
+        guard let record, record.id == selection else { return false }
+        return record.hasAudio && !record.audioUnreadable
+    }
+
+    /// Controls › Play or Pause.
+    func togglePlayback() {
+        if player.isPlaying {
+            player.pause()
+        } else if let id = selection {
+            Task { await play(id: id) }
+        }
+    }
+
+    /// Controls › Skip Back and Skip Forward.
+    func skipPlayback(by seconds: Double) {
+        startTiming()
+        player.skip(by: seconds)
+    }
+
     /// The window closed (D8): the recording unloads and its samples are zeroed.
     func stopPlayback() {
         unloadPlayer()

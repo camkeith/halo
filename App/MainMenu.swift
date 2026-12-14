@@ -28,7 +28,9 @@ enum MainMenu {
         let mainMenu = NSMenu()
         // The File menu holds only note commands, so it exists only when Notes ship.
         let fileMenu = registry.showsNoteActions ? [Self.fileMenu()] : []
-        for submenu in [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), windowMenu, helpMenu] {
+        let menus =
+            [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry), controlsMenu(), windowMenu, helpMenu]
+        for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
             mainMenu.addItem(holder)
@@ -113,6 +115,29 @@ enum MainMenu {
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ]
         return menu("View", items)
+    }
+
+    /// Playback (add-transcript-player D13), between View and Window as media apps have it. The main window answers
+    /// these; an item is enabled only while a playable dictation is shown or selected and no text is being edited, so
+    /// a disabled item leaves Space and the brackets to the focused view.
+    private static func controlsMenu() -> NSMenu {
+        menu(
+            "Controls",
+            [
+                item("Play or Pause", #selector(MainWindowController.togglePlayback(_:))),
+                .separator(),
+                chordItem(
+                    "Skip Back 5 Seconds", #selector(MainWindowController.skipBackPlayback(_:)),
+                    LibraryShortcuts.skipBack),
+                chordItem(
+                    "Skip Forward 5 Seconds", #selector(MainWindowController.skipForwardPlayback(_:)),
+                    LibraryShortcuts.skipForward),
+                .separator(),
+                chordItem("Slower", #selector(MainWindowController.slowerPlayback(_:)), LibraryShortcuts.slower),
+                chordItem("Faster", #selector(MainWindowController.fasterPlayback(_:)), LibraryShortcuts.faster),
+                .separator(),
+                item("Jump to Playing", #selector(DictationDetailScrollView.jumpToPlaying(_:))),
+            ])
     }
 
     private static func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
