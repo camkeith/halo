@@ -71,7 +71,7 @@ private struct AskControlBody: View {
 }
 
 /// Send and Stop (composer spec 4.2): a `graphite` circle with an `on-graphite` glyph; hover and press step darker;
-/// disabled is `control-pressed` with an `ink-3` arrow (and a `border-hc` ring with Increase Contrast).
+/// disabled is `sunken` with an `ink-3` arrow, like a disabled primary button (and a `border-hc` ring with Increase Contrast).
 struct AskSendStyle: ButtonStyle {
     var appearance: AskAppearance
     var enabled: Bool
@@ -100,7 +100,7 @@ private struct AskSendBody: View {
     }
 
     private var fill: ColorToken {
-        guard style.enabled else { return HaloTokens.Color.controlPressed }
+        guard style.enabled else { return HaloTokens.Color.sunken }
         if configuration.isPressed { return HaloTokens.Color.graphitePressed }
         return hovering ? HaloTokens.Color.graphiteHover : HaloTokens.Color.graphite
     }

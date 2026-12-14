@@ -59,6 +59,8 @@ colors:
   info-dark: "#7cb0e5"
   bar-tint: "#e2e7e4"
   bar-tint-dark: "#202522"
+  island-hull: "#000000"
+  island-hull-dark: "#000000"
   strata-band-a: "#e9edeb"
   strata-band-a-dark: "#101412"
   strata-band-b: "#dee3e1"
@@ -370,7 +372,7 @@ components:
   composer-send-pressed:
     backgroundColor: "{colors.graphite-pressed}"
   composer-send-disabled:
-    backgroundColor: "{colors.control-pressed}"
+    backgroundColor: "{colors.sunken}"
     textColor: "{colors.ink-3}"
   composer-mic-live:
     backgroundColor: "{colors.sunken}"
@@ -401,7 +403,7 @@ components:
     paddingX: 16px
     maxWidth: 560px
     maxWidthFraction: 0.85
-    increaseContrastBorderColor: "{colors.border-hc}"
+    increaseContrastBorderColor: "{colors.border}"
   message-meta:
     textColor: "{colors.ink-3}"
     hallmarkColor: "{colors.gold-ink}"
@@ -881,3 +883,4 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-07 | Settings gains the Dictionary and Snippets panes (header, one table as the only scroll view, footer), the Learning section and Teach Halo shortcut in Dictation, and a 720 point window so nine tabs fit; replacements are marked with a neutral ink-3 dotted underline | `add-personalization` D16 and D10. A grouped form cannot hold a sortable list with inline edits, and a second scroll view would draw a band under the toolbar; gold stays for listening and provenance |
 | 2026-12-07 | `onboarding-live-mark`: one live mark (`LiveMarkView`) for the floating bar and the onboarding plate, shown on the plate while the Microphone step or Try it listens. The onboarding meter is the live mark plus one status row ("Too quiet. Move closer or speak up.", "Sounds good.", "Too loud. Move back a little."), not a tick ruler, and Too loud holds the step. Settings keeps its ruler. The notch island keeps its own renderer until owner decision 20, so onboarding matches the bar, not the island, on notched Macs | Owner request 2026-12-07: onboarding uses the same live hourglass motion as the floating bar, with state shown by the mark rather than by bars. A plate-sized mark does not fit Settings' control row, and an 18pt one is too small to read a level from. Moving the island now would change shipped notch behaviour before the owner unifies the two lobe orders |
 | 2026-12-08 | Agent chat amendment (`add-ask`, composer spec C1 to C14 and owner revision R2): the composer is a two-row card docked at the bottom of the thread, and Quick Ask grows upward from a fixed bottom edge; one geometry (radius `composer` 24, 32pt capsule controls at an 8pt inset, Send a 32pt circle, 80pt at one line); your messages are right-aligned `sunken` bubbles (radius `bubble` 20, at most 560pt) and Halo's replies are left-aligned New York 15/24 with no label; every message shows its time; the hallmark is inline after the reply's time; citations are raised source numerals with matching source cards; attachments are preview cards; hover actions fade by opacity only (`hoverIn` 110, `hoverOut` 160) and rows insert with opacity only; the Ask column is centered (composer spec D13), every other section stays leading-aligned; the island shows working chats as the `island-ask-ring`. `add-ask` design D2 records where this build differs from the spec: a model chip with no mode word, no Tools checklist until `add-agent`, and Edit may add and remove attachments for the new version while the earlier version keeps its own. Transcripts keep "No chat bubbles" | Owner, 2026-12-07, on the first mock: "shouldn't the input bar be below instead of on top? also make sure there are no weird flashes of the size of the chatbox when I resize it or add files", "ai responses should be on the left and user messages should be on the right in a bubble", "it should have times for when a message was sent and when a response finished for each one right"; then "build it" after approving revision 2, and "if i edit a message it should let me adjust the attachments". A centered column keeps bubbles near the middle of a wide window; a transcript is a verbatim record, so it stays bubble-free. The live microphone capsule is 48 by 32 (1.5 times as wide as tall, 15pt horizontal and 7pt vertical padding around the 18pt mark), so it meets the mark pill rule |
+| 2026-12-13 | `make lint` runs the Touchstone contrast check (`Scripts/design-contrast/check.py`, `add-design-contrast-check`). `island-hull` gains its front-matter entries (black in both). Floating-bar labels and notices use only `ink` and `ink-2` on `bar-tint` (`allowedText`), checked at 4.5:1 on the opaque tint; the 92 percent glass proxy over white, black and mid-gray is advisory and glass stays a device check. The chat composer's foregrounds on `surface` are `ink`, `ink-2` and `ink-3` (placeholder). Graph outlines, the idle glyph in the well, the leaves-the-Mac and input error borders and the focused-row glyph gained declared 3:1 pairs | Every declared pair already met its floor; the gaps were a hull with no front-matter counterpart and component uses with no declared pair. `ink-3` over the glass proxy falls to 3.87:1 on white in dark, so it stays off the bar (lead default for the open O3 decision; the owner can override) |
