@@ -47,7 +47,7 @@
                     // A user scroll while playing turns following off and shows Jump to Playing (D12).
                     guard
                         let scroll = CGEvent(
-                            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 400, wheel2: 0,
+                            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -400, wheel2: 0,
                             wheel3: 0),
                         let event = NSEvent(cgEvent: scroll)
                     else { return }
@@ -55,9 +55,11 @@
                 }
             case .playerSticky:
                 openDetail(window) { detail in
-                    // As a user scroll does: the clip view keeps its x (the inset under the sidebar).
-                    let origin = detail.contentView.bounds.origin
-                    detail.contentView.scroll(to: NSPoint(x: origin.x, y: origin.y + 700))
+                    // As a user scroll does: the clip view keeps its x (the inset under the sidebar) and stops at the
+                    // end of the document.
+                    let bounds = detail.contentView.bounds
+                    let end = (detail.documentView?.frame.height ?? 0) - bounds.height
+                    detail.contentView.scroll(to: NSPoint(x: bounds.minX, y: min(bounds.minY + 420, end)))
                     detail.reflectScrolledClipView(detail.contentView)
                 }
             case .changes: openDetail(window) { $0.changesExpanded = true }
@@ -408,6 +410,12 @@
                 "One more thing on the player itself. The speed control should stay where it is, and the words "
                     + "should keep turning darker as they play, because that is what made the test sessions easy "
                     + "to follow.",
+                "Before Thursday I also want the numbers from the last two weeks in one place, the crash reports "
+                    + "grouped by build, and a short list of what changed in each build so the review stays short.",
+                "For the design group: the empty states read well, the toasts are still too wordy, and the settings "
+                    + "window should open on the pane that matches what the person was just doing.",
+                "If the beta opens to the wider group, we need the support page ready, the known issues written up "
+                    + "in plain words, and someone watching the feedback channel for the first two days.",
                 "That is everything for now. I will add the decisions after the review and send the summary to "
                     + "the whole team the same afternoon.",
             ].joined(separator: "\n"))
