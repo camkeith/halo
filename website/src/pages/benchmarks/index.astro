@@ -1,0 +1,206 @@
+---
+// How Halo is measured (add-asr-benchmarks D12): the measured tables, generated from
+// docs/benchmarks/results.json, above the prose of docs/benchmarks/methodology.md, which holds no
+// figures. Each table sits in a focusable, captioned region that scrolls inside itself on a phone.
+// Every figure carries data-measured; differences are written in words. No script.
+import { getCollection, render } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import Link from '../../components/Link.astro';
+import { difference, results, show } from '../../lib/benchmarks';
+
+const entry = (await getCollection('benchmarks')).find((e) => e.id === 'methodology');
+if (!entry) throw new Error('docs/benchmarks/methodology.md is missing');
+const { Content, headings } = await render(entry);
+const { title, updated: date } = entry.data as { title?: unknown; updated?: unknown };
+// YAML reads an unquoted YYYY-MM-DD as a date at midnight UTC.
+const updated = date instanceof Date ? date.toISOString().slice(0, 10) : date;
+if (typeof title !== 'string' || typeof updated !== 'string') {
+  throw new Error('docs/benchmarks/methodology.md: missing title or updated date in the front matter');
+}
+
+const sets = results.sets.map((set, i) => ({ set, base: `/sets/${i}`, published: results.reference.sets[set.id] ?? null }));
+const timed = sets.some(({ set }) => set.rtfx !== null);
+const fixtureNames: Record<string, string> = {
+  'latency-3s': 'A sentence of about 3 seconds',
+  'latency-6s': 'A sentence of about 6 seconds',
+  'latency-10s': 'A sentence of about 10 seconds',
+};
+const latency = (results.latency ?? [])
+  .map((fixture, i) => ({ fixture, base: `/latency/${i}` }))
+  .filter(({ fixture }) => fixture.p50 !== null && fixture.p95 !== null && fixture.max !== null);
+const contents = [{ slug: 'results', text: 'Results' }, ...headings.filter((h) => h.depth === 2)];
+---
+<Base title={`${title} · Halo`} page="benchmarks">
+  <main class="legal">
+    <article class="frame legal-doc">
+      <header class="legal-head">
+        <h1>{title}</h1>
+        <p class="legal-date">Updated: <time datetime={updated}>{updated}</time></p>
+      </header>
+      <nav class="legal-toc" aria-labelledby="contents">
+        <h2 id="contents">Contents</h2>
+        <ol>
+          {contents.map((heading) => (
+            <li><Link href={`#${heading.slug}`}>{heading.text}</Link></li>
+          ))}
+        </ol>
+      </nav>
+      <div class="legal-body">
+        <h2 id="results">Results</h2>
+        <p>Measured on <span data-measured="/mac/chip">{show('/mac/chip')}</span> on <time datetime={results.measured} data-measured="/measured">{show('/measured')}</time>. Every figure below is read from the results file at the end of this page.</p>
+
+        <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-sets">
+          <table class="bench-table bench-wide">
+            <caption id="cap-sets">Words wrong per set, as the <abbr title="word error rate">WER</abbr>, lower is better</caption>
+            <thead>
+              <tr>
+                <th scope="col">Set</th>
+                <th scope="col" class="num">Before cleanup</th>
+                <th scope="col" class="num">After cleanup</th>
+                <th scope="col" class="num">Published score for the same model</th>
+                <th scope="col">Halo before cleanup against it</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sets.map(({ set, base, published }) => (
+                <tr>
+                  <th scope="row">{set.name}</th>
+                  <td class="num fig fig-strong" data-measured={`${base}/werRaw`}>{show(`${base}/werRaw`)}</td>
+                  <td class="num fig" data-measured={`${base}/werCleaned`}>{show(`${base}/werCleaned`)}</td>
+                  {published === null
+                    ? <td class="num">Not published</td>
+                    : <td class="num fig" data-measured={`/reference/sets/${set.id}`}>{show(`/reference/sets/${set.id}`)}</td>}
+                  <td>{published === null ? 'No published score to compare' : difference(set.werRaw, published)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p>The figure after cleanup can be higher, because the references keep repeated words and self-corrections that cleanup removes, and the benchmark lifts the cleanup model's deadline to <span data-measured="/cleanup/deadlineMs">{show('/cleanup/deadlineMs')}</span> ms. {results.cleanup.overProductDeadline === null
+          ? 'This run was made under load, so it does not report how many model attempts took longer than the 250 ms a dictation allows.'
+          : <><span class="fig" data-measured="/cleanup/overProductDeadline">{show('/cleanup/overProductDeadline')}</span> model attempts, including attempts that fell back to rules, took longer than the 250 ms a dictation allows.</>}</p>
+
+        <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-short">
+          <table class="bench-table bench-wide">
+            <caption id="cap-short">Dictation-length speech: every clip of 15 seconds or less from three of the sets, pooled</caption>
+            <thead>
+              <tr>
+                <th scope="col">Speech</th>
+                <th scope="col" class="num">Clips</th>
+                <th scope="col" class="num">Hours</th>
+                <th scope="col" class="num">Words</th>
+                <th scope="col" class="num"><abbr title="word error rate">WER</abbr> before cleanup</th>
+                <th scope="col" class="num"><abbr title="word error rate">WER</abbr> after cleanup</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Dictation-length speech</th>
+                <td class="num fig" data-measured="/short/clips">{show('/short/clips')}</td>
+                <td class="num fig" data-measured="/short/hours">{show('/short/hours')}</td>
+                <td class="num fig" data-measured="/short/words">{show('/short/words')}</td>
+                <td class="num fig fig-strong" data-measured="/short/werRaw">{show('/short/werRaw')}</td>
+                <td class="num fig" data-measured="/short/werCleaned">{show('/short/werCleaned')}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-size">
+          <table class="bench-table">
+            <caption id="cap-size">Size of each set{timed && <>, and speed as <abbr title="real-time factor: seconds of audio transcribed per second of work">RTFx</abbr>, higher is faster</>}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Set</th>
+                <th scope="col" class="num">Clips</th>
+                <th scope="col" class="num">Hours</th>
+                <th scope="col" class="num">Words</th>
+                {timed && <th scope="col" class="num"><abbr title="real-time factor">RTFx</abbr></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {sets.map(({ set, base }) => (
+                <tr>
+                  <th scope="row">{set.name}</th>
+                  <td class="num fig" data-measured={`${base}/clips`}>{show(`${base}/clips`)}</td>
+                  <td class="num fig" data-measured={`${base}/hours`}>{show(`${base}/hours`)}</td>
+                  <td class="num fig" data-measured={`${base}/words`}>{show(`${base}/words`)}</td>
+                  {timed && (set.rtfx === null
+                    ? <td class="num">Not timed</td>
+                    : <td class="num fig" data-measured={`${base}/rtfx`}>{show(`${base}/rtfx`)}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {!timed && <p>This run was made while the Mac was under heavy load, so these tables show no speed figure.</p>}
+
+        {latency.length > 0 && (
+          <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-latency">
+            <table class="bench-table bench-wide">
+              <caption id="cap-latency">End of speech to text in the app, in milliseconds: audio from a file into TextEdit (direct write)</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Spoken</th>
+                  <th scope="col" class="num">Trials typed</th>
+                  <th scope="col" class="num">Typical</th>
+                  <th scope="col" class="num">Slowest 1 in 20</th>
+                  <th scope="col" class="num">Longest</th>
+                </tr>
+              </thead>
+              <tbody>
+                {latency.map(({ fixture, base }) => (
+                  <tr>
+                    <th scope="row">{fixtureNames[fixture.fixture] ?? fixture.fixture}</th>
+                    <td class="num fig" data-measured={`${base}/inserted`}>{show(`${base}/inserted`)}</td>
+                    <td class="num fig fig-strong" data-measured={`${base}/p50`}>{show(`${base}/p50`)}</td>
+                    <td class="num fig" data-measured={`${base}/p95`}>{show(`${base}/p95`)}</td>
+                    <td class="num fig" data-measured={`${base}/max`}>{show(`${base}/max`)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div class="bench-region" role="region" tabindex="0" aria-labelledby="cap-run">
+          <table class="bench-table bench-run">
+            <caption id="cap-run">The run</caption>
+            <tbody>
+              <tr>
+                <th scope="row">Mac</th>
+                <td><span data-measured="/mac/model">{show('/mac/model')}</span>, <span data-measured="/mac/chip">{show('/mac/chip')}</span>, <span data-measured="/mac/memoryGB">{show('/mac/memoryGB')}</span> GB, macOS <span data-measured="/mac/macOS">{show('/mac/macOS')}</span> (<span data-measured="/mac/macOSBuild">{show('/mac/macOSBuild')}</span>)</td>
+              </tr>
+              <tr>
+                <th scope="row">Power and load</th>
+                <td><span data-measured="/mac/power">{show('/mac/power')}</span>; load average over 1 minute <span data-measured="/mac/loadAverage/start/0">{show('/mac/loadAverage/start/0')}</span> at the start and <span data-measured="/mac/loadAverage/end/0">{show('/mac/loadAverage/end/0')}</span> at the end</td>
+              </tr>
+              <tr>
+                <th scope="row">Speech model</th>
+                <td><span data-measured="/halo/engine">{show('/halo/engine')}</span>, <code data-measured="/halo/model/repo">{show('/halo/model/repo')}</code> at revision <code data-measured="/halo/model/revision">{show('/halo/model/revision')}</code>, through FluidAudio <span data-measured="/halo/fluidAudio">{show('/halo/fluidAudio')}</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Halo</th>
+                <td>Commit <code data-measured="/halo/commit">{show('/halo/commit')}</code></td>
+              </tr>
+              <tr>
+                <th scope="row">Normalizer</th>
+                <td><code data-measured="/normalizer/source">{show('/normalizer/source')}</code> at commit <code data-measured="/normalizer/commit">{show('/normalizer/commit')}</code></td>
+              </tr>
+              <tr>
+                <th scope="row">Scorer</th>
+                <td>Python <span data-measured="/scorer/python">{show('/scorer/python')}</span>, Unicode <span data-measured="/scorer/unicode">{show('/scorer/unicode')}</span></td>
+              </tr>
+              <tr>
+                <th scope="row">Published score</th>
+                <td><span data-measured="/reference/name">{show('/reference/name')}</span> <span data-measured="/reference/version">{show('/reference/version')}</span>, read <span data-measured="/reference/retrieved">{show('/reference/retrieved')}</span>, row <code data-measured="/reference/model">{show('/reference/model')}</code>: the same model in a different implementation on other hardware</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <Content />
+      </div>
+    </article>
+  </main>
+</Base>

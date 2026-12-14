@@ -48,7 +48,7 @@ import Testing
         let entries = WindowSnapshot.windows.filter {
             $0.name.hasPrefix("onboarding-") && !$0.name.hasPrefix("onboarding-anywhere-panel-")
         }
-        #expect(entries.count == 54)
+        #expect(entries.count == 60)
         for entry in entries {
             let window = entry.make()
             defer { window.close() }
@@ -75,7 +75,7 @@ import Testing
         window.center()
         window.orderFront(nil)
         try await Task.sleep(for: .seconds(1.5))
-        let image = try await WindowSnapshot.capture(window)
+        guard let image = try await captureForCheck(window) else { return }
         let bitmap = NSBitmapImageRep(cgImage: image)
 
         let scale = window.backingScaleFactor

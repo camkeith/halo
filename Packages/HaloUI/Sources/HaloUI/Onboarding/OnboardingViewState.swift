@@ -378,6 +378,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var bluetoothInput: Bool
     /// The microphone step's level in dBFS.
     public var level: Double
+    /// The Microphone step's level verdict, nil before one exists (onboarding-live-mark D6).
+    public var levelVerdict: LevelVerdict?
     public var tryPhase: TryPhase
     public var languages: [LanguageOption]
     /// The chosen language's id.
@@ -415,6 +417,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         deviceName: String? = nil,
         bluetoothInput: Bool = false,
         level: Double = -.infinity,
+        levelVerdict: LevelVerdict? = nil,
         tryPhase: TryPhase = .ready,
         languages: [LanguageOption] = [],
         language: String = "en",
@@ -442,6 +445,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.deviceName = deviceName
         self.bluetoothInput = bluetoothInput
         self.level = level
+        self.levelVerdict = levelVerdict
         self.tryPhase = tryPhase
         self.languages = languages
         self.language = language
@@ -586,8 +590,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .granted:
                 switch microphonePhase {
                 case .noDevice: return "No microphone is connected. Halo picks one up here as soon as you connect it."
-                case .noSound: return "The meter hasn't moved. Check the input in Sound Settings, then say something."
-                case .listening, .heard: return "Say something. The meter moves when Halo hears you."
+                case .noSound: return "The mark hasn't moved. Check the input in Sound Settings, then say something."
+                case .listening, .heard: return "Say something. The mark fills when Halo hears you."
                 }
             case .denied:
                 return "Turn on \(appName) under Microphone in System Settings."
@@ -986,6 +990,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var announcement: String? {
         switch currentStep {
         case .microphone where microphoneShowsProof:
+            // While Too loud holds the step the status row says so; "Heard you" waits until it clears (D6).
+            if microphonePhase == .heard, levelVerdict == .tooLoud { return headline }
             return proofLine ?? headline
         case .tryIt:
             switch tryPhase {
@@ -1060,6 +1066,8 @@ public struct OnboardingActions: Sendable {
     /// Welcome's Terms and Privacy Policy, both opened inside Halo.
     public var openTerms: @MainActor @Sendable () -> Void
     public var openPrivacy: @MainActor @Sendable () -> Void
+    /// The live level in dBFS for the plate's mark, read on its display link (onboarding-live-mark D9).
+    public var level: (@MainActor @Sendable () -> Double)?
 
     public init(
         primary: @escaping @MainActor @Sendable () -> Void = {},
@@ -1081,7 +1089,8 @@ public struct OnboardingActions: Sendable {
         setLanguage: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
-        openPrivacy: @escaping @MainActor @Sendable () -> Void = {}
+        openPrivacy: @escaping @MainActor @Sendable () -> Void = {},
+        level: (@MainActor @Sendable () -> Double)? = nil
     ) {
         self.primary = primary
         self.secondary = secondary
@@ -1103,6 +1112,7 @@ public struct OnboardingActions: Sendable {
         self.setMicrophone = setMicrophone
         self.openTerms = openTerms
         self.openPrivacy = openPrivacy
+        self.level = level
     }
 
     /// Runs a button's action: named buttons run their own action, the rest the step's primary or secondary.

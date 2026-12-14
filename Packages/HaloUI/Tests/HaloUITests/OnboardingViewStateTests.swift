@@ -223,7 +223,7 @@ import Testing
         #expect(silent.proofLine == "No sound from AirPods Pro. Check that it isn't muted.")
         #expect(silent.headline == "Halo can't hear anything yet.")
         #expect(
-            silent.paragraph == "The meter hasn't moved. Check the input in Sound Settings, then say something.")
+            silent.paragraph == "The mark hasn't moved. Check the input in Sound Settings, then say something.")
         #expect(
             silent.bluetoothLine
                 == "AirPods and other Bluetooth mics switch to call quality while Halo listens. A wired or built-in "
@@ -352,6 +352,30 @@ import Testing
         #expect(state(.tryIt) { $0.tryPhase = .microphoneNeeded(denied: true) }.permissionName == "Microphone")
         #expect(SettingsGuideView.stateText(.granted) == "Allowed")
         #expect(SettingsGuideView.stateText(.notRequested) == "Waiting for macOS")
+    }
+
+    /// The Microphone step's sentence names the plate's mark, not a meter (onboarding-live-mark D6).
+    @Test func meterSentenceNamesTheMark() {
+        for phase in [MicrophonePhase.listening, .heard] {
+            let granted = state(.microphone) {
+                $0.permission = .granted
+                $0.microphonePhase = phase
+            }
+            #expect(granted.paragraph == "Say something. The mark fills when Halo hears you.")
+        }
+    }
+
+    /// The level verdict's lines, word for word, with no em dash.
+    @Test func verdictLinesAreVerbatim() {
+        #expect(LevelVerdict.tooQuiet.line == "Too quiet. Move closer or speak up.")
+        #expect(LevelVerdict.good.line == "Sounds good.")
+        #expect(LevelVerdict.tooLoud.line == "Too loud. Move back a little.")
+        #expect(LevelVerdict.tooQuiet.spoken == "too quiet")
+        #expect(LevelVerdict.good.spoken == "sounds good")
+        #expect(LevelVerdict.tooLoud.spoken == "too loud")
+        for verdict in [LevelVerdict.tooQuiet, .good, .tooLoud] {
+            #expect(!verdict.line.contains("\u{2014}"))
+        }
     }
 
     /// The value `LevelMeterView` gives VoiceOver (it throttles updates to twice a second itself).
