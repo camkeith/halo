@@ -7,7 +7,8 @@ import HaloUI
 /// Microphone is not granted (skipped or not), typing is not granted and its step was not skipped, Fn listening
 /// is off where the flow needs it and its step was not skipped, the key listener failed to start although its
 /// permission reads granted (add-dictation D13) and the hotkey step was not skipped, or an onboarding model failed or
-/// is missing after download consent.
+/// is missing after download consent. The app passes `DownloadChoice.attentionOrder`: the checked first-run models
+/// not removed.
 func needsAttention(
     report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness], skipped: Set<OnboardingStep>,
     downloadConsent: Bool, selectedModelIDs: [String] = ModelRegistry.onboarding.map(\.id),

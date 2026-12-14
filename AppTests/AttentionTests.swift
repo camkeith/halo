@@ -34,9 +34,10 @@ import Testing
 
     func attention(
         _ report: HealthReport, readiness: [ModelSpec.ID: ModelReadiness] = ready, skipped: Set<OnboardingStep> = [],
-        consent: Bool = true
+        consent: Bool = true, models: [String] = ModelRegistry.onboarding.map(\.id)
     ) -> Bool {
-        needsAttention(report: report, readiness: readiness, skipped: skipped, downloadConsent: consent)
+        needsAttention(
+            report: report, readiness: readiness, skipped: skipped, downloadConsent: consent, selectedModelIDs: models)
     }
 
     @Test func allGrantedNeedsNothing() {
@@ -86,6 +87,30 @@ import Testing
         var downloading = Self.ready
         downloading[ModelRegistry.parakeetUltra.id] = .downloading(completedBytes: 1, totalBytes: 2)
         #expect(!attention(Self.report(), readiness: downloading, consent: true))
+    }
+
+    /// A word boosting check that was never downloaded, and a first-run model removed in Settings (which the
+    /// launch resume leaves out), do not keep "Halo Needs Attention" up forever (review of #184).
+    @Test func removedAndSettingsOnlyModelsNeedNoAttention() {
+        let suite = "AttentionTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let progress = OnboardingProgress(defaults: defaults)
+        let ultra = ModelRegistry.parakeetUltra.id
+        let boosting = ModelRegistry.parakeetCtc110m.id
+        let choice = DownloadChoice(progress: progress, memoryBytes: 16 * HardwareModelTiers.gibibyte)
+        choice.toggle(boosting)
+        var readiness = Self.ready
+        readiness[boosting] = .missing
+        #expect(choice.installOrder.contains(boosting))
+        #expect(!choice.attentionOrder.contains(boosting))
+        #expect(!attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
+
+        readiness[ultra] = .missing
+        #expect(attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
+        progress.removedModels = [ultra]
+        #expect(choice.installOrder.contains(ultra))
+        #expect(!attention(Self.report(), readiness: readiness, models: choice.attentionOrder))
     }
 
     /// The status item keeps Open Halo once onboarding is complete, and Halo Needs Attention replaces Diagnostics…

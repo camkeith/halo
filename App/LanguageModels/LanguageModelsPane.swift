@@ -11,7 +11,7 @@ struct LanguageModelFacts {
     var offerEnabled = LanguageModelOffer.isEnabled
     var specs: [ModelSpec] = ModelRegistry.languageModels
     var readiness: [ModelSpec.ID: ModelReadiness] = [:]
-    /// Bytes kept in staging, for a stopped download's words.
+    /// Bytes kept in staging, for a stopped download's words and the Storage section.
     var stagedBytes: [ModelSpec.ID: Int64] = [:]
     /// Models whose install directory exists, so a failed verification reads as the installed copy's.
     var installedOnDisk: Set<ModelSpec.ID> = []
@@ -46,10 +46,16 @@ struct LanguageModelFacts {
         facts.specs = llm.specs
         for spec in llm.specs {
             facts.readiness[spec.id] = resources?.readiness[spec.id] ?? .missing
-            if case .failed = facts.readiness[spec.id] {
+            switch facts.readiness[spec.id] {
+            case .failed:
                 facts.stagedBytes[spec.id] = resources?.stagedByteCount(spec.id) ?? 0
                 let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
                 if FileManager.default.fileExists(atPath: directory.path) { facts.installedOnDisk.insert(spec.id) }
+            case .missing:
+                // A cancelled download keeps its bytes in staging; Storage lists them with Discard.
+                facts.stagedBytes[spec.id] = resources?.stagedByteCount(spec.id) ?? 0
+            default:
+                break
             }
         }
         facts.selectedID = llm.selectedModelID
@@ -148,7 +154,8 @@ struct LanguageModelFacts {
             },
             lab: entry.flatMap(lab), nextMainName: spec.id == mainID ? nextMainName(removing: spec.id) : nil,
             refusal: refusals[spec.id].flatMap(Self.refusalWords),
-            memoryBytes: entry.map { FitEstimator.resident(geometry: $0.geometry, context: FitEstimator.notesContext) })
+            memoryBytes: entry.map { FitEstimator.resident(geometry: $0.geometry, context: FitEstimator.notesContext) },
+            stagedBytes: stagedBytes[spec.id] ?? 0)
     }
 
     /// Measured here wins; else the catalog's lab figure or geometry; nil for a model the catalog does not know.
@@ -296,16 +303,30 @@ enum LanguageModelActions {
         case .verify:
             Task { await resources?.verify(id) }
         case .showInFinder:
-            if case .ready(let url) = resources?.readiness[id] {
+            if let url = finderURL(id, specs: llm?.specs ?? [], readiness: resources?.readiness[id]) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case .remove:
             llm?.removing(id)
+            Task { await resources?.remove(id) }
+        case .discard:
             Task { await resources?.remove(id) }
         case .useAsMain:
             Task { await llm?.useAsMainModel(id) }
         case .cancelSwitch:
             llm?.cancelQueuedSwitch()
         }
+    }
+
+    /// The folder Show in Finder reveals: the ready install, or the installed copy that failed its check, whose
+    /// folder is still on disk (the same root `LanguageModelFacts.live` reads).
+    static func finderURL(
+        _ id: ModelSpec.ID, specs: [ModelSpec], readiness: ModelReadiness?,
+        root: URL = ModelStoreLocation.defaultRoot()
+    ) -> URL? {
+        if case .ready(let url) = readiness { return url }
+        guard let spec = specs.first(where: { $0.id == id }) else { return nil }
+        let directory = ModelStoreLocation.installDirectory(for: spec, root: root)
+        return FileManager.default.fileExists(atPath: directory.path) ? directory : nil
     }
 }

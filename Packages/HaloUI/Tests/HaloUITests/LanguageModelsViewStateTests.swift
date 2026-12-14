@@ -237,7 +237,7 @@ import Testing
         let cases: [(I.DownloadFailure, String)] = [
             (.offline, "Halo is Offline. Turn off Offline in Settings > Privacy to download. 1.3 GB of 3.1 GB kept."),
             (.network, "Couldn't reach Hugging Face. 1.3 GB of 3.1 GB kept."),
-            (.checksum, "A file didn't match its SHA-256, so Halo deleted it. 1.3 GB of 3.1 GB kept."),
+            (.checksum, "A file didn't match its SHA-256. Resume downloads it again. 1.3 GB of 3.1 GB kept."),
             (.diskFull, "The disk filled up. 1.3 GB of 3.1 GB kept."),
         ]
         for (failure, sentence) in cases {
