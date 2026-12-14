@@ -180,6 +180,12 @@ None added. Checked 2026-12-06 against the repository: the change uses AppKit, Q
 2. Should Settings › Dictation's tick meter also become the live mark (or a line)? This change keeps it (D7).
 3. Are -50, -40 and -12 dBFS (and the 3 s quiet-microphone rule above -60 dBFS) the right gate, bands and wait after real use on the built-in microphone, AirPods and a USB microphone? They are constants in `MicrophoneLevelTracker`, the band edge and floor shared with `MicrophoneCheck`.
 
+Defaults adopted until the owner decides (2026-12-13, lead rule: no owner question blocks the merge):
+
+- Question 1: keep the island's own renderer and the bar's bottom fill as shipped. Rationale: the lead already confirmed D2, and the notch redesign change is the one that moves the notch onto `LiveMarkView`, so nothing shipped changes twice.
+- Question 2: keep Settings › Dictation's tick meter (D7). Rationale: a 75 pt or 18 pt mark does not fit or read in a form row.
+- Question 3: keep -50, -40 and -12 dBFS and the 3 s quiet rule. Rationale: they are shared with `MicrophoneCheck` and pinned by tests; the owner's real-microphone walkthrough (tasks.md section 11) is where they get tuned.
+
 ## Review decisions
 
 - Lead confirmed D2: (2026-12-07, the lead) the notch island keeps its own layer-tree renderer in this change. The notch is being redesigned end to end in a separate owner-requested change (halo-notes/notch/design.md: geometry, icon controls, hover and expand motion); that change adopts the shared LiveMarkView this change introduces, so rewiring the v1 notch renderer here would touch code about to be replaced. No third renderer is added.
@@ -217,7 +223,7 @@ Implementation review findings (2026-12-07), fixed in the review fix commit.
 - VoiceOver heard "Heard you" while the row said Too loud (nit, three reviewers): fixed in `announcement` (D6, D11), tested in `microphoneStatusIsCoherent`.
 - `PlateAccessibilityTests` left the process-wide accessibility flags on (nit): fixed; the test turns them off again when it is done.
 - Task 8.5's tick cited evidence that no longer exists, and the full `make test` still fails on `AneSchedulerTests.historyPassRunsAfterALaterFinalAndBeforePost` under load, also alone: 8.5's record is rewritten with the failures, and the full `make test` was rerun after the fixes: `Passed`, 1590 passed, 0 failed, 16 skipped (tasks.md 8.5); the starvation test and its code are outside this change (`HaloML` has no diff) and stay with the lead's `fix-test-stability`. The ledger had named the wrong suite for the timing failure (nit): corrected.
-- Not changed (nits): the onboarding model still publishes the level about 30 times a second for the existing state (removing it is outside the D9 seam); the 150 ms writing delay spelled in three places; `MicrophoneLevelTracker.reset()` (named in the spec and the package guide); the `ribbonHeight` runtime resize path; the 48 px text shift between glyph and plain status lines (the glyph row is the attention state by design); the held Ready frame's turned gradient (the bar's own Ready, D4); the docs and snapshot counts after develop moves on (the lead's merge); the owner's local paths in tasks.md (the convention every change's ledger follows); the `LibraryAccessibilityTests` known-issue change (kept, recorded under integration, the lead's `fix-test-stability` may supersede it).
+- Not changed (nits): the onboarding model still publishes the level about 30 times a second for the existing state (removing it is outside the D9 seam); the 150 ms writing delay spelled in three places; `MicrophoneLevelTracker.reset()` (named in the spec and the package guide); the `ribbonHeight` runtime resize path; the 48 px text shift between glyph and plain status lines (the glyph row is the attention state by design); the held Ready frame's turned gradient (the bar's own Ready, D4); the docs and snapshot counts after develop moves on (the lead's merge); the owner's local paths in tasks.md (the convention every change's ledger follows); the `LibraryAccessibilityTests` known-issue change (later reverted to develop's assertions in 7a395597, because the lead's `fix-test-stability` makes the same change; see integration).
 
 ## Review
 
