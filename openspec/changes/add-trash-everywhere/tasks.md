@@ -27,7 +27,7 @@ Run every command from the repository root of the worktree. Decisions are in des
 
 ## 5. Snapshots, legal and docs
 
-- [ ] 5.1 Snapshot entries: `library-trash-mixed` (notes and dictations), `library-trash-dictations` (shipping registry), `dictations-moved-to-trash` (the Undo notice), `library-delete-immediately` (the confirmation) and `settings-privacy-trashed` (the pane after Delete All). Verify: `halo-slot.sh gui make snapshots` renders them key=true and the light and dark PNGs are reviewed (no gold, no clipped text, no seams).
+- [x] 5.1 Snapshot entries: `library-trash-mixed` (notes and dictations), `library-trash-dictations` (shipping registry), `dictations-moved-to-trash` (the Undo notice), `library-delete-immediately` (the confirmation) and `settings-privacy-trashed` (the pane after Delete All). Verify: `halo-slot.sh gui make snapshots` renders them key=true and the light and dark PNGs are reviewed (no gold, no clipped text, no seams).
 - [x] 5.2 Legal (D12): `docs/legal/privacy.md` and `terms.md` describe Trash for dictations, Put Back, Delete Immediately, Delete Now, Empty Trash and Erase Immediately; copy into `App/Resources/Legal/`. Verify: `cmp` of both pairs is silent; `grep -c 'not in this build' docs/legal/privacy.md` no longer matches Trash.
 - [x] 5.3 Synthesis section 8 item 4 amended (audio stays with a trashed item and is crypto-shredded at purge; dated owner rule). Verify: `grep -n 'crypto-shreds its audio at once' docs/research/00-synthesis.md` prints nothing.
 - [x] 5.4 README.md, CLAUDE.md (section 2 entry and the storage row), `Packages/HaloData/CLAUDE.md`, `Packages/HaloUI/CLAUDE.md`. Verify: `make docs-check` passes.
