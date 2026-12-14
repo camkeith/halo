@@ -547,6 +547,10 @@
                     window.appearance = NSAppearance(named: appearance)
                     // Opens on the active Space even when it is another app's full-screen Space; otherwise macOS
                     // places the window on a Space that is not showing and the capture fails.
+                    // AppKit asserts when canJoinAllSpaces meets moveToActiveSpace (Quick Ask's panel), and that
+                    // exception, caught by the run loop inside this task, left the process crashing at a later
+                    // main-actor isolation check.
+                    window.collectionBehavior.remove(.moveToActiveSpace)
                     window.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
                     window.center()
                     window.makeKeyAndOrderFront(nil)

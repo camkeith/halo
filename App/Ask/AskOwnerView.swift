@@ -123,6 +123,13 @@ struct AskOwnerView: View {
                             } ?? [],
                         appearance: appearance, inset: composerHeight + HaloTokens.Layout.contentInset, field: field,
                         revealedVersion: target?.versionID)
+                    // The thread scrolls under the docked composer; ground below the composer's middle keeps the
+                    // gutter under it clear, so no row shows between the composer and the window's bottom edge.
+                    let band = composerHeight / 2 + HaloTokens.Layout.contentInset
+                    HaloTokens.Color.ground.color
+                        .frame(width: width, height: band)
+                        .position(x: column.size.width / 2, y: column.size.height - band / 2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
                 composer(appearance)
                     .frame(width: width)
