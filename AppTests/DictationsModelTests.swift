@@ -47,8 +47,10 @@ import Testing
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
+        postLibraryOutcome: @escaping @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in },
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
-        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
+        copyClock: any Clock<Duration> = ContinuousClock(),
+        chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -62,7 +64,8 @@ import Testing
             environment: DictationsModel.Environment(
                 chord: chord,
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }, copyClock: copyClock,
+                isCapturing: isCapturing, clock: { Self.clock }, postLibraryOutcome: postLibraryOutcome,
+                copyClock: copyClock,
                 announce: { spoken.lines.append($0) },
                 glossary: { personal?.snapshot.glossary ?? .empty },
                 snippets: { personal?.snapshot.snippets ?? .empty },
@@ -99,6 +102,32 @@ import Testing
             self.checker = checker
             await store.rebuild()
         }
+    }
+
+    /// QA RES-1, RES-3: with the library closed, Dictations offers the library's Try Again (never a dead end) and
+    /// names a full disk.
+    @Test func aClosedLibraryOffersTryAgain() async throws {
+        final class Calls {
+            var tryAgain = 0
+            var outOfSpace = false
+        }
+        let calls = Calls()
+        let model = DictationsModel(
+            retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { Self.status }),
+            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
+            settings: temporaryHistorySettings(),
+            environment: DictationsModel.Environment(
+                tryAgain: { calls.tryAgain += 1 }, libraryOutOfSpace: { calls.outOfSpace }, clock: { Self.clock }),
+            cleanup: nil)
+        await model.attach(nil)
+        #expect(model.state(voiceOverRunning: false).emptyKind == .libraryLocked)
+        #expect(model.state(voiceOverRunning: false).emptyKind.action == .tryAgain)
+        model.actions.tryAgain()
+        #expect(calls.tryAgain == 1)
+
+        calls.outOfSpace = true
+        #expect(model.state(voiceOverRunning: false).emptyKind == .libraryOutOfSpace)
     }
 
     /// An interrupted-style dictation with one second of audio and no text yet.
@@ -322,6 +351,67 @@ import Testing
         #expect(rebuilt.state.detail?.shownText == "zebra quartz")
     }
 
+    @Test(arguments: [true, false]) func inPlaceRetryReturnsOnlyItsOwnCommit(firstPassWins: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = try await untranscribed(fixture.store)
+        let finishing = RetryGate()
+        let release = RetryGate()
+        let raw = "um send the report comma then book the room"
+        let speech = DictationTranscriber(
+            prewarm: { _, _ in }, begin: { _ in .appleSpeech }, append: { _, _ in },
+            finish: { _ in
+                await finishing.open()
+                await release.wait()
+                return historyTranscript(raw, engine: .appleSpeech)
+            }, cancel: { _ in })
+        let model = await makeModel(fixture.store, speech: speech, cleanup: rulesRetryCleanup())
+        let pending = Task { await model.retryInPlace(id: id) }
+        await finishing.wait()
+        do {
+            if firstPassWins {
+                let fields = DictationTextFields(
+                    rawText: "Other pass", engine: SpeechEngineID.ultra.rawValue, language: "en",
+                    audioMilliseconds: 1_000, decodeMilliseconds: 70)
+                let wrote = try await fixture.store.setDictationText(id: id, fields: fields, audioExpiresAt: nil)
+                #expect(wrote)
+            }
+        } catch {
+            await release.open()
+            _ = await pending.value
+            throw error
+        }
+        await release.open()
+        let result = await pending.value
+        let stored = try #require(try await fixture.store.dictation(id: id))
+        #expect(stored.state == .done)
+        #expect(stored.previousText == nil)
+        #expect(stored.hasAudio)
+        #expect(spoken.lines.isEmpty)
+        if firstPassWins {
+            #expect(result == nil)
+            #expect(stored.rawText == "Other pass")
+            #expect(stored.engine == SpeechEngineID.ultra.rawValue)
+            #expect(stored.decodeMilliseconds == 70)
+            #expect(model.state.detail?.shownText == "Other pass")
+        } else {
+            let committed = try #require(result)
+            #expect(committed == stored)
+            #expect(stored.rawText == raw)
+            #expect(stored.shownText != raw)
+            #expect(stored.engine == SpeechEngineID.appleSpeech.rawValue)
+            #expect(stored.decodeMilliseconds == 210)
+            #expect(stored.cleanupModel == "rules")
+            let session = try #require(UUID(uuidString: id))
+            let adoption = NoticeCenter.RetryResult(committed: committed, session: session)
+            #expect(adoption.words.sessionID == session)
+            #expect(adoption.words.text == stored.shownText)
+            #expect(adoption.words.rawText == raw)
+            #expect(adoption.hallmark?.text == "on this Mac · Apple Speech · 0.21 s")
+            #expect(adoption.hallmark?.help == "on this Mac · Apple Speech · 0.21 s · cleaned up by rules")
+        }
+    }
+
     /// A retry cleans the new words as dictation does (add-dictation-cleanup D11), so a dictation with fillers and
     /// spoken punctuation shows Undo AI Edit and a fineness line below 100%.
     @Test func aRetryCleansTheNewWords() async throws {
@@ -505,16 +595,50 @@ import Testing
         #expect(player.loadedID == older)
     }
 
-    @Test func aFailedDeleteSaysSo() async throws {
+    @Test func aRefusedDictationDeleteKeepsTheSelectionAndPostsOneToast() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let id = DictationHistory.key(try await dictate(fixture.store, "send the report today", minutesAgo: 5))
-        let model = await makeModel(FailingStore(fixture.store), speech: ScriptedSpeech([]).transcriber)
-        await model.delete(id: id)
-        #expect(model.state.detail?.failureLine == DictationsCopy.deleteFailed)
-        #expect(spoken.lines == [DictationsCopy.deleteFailed])
+        let rig = NotchRig()
+        let toast = NoticeCenterTests.FakeToast()
+        rig.notices.toast = toast
+        let model = await makeModel(
+            FailingStore(fixture.store), speech: ScriptedSpeech([]).transcriber,
+            postLibraryOutcome: { rig.notices.post(NoticeCatalog.library($0)) })
+        await model.select(id: id)
+
+        #expect(await model.delete(id: id) == .failed)
+        #expect(model.state.selection == id)
+        #expect(model.state.detail?.failureLine == nil)
+        #expect(spoken.lines.isEmpty)
+        #expect(toast.shown?.notice.title == "Couldn't delete this dictation")
+        #expect(toast.shown?.notice.detail == "The dictation was kept.")
+        #expect(rig.announcements.texts == ["Couldn't delete this dictation The dictation was kept."])
         #expect(try await fixture.store.dictation(id: id) != nil)
-        #expect(await model.deleteAll() == false)
+        #expect(await model.deleteAll() == .failed)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesTheInstructedKeyWithAnActingGlobe(fallback: Bool, voiceOverRunning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let name = "DictationsModelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = DictationSettings(defaults: defaults, globe: { .emojiAndSymbols })
+        settings.key = .fn
+        settings.controlOption = fallback
+
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: settings.key, globeFree: false, controlOption: settings.controlOption,
+                    voiceOverRunning: voiceOverRunning)
+            })
+        let expected = fallback && !voiceOverRunning ? "Control and Option" : "Fn"
+        let sentence = try #require(model.state(voiceOverRunning: voiceOverRunning).emptyKind.sentence)
+        #expect(sentence.hasPrefix("Hold \(expected) in any app and speak."))
     }
 
     // MARK: Replacements, corrections and learning (add-personalization tasks 9.1 to 9.3)
@@ -863,7 +987,7 @@ import Testing
 
     @Test(arguments: [false, true], [false, true])
     func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
-        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String? {
             DictationsModel.chordName(
                 key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
         }
@@ -874,7 +998,30 @@ import Testing
         for globeFree in [false, true] {
             #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
             #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+            #expect(hint(.controlOption, globeFree: globeFree) == (voiceOverRunning ? nil : "Control and Option"))
         }
+    }
+
+    @Test func emptyHintOffersDictationSettingsWhenVoiceOverUsesTheSelectedChord() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .controlOption, globeFree: true, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let ready = model.state(voiceOverRunning: false).emptyKind
+        #expect(ready.sentence?.hasPrefix("Hold Control and Option in any app and speak.") == true)
+        #expect(ready.action == .openPrivacySettings)
+        let conflict = model.state(voiceOverRunning: true).emptyKind
+        #expect(
+            conflict.sentence
+                == "VoiceOver uses Control and Option. Choose another dictation key in Settings. Each dictation is kept here, encrypted, for 30 days."
+        )
+        #expect(conflict.action == .openDictationSettings)
+        #expect(model.state(voiceOverRunning: false).emptyKind == ready)
     }
 
     @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {
@@ -894,14 +1041,16 @@ import Testing
     }
 }
 
-/// The library with `readSamples` held while closed, so a test can act while a play reads its audio.
+/// The library with gated reads, so a test can act while a play reads audio or a Copy reads the record.
 final class GatedReads: DictationsStore {
     let store: LocalStore
     private let gate = RetryGate()
     private let state = Mutex((closed: false, waiting: false))
+    private let afterDictation: @Sendable (String) async -> Void
 
-    init(_ store: LocalStore) {
+    init(_ store: LocalStore, afterDictation: @escaping @Sendable (String) async -> Void = { _ in }) {
         self.store = store
+        self.afterDictation = afterDictation
     }
 
     var waiting: Bool { state.withLock { $0.waiting } }
@@ -925,7 +1074,11 @@ final class GatedReads: DictationsStore {
         try await store.dictationSummaries(before: before, limit: limit)
     }
     func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
-    func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
+    func dictation(id: String) async throws -> DictationRecord? {
+        let record = try await store.dictation(id: id)
+        await afterDictation(id)
+        return record
+    }
     func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
         try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
     }
@@ -948,8 +1101,12 @@ final class GatedReads: DictationsStore {
     func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
         try await store.restoreReplacements(mark)
     }
-    func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
-    func deleteAllDictations() async throws { try await store.deleteAllDictations() }
+    func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws {
+        try await store.deleteDictation(id: id, onCommit: onCommit)
+    }
+    func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> {
+        try await store.deleteAllDictations(onCommit: onCommit)
+    }
 }
 
 /// The library, except that deletes fail.
@@ -991,8 +1148,8 @@ struct FailingStore: DictationsStore {
     func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
         try await store.restoreReplacements(mark)
     }
-    func deleteDictation(id: String) async throws { throw Failure() }
-    func deleteAllDictations() async throws { throw Failure() }
+    func deleteDictation(id: String, onCommit: DictationDeleteCommit?) async throws { throw Failure() }
+    func deleteAllDictations(onCommit: DictationDeleteCommit?) async throws -> Set<String> { throw Failure() }
 }
 
 /// Holds callers until opened.

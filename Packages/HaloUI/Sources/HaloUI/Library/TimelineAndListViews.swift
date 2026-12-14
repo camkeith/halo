@@ -48,11 +48,11 @@ struct HomeHeaderRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: HaloTokens.Spacing.sm) {
-            Keycap(name: header.keyName)
-            Text(HomeHeader.instruction)
+            if let keyName = header.keyName { Keycap(name: keyName) }
+            Text(header.instructionText)
                 .haloTextStyle(HaloTokens.Typography.callout)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
-                .lineLimit(1)
+                .lineLimit(header.keyName == nil ? 2 : 1)
             Spacer(minLength: HaloTokens.Spacing.md)
             VStack(alignment: .trailing, spacing: HaloTokens.Spacing.xxs) {
                 Text(header.week)
@@ -373,6 +373,16 @@ struct DictationCopyGlyph: View {
     }
 }
 
+/// Which glyph the ledger's Copy button draws. A confirmation that ends on a row the pointer has left keeps
+/// its checkmark while the button fades out, so the copy glyph never flashes; the glyph only changes back
+/// while the button is visible.
+enum LedgerCopyGlyph {
+    static func showsCheckmark(copied: Bool, shown: Bool, showingCheckmark: Bool) -> Bool {
+        if copied { return true }
+        return shown ? false : showingCheckmark
+    }
+}
+
 private struct LedgerCopyButton: View {
     let copied: Bool
     let hovered: Bool
@@ -380,12 +390,26 @@ private struct LedgerCopyButton: View {
 
     @Environment(\.ledgerOnGraphite) private var onGraphite
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var checkmark = false
+
+    private var shown: Bool { hovered || onGraphite || copied }
 
     var body: some View {
-        let shown = hovered || onGraphite || copied
         Button(action: action) {
-            DictationCopyGlyph(copied: copied)
+            DictationCopyGlyph(copied: checkmark)
                 .foregroundStyle(RowInk(token: HaloTokens.Color.ink2))
+        }
+        .onAppear { checkmark = copied }
+        .onChange(of: copied) {
+            checkmark = LedgerCopyGlyph.showsCheckmark(copied: copied, shown: shown, showingCheckmark: checkmark)
+        }
+        .onChange(of: shown) {
+            let next = LedgerCopyGlyph.showsCheckmark(copied: copied, shown: shown, showingCheckmark: checkmark)
+            guard next != checkmark else { return }
+            // Swap the glyph while the button fades in, without the cross-fade, so no checkmark shows on hover.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { checkmark = next }
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(copied ? DictationsCopy.copied : DictationsCopy.copy)

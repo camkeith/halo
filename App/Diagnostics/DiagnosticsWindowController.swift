@@ -17,15 +17,15 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private static func makeWindow(rootView: some View) -> NSWindow {
         let size = NSSize(
             width: HaloTokens.Layout.diagnosticsWindowWidth, height: HaloTokens.Layout.diagnosticsWindowHeight)
-        let hosting = NSHostingController(rootView: rootView)
-        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
-        hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(rootView))
+        // The window keeps its token size: SwiftUI measures below the titlebar, so its sizes would add 32 pt.
+        hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = "Halo Diagnostics"
         // A window created in code is released on close by default, which would break reopening it.
@@ -138,6 +138,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             Relaunch.quitAndReopen()
         case .install(let model):
             coordinator?.install(model)
+        case .openMenuBar:
+            if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
         }
     }
 
@@ -173,7 +175,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private func copyReport() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(DiagnosticsInputs.reportText(live.inputs), forType: .string)
+        let inputs = live.inputs(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        pasteboard.setString(DiagnosticsInputs.reportText(inputs), forType: .string)
     }
 
     /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
@@ -208,19 +211,29 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         self.dictation = dictation
     }
 
-    var inputs: DiagnosticsInputs {
-        DiagnosticsInputs(
+    func inputs(voiceOverRunning: Bool) -> DiagnosticsInputs {
+        let key: DictationKey? =
+            if let dictation {
+                dictation.settings.availableInstructionKey(voiceOverRunning: voiceOverRunning)
+            } else {
+                .fn
+            }
+        return DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+            key: key, listener: dictation?.controller.listener ?? .off,
+            menuBarIconHidden: StatusItemPlacement.current.hidden)
     }
 }
 
 private struct DiagnosticsHost: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+
     let live: DiagnosticsLive
     let actions: DiagnosticsActions
 
     var body: some View {
-        DiagnosticsView(state: DiagnosticsInputs.makeState(live.inputs), actions: actions)
+        DiagnosticsView(
+            state: DiagnosticsInputs.makeState(live.inputs(voiceOverRunning: voiceOverRunning)), actions: actions)
     }
 }
