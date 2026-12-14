@@ -36,7 +36,9 @@ import Testing
             retry: DictationRetry(
                 speech: ScriptedSpeech([]).transcriber,
                 status: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]) }),
-            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            player: TranscriptPlayer(
+                output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
+            history: nil,
             pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
             settings: temporaryHistorySettings(),
             environment: DictationsModel.Environment(

@@ -97,7 +97,7 @@ import Testing
         #expect(await store.lastRecoveryCounts.recovered == 0)
         readiness.ready.withLock { $0 = true }
         let speech = ScriptedSpeech([.success("first words"), .failure(.engineFailed(description: ""))])
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let changes = await history.changes()
         let recovery = makeRecovery(store, speech: speech, history: history)
 
