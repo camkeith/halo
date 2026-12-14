@@ -165,3 +165,7 @@ Run each on the dev Mac with a `make build` Debug app at `build/DerivedData/Buil
 - [x] 14.7 F9, F10: `StatusItemController.Layout` (attention keeps Open Halo and replaces Diagnostics…); the Diagnostics footer is a `safeAreaBar` over the soft scroll edge effect. Verify: `AttentionTests.statusMenuLayout` passes; `diagnostics` and `diagnostics-attention` PNGs read in light and dark show no opaque band cutting a row.
 - [x] 14.8 Docs and nits: README (90 PNGs, the download continues after setup and resumes), CLAUDE.md (44 entries), `Packages/HaloUI/CLAUDE.md` and `Packages/HaloPlatform/CLAUDE.md`; `LevelMeterView(level:)`; the Diagnostics Download line. Verify: `make docs-check` prints `ok docs-check`; the em dash count of 12.3 prints `0`.
 - [x] 14.9 Final: `make lint`, `make build`, `make smoke`, `make test`, `make docs-check` exit 0 in that order on one tree; `make snapshots` exits 0 with 90 PNGs and no `key=false`; the 12.2 designated requirement comparison and probe re-run on that build; `openspec validate add-permissions-onboarding --strict` is valid. Record the results.
+
+## 15. QA round 1 tail
+
+- [ ] 15.1 #189: the engine poll asks `prepare()` once, then reads `status()` while the load runs. Verify: `OnboardingModelTests/aFailedEngineLoadIsNotRestartedByThePoll` fails before the change and passes after it.
