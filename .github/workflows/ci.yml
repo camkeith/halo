@@ -28,10 +28,25 @@ jobs:
           echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
           # Also switch the system default, so tools that ignore DEVELOPER_DIR (MLX runs g++ through xcrun) use the same Xcode.
           sudo xcode-select -s "/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Caches are saved only by pushes to develop and restored everywhere, so pull requests
+      # never evict each other from the repository's cache quota.
+      - name: Restore package cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .spm
           key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+      # The prepared MLX packages (build/.halo-mlx) and DerivedData from the latest develop build.
+      # prepare-mlx-build.py re-verifies the pinned, patched sources before every build, and
+      # Xcode rebuilds whatever the checkout changed, so a restored cache only skips unchanged work.
+      - name: Restore build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+          restore-keys: |
+            build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-
       - run: make bootstrap
       - run: make docs-check
       - run: make lint
@@ -41,6 +56,22 @@ jobs:
       - run: make build
       - run: make smoke
       - run: make test
+      - name: Save package cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+        continue-on-error: true
+      - name: Save build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/DerivedData
+            build/.halo-mlx
+          key: build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-${{ github.sha }}
+        continue-on-error: true
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
