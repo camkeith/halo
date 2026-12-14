@@ -6,9 +6,9 @@ Detect disagreement between the Touchstone color sources and regressions in the 
 
 ## ADDED Requirements
 
-### Requirement: Standalone read-only check
+### Requirement: Read-only check
 
-The checker SHALL run offline using the system Python standard library. It SHALL resolve `DESIGN.md` and `Design/System/tokens.json` relative to its repository and support independent `--design` and `--tokens` overrides from any working directory. It SHALL NOT write files. The existing Makefile, shared lint and CI SHALL NOT invoke it as part of the standalone change.
+The checker SHALL run offline using the system Python standard library. It SHALL resolve `DESIGN.md` and `Design/System/tokens.json` relative to its repository and support independent `--design` and `--tokens` overrides from any working directory. It SHALL NOT write files.
 
 #### Scenario: Matched fixture
 - **WHEN** both inputs are valid, all required declarations are present and all hard checks pass
@@ -24,10 +24,10 @@ The checker SHALL run offline using the system Python standard library. It SHALL
 
 ### Requirement: Source parity for shared color values
 
-The checker SHALL report parity between the initial `DESIGN.md` front matter and JSON within the scope approved by dated owner decision O2. It SHALL identify unmapped families separately, require light and dark counterparts, apply same-theme fallback only for absent High Contrast slots and report missing or unequal values without relying on prose. If O2 changes the proposed mapping set below, this requirement, fixtures and exclusions SHALL be updated together before scope freeze.
+The checker SHALL report parity between the initial `DESIGN.md` front matter and JSON for same-named color slots and the O2 mapping set (band A alias, graph band and matte mirrors, named button-state fill and text references, illustration ramp, icon grounds and floating-bar tint opacity). It SHALL identify unmapped families separately, require light and dark counterparts, apply same-theme fallback only for absent High Contrast slots and report missing or unequal values without relying on prose.
 
 #### Scenario: Explicit aliases and tint opacity
-- **WHEN** the checker compares the source documents under the proposed O2 mapping set, if approved
+- **WHEN** the checker compares the source documents
 - **THEN** it includes the band A alias, graph band and matte mirrors, named button-state fill/text references, illustration ramp, icon grounds and floating-bar tint opacity through their explicit mappings
 - **AND WHEN** a mapped mirror alone drifts while the canonical colors remain unchanged
 - **THEN** the checker reports the mismatch and exits `1`
@@ -116,24 +116,20 @@ The checker SHALL require opaque `#000000` in all effective hull slots and evalu
 
 ### Requirement: Floating-bar proxy is separate from device evidence
 
-The checker SHALL check opaque floating-bar tint and report the deterministic alpha-over proxy under the owner-approved bar inventory and proxy policy. Actual glass measurements SHALL remain device-only; no static result SHALL be reported as evidence of rendered contrast.
+The checker SHALL require `ink` and `ink-2`, and only those, as text on opaque `bar-tint` at `4.5:1` for the bar and its notices, and report the deterministic alpha-over proxy as advisory. Actual glass measurements SHALL remain device-only; no static result SHALL be reported as evidence of rendered contrast.
 
 #### Scenario: Glass proxy passes
 - **WHEN** bar labels meet the approved static floor on opaque tint and the proxy also meets that floor on its modeled backdrops
 - **THEN** the report still lists device-only checks over a white document, black terminal, photo and video, across both themes and all Reduce Transparency / Increase Contrast combinations, with opaque and glass paths distinguished
 
-### Requirement: Standalone acceptance evidence
+### Requirement: Lint enforcement
 
-The implementation SHALL provide offline synthetic fixtures that distinguish parity, coverage, policy, measurement and invalid input outcomes. The same inputs SHALL produce the same report and exit status on repeat runs. The live-source evidence SHALL separately capture stdout, stderr, direct exit status and input revision and SHALL NOT waive pre-existing findings. Exit `0` SHALL require complete hard coverage.
+`make lint` SHALL run the checker against the repository's sources and fail when it exits nonzero. The checker's fixture suite SHALL run in CI. The fixtures SHALL distinguish parity, coverage, policy, measurement and invalid input outcomes, and the same inputs SHALL produce the same report and exit status on repeat runs. Exit `0` SHALL require complete hard coverage.
 
-#### Scenario: Existing baseline drift
-- **WHEN** fixture checks pass but the live sources disagree
-- **THEN** the live command exits `1` and reports the drift; standalone handoff requires a fully accounted report and diagnosed source findings with tracked repair and integration ownership
+#### Scenario: Clean sources
+- **WHEN** the committed sources agree, every required pair is declared and every measurement meets its floor
+- **THEN** the checker exits `0` and `make lint` passes
 
-#### Scenario: Broken or incomplete live run
-- **WHEN** the live run produces exit `2`, a traceback, an unexpected status or an incomplete inventory
-- **THEN** it blocks standalone handoff until resolved; it is not a passing result or an automatic palette repair
-
-#### Scenario: Required lint integration
-- **WHEN** the repaired integrated tree has a clean standalone run with complete coverage and required lint is wired separately
-- **THEN** the CI requirement remains open until `make lint` passes clean and propagates the checker failure on an isolated integrated negative case
+#### Scenario: Weakened declaration
+- **WHEN** `text_4.5` in `tokens.json` is renamed `text_3`
+- **THEN** the checker reports missing `4.5:1` text coverage and `make lint` fails because of that finding
