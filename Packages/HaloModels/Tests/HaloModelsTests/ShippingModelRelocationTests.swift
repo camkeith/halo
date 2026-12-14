@@ -170,7 +170,8 @@ import Testing
         try fixture.assertNoScratch()
     }
 
-    @Test func retiresAnIncompleteStageAfterProcessDeath() throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=models"))
+    func retiresAnIncompleteStageAfterProcessDeath() throws {
         if ProcessInfo.processInfo.environment["HALO_TEST_MODEL_RELOCATION_CHILD"] == "1" {
             try runChildCopy()
             return
@@ -205,7 +206,8 @@ import Testing
                 == true)
     }
 
-    @Test func preservesAClaimedStageHeldByAnotherProcess() throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=models"))
+    func preservesAClaimedStageHeldByAnotherProcess() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.seed(fixture.source)
@@ -227,7 +229,8 @@ import Testing
         try fixture.assertNoScratch()
     }
 
-    @Test func preservesUnclaimedMismatchedAndLinkedStages() throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=models"))
+    func preservesUnclaimedMismatchedAndLinkedStages() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.seed(fixture.source)
@@ -257,7 +260,8 @@ import Testing
         #expect(try fixture.scratchDirectories().count == 4)
     }
 
-    @Test func preservesAClaimedStageWithAnUnsafePayload() throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=models"))
+    func preservesAClaimedStageWithAnUnsafePayload() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.seed(fixture.source)
@@ -276,7 +280,8 @@ import Testing
         #expect(try fixture.scratchDirectories().count == 1)
     }
 
-    @Test func retiresAnEmptyStageAfterThePublisherDies() throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=models"))
+    func retiresAnEmptyStageAfterThePublisherDies() throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         try fixture.seed(fixture.source)
@@ -462,4 +467,10 @@ import Testing
         }
         #expect(!manager.fileExists(atPath: fixture.sourceStamp.path))
     }
+}
+
+/// Process-death fixtures relaunch the SwiftPM test runner with `--test-bundle-path`. The Xcode-hosted run has no such
+/// runner, so those cases run under `swift test`, where `make release-fixtures SUITE=models` requires them to pass.
+private enum SwiftPMRunner {
+    static let isActive = ProcessInfo.processInfo.arguments.contains("--test-bundle-path")
 }

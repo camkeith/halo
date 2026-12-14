@@ -352,7 +352,8 @@ import Testing
         #expect(try sourceState(original) == before)
     }
 
-    @Test func retriesAPrivateStageAfterTheCopyingProcessDies() async throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=relocation"))
+    func retriesAPrivateStageAfterTheCopyingProcessDies() async throws {
         if ProcessInfo.processInfo.environment["HALO_TEST_STAGING_CHILD"] == "1" {
             let input = try JSONDecoder().decode(
                 StagingChildInput.self, from: FileHandle.standardInput.readDataToEndOfFile())
@@ -471,7 +472,8 @@ import Testing
         try #require(child == process.processIdentifier && child != parent)
     }
 
-    @Test func recognizesReadyAfterThePublishingProcessDies() async throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=relocation"))
+    func recognizesReadyAfterThePublishingProcessDies() async throws {
         try await withCommittedWAL { fixture, key, _, _ in
             let workspace = fixture.support.appending(path: "relocation-workspace")
             try privateDirectory(workspace)
@@ -664,7 +666,8 @@ import Testing
         }
     }
 
-    @Test func resumesExactPrecommitPlacementAfterTheMovingChildDies() async throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=relocation"))
+    func resumesExactPrecommitPlacementAfterTheMovingChildDies() async throws {
         let fixture = StoreFixture(bundleIdentifier: Self.productionID)
         defer { fixture.remove() }
         let store = fixture.store()
@@ -1124,7 +1127,8 @@ import Testing
         }
     }
 
-    @Test func activationRestartsAtTemporaryAndPublishedReceiptCheckpoints() async throws {
+    @Test(.enabled(if: SwiftPMRunner.isActive, "kills a SwiftPM test child; make release-fixtures SUITE=relocation"))
+    func activationRestartsAtTemporaryAndPublishedReceiptCheckpoints() async throws {
         typealias Step = ShippingStagingWorkspace.ActivationStep
         for phase: Step in [.temporaryCreated, .temporarySynced, .published] {
             let fixture = StoreFixture(bundleIdentifier: Self.productionID)
@@ -2444,4 +2448,10 @@ private actor LeaseProbeKeys: KeyStore {
         calls.append("removeAudioKey")
         await memory.removeAudioKey()
     }
+}
+
+/// Process-death fixtures relaunch the SwiftPM test runner with `--test-bundle-path`. The Xcode-hosted run has no such
+/// runner, so those cases run under `swift test`, where `make release-fixtures SUITE=relocation` requires them to pass.
+private enum SwiftPMRunner {
+    static let isActive = ProcessInfo.processInfo.arguments.contains("--test-bundle-path")
 }
