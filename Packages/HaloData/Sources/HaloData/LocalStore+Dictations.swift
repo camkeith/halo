@@ -321,16 +321,20 @@ extension LocalStore {
         }
     }
 
-    /// Replaces the text with a retry's, keeping the current raw text, engine and decode time as the previous
-    /// transcript so the retry never destroys words. The corrected text is cleared and the retry's replacement log
-    /// replaces the old one (add-personalization D23).
+    /// Replaces the text with a retry's, keeping the whole current transcript as the previous one so the retry never
+    /// destroys words: the raw and cleaned text, the cleanup model and time, the Undo AI Edit choice, the corrected
+    /// text, the engine, the decode time and the replacement log. The retry's replacement log becomes the current one
+    /// and it has no corrected text (add-personalization D23).
     public func retryDictation(id: String, fields: DictationTextFields) async throws {
         try await exclusive {
             try await self.write { db in
                 try db.execute(
                     sql: """
                         UPDATE dictation SET
-                          previous_text = raw_text, previous_engine = engine, previous_decode_ms = decode_ms,
+                          previous_text = raw_text, previous_cleaned_text = cleaned_text,
+                          previous_cleanup_model = cleanup_model, previous_cleanup_ms = cleanup_ms,
+                          previous_ai_edit_undone = ai_edit_undone, previous_corrected_text = corrected_text,
+                          previous_engine = engine, previous_decode_ms = decode_ms,
                           raw_text = ?, cleaned_text = ?, cleanup_model = ?, cleanup_ms = ?, ai_edit_undone = 0,
                           engine = ?, language = COALESCE(?, language), audio_ms = COALESCE(?, audio_ms),
                           decode_ms = ?, corrected_text = NULL
@@ -338,13 +342,16 @@ extension LocalStore {
                         """,
                     arguments: Self.textArguments(fields) + [id])
                 guard db.changesCount > 0 else { throw StoreError.invalidJournal }
+                let replaced = try Self.replacements(db, id: id)
+                try Self.storeReplacements(db, id: id, replaced, in: .previous)
                 try Self.storeReplacements(db, id: id, fields.replacements)
             }
         }
     }
 
-    /// Swaps the current and previous transcripts, clearing the corrected text and the replacement log (the previous
-    /// text has none). False when there is no previous transcript.
+    /// Swaps the current and previous transcripts, every field `retryDictation` keeps and the replacement logs, so
+    /// the dictation shows exactly what it showed before the retry. A swap is its own inverse. A previous transcript
+    /// kept before v6 has only its raw words, which it shows as before. False when there is no previous transcript.
     @discardableResult
     public func restorePreviousTranscript(id: String) async throws -> Bool {
         try await exclusive {
@@ -353,15 +360,23 @@ extension LocalStore {
                 try db.execute(
                     sql: """
                         UPDATE dictation SET
-                          raw_text = previous_text, previous_text = raw_text, cleaned_text = previous_text,
+                          raw_text = previous_text, previous_text = raw_text,
+                          cleaned_text = COALESCE(previous_cleaned_text, previous_text),
+                          previous_cleaned_text = cleaned_text,
+                          cleanup_model = previous_cleanup_model, previous_cleanup_model = cleanup_model,
+                          cleanup_ms = previous_cleanup_ms, previous_cleanup_ms = cleanup_ms,
+                          ai_edit_undone = previous_ai_edit_undone, previous_ai_edit_undone = ai_edit_undone,
+                          corrected_text = previous_corrected_text, previous_corrected_text = corrected_text,
                           engine = previous_engine, previous_engine = engine,
-                          decode_ms = previous_decode_ms, previous_decode_ms = decode_ms,
-                          cleanup_model = NULL, cleanup_ms = NULL, ai_edit_undone = 0, corrected_text = NULL
+                          decode_ms = previous_decode_ms, previous_decode_ms = decode_ms
                         WHERE id = ? AND previous_text IS NOT NULL
                         """,
                     arguments: [id])
                 guard db.changesCount > 0 else { return false }
-                try db.execute(sql: "DELETE FROM dictation_replacement WHERE dictation_id = ?", arguments: [id])
+                let current = try Self.replacements(db, id: id)
+                let previous = try Self.replacements(db, id: id, in: .previous)
+                try Self.storeReplacements(db, id: id, previous)
+                try Self.storeReplacements(db, id: id, current, in: .previous)
                 return true
             }
         }
@@ -876,13 +891,21 @@ extension LocalStore {
 
     static func key(_ id: UUID) -> String { id.uuidString.lowercased() }
 
+    /// A dictation's replacement log: the shown transcript's, or the one a retry replaced (v6).
+    private enum ReplacementLog: String {
+        case current = "dictation_replacement"
+        case previous = "dictation_previous_replacement"
+    }
+
     /// Replaces the dictation's replacement log with `replacements`, numbered by position.
-    private static func storeReplacements(_ db: Database, id: String, _ replacements: [StoredReplacement]) throws {
-        try db.execute(sql: "DELETE FROM dictation_replacement WHERE dictation_id = ?", arguments: [id])
+    private static func storeReplacements(
+        _ db: Database, id: String, _ replacements: [StoredReplacement], in log: ReplacementLog = .current
+    ) throws {
+        try db.execute(sql: "DELETE FROM \(log.rawValue) WHERE dictation_id = ?", arguments: [id])
         for (ordinal, item) in replacements.enumerated() {
             try db.execute(
                 sql: """
-                    INSERT INTO dictation_replacement (
+                    INSERT INTO \(log.rawValue) (
                       dictation_id, ordinal, original, replacement, occurrence, kind, source, note, undone
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
@@ -893,9 +916,11 @@ extension LocalStore {
         }
     }
 
-    private static func replacements(_ db: Database, id: String) throws -> [StoredReplacement] {
+    private static func replacements(_ db: Database, id: String, in log: ReplacementLog = .current) throws
+        -> [StoredReplacement]
+    {
         try Row.fetchAll(
-            db, sql: "SELECT * FROM dictation_replacement WHERE dictation_id = ? ORDER BY ordinal", arguments: [id]
+            db, sql: "SELECT * FROM \(log.rawValue) WHERE dictation_id = ? ORDER BY ordinal", arguments: [id]
         ).map { row in
             let note: String? = row["note"]
             let undone: Int = row["undone"]

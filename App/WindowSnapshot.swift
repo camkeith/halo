@@ -187,6 +187,7 @@
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
             ("dictations-locked", { D.window(.locked) }),
             ("dictations-loading", { D.window(.loading) }),
+            ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
             ("dictations-detail", { D.window(.detail) }),

@@ -46,7 +46,7 @@ public struct DictationListView: View {
             list
         case .loading:
             skeleton
-        case .empty, .historyOff, .libraryLocked:
+        case .empty, .historyOff, .libraryLocked, .unavailable:
             DictationsEmptyStateView(kind: state.emptyKind, actions: actions)
         }
     }
@@ -244,6 +244,7 @@ public struct DictationsEmptyStateView: View {
         case .openPrivacySettings: actions.openPrivacySettings()
         case .openDictationSettings: actions.openDictationSettings()
         case .openDiagnostics: actions.openDiagnostics()
+        case .tryAgain: actions.tryAgain()
         }
     }
 }

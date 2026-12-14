@@ -180,6 +180,7 @@ struct TimelineRowView: View {
 
     @Environment(\.ledgerSelected) private var selected
     @Environment(\.ledgerOnGraphite) private var onGraphite
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
@@ -222,12 +223,18 @@ struct TimelineRowView: View {
         .padding(.vertical, HaloTokens.Spacing.sm)
         .padding(.horizontal, HaloTokens.Layout.contentInset)
         .background {
-            if hovering, !selected, open != nil {
-                RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
-                    .fill(HaloTokens.Color.selection.color.opacity(0.6))
-                    .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
-                    .allowsHitTesting(false)
-            }
+            // The hover fill fades over `quick`, as the copy glyph beside it does (owner hover rule).
+            RoundedRectangle(cornerRadius: HaloTokens.Radius.md)
+                .fill(HaloTokens.Color.selection.color.opacity(0.6))
+                .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
+                .opacity(hovering && !selected && open != nil ? 1 : 0)
+                .animation(
+                    reduceMotion
+                        ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
+                        : .easeInOut(duration: HaloTokens.Motion.quick),
+                    value: hovering
+                )
+                .allowsHitTesting(false)
         }
         .overlay(alignment: .trailing) {
             trailingSlot

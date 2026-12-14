@@ -12,7 +12,8 @@
     /// query is active. The text is invented sample prose, never user data.
     @MainActor enum DictationsFixtures {
         enum Sample {
-            case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
+            case empty, historyOff, historyOffRecovered, locked, loading, unavailable, list, detail, detailCleaned
+            case playing
             case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, searchResults
             case noMatches
             /// Personalization (add-personalization D19).
@@ -73,7 +74,7 @@
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
                 .learned, .corrected:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
-            case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
+            case .empty, .historyOff, .historyOffRecovered, .unavailable, .list, .searchResults, .noMatches: break
             }
             return window
         }
@@ -98,7 +99,7 @@
         /// recovered one while history is off.
         static func listed(_ sample: Sample) -> [DictationDetailInput] {
             switch sample {
-            case .empty, .historyOff, .locked, .loading: []
+            case .empty, .historyOff, .locked, .loading, .unavailable: []
             case .historyOffRecovered: [recoveredItem]
             case .replacements, .changes, .replacementPopover, .correct: [personalized] + items
             case .clipboardMissing: [clipboardItem] + items
@@ -146,6 +147,7 @@
                 build(rows: [row(recoveredItem)], selection: recoveredItem.id, availability: .historyOff)
             case .locked: build(rows: [], selection: nil, availability: .libraryLocked)
             case .loading: build(rows: [], selection: nil, availability: .loading)
+            case .unavailable: build(rows: [], selection: nil, availability: .unavailable)
             case .list, .searchResults, .noMatches: build(selection: notes.id)
             case .detail: build(selection: mail.id)
             case .detailCleaned: build(selection: cleaned.id)
@@ -160,7 +162,7 @@
             case .recovered: build(selection: recoveredItem.id)
             case .untranscribed: build(selection: untranscribed.id)
             case .audioExpired:
-                build(selection: messages.id) { $0.audio = .deletedAfter("24 hours") }
+                build(selection: messages.id) { $0.audio = .deleted }
             case .audioUnreadable:
                 build(selection: untranscribed.id) { $0.audio = .unreadable }
             case .retrying:

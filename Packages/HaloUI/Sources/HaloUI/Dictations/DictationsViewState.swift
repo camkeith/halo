@@ -46,10 +46,9 @@ public enum DictationItemOutcome: Equatable, Sendable {
 /// What happened to a dictation's audio.
 public enum DictationAudio: Equatable, Sendable {
     case available
-    /// Deleted by the audio window; the words name the window ("7 days", "24 hours").
-    case deletedAfter(String)
-    /// Deleted when the dictation was transcribed ("Until transcribed").
-    case deletedWhenTranscribed
+    /// Deleted by an audio window. The window that deleted it is not kept, and the setting may have changed since,
+    /// so no window is named.
+    case deleted
     /// Recovery found a damaged frame before the last one.
     case unreadable
 }
@@ -254,6 +253,8 @@ public enum DictationsAvailability: Equatable, Sendable {
     case historyOff
     /// The encrypted library is not open (R3).
     case libraryLocked
+    /// The library is open but its dictations could not be read; Try Again reads them again.
+    case unavailable
 }
 
 /// Formatting context: tests pass fixed values; the App passes the user's.
@@ -507,14 +508,19 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     case historyOffWithRecovered
     case libraryLocked
     case loading
+    /// The list could not be read: why, with Try Again, as the library says it (add-library-views D20).
+    case unavailable
 
-    public enum Action: Equatable, Sendable { case openPrivacySettings, openDictationSettings, openDiagnostics }
+    public enum Action: Equatable, Sendable {
+        case openPrivacySettings, openDictationSettings, openDiagnostics, tryAgain
+    }
 
     public var title: String? {
         switch self {
         case .empty: "No dictations yet"
         case .historyOff: "History is off"
         case .libraryLocked: "The library is locked."
+        case .unavailable: "Couldn't open your library"
         case .none, .historyOffWithRecovered, .loading: nil
         }
     }
@@ -531,6 +537,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         case .libraryLocked:
             return "Halo can't open its encrypted library on this Mac, so dictations aren't being kept."
         case .historyOffWithRecovered: return DictationsCopy.historyOffLine
+        case .unavailable: return "Your dictations are still on this Mac."
         case .none, .loading: return nil
         }
     }
@@ -540,6 +547,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         case .empty(chord: nil, windowWords: _): .openDictationSettings
         case .empty, .historyOff, .historyOffWithRecovered: .openPrivacySettings
         case .libraryLocked: .openDiagnostics
+        case .unavailable: .tryAgain
         case .none, .loading: nil
         }
     }
@@ -549,6 +557,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
         case .openPrivacySettings: "Open Privacy Settings"
         case .openDictationSettings: "Open Dictation Settings"
         case .openDiagnostics: "Open Diagnostics"
+        case .tryAgain: "Try Again"
         case nil: nil
         }
     }
@@ -565,7 +574,7 @@ public enum DictationsEmptyKind: Equatable, Sendable {
     /// takes the whole content area instead of a narrow list column beside an empty detail.
     public var fillsSection: Bool {
         switch self {
-        case .empty, .historyOff, .libraryLocked: true
+        case .empty, .historyOff, .libraryLocked, .unavailable: true
         default: false
         }
     }
@@ -670,8 +679,7 @@ public enum DictationsCopy {
 
     public static func audioDeleted(_ audio: DictationAudio) -> String? {
         switch audio {
-        case .deletedAfter(let window): "Audio deleted after \(window). The text stays."
-        case .deletedWhenTranscribed: "Audio deleted after transcription. The text stays."
+        case .deleted: "Audio deleted. The text stays."
         case .available, .unreadable: nil
         }
     }
@@ -748,6 +756,7 @@ public struct DictationsViewState: Equatable, Sendable {
         let emptyKind: DictationsEmptyKind
         switch availability {
         case .libraryLocked: emptyKind = .libraryLocked
+        case .unavailable: emptyKind = .unavailable
         case .loading: emptyKind = .loading
         case .historyOff where rows.isEmpty: emptyKind = .historyOff
         case .ready where rows.isEmpty: emptyKind = .empty(chord: chord, windowWords: keepWindow)
@@ -1039,6 +1048,8 @@ public struct DictationsActions: Sendable {
     public var openPrivacySettings: @MainActor @Sendable () -> Void
     public var openDictationSettings: @MainActor @Sendable () -> Void
     public var openDiagnostics: @MainActor @Sendable () -> Void
+    /// Reads the list again after it could not be read.
+    public var tryAgain: @MainActor @Sendable () -> Void
     /// Dictation id and the replacement's ordinal (add-personalization D10).
     public var undoReplacement: @MainActor @Sendable (String, Int) -> Void
     public var undoAllReplacements: @MainActor @Sendable (String) -> Void
@@ -1069,6 +1080,7 @@ public struct DictationsActions: Sendable {
         openPrivacySettings: @escaping @MainActor @Sendable () -> Void = {},
         openDictationSettings: @escaping @MainActor @Sendable () -> Void = {},
         openDiagnostics: @escaping @MainActor @Sendable () -> Void = {},
+        tryAgain: @escaping @MainActor @Sendable () -> Void = {},
         undoReplacement: @escaping @MainActor @Sendable (String, Int) -> Void = { _, _ in },
         undoAllReplacements: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         addToDictionary: @escaping @MainActor @Sendable (String, String) -> Void = { _, _ in },
@@ -1091,6 +1103,7 @@ public struct DictationsActions: Sendable {
         self.openPrivacySettings = openPrivacySettings
         self.openDictationSettings = openDictationSettings
         self.openDiagnostics = openDiagnostics
+        self.tryAgain = tryAgain
         self.undoReplacement = undoReplacement
         self.undoAllReplacements = undoAllReplacements
         self.addToDictionary = addToDictionary

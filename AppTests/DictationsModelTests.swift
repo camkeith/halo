@@ -22,6 +22,15 @@ import Testing
         var replaced: [(UUID, String)] = []
     }
 
+    /// One engine's state, changed by the test while the model asks for it.
+    final class EngineState: Sendable {
+        let state: Mutex<SpeechEngineState>
+
+        init(_ state: SpeechEngineState) {
+            self.state = Mutex(state)
+        }
+    }
+
     final class CaptureFlag {
         var on = true
     }
@@ -49,12 +58,13 @@ import Testing
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
         copyClock: any Clock<Duration> = ContinuousClock(),
-        chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" }
+        chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" },
+        status: @escaping @Sendable () async -> SpeechServiceStatus? = { Self.status }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
         let model = DictationsModel(
-            retry: DictationRetry(speech: speech, status: { Self.status }),
+            retry: DictationRetry(speech: speech, status: status),
             player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
             history: history,
             pasteboard: PasteboardWriter(
@@ -321,6 +331,68 @@ import Testing
         #expect(rebuilt.state.detail?.restorePrevious != nil)
         await rebuilt.restorePrevious(id: id)
         #expect(rebuilt.state.detail?.shownText == "zebra quartz")
+    }
+
+    /// Retry then Edit › Undo shows the cleaned text the dictation showed before, not its raw words (QA F2).
+    @Test func undoRetryPutsBackTheCleanedText() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let id = DictationHistory.key(
+            try await dictate(
+                fixture.store, "um so the meeting is at three", cleaned: "So the meeting is at 3.", minutesAgo: 5))
+        let model = await makeModel(fixture.store, speech: ScriptedSpeech([.success("violet harbor")]).transcriber)
+        let undo = UndoManager()
+        model.undoManager = undo
+        #expect(model.state.detail?.shownText == "So the meeting is at 3.")
+        await model.retry(id: id, engine: "appleSpeech")
+        #expect(model.state.detail?.shownText == "violet harbor")
+        undo.undo()
+        for _ in 0..<200 where model.state.detail?.shownText != "So the meeting is at 3." {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.state.detail?.shownText == "So the meeting is at 3.")
+        #expect(model.state.detail?.undoAIEdit == "Undo AI Edit")
+    }
+
+    /// An engine that finishes loading after the list loaded is offered at the next selection (QA F3).
+    @Test func retryOffersAnEngineThatFinishedLoadingAfterTheListLoaded() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let older = DictationHistory.key(try await dictate(fixture.store, "zebra quartz", minutesAgo: 5))
+        try await dictate(fixture.store, "violet harbor", minutesAgo: 1)
+        let v2 = EngineState(.loading)
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            status: {
+                let state = v2.state.withLock { $0 }
+                return SpeechServiceStatus(engines: [.ultra: .ready, .parakeetV2: state], appleLanguages: [.en])
+            })
+        let apple = DictationEngineOption(id: "appleSpeech", name: "Apple Speech")
+        let parakeet = DictationEngineOption(id: "parakeetV2", name: SpeechEngineID.parakeetV2.displayName)
+        #expect(model.state.detail?.retry == [apple])
+        v2.state.withLock { $0 = .ready }
+        await model.select(id: older)
+        #expect(model.state.detail?.retry == [parakeet, apple])
+        #expect(model.state.sections.flatMap(\.rows).allSatisfy { $0.menu.contains(.retry([parakeet, apple])) })
+    }
+
+    /// A first load that cannot read the list shows why with Try Again, not a skeleton that stays (QA F12).
+    @Test func aFailedFirstLoadOffersTryAgain() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        try await dictate(fixture.store, "zebra quartz", minutesAgo: 5)
+        let failing = FailingList(fixture.store)
+        let model = await makeModel(failing, speech: ScriptedSpeech([]).transcriber)
+        let state = model.state(voiceOverRunning: false)
+        #expect(state.emptyKind == .unavailable)
+        #expect(state.emptyKind.actionTitle == "Try Again")
+        #expect(model.libraryInputs.rowDates == nil)
+
+        failing.failing.withLock { $0 = false }
+        await model.reload()
+        #expect(model.state(voiceOverRunning: false).emptyKind == .none)
+        #expect(model.state.detail?.shownText == "zebra quartz")
+        #expect(model.libraryInputs.rowDates?.count == 1)
     }
 
     /// A retry cleans the new words as dictation does (add-dictation-cleanup D11), so a dictation with fillers and
@@ -939,6 +1011,51 @@ import Testing
         #expect(model.state(voiceOverRunning: true).emptyKind == .empty(chord: "Fn", windowWords: "30 days"))
         #expect(model.state(voiceOverRunning: false).emptyKind == fallback)
     }
+}
+
+/// The library, except that listing fails while `failing` is set.
+final class FailingList: DictationsStore {
+    struct Failure: Error {}
+    let store: LocalStore
+    let failing = Mutex(true)
+
+    init(_ store: LocalStore) {
+        self.store = store
+    }
+
+    func dictationSummaries(before: DictationSummary?, limit: Int) async throws -> [DictationSummary] {
+        if failing.withLock({ $0 }) { throw Failure() }
+        return try await store.dictationSummaries(before: before, limit: limit)
+    }
+    func dictationSummary(id: String) async throws -> DictationSummary? { try await store.dictationSummary(id: id) }
+    func dictation(id: String) async throws -> DictationRecord? { try await store.dictation(id: id) }
+    func readSamples(recordingID: String) async throws -> [Float] {
+        try await store.readSamples(recordingID: recordingID)
+    }
+    func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool {
+        try await store.setDictationText(id: id, fields: fields, audioExpiresAt: audioExpiresAt)
+    }
+    func retryDictation(id: String, fields: DictationTextFields) async throws {
+        try await store.retryDictation(id: id, fields: fields)
+    }
+    func restorePreviousTranscript(id: String) async throws -> Bool {
+        try await store.restorePreviousTranscript(id: id)
+    }
+    func setAIEditUndone(id: String, _ undone: Bool) async throws { try await store.setAIEditUndone(id: id, undone) }
+    func setCorrectedText(id: String, text: String?) async throws {
+        try await store.setCorrectedText(id: id, text: text)
+    }
+    func undoReplacement(dictationID: String, ordinal: Int, at time: Date) async throws -> String? {
+        try await store.undoReplacement(dictationID: dictationID, ordinal: ordinal, at: time)
+    }
+    func replacementMark(dictationID: String) async throws -> LocalStore.ReplacementMark? {
+        try await store.replacementMark(dictationID: dictationID)
+    }
+    func restoreReplacements(_ mark: LocalStore.ReplacementMark) async throws -> String? {
+        try await store.restoreReplacements(mark)
+    }
+    func deleteDictation(id: String) async throws { try await store.deleteDictation(id: id) }
+    func deleteAllDictations() async throws { try await store.deleteAllDictations() }
 }
 
 /// The library with `readSamples` held while closed, so a test can act while a play reads its audio.
