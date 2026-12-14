@@ -82,6 +82,14 @@ public final class DictationDetailScrollView: NSScrollView {
         }
     }
 
+    /// Whether the Delete confirmation is open. Held here like `correcting`, for the same reason.
+    public var confirmingDelete = false {
+        didSet {
+            guard confirmingDelete != oldValue, let state else { return }
+            renderFooter(state)
+        }
+    }
+
     init() {
         reading = ReadingTextView(usingTextLayoutManager: true)
         textView = reading
@@ -169,10 +177,14 @@ public final class DictationDetailScrollView: NSScrollView {
         let correcting = Binding<Bool>(
             get: { [weak self] in self?.correcting ?? false },
             set: { [weak self] in self?.correcting = $0 })
+        let confirmingDelete = Binding<Bool>(
+            get: { [weak self] in self?.confirmingDelete ?? false },
+            set: { [weak self] in self?.confirmingDelete = $0 })
         footer.setRoot(
             AnyView(
                 DictationDetailFooter(
-                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting)))
+                    state: state, actions: actions, changesExpanded: expanded, correcting: correcting,
+                    confirmingDelete: confirmingDelete)))
     }
 
     /// Opens the popover of the replacement `ordinal` over its words (D10): what Halo wrote and why, Undo and, for a
@@ -396,10 +408,10 @@ private struct DictationDetailFooter: View {
     let actions: DictationsActions
     @Binding var changesExpanded: Bool
     @Binding var correcting: Bool
+    @Binding var confirmingDelete: Bool
 
     @State private var popover = false
     @State private var learnedPopover = false
-    @State private var confirmingDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.md) {
@@ -430,10 +442,16 @@ private struct DictationDetailFooter: View {
         .padding(.top, HaloTokens.Spacing.xs)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .confirmationDialog(DictationsCopy.deleteTitle, isPresented: $confirmingDelete) {
-            Button(DictationsCopy.deleteButton, role: .destructive) { actions.delete(state.id) }
-        } message: {
-            Text(DictationsCopy.deleteMessage)
+        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119, #177).
+        .sheet(isPresented: $confirmingDelete) {
+            HaloDestructiveConfirmation(
+                title: DictationsCopy.deleteTitle, message: DictationsCopy.deleteMessage,
+                confirmTitle: DictationsCopy.deleteButton,
+                cancel: { confirmingDelete = false },
+                confirm: {
+                    actions.delete(state.id)
+                    confirmingDelete = false
+                })
         }
         .alert(
             state.retryConfirmation ?? "",
