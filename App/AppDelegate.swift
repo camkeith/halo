@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
+    /// Help › Keyboard Shortcuts (add-onboarding-shortcuts D12); created on first show.
+    private var shortcutSheetController: ShortcutSheetWindowController?
+    private var voiceOverObservation: NSKeyValueObservation?
     private var onboardingWindowController: OnboardingWindowController?
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
@@ -88,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        statusItemController?.menu.openShortcuts = { [weak self] in self?.showKeyboardShortcuts(source: "menu") }
+
         // Launch diagnostic: a failed ping is logged and contained (design.md D6).
         Task {
             _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
@@ -123,7 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wiring = DictationWiring(monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink)
         dictation = wiring
         if let retry {
-            makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
+            makeDictations(wiring: wiring, history: history, retry: retry, player: player)
         }
         attachDictation(wiring)
         observeLibraryInputs()
@@ -224,8 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
     private func makeDictations(
-        wiring: DictationWiring, monitor: HealthMonitor, history: DictationHistory, retry: DictationRetry,
-        player: DictationPlayer
+        wiring: DictationWiring, history: DictationHistory, retry: DictationRetry, player: DictationPlayer
     ) {
         let controller = wiring.controller
         let settings = wiring.settings
@@ -234,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pasteboard: PasteboardWriter(sourceBundleID: Bundle.main.bundleIdentifier ?? ""),
             settings: historySettings,
             environment: DictationsModel.Environment(
-                chord: { [weak monitor] voiceOverRunning in
+                chord: { [weak monitor = healthMonitor] voiceOverRunning in
                     DictationsModel.chordName(
                         key: settings.key, globeFree: (monitor?.report.globe ?? .doNothing) == .doNothing,
                         controlOption: settings.controlOption, voiceOverRunning: voiceOverRunning)
@@ -242,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lastTranscriptID: { controller.lastTranscript?.sessionID },
                 replaceLastTranscript: { controller.replaceLastTranscript(id: $0, text: $1) },
                 openPrivacySettings: { [weak self] in self?.showSettings(tab: "Privacy") },
+                openDictationSettings: { [weak self] in self?.showSettings(tab: "Dictation") },
                 tryAgain: { [weak self] in
                     guard let self else { return }
                     Task { await self.libraryModel.tryAgain() }
@@ -431,13 +436,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func libraryInputs() -> (modelName: String?, keyName: String, hasLast: Bool, copyHint: String?) {
+    private func libraryInputs() -> (modelName: String?, keyName: String?, hasLast: Bool, copyHint: String?) {
         let modelName = LibraryWindowModel.speechModelName(readiness: resourceCoordinator?.readiness ?? [:])
-        guard let dictation else { return (modelName, Self.chordName(.fn), false, nil) }
+        guard let dictation else { return (modelName, DictationKey.fn.displayName, false, nil) }
         let hint = DictationShortcuts.live.lookup.menuKey(.copyLastTranscript).map(Self.chordDisplay)
-        return (
-            modelName, Self.chordName(dictation.settings.key), dictation.controller.lastTranscript != nil, hint
-        )
+        let key = dictation.settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        return (modelName, key?.displayName, dictation.controller.lastTranscript != nil, hint)
     }
 
     /// A recorded shortcut as menus draw it ("⌃⌘C").
@@ -492,6 +496,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = OnboardingWindowController(model: model)
         guide.anchorWindow = controller.window
         model.onComplete = { [weak self] in self?.finishOnboarding() }
+        model.onShowKeyboardShortcuts = { [weak self] in self?.showKeyboardShortcuts(source: "complete") }
+        model.onShortcutsChanged = { [weak self] in self?.shortcutsDidChange() }
         onboardingModel = model
         onboardingWindowController = controller
         return controller
@@ -507,14 +513,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showMainWindow()
     }
 
-    private static func chordName(_ key: DictationKey) -> String {
-        switch key {
-        case .fn: "Fn"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        }
-    }
-
     private static func stateName(_ state: SpeechEngineState) -> String {
         switch state {
         case .notInstalled: "notInstalled"
@@ -527,6 +525,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Help › Halo Diagnostics and the status item's Diagnostics… (D11). A test host has no health monitor.
     @objc func showDiagnostics(_ sender: Any?) {
         diagnosticsController()?.show()
+    }
+
+    /// Help › Keyboard Shortcuts, with Command-/ (add-onboarding-shortcuts D12).
+    @objc func showKeyboardShortcuts(_ sender: Any?) {
+        showKeyboardShortcuts(source: "help")
+    }
+
+    /// The Keyboard Shortcuts window, from Help, the menu bar menu, Settings › Dictation or Complete. A test host has
+    /// no dictation settings, so it shows nothing.
+    func showKeyboardShortcuts(source: String) {
+        guard let controller = shortcutSheetController ?? makeShortcutSheet() else { return }
+        shortcutSheetController = controller
+        HaloLog.ui.notice("shortcut sheet open source=\(source, privacy: .public)")
+        controller.show()
+    }
+
+    private func makeShortcutSheet() -> ShortcutSheetWindowController? {
+        guard dictation != nil else { return nil }
+        return ShortcutSheetWindowController(
+            makeSheet: { [weak self] in self?.shortcutSheet() ?? Self.emptySheet },
+            showSettings: { [weak self] tab in self?.showSettings(tab: tab) })
+    }
+
+    /// The one shortcut sheet (D10) for the live settings, the Globe key's action and the recorded shortcuts.
+    private func shortcutSheet() -> ShortcutSheet? {
+        guard let dictation else { return nil }
+        let globe = healthMonitor?.report.globe ?? .doNothing
+        return ShortcutSheetInputs.make(
+            settings: dictation.settings, globeActs: globe != .doNothing, lookup: DictationShortcuts.live.lookup,
+            registry: .shipping, voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+    }
+
+    private static let emptySheet = ShortcutSheet(dictation: [], window: [], menuSubtitle: "")
+
+    /// A recorder in Settings or on the Shortcuts step saved a chord. Recorded chords are not observable, so the
+    /// status menu, the library's hints and the open Keyboard Shortcuts window are rebuilt here (D12).
+    func shortcutsDidChange() {
+        updateDictationStatus()
+        applyLibraryInputs()
+        shortcutSheetController?.shortcutsDidChange()
     }
 
     /// Halo › Settings… and the status item's Settings… (add-dictation D11): one window, brought to the front again.
@@ -582,10 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 recorder: { [weak self] shortcut in
                     guard let action = ShortcutAction(rawValue: shortcut.rawValue) else { return AnyView(EmptyView()) }
                     return AnyView(
-                        InAppShortcuts.recorder(action) {
-                            self?.updateDictationStatus()
-                            self?.applyLibraryInputs()
-                        })
+                        InAppShortcuts.recorder(action) { self?.shortcutsDidChange() })
                 },
                 openPane: { $0.open() },
                 requestMicrophone: { _ = await PermissionRequests.microphone() },
@@ -629,7 +664,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openLegal: { [weak self] id in self?.showLegal(id) },
                 openBrowser: { NSWorkspace.shared.open($0) },
                 apps: .live,
-                lowPower: LowPowerState()))
+                lowPower: LowPowerState(),
+                showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
     }
 
     /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
@@ -719,7 +755,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = wiring.controller
         let settings = wiring.settings
         let teach = makeTeachHalo(wiring)
-        statusItemController?.menu.chord = Self.chordName(settings.key)
         statusItemController?.attach(
             StatusItemController.Actions(
                 start: { controller.startFromMenu() }, stop: { controller.stop() },
@@ -745,6 +780,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bar.start()
         island.start()
         observeDictation()
+        voiceOverObservation = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.initial, .new]) {
+            [weak self] _, _ in
+            Task { @MainActor in
+                self?.shortcutsDidChange()
+                self?.island?.refresh()
+            }
+        }
     }
 
     /// Teach Halo over the live AX client, the shortcut's action and the Add to Halo Dictionary Service (D13).
@@ -783,7 +825,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateDictationStatus() {
         guard let dictation else { return }
-        statusItemController?.menu.chord = Self.chordName(dictation.settings.key)
+        let key = dictation.settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)
+        statusItemController?.menu.chord = key?.displayName
+        statusItemController?.menu.subtitle = shortcutSheet()?.menuSubtitle
         let controller = dictation.controller
         statusItemController?.update(
             dictation: StatusItemController.Dictation(

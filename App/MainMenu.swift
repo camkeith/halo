@@ -18,6 +18,10 @@ enum MainMenu {
         let helpMenu = menu(
             "Help",
             [
+                // One sheet of the user's actual keys (add-onboarding-shortcuts D12).
+                chordItem(
+                    "Keyboard Shortcuts", #selector(AppDelegate.showKeyboardShortcuts(_:)),
+                    LibraryShortcuts.keyboardShortcuts),
                 item("Halo Diagnostics", #selector(AppDelegate.showDiagnostics(_:))),
                 item("Privacy Policy", #selector(AppDelegate.showPrivacyPolicy(_:))),
                 item("Terms of Service", #selector(AppDelegate.showTerms(_:))),

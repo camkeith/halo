@@ -149,6 +149,13 @@ import Testing
         #expect(!copy.sentence.contains("Fn"))
     }
 
+    @Test func emptyHomeExplainsAReservedShortcutAndKeepsSettingsAvailable() {
+        let copy = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
+        #expect(copy.title == "No dictations yet")
+        #expect(copy.sentence == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
+        #expect(copy.action == .dictationSettings)
+    }
+
     @Test func unavailableNeverShowsTheLibraryEmptyCopy() {
         let empty = EmptyStateCopy.section(.dictations, registry: .shipping, keyName: "Fn")
         for content in [CollectionContent.libraryEmpty, .items] {

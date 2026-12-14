@@ -311,6 +311,26 @@ struct DictationControllerTests {
         #expect(!rig.hotkeys.registered.contains(.fnSpace))
     }
 
+    /// Control and Option as the key (add-onboarding-shortcuts D2): the chord held 800 ms runs a push-to-talk
+    /// session that finishes, with the fallback setting off and Fn ignored.
+    @Test func controlOptionKeyRunsAPushToTalkSession() async {
+        rig.settings.controlOption = false
+        rig.settings.key = .controlOption
+        controller.startListening()
+        rig.fnDown()
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(controller.state == .idle)
+        rig.controlOptionDown()
+        #expect(await rig.waitFor(isListening(.pushToTalk)))
+        #expect(!rig.hotkeys.registered.contains(.fnSpace))
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(800))
+        rig.controlOptionUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(controller.lastOutcome == .inserted(.verified))
+    }
+
     @Test func fnSpaceLocksHandsFreeWhileFnIsHeld() async {
         controller.startListening()
         rig.fnDown()

@@ -128,6 +128,13 @@
             return state
         }
 
+        /// `state` with Control and Option chosen while VoiceOver runs: Home names no key and says why (issue #134).
+        @MainActor static func voiceOver(_ state: LibraryWindowState) -> LibraryWindowState {
+            var state = state
+            state.dictationKeyName = nil
+            return state
+        }
+
         @MainActor static func load(_ load: LibraryLoadState) -> LibraryWindowState {
             var state = shipped()
             state.snapshot = .empty
