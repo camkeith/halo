@@ -10,19 +10,36 @@ public struct ModelsSettingsView: View {
     private let actions: ModelsSettingsActions
     private let languageInput: LanguageModelsInput?
     private let languageActions: LanguageModelsActions
-    @State private var pending: Pending?
+    @State private var removing: S.Row?
+    @State private var redownloading: S.Row?
     @State private var removingLanguageModel: LanguageModelsViewState.Row?
     @State private var discarding: S.StorageItem?
     @State private var showsCatalog = false
 
+    /// The confirmation the pane opens with, by model id; the snapshot fixtures use it.
+    public enum Opening: Sendable {
+        case remove(String)
+        case removeLanguageModel(String)
+        case discard(String)
+    }
+
     public init(
         state: ModelsSettingsViewState, actions: ModelsSettingsActions, languageModels: LanguageModelsInput? = nil,
-        languageActions: LanguageModelsActions = LanguageModelsActions()
+        languageActions: LanguageModelsActions = LanguageModelsActions(), opening: Opening? = nil
     ) {
         self.state = state
         self.actions = actions
         self.languageInput = languageModels
         self.languageActions = languageActions
+        switch opening {
+        case .remove(let id):
+            _removing = State(initialValue: (state.speechRows + state.cleanupRows).first { $0.id == id })
+        case .removeLanguageModel(let id):
+            _removingLanguageModel = State(initialValue: language?.rows.first { $0.id == id })
+        case .discard(let id):
+            _discarding = State(initialValue: state.storage(adding: language).items.first { $0.id == id })
+        case nil: break
+        }
     }
 
     public var body: some View {
@@ -52,7 +69,7 @@ public struct ModelsSettingsView: View {
                 SettingsLine(text: state.speechLine)
                 SettingsLine(text: state.appleLine)
                 ForEach(state.speechRows) { row in
-                    ModelRowView(row: row, actions: actions, pending: $pending)
+                    ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
                 }
             } header: {
                 Text(S.speechTitle)
@@ -61,7 +78,7 @@ public struct ModelsSettingsView: View {
             }
             Section {
                 ForEach(state.cleanupRows) { row in
-                    ModelRowView(row: row, actions: actions, pending: $pending)
+                    ModelRowView(row: row, actions: actions, removing: $removing, redownloading: $redownloading)
                 }
             } header: {
                 Text(S.cleanupTitle)
@@ -96,38 +113,45 @@ public struct ModelsSettingsView: View {
                 Text(S.storageTitle)
             }
         }
-        .confirmationDialog(
-            pending?.title ?? "", isPresented: pendingPresented, titleVisibility: .visible
-        ) {
-            Button(pending?.confirmTitle ?? "", role: pending?.destructive == true ? .destructive : nil) {
-                pending?.perform(actions)
-                pending = nil
+        .confirmationDialog("Re-download this model?", isPresented: redownloadPresented, titleVisibility: .visible) {
+            Button("Re-download") {
+                if let row = redownloading { actions.download(row.id) }
+                redownloading = nil
             }
-            Button("Cancel", role: .cancel) { pending = nil }
+            Button("Cancel", role: .cancel) { redownloading = nil }
         } message: {
-            Text(pending?.message ?? "")
+            Text(redownloading?.confirmDownload ?? "")
         }
-        .confirmationDialog(
-            removingLanguageModel?.confirmRemove.title ?? "", isPresented: removingPresented,
-            titleVisibility: .visible
-        ) {
-            Button(removingLanguageModel?.confirmRemove.confirm ?? "", role: .destructive) {
-                if let row = removingLanguageModel { languageActions.perform(.remove, row.id) }
-                removingLanguageModel = nil
-            }
-            Button(LanguageModelsViewState.cancelTitle, role: .cancel) { removingLanguageModel = nil }
-        } message: {
-            Text(removingLanguageModel?.confirmRemove.message ?? "")
+        // Halo's own sheets, not the system dialog: its destructive button measured below 4.5:1 (#119, #177).
+        .sheet(item: $removing) { row in
+            HaloDestructiveConfirmation(
+                title: row.removeTitle == S.discardTitle ? S.discardQuestion : "Remove this model?",
+                message: row.confirmRemove, confirmTitle: row.removeTitle ?? "Remove",
+                cancel: { removing = nil },
+                confirm: {
+                    actions.remove(row.id)
+                    removing = nil
+                })
         }
-        .confirmationDialog(S.discardQuestion, isPresented: discardingPresented, titleVisibility: .visible) {
-            Button(S.discardTitle, role: .destructive) {
-                // Only a language model's stopped download is discarded here; the speech rows discard their own.
-                if let item = discarding { languageActions.perform(.discard, item.id) }
-                discarding = nil
-            }
-            Button(LanguageModelsViewState.cancelTitle, role: .cancel) { discarding = nil }
-        } message: {
-            Text(discarding?.discardMessage ?? "")
+        .sheet(item: $removingLanguageModel) { row in
+            HaloDestructiveConfirmation(
+                title: row.confirmRemove.title, message: row.confirmRemove.message,
+                confirmTitle: row.confirmRemove.confirm,
+                cancel: { removingLanguageModel = nil },
+                confirm: {
+                    languageActions.perform(.remove, row.id)
+                    removingLanguageModel = nil
+                })
+        }
+        .sheet(item: $discarding) { item in
+            HaloDestructiveConfirmation(
+                title: S.discardQuestion, message: item.discardMessage, confirmTitle: S.discardTitle,
+                cancel: { discarding = nil },
+                confirm: {
+                    // Only a language model's stopped download is discarded here; the speech rows discard their own.
+                    languageActions.perform(.discard, item.id)
+                    discarding = nil
+                })
         }
         .sheet(isPresented: $showsCatalog) {
             CatalogListView(
@@ -144,23 +168,16 @@ public struct ModelsSettingsView: View {
         languageInput.map(LanguageModelsViewState.make)
     }
 
-    private var pendingPresented: Binding<Bool> {
-        Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
-    }
-
-    private var discardingPresented: Binding<Bool> {
-        Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })
-    }
-
-    private var removingPresented: Binding<Bool> {
-        Binding(get: { removingLanguageModel != nil }, set: { if !$0 { removingLanguageModel = nil } })
+    private var redownloadPresented: Binding<Bool> {
+        Binding(get: { redownloading != nil }, set: { if !$0 { redownloading = nil } })
     }
 }
 
 private struct ModelRowView: View {
     let row: ModelsSettingsViewState.Row
     let actions: ModelsSettingsActions
-    @Binding var pending: Pending?
+    @Binding var removing: ModelsSettingsViewState.Row?
+    @Binding var redownloading: ModelsSettingsViewState.Row?
 
     var body: some View {
         if row.showsCheckbox {
@@ -275,8 +292,8 @@ private struct ModelRowView: View {
             }
             if let title = row.downloadTitle {
                 Button(title) {
-                    if let message = row.confirmDownload {
-                        pending = .redownload(row, message)
+                    if row.confirmDownload != nil {
+                        redownloading = row
                     } else {
                         actions.download(row.id)
                     }
@@ -286,56 +303,9 @@ private struct ModelRowView: View {
                 Button("Show in Finder") { actions.showInFinder(row.id) }
             }
             if let title = row.removeTitle {
-                Button(title) { pending = .remove(row) }
+                Button(title) { removing = row }
             }
         }
         .controlSize(.small)
-    }
-}
-
-private enum Pending: Identifiable {
-    case remove(ModelsSettingsViewState.Row)
-    case redownload(ModelsSettingsViewState.Row, String)
-
-    var id: String {
-        switch self {
-        case .remove(let row): "remove-\(row.id)"
-        case .redownload(let row, _): "download-\(row.id)"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .remove(let row):
-            row.removeTitle == ModelsSettingsViewState.discardTitle
-                ? ModelsSettingsViewState.discardQuestion : "Remove this model?"
-        case .redownload: "Re-download this model?"
-        }
-    }
-
-    var confirmTitle: String {
-        switch self {
-        case .remove(let row): row.removeTitle ?? "Remove"
-        case .redownload: "Re-download"
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .remove(let row): row.confirmRemove
-        case .redownload(_, let message): message
-        }
-    }
-
-    var destructive: Bool {
-        if case .remove = self { return true }
-        return false
-    }
-
-    @MainActor func perform(_ actions: ModelsSettingsActions) {
-        switch self {
-        case .remove(let row): actions.remove(row.id)
-        case .redownload(let row, _): actions.download(row.id)
-        }
     }
 }

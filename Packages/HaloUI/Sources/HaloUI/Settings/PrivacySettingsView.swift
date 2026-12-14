@@ -97,8 +97,8 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let resetSettingsTitle = "Reset Settings"
     public static let resetSettingsConfirm =
         "Reset every Dictation setting (shortcuts, microphone, cleanup and learning included), the speech engine "
-        + "choice, Always-on and dictation history to their defaults? Your dictionary, snippets and downloaded "
-        + "models stay, and Halo asks before deleting any dictation."
+        + "choice and dictation history to their defaults? Your dictionary, snippets and downloaded models stay, "
+        + "and Halo asks before deleting any dictation."
     public static let policyTitle = "Privacy Policy"
     public static let termsTitle = "Terms of Service"
 

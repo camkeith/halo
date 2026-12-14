@@ -374,6 +374,7 @@ import Testing
             },
             transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence },
             makeSample: @escaping @MainActor () async throws -> [Float] = { [Float](repeating: 0.1, count: 16_000) },
+            readStatus: (@Sendable () async throws -> SpeechServiceStatus)? = nil,
             testClock: TestClock? = nil,
             advanceDelay: Duration = .milliseconds(10),
             reportPollInterval: Duration = .milliseconds(10),
@@ -420,7 +421,9 @@ import Testing
                         modelID: id, stamp: store.currentStamp(for: id), outcome: .failed(.transcriptMismatch)))
             }
             selfTests = ModelSelfTests(
-                installs: installer, service: Self.selfTestService(prepare: prepare, transcript: transcript),
+                installs: installer,
+                service: Self.selfTestService(
+                    prepare: prepare, readStatus: readStatus ?? prepare, transcript: transcript),
                 store: store, quiet: .alwaysOpen(),
                 speechPin: { pinSettings.speechPin }, language: { pinSettings.language }, makeSample: makeSample,
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock())
@@ -440,12 +443,13 @@ import Testing
         /// transcribes the check's sentence (or `transcript` when set) and cleanup keeps every word.
         static func selfTestService(
             prepare: @escaping @Sendable () async throws -> SpeechServiceStatus,
+            readStatus: @escaping @Sendable () async throws -> SpeechServiceStatus,
             transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence }
         ) -> SelfTestService {
             let engines = Mutex<[UUID: SpeechEngineID]>([:])
             let latest = LatestSpeechStatus()
             return SelfTestService(
-                latest: latest, prepare: latest.noting(prepare), status: latest.noting(prepare),
+                latest: latest, prepare: latest.noting(prepare), status: latest.noting(readStatus),
                 begin: { request in
                     let engine = request.preferredEngine ?? .ultra
                     engines.withLock { $0[request.sessionID] = engine }
@@ -963,6 +967,47 @@ import Testing
         let failed = LedgerRow.Phase.checkFailed(
             message: "Parakeet Ultra couldn't start on this Mac.", fallbackTitle: nil, fallbackChecking: nil)
         #expect(await eventually { harness.model.state.ledger.first?.phase == failed })
+    }
+
+    /// Like the service, `prepare` marks a failed engine loading again: the poll reads the running load's status
+    /// instead, so a failure shows at the next poll and the load is not restarted. Check Again asks for one new load
+    /// (issue #189).
+    @Test func aFailedEngineLoadIsNotRestartedByThePoll() async {
+        let clock = TestClock()
+        let prepares = Mutex(0)
+        let engine = Mutex(SpeechEngineState.notInstalled)
+        let status: @Sendable () -> SpeechServiceStatus = {
+            SpeechServiceStatus(engines: [.ultra: engine.withLock { $0 }], appleLanguages: [])
+        }
+        let harness = Harness(
+            step: .welcome,
+            readiness: [ModelRegistry.parakeetUltra.id: .ready(URL(filePath: "/nonexistent"))],
+            prepare: {
+                prepares.withLock { $0 += 1 }
+                engine.withLock { $0 = .loading }
+                return status()
+            }, readStatus: { status() }, testClock: clock)
+        defer { harness.cleanUp() }
+        #expect(await eventually { clock.sleepers > 0 })
+        guard case .checking? = harness.model.state.ledger.first?.phase else {
+            Issue.record("Ultra's row is not checking while it loads")
+            return
+        }
+        let asked = prepares.withLock { $0 }
+
+        engine.withLock { $0 = .failed(description: "x") }
+        clock.advance(by: .seconds(1))
+        #expect(
+            await eventually { harness.selfTests.checks[ModelRegistry.parakeetUltra.id] == .failed(.loadFailed) })
+        guard case .checkFailed? = harness.model.state.ledger.first?.phase else {
+            Issue.record("Ultra's row does not show the failed load")
+            return
+        }
+        #expect(prepares.withLock { $0 } == asked)
+
+        harness.model.actions.checkModelAgain(ModelRegistry.parakeetUltra.id)
+        #expect(await eventually { prepares.withLock { $0 } == asked + 1 })
+        #expect(harness.selfTests.checks[ModelRegistry.parakeetUltra.id]?.isFailed == false)
     }
 
     @Test func engineStillLoadingAfter180SecondsShowsTheEngineRow() async {
