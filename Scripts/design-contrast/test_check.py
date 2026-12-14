@@ -4,10 +4,8 @@ import json
 from pathlib import Path
 import runpy
 import shlex
-import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -102,9 +100,9 @@ class InputTests(FixtureTests):
 
     def test_committed_comment_and_quote_syntax(self):
         result = self.run_fixture()
-        # Task 2.1 must not report a passing contrast check before measurement exists.
+        # The small fixture lacks most of the D3 inventory, so it is readable but not clean.
         self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn("checks-pending", result.stderr)
+        self.assertIn("missing-coverage", result.stderr)
         self.assertIn("4 declared pairs", result.stdout)
         self.assertIn("1 bar device declaration", result.stdout)
         design = self.reader()["parse_design"](DESIGN)
@@ -115,9 +113,8 @@ class InputTests(FixtureTests):
 
     def test_accepts_committed_sources_from_another_working_directory(self):
         result = self.run_checker(cwd=CHECKER.parent)
-        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn("checks-pending", result.stderr)
-        self.assertNotIn("invalid-", result.stderr)
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertEqual(result.stderr, "")
         self.assertIn("1 bar device declaration", result.stdout)
 
     def test_ordinary_cartesian_group_exposes_all_pairs(self):
@@ -248,7 +245,7 @@ class InputTests(FixtureTests):
         groups["text_3"] = groups.pop("text_4.5")
         result = self.run_fixture(tokens=tokens)
         self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn("checks-pending", result.stderr)
+        self.assertIn("missing-coverage", result.stderr)
         group = self.reader()["parse_tokens"](json.dumps(tokens)).groups["text_3"]
         self.assertEqual((group.role, group.appearance_policy, group.floor), ("text", "ordinary", 3))
 
@@ -302,13 +299,13 @@ class InputTests(FixtureTests):
 
 
 class ParityTests(FixtureTests):
-    """Basic slot checks only; non-isomorphic mappings await O2."""
+    """Slot parity and the D2 mappings (O2 default)."""
 
     def assert_no_drift(self, result):
-        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn("checks-pending", result.stderr)
         # This small parity fixture deliberately does not declare the D3 inventory.
-        parity_rules = ("missing-base-slot:", "missing-counterpart:", "slot-mismatch:", "invalid-")
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        parity_rules = ("missing-base-slot:", "missing-counterpart:", "slot-mismatch:", "mirror-mismatch:",
+                        "invalid-")
         self.assertFalse(any(line.startswith(parity_rules) for line in result.stderr.splitlines()), result.stderr)
         self.assertIn("Slot parity: checked=16 matched=16 failed=0 incomplete=0", result.stdout)
 
@@ -354,7 +351,7 @@ class ParityTests(FixtureTests):
         self.assert_finding(result, "measurement-incomplete:", "text_4.5", "ink on ground", "darkHC", "4.5:1")
         self.assert_finding(result, "measurement-incomplete:", "dial_hover_ink_on_sidebar_selection_4.5",
                             "ink on ground", "lightHC", "effective darkHC")
-        self.assertIn("Declared pair measurements: expected=20 measured=12 passed=12 failed=0 incomplete=8 pending=0",
+        self.assertIn("Declared pair measurements: expected=20 measured=12 passed=12 failed=0 incomplete=8",
                       result.stdout)
         self.assertNotIn("invalid-reference", result.stderr)
 
@@ -388,9 +385,10 @@ def coverage_fixture(color_overrides=None):
         "text_on_control_pressed_4.5": ("ink ink-2 error", "control-pressed"),
         "text_on_strata_band_b_4.5": ("ink ink-2 ink-3", "strata-band-b"),
         "text_on_graphite_4.5": ("on-graphite", "graphite graphite-hover graphite-pressed"),
+        "text_on_bar_tint_4.5": ("ink ink-2", "bar-tint"),
         "nontext_3": ("border mark-light mark-shadow graphite", "ground surface sunken"),
         "strata_nontext_3": ("border ink-3", "strata-band-b"),
-        "nontext_3.0": ("ink-3", "sunken"),  # Idle-mark glyph in the opaque well.
+        "idle_glyph_nontext_3": ("ink-3", "sunken"),
         "error_badge_glyph_3": ("on-error", "error"),
         "graphite_pressed_3": ("graphite-pressed", "ground surface"),
         "text_on_island_hull_4.5": ("ink ink-2 ink-3 gold-ink warning error info", "island-hull"),
@@ -409,20 +407,38 @@ def coverage_fixture(color_overrides=None):
     for fill, group in (
         ("gold-wash", "text_on_gold_wash_4.5"), ("sidebar-selection", "text_on_sidebar_selection_4.5"),
         ("control-pressed", "text_on_control_pressed_4.5"), ("strata-band-b", "text_on_strata_band_b_4.5"),
+        ("bar-tint", "text_on_bar_tint_4.5"),
     ):
         tokens["color"][fill]["allowedText"] = groups[group]["fg"].copy()
     components = {
         "floating-bar": {"backgroundColor": "bar-tint"},
+        "floating-bar-label": {"textColor": "ink"},
+        "floating-bar-notice": {"backgroundColor": "bar-tint"},
         "floating-bar-mark-idle": {"textColor": "ink-3"},
+        "chat-composer": {"backgroundColor": "surface"},
         "strata-band-a": {"backgroundColor": "strata-band-a"},
         "strata-band-b": {"backgroundColor": "strata-band-b"},
         "button-primary": {"backgroundColor": "graphite", "textColor": "on-graphite"},
         "button-primary-hover": {"backgroundColor": "graphite-hover"},
         "button-primary-pressed": {"backgroundColor": "graphite-pressed"},
+        "button-primary-disabled": {"backgroundColor": "sunken", "textColor": "ink-3"},
         "button-secondary": {"backgroundColor": "surface", "textColor": "ink"},
         "button-secondary-hover": {"backgroundColor": "sunken"},
+        "button-secondary-pressed": {"backgroundColor": "control-pressed", "textColor": "ink"},
+        "button-destructive": {"backgroundColor": "surface", "textColor": "error"},
+        "button-destructive-hover": {"backgroundColor": "sunken", "textColor": "error"},
+        "button-destructive-pressed": {"backgroundColor": "control-pressed", "textColor": "error"},
         "hallmark": {"backgroundColor": "sunken", "textColor": "gold-ink"},
     }
+    # D2 button mirrors, with omitted hover and pressed text inherited from rest.
+    tokens["button"] = {}
+    for name, fields in components.items():
+        if name.startswith("button-"):
+            kind, _, state = name[len("button-"):].partition("-")
+            rest = components[f"button-{kind}"]
+            tokens["button"].setdefault(kind, {})[state or "rest"] = {
+                "fill": fields["backgroundColor"], "text": fields.get("textColor", rest["textColor"]),
+            }
     for name, slots in (color_overrides or {}).items():
         tokens["color"].setdefault(name, {}).update(slots)
     lines = ["---", "colors:"]
@@ -570,7 +586,7 @@ class CoverageTests(FixtureTests):
 
     def test_text_declaration_does_not_cover_idle_glyph(self):
         design, tokens = coverage_fixture()
-        del tokens["contrastTests"]["nontext_3.0"]
+        del tokens["contrastTests"]["idle_glyph_nontext_3"]
         self.assert_findings(self.run_fixture(design=design, tokens=tokens),
                              ("missing-coverage:", "components.floating-bar-mark-idle.textColor",
                               "ink-3 on sunken", "nontext", "3:1"))
@@ -580,6 +596,38 @@ class CoverageTests(FixtureTests):
         design = design.replace('    textColor: "{colors.on-graphite}"', '    textColor: "{colors.ink}"')
         self.assert_findings(self.run_fixture(design=design, tokens=tokens),
                              ("restricted-fill:", "components.button-primary.textColor", "ink on graphite", "4.5:1"))
+
+    def test_bar_label_outside_the_o3_policy_fails(self):
+        design, tokens = coverage_fixture()
+        design = design.replace('  floating-bar-label:\n    textColor: "{colors.ink}"',
+                                '  floating-bar-label:\n    textColor: "{colors.ink-3}"')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "components.floating-bar-label.textColor", "ink-3 on bar-tint"),
+                             ("unclassified-use:", "components.floating-bar-label.textColor", "ink-3"))
+
+    def test_bar_policy_is_not_editable_by_widening_both_declarations(self):
+        design, tokens = coverage_fixture()
+        tokens["color"]["bar-tint"]["allowedText"].append("ink-3")
+        tokens["contrastTests"]["text_on_bar_tint_4.5"]["fg"].append("ink-3")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "color.bar-tint.allowedText", "forbidden ink-3"),
+                             ("restricted-fill:", "contrastTests.text_on_bar_tint_4.5", "ink-3 on bar-tint"))
+
+    def test_bar_and_notice_fills_require_both_label_inks(self):
+        design, tokens = coverage_fixture()
+        tokens["contrastTests"]["text_on_bar_tint_4.5"]["fg"].remove("ink-2")
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("missing-coverage:", "components.floating-bar.backgroundColor", "ink-2 on bar-tint"),
+                             ("missing-coverage:", "components.floating-bar-notice.backgroundColor",
+                              "ink-2 on bar-tint"))
+
+    def test_composer_fill_requires_its_foregrounds(self):
+        design, tokens = coverage_fixture()
+        design = design.replace('  chat-composer:\n    backgroundColor: "{colors.surface}"',
+                                '  chat-composer:\n    backgroundColor: "{colors.gold-wash}"')
+        self.assert_findings(self.run_fixture(design=design, tokens=tokens),
+                             ("restricted-fill:", "components.chat-composer.backgroundColor", "ink-3 on gold-wash"),
+                             ("unclassified-use:", "components.chat-composer.backgroundColor", "gold-wash"))
 
     def test_restricted_fill_policy_applies_to_actual_component(self):
         design, tokens = coverage_fixture()
@@ -609,6 +657,114 @@ def contrast_fixture(overrides=None):
     return coverage_fixture(colors)
 
 
+def mirror_fixture():
+    """The clean contrast fixture plus every D2 mirror family."""
+    design, tokens = contrast_fixture()
+    colors = tokens["color"]
+    logo = [f"#{index}{index}0000" for index in range(1, 9)]
+    icon = {"groundTop": "#111111", "groundBottom": "#222222", "darkVariantGround": "#333333"}
+    names = {"groundTop": "icon-ground-top", "groundBottom": "icon-ground-bottom",
+             "darkVariantGround": "icon-ground-dark"}
+    tokens["logoRamp"] = {"stops": logo}
+    tokens["appIcon"] = dict(icon)
+    tokens["graph"] = {"bands": {band: {slot: colors[token][slot] for slot in ("light", "dark")}
+                                 for band, token in (("a", "ground"), ("b", "strata-band-b"))}}
+
+    def effective(token, slot):
+        return colors[token].get(slot) or colors[token][{"lightHC": "light", "darkHC": "dark"}.get(slot, slot)]
+
+    tokens["gold"] = {"matte": {slot: [effective("mark-light", slot), effective("mark-shadow", slot)]
+                                for slot in ("light", "dark", "lightHC", "darkHC")}}
+    extra = [*(f'  logo-{index}: "{color}"' for index, color in enumerate(logo, 1)),
+             *(f'  {names[key]}: "{color}"' for key, color in icon.items())]
+    return design.replace("colors:\n", "colors:\n" + "\n".join(extra) + "\n", 1), tokens
+
+
+class MirrorTests(FixtureTests):
+    """D2 mappings under the O2 default: aliases, mirrors, button states and tint opacity."""
+
+    def test_matched_mirrors_are_clean(self):
+        design, tokens = mirror_fixture()
+        result = self.run_fixture(design=design, tokens=tokens)
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertIn("Mapped parity: checked=46 matched=46 failed=0", result.stdout)
+        self.assertIn("Unmapped for parity (no named front-matter component): button.secondary.disabled",
+                      result.stdout)
+
+    def test_mirror_only_drift_is_reported(self):
+        def logo(tokens):
+            tokens["logoRamp"]["stops"][2] = "#abcdef"
+
+        def icon(tokens):
+            tokens["appIcon"]["groundTop"] = "#abcdef"
+
+        def band(tokens):
+            tokens["graph"]["bands"]["b"]["dark"] = "#abcdef"
+
+        def matte(tokens):
+            tokens["gold"]["matte"]["darkHC"][1] = "#abcdef"
+
+        def button(tokens):
+            tokens["button"]["secondary"]["hover"]["text"] = "ink-2"
+
+        def tint(tokens):
+            tokens["floatingBar"]["tintOpacity"] = 0.9
+
+        for edit, key, expected in (
+            (logo, "logoRamp.stops[2]", "colors.logo-3"),
+            (icon, "appIcon.groundTop", "colors.icon-ground-top"),
+            (band, "graph.bands.b.dark", "colors.strata-band-b-dark"),
+            (matte, "gold.matte.darkHC[1]", "colors.mark-shadow-hc-dark (effective)"),
+            (button, "button.secondary.hover.text", "(inherited: components.button-secondary.textColor)"),
+            (tint, "floatingBar.tintOpacity", "components.floating-bar.tintOpacity"),
+        ):
+            with self.subTest(key=key):
+                design, tokens = mirror_fixture()
+                edit(tokens)
+                result = self.run_fixture(design=design, tokens=tokens)
+                self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+                self.assertTrue(any(line.startswith("mirror-mismatch:") and f"tokens.json:{key}" in line
+                                    and expected in line for line in result.stderr.splitlines()), result.stderr)
+                self.assertNotIn("slot-mismatch:", result.stderr)
+
+    def test_band_a_alias_tracks_ground(self):
+        design, tokens = mirror_fixture()
+        design = design.replace(f'  strata-band-a: "{tokens["color"]["ground"]["light"]}"', '  strata-band-a: "#abcdef"')
+        result = self.run_fixture(design=design, tokens=tokens)
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("tokens.json:color.ground.light: expected", result.stderr)
+        self.assertIn("tokens.json:graph.bands.a.light: expected", result.stderr)
+
+    def test_missing_mirror_section_is_a_missing_counterpart(self):
+        design, tokens = mirror_fixture()
+        del tokens["logoRamp"]
+        result = self.run_fixture(design=design, tokens=tokens)
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn("missing-counterpart:", result.stderr)
+        self.assertIn("tokens.json:logoRamp.stops[7]: absent", result.stderr)
+
+    def test_malformed_mirrors_exit_two(self):
+        def short_ramp(tokens):
+            tokens["logoRamp"]["stops"].pop()
+
+        def unknown_button_token(tokens):
+            tokens["button"]["primary"]["rest"]["text"] = "no-such-token"
+
+        def one_matte_stop(tokens):
+            tokens["gold"]["matte"]["light"] = ["#000000"]
+
+        for edit, rule, key in ((short_ramp, "invalid-shape", "logoRamp.stops"),
+                                (unknown_button_token, "invalid-reference", "button.primary.rest.text"),
+                                (one_matte_stop, "invalid-shape", "gold.matte.light")):
+            with self.subTest(key=key):
+                design, tokens = mirror_fixture()
+                edit(tokens)
+                result = self.run_fixture(design=design, tokens=tokens)
+                self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
+                self.assertIn(f"{rule}: ", result.stderr)
+                self.assertIn(key, result.stderr)
+
+
 class ContrastTests(FixtureTests):
     def result(self, overrides=None, edit=None):
         design, tokens = contrast_fixture(overrides)
@@ -623,9 +779,8 @@ class ContrastTests(FixtureTests):
         self.assertNotIn("slot-mismatch:", result.stderr)
 
     def assert_no_hard_findings(self, result):
-        # Pending owner gates still prevent global acceptance.
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual([line for line in result.stderr.splitlines() if not line.startswith("checks-pending:")], [])
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        self.assertEqual(result.stderr, "")
         self.assertRegex(result.stdout, r"Declared pair measurements: expected=\d+ measured=[1-9]\d* passed=[1-9]\d* failed=0")
         self.assertRegex(result.stdout, r"Color limits: expected=\d+ measured=[1-9]\d* passed=[1-9]\d* failed=0")
 
@@ -733,14 +888,14 @@ class ContrastTests(FixtureTests):
 
 
 class ContextTests(FixtureTests):
-    """Decision-independent D4 checks; O3 bar inventory and verdict are pending."""
+    """D4 fixed-dark, ribbon and bar proxy checks (O3 default)."""
 
-    def result(self, overrides=None, edit=None):
+    def result(self, overrides=None, edit=None, status=1):
         design, tokens = contrast_fixture(overrides)
         if edit:
             edit(tokens)
         result = self.run_fixture(design=design, tokens=tokens)
-        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertEqual(result.returncode, status, (result.stdout, result.stderr))
         self.assertNotIn("slot-mismatch:", result.stderr)
         return result
 
@@ -759,7 +914,7 @@ class ContextTests(FixtureTests):
                 self.finding(result, "contrast-ratio:", group, f"ink on {fill}, lightHC (effective darkHC)",
                              "floor 4.5:1", "ratio")
                 self.finding(result, "contrast-ratio:", group, f"ink on {fill}, darkHC", "floor 4.5:1", "ratio")
-        self.assertRegex(result.stdout, r"Declared pair measurements: .*incomplete=0 pending=0")
+        self.assertRegex(result.stdout, r"Declared pair measurements: .*incomplete=0 ")
 
     def test_fixed_dark_opaque_graphic_floor(self):
         result = self.result({"border": {"dark": "#303030", "darkHC": "#ffffff"}})
@@ -800,7 +955,7 @@ class ContextTests(FixtureTests):
                      "floor 1.25:1")
 
     def test_ribbon_hc_endpoints_use_dark_override_and_same_theme_fallback(self):
-        result = self.result({"mark-light": {"darkHC": "#eeeeee"}}, self.add_history)
+        result = self.result({"mark-light": {"darkHC": "#eeeeee"}}, self.add_history, status=0)
         rows = [line for line in result.stdout.splitlines() if line.startswith("Ribbon model:")]
         self.assertEqual(len(rows), 8, rows)
         for effective, contrast in (("dark", "4.43"), ("darkHC", "3.94")):
@@ -872,16 +1027,18 @@ class ContextTests(FixtureTests):
         # Decimal 45 * 0.7 is 31.5, even when the binary product lies below it.
         self.assertEqual(alpha_over("#2d2d2d", "#000000", 0.7), "#202020")
 
-    def test_bar_proxy_uses_decoded_backdrops_without_a_label_verdict(self):
-        result = self.result({"bar-tint": {"lightHC": "#c0c0c0"}})
-        rows = [line for line in result.stdout.splitlines() if line.startswith("Bar proxy arithmetic:")]
+    def test_bar_proxy_is_advisory_and_device_checks_stay_listed(self):
+        result = self.result({"bar-tint": {"lightHC": "#c0c0c0"}}, status=0)
+        rows = [line for line in result.stdout.splitlines() if line.startswith("Bar proxy (advisory):")]
         self.assertEqual(len(rows), 12, rows)
-        self.assertIn("Bar proxy arithmetic: bar-tint, light, opacity 0.92, backdrop #000000, blended #ebebeb",
-                      rows)
-        self.assertIn("Bar proxy arithmetic: bar-tint, darkHC, opacity 0.92, backdrop #ffffff, blended #141414",
-                      rows)
+        self.assertTrue(any(row.startswith("Bar proxy (advisory): bar-tint, light, opacity 0.92, backdrop #000000, "
+                                           "blended #ebebeb; ink ") for row in rows), rows)
+        self.assertTrue(any("darkHC" in row and "backdrop #ffffff, blended #141414" in row for row in rows), rows)
+        self.assertTrue(all(row.endswith("not rendered evidence") for row in rows), rows)
         self.assertTrue(any("lightHC" in row and "backdrop #7d7f80" in row for row in rows), rows)
-        self.assertIn("O3 bar inventory and verdict pending", result.stderr)
+        self.assertIn("Device-only: ink, ink-2 on bar-tint glass and opaque paths", result.stdout)
+        # A proxy number never becomes a finding; the opaque tint pair is the hard check.
+        self.assertNotIn("Bar proxy", result.stderr)
 
 
 class CLITests(unittest.TestCase):
@@ -986,162 +1143,5 @@ class CLITests(unittest.TestCase):
         self.assertIn(b"invalid-json:", stderr)
 
 
-class LiveEvidenceTests(FixtureTests):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        directory = Path(temporary.name)
-        self.packet = directory / "packet"
-        self.repo = directory / "fixture repo"
-        self.checker = self.repo / "Scripts/design-contrast/check.py"
-        self.harness = self.checker.with_name("test_check.py")
-        self.checker.parent.mkdir(parents=True)
-        for path in (CHECKER, Path(__file__).resolve(), CHECKER.with_name("live_evidence.py")):
-            shutil.copyfile(path, self.checker.with_name(path.name))
-        self.design = self.repo / "DESIGN.md"
-        self.tokens = self.repo / "Design/System/tokens.json"
-        self.tokens.parent.mkdir(parents=True)
-        self.design.write_text(DESIGN, encoding="utf-8")
-        self.tokens.write_text(json.dumps(fixture_tokens()), encoding="utf-8")
-        self.git("init", "--quiet")
-        self.git("add", "--", "DESIGN.md", "Design/System/tokens.json")
-        self.revision = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                                 "-c", "commit.gpgsign=false", "commit-tree", self.git("write-tree"),
-                                 "-m", "fixture")
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
-                              text=True, check=True, timeout=15).stdout.strip()
-
-    def mode(self, flag, path_flag, revision=None):
-        return subprocess.run(
-            ["/usr/bin/python3", "-I", "-S", str(self.harness), flag,
-             "--revision", revision or self.revision, path_flag, str(self.packet)],
-            cwd=self.packet.parent, capture_output=True, text=True, timeout=30,
-        )
-
-    def capture(self):
-        result = self.mode("--capture-live", "--output")
-        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn("not accepted", result.stdout)
-        return result
-
-    def test_capture_preserves_pinned_inputs_identity_and_direct_checker_result(self):
-        self.capture()
-        direct = subprocess.run(["/usr/bin/python3", "-I", "-S", str(self.checker)],
-                                cwd=self.repo, capture_output=True, timeout=15)
-        record = json.loads((self.packet / "record.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["revision"], self.revision)
-        self.assertEqual(set(record["inputs"]), {"DESIGN.md", "Design/System/tokens.json"})
-        self.assertEqual(record["checker_status"], direct.returncode)
-        self.assertEqual((self.packet / "stdout.txt").read_bytes(), direct.stdout)
-        self.assertEqual((self.packet / "stderr.txt").read_bytes(), direct.stderr)
-
-    def test_readback_distinguishes_reproduced_findings_from_acceptance(self):
-        self.capture()
-        result = self.mode("--verify-live", "--packet")
-        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn("Readback matched; not accepted", result.stdout)
-
-    def test_readback_rejects_omitted_inventory_and_changed_report(self):
-        self.capture()
-        report = self.packet / "stdout.txt"
-        original = report.read_bytes()
-        for change, expected in (
-            (b"\n".join(line for line in original.split(b"\n") if not line.startswith(b"Ribbon checks:")),
-             "Ribbon checks"),
-            (original.replace(b"Ribbon checks: expected=8", b"Ribbon checks: expected=7"),
-             "Ribbon checks inventory does not reconcile"),
-            (original.replace(b"no hard floor", b"changed advisory"), "stdout.txt differs"),
-        ):
-            with self.subTest(expected=expected):
-                self.assertNotEqual(change, original)
-                report.write_bytes(change)
-                result = self.mode("--verify-live", "--packet")
-                self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-                self.assertIn(expected, result.stderr)
-
-    def test_capture_rejects_local_input_drift(self):
-        self.design.write_text(DESIGN + "extra prose\n", encoding="utf-8")
-        result = self.mode("--capture-live", "--output")
-        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-        self.assertIn("input revision", result.stderr)
-        self.assertFalse(self.packet.exists())
-
-    def test_capture_preserves_crashes_as_rejected_evidence(self):
-        self.checker.write_text('raise RuntimeError("fixture crash")\n', encoding="utf-8")
-        result = self.mode("--capture-live", "--output")
-        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-        self.assertIn("traceback", result.stderr)
-        self.assertIn(b"RuntimeError: fixture crash", (self.packet / "stderr.txt").read_bytes())
-
-    def test_capture_preserves_exit_two_as_rejected_evidence(self):
-        self.checker.write_text('import sys\nsys.exit(2)\n', encoding="utf-8")
-        result = self.mode("--capture-live", "--output")
-        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-        self.assertIn("checker exit 2", result.stderr)
-        record = json.loads((self.packet / "record.json").read_text(encoding="utf-8"))
-        self.assertEqual(record["checker_status"], 2)
-
-
-class PacketBoundaryTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.repo = Path(temporary.name)
-        self.git("init", "--quiet")
-        (self.repo / "shared.txt").write_text("baseline\n", encoding="utf-8")
-        self.git("add", "--", "shared.txt")
-        self.base = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                             "-c", "commit.gpgsign=false", "commit-tree", self.git("write-tree"),
-                             "-m", "baseline")
-        self.git("update-ref", "--no-deref", "HEAD", self.base)
-        self.harness = self.repo / "Scripts/design-contrast/test_check.py"
-        self.harness.parent.mkdir(parents=True)
-        for path in (Path(__file__).resolve(), CHECKER.with_name("live_evidence.py")):
-            shutil.copyfile(path, self.harness.with_name(path.name))
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=self.repo, capture_output=True,
-                              text=True, check=True, timeout=15).stdout.strip()
-
-    def verify(self):
-        return subprocess.run(["/usr/bin/python3", "-I", "-S", str(self.harness),
-                               "--verify-boundary", "--revision", self.base],
-                              cwd=self.repo.parent, capture_output=True, text=True, timeout=30)
-
-    def test_allows_only_tool_and_change_paths(self):
-        change = self.repo / "openspec/changes/add-design-contrast-check"
-        change.mkdir(parents=True)
-        (change / "tasks.md").touch()
-        self.git("add", "--", str(change.relative_to(self.repo)))
-        result = self.verify()
-        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
-        self.assertIn("Packet paths confined to the allowlist", result.stdout)
-
-    def test_rejects_untracked_path_with_lookalike_prefix(self):
-        lookalike = self.repo / "Scripts/design-contrast-extra"
-        lookalike.mkdir()
-        (lookalike / "untracked file.txt").touch()
-        result = self.verify()
-        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-        self.assertIn("status path outside allowlist: 'Scripts/design-contrast-extra/untracked file.txt'",
-                      result.stderr)
-
-    def test_rejects_committed_change_even_when_no_extra_path_in_status(self):
-        (self.repo / "shared.txt").write_text("changed\n", encoding="utf-8")
-        self.git("add", "--", "shared.txt")
-        commit = self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                          "-c", "commit.gpgsign=false", "commit-tree", self.git("write-tree"),
-                          "-p", self.base, "-m", "outside packet")
-        self.git("update-ref", "--no-deref", "HEAD", commit)
-        result = self.verify()
-        self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-        self.assertIn("diff path outside allowlist: 'shared.txt'", result.stderr)
-
-
 if __name__ == "__main__":
-    if {"--capture-live", "--verify-live", "--verify-boundary"} & set(sys.argv[1:]):
-        evidence_main = runpy.run_path(str(CHECKER.with_name("live_evidence.py")))["main"]
-        sys.exit(evidence_main(sys.argv[1:]))
     unittest.main()

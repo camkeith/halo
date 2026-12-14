@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SLOTS = {"light": "", "dark": "-dark", "lightHC": "-hc", "darkHC": "-hc-dark"}
 BASE_SLOTS = ("light", "dark")
 HC_BASE = {"lightHC": "light", "darkHC": "dark"}
-# Names already identified in D2 as non-isomorphic, not an approved mapping.
-O2_FRONT_MATTER_NAMES = {
+# Front-matter names compared through the D2 mappings (O2 default, design.md), not by slot name.
+MAPPED_FRONT_MATTER_NAMES = {
     "strata-band-a", "strata-band-a-dark", "icon-ground-top", "icon-ground-bottom", "icon-ground-dark",
     *(f"logo-{index}" for index in range(1, 9)),
 }
@@ -35,9 +35,12 @@ DIAL_STEP = "dial_hover_step_sidebar_vs_sunken"
 RIBBON = "island_ghost_and_processing"
 ORDINARY_TEXT = {
     "text", "text_on_gold_wash", "text_on_sidebar_selection",
-    "text_on_control_pressed", "text_on_strata_band_b", "text_on_graphite",
+    "text_on_control_pressed", "text_on_strata_band_b", "text_on_graphite", "text_on_bar_tint",
 }
-ORDINARY_NONTEXT = {"nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed"}
+ORDINARY_NONTEXT = {
+    "nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed",
+    "graph_outline_nontext", "idle_glyph_nontext", "status_border_nontext", "on_graphite_glyph",
+}
 GROUP_POLICIES = {
     **{name: ("text", "ordinary") for name in ORDINARY_TEXT},
     **{name: ("nontext", "ordinary") for name in ORDINARY_NONTEXT},
@@ -99,6 +102,7 @@ class TokenInput:
     bar_device: Optional[BarDevice] = None
     tint_opacity: Optional[float] = None
     island_opacities: dict = field(default_factory=dict)
+    mirrors: dict = field(default_factory=dict)
     declarations: dict = field(default_factory=dict)
     diagnostics: list = field(default_factory=list)
     unknown_references: set = field(default_factory=set)
@@ -395,6 +399,76 @@ def appearances(value, path):
     return slots
 
 
+LOGO_STOPS = 8
+ICON_FIELDS = {"groundTop": "icon-ground-top", "groundBottom": "icon-ground-bottom",
+               "darkVariantGround": "icon-ground-dark"}
+BUTTON_STATES = (*((kind, state) for kind in ("primary", "secondary", "destructive")
+                   for state in ("rest", "hover", "pressed")), ("primary", "disabled"))
+# JSON button entries with no named front-matter component (D2, O2 default).
+UNMAPPED_BUTTONS = ("button.secondary.disabled", "button.destructive.disabled", "button.plain")
+
+
+def read_logo_ramp(value, palette):
+    stops = mapping(value, "logoRamp").get("stops")
+    if not isinstance(stops, list) or len(stops) != LOGO_STOPS:
+        raise InvalidInput("invalid-shape", "logoRamp.stops", f"expected {LOGO_STOPS} colors")
+    return {f"logoRamp.stops[{index}]": hex_color(stop, f"logoRamp.stops[{index}]")
+            for index, stop in enumerate(stops)}
+
+
+def read_app_icon(value, palette):
+    icon = mapping(value, "appIcon")
+    return {f"appIcon.{key}": hex_color(icon.get(key), f"appIcon.{key}") for key in ICON_FIELDS}
+
+
+def read_graph_bands(value, palette):
+    graph = mapping(value, "graph")
+    if "bands" not in graph:
+        return {}
+    bands = mapping(graph["bands"], "graph.bands")
+    return {f"graph.bands.{band}.{slot}": hex_color(
+                mapping(bands.get(band), f"graph.bands.{band}").get(slot), f"graph.bands.{band}.{slot}")
+            for band in ("a", "b") for slot in BASE_SLOTS}
+
+
+def read_gold_matte(value, palette):
+    gold = mapping(value, "gold")
+    if "matte" not in gold:
+        return {}
+    matte = mapping(gold["matte"], "gold.matte")
+    mirrors = {}
+    for slot in SLOTS:
+        key = f"gold.matte.{slot}"
+        stops = matte.get(slot)
+        if not isinstance(stops, list) or len(stops) != 2:
+            raise InvalidInput("invalid-shape", key, "expected [top, bottom] colors")
+        mirrors.update({f"{key}[{index}]": hex_color(stop, f"{key}[{index}]") for index, stop in enumerate(stops)})
+    return mirrors
+
+
+def read_buttons(value, palette):
+    button = mapping(value, "button")
+    mirrors = {}
+    for kind, state in BUTTON_STATES:
+        entry = mapping(mapping(button.get(kind), f"button.{kind}").get(state), f"button.{kind}.{state}")
+        for part in ("fill", "text"):
+            key = f"button.{kind}.{state}.{part}"
+            name = entry.get(part)
+            if not isinstance(name, str) or name not in palette:
+                raise InvalidInput("invalid-reference", key, f"unknown JSON token {name!r}")
+            mirrors[key] = name
+    return mirrors
+
+
+MIRROR_READERS = {
+    "logoRamp": read_logo_ramp,
+    "appIcon": read_app_icon,
+    "graph": read_graph_bands,
+    "gold": read_gold_matte,
+    "button": read_buttons,
+}
+
+
 DECLARATIONS = {
     "goldTextBounds": gold_bounds,
     "neutralChromaMax": lambda value, path: number(value, path, 0, 1),
@@ -430,6 +504,12 @@ def parse_tokens(text):
             result.island_opacities[key] = number(island.get(key), f"island.{key}", 0, 1)
     except InvalidInput as error:
         result.diagnostics.append(error.diagnostic)
+    for section, reader in MIRROR_READERS.items():
+        if section in document:
+            try:
+                result.mirrors.update(reader(document[section], document.get("color") or {}))
+            except InvalidInput as error:
+                result.diagnostics.append(error.diagnostic)
     try:
         suite = mapping(document.get("contrastTests"), "contrastTests")
     except InvalidInput as error:
@@ -467,11 +547,10 @@ def read_input(path, parser, diagnostics):
 
 
 def compare_slots(design, tokens, design_path, tokens_path):
-    """Compare only same-named palette slots; O2 mappings are not evaluated."""
+    """Compare same-named palette slots; compare_mapped handles the D2 mappings."""
     palette = tokens.colors
     known_names = {token + suffix for token in palette for suffix in SLOTS.values()}
-    pending_names = (design.colors.keys() - known_names) & O2_FRONT_MATTER_NAMES
-    unmatched = design.colors.keys() - known_names - pending_names
+    unmatched = design.colors.keys() - known_names - MAPPED_FRONT_MATTER_NAMES
     findings = []
     for name in sorted(unmatched):
         token, slot = next(((name[:-len(SLOTS[slot])], slot)
@@ -514,7 +593,76 @@ def compare_slots(design, tokens, design_path, tokens_path):
                                            f"expected {design_key}={expected}; observed {observed}", 1))
             else:
                 matched += 1
-    return findings, matched, incomplete, pending_names
+    return findings, matched, incomplete
+
+
+def design_reference(design, component, field_name):
+    value = design.component_colors.get(f"components.{component}.{field_name}")
+    reference = COLOR_REF.fullmatch(value) if value else None
+    return reference[1] if reference else value
+
+
+def mapped_pairs(design, tokens):
+    """Yield (front-matter key, value, JSON key, value) for the approved D2 mappings."""
+    mirrors, colors = tokens.mirrors, design.colors
+
+    def effective(name, slot):
+        value = colors.get(name + SLOTS[slot])
+        return value if value is not None or slot not in HC_BASE else colors.get(name + SLOTS[HC_BASE[slot]])
+
+    for index in range(LOGO_STOPS):
+        key = f"logoRamp.stops[{index}]"
+        yield f"colors.logo-{index + 1}", colors.get(f"logo-{index + 1}"), key, mirrors.get(key)
+    for key, name in ICON_FIELDS.items():
+        yield f"colors.{name}", colors.get(name), f"appIcon.{key}", mirrors.get(f"appIcon.{key}")
+    if any(name.startswith("strata-band-a") for name in colors):
+        for slot in BASE_SLOTS:
+            name = "strata-band-a" + SLOTS[slot]
+            yield f"colors.{name}", colors.get(name), f"color.ground.{slot}", tokens.colors.get("ground", {}).get(slot)
+    if any(key.startswith("graph.bands.") for key in mirrors):
+        for band in ("a", "b"):
+            for slot in BASE_SLOTS:
+                name = f"strata-band-{band}" + SLOTS[slot]
+                key = f"graph.bands.{band}.{slot}"
+                yield f"colors.{name}", colors.get(name), key, mirrors.get(key)
+    if any(key.startswith("gold.matte.") for key in mirrors):
+        for slot in SLOTS:
+            for index, name in enumerate(("mark-light", "mark-shadow")):
+                key = f"gold.matte.{slot}[{index}]"
+                yield f"colors.{name}{SLOTS[slot]} (effective)", effective(name, slot), key, mirrors.get(key)
+    components = {path.split(".")[1] for path in design.component_colors}
+    if any(key.startswith("button.") for key in mirrors) or any(name.startswith("button-") for name in components):
+        for kind, state in BUTTON_STATES:
+            component = f"button-{kind}" if state == "rest" else f"button-{kind}-{state}"
+            for part, field_name in (("fill", "backgroundColor"), ("text", "textColor")):
+                observed = design_reference(design, component, field_name)
+                path = f"components.{component}.{field_name}"
+                if observed is None and part == "text" and state in ("hover", "pressed"):
+                    observed = design_reference(design, f"button-{kind}", field_name)
+                    path += f" (inherited: components.button-{kind}.{field_name})"
+                key = f"button.{kind}.{state}.{part}"
+                yield path, observed, key, mirrors.get(key)
+
+
+def compare_mapped(design, tokens, design_path, tokens_path):
+    findings, matched = [], 0
+    pairs = list(mapped_pairs(design, tokens))
+    pairs.append(("components.floating-bar.tintOpacity", design.tint_opacity,
+                  "floatingBar.tintOpacity", tokens.tint_opacity))
+    for design_key, expected, tokens_key, observed in pairs:
+        design_key, tokens_key = f"{design_path}:{design_key}", f"{tokens_path}:{tokens_key}"
+        if expected is None and observed is None:
+            continue
+        if observed is None:
+            findings.append(Diagnostic("missing-counterpart", tokens_key, f"absent; {design_key}={expected}", 1))
+        elif expected is None:
+            findings.append(Diagnostic("missing-counterpart", design_key, f"absent; {tokens_key}={observed}", 1))
+        elif expected != observed:
+            findings.append(Diagnostic("mirror-mismatch", tokens_key,
+                                       f"expected {design_key}={expected}; observed {observed}", 1))
+        else:
+            matched += 1
+    return findings, matched
 
 
 # D3: independent of the editable contrast groups and allowedText arrays.
@@ -526,6 +674,8 @@ RESTRICTED_TEXT = {
     "sidebar-selection": ("ink", "ink-2"),
     "control-pressed": ("ink", "ink-2", "error"),
     "strata-band-b": ("ink", "ink-2", "ink-3"),
+    # O3 default: bar labels are ink and ink-2 on opaque bar-tint; glass stays device-only.
+    "bar-tint": ("ink", "ink-2"),
 }
 TEXT_POLICY = {**RESTRICTED_TEXT, **dict.fromkeys(GRAPHITE_FILLS, ("on-graphite",)), "rule": ()}
 
@@ -568,8 +718,7 @@ COLOR_CLASSIFICATIONS = {
     **dict.fromkeys((*GENERAL_FILLS, *RESTRICTED_TEXT, *GRAPHITE_FILLS, "strata-band-a"), "text-fill"),
     **dict.fromkeys(("border", "mark-light", "mark-shadow", "on-error", "island-hull"), "nontext"),
     "rule": "decorative",
-    "bar-tint": "device-only",
-    **dict.fromkeys(O2_FRONT_MATTER_NAMES - {"strata-band-a", "strata-band-a-dark"}, "illustration"),
+    **dict.fromkeys(MAPPED_FRONT_MATTER_NAMES - {"strata-band-a", "strata-band-a-dark"}, "illustration"),
 }
 
 # Front-matter color uses by exact component, field and reference. This is not
@@ -619,6 +768,9 @@ COMPONENT_USES = {
         "secondaryTextColor": ("text", "on-graphite"), "tertiaryTextColor": ("text", "on-graphite"),
         "glyphColor": ("nontext", "on-graphite", "graphite"),
     },
+    "floating-bar": {"backgroundColor": ("text-fill", "bar-tint")},
+    "floating-bar-label": {"textColor": ("text", "ink", "bar-tint")},
+    "floating-bar-notice": {"backgroundColor": ("text-fill", "bar-tint")},
     "floating-bar-well": {"backgroundColor": ("nontext", "sunken")},
     "floating-bar-well-badge-error": {
         "backgroundColor": ("nontext", "error"), "glyphColor": ("nontext", "on-error", "error"),
@@ -661,11 +813,15 @@ INHERITED_TEXT = {
     "button-secondary-hover": "button-secondary",
 }
 STRATA_TEXT = ("ink", "ink-2", "ink-3")
-COVERAGE_ALIASES = {"strata-band-a": "ground"}
-PENDING_BAR_FIELDS = {
-    ("floating-bar", "backgroundColor"), ("floating-bar-label", "textColor"),
-    ("floating-bar-notice", "backgroundColor"),
+# Fills whose foregrounds are not in the component itself (D3; O3 and composer defaults in design.md).
+FILL_TEXT = {
+    "strata-band-a": STRATA_TEXT,
+    "strata-band-b": STRATA_TEXT,
+    "floating-bar": RESTRICTED_TEXT["bar-tint"],
+    "floating-bar-notice": RESTRICTED_TEXT["bar-tint"],
+    "chat-composer": ("ink", "ink-2", "ink-3"),
 }
+COVERAGE_ALIASES = {"strata-band-a": "ground"}
 
 
 def text_policy_issue(key, path):
@@ -682,7 +838,6 @@ class CoverageAudit:
     def __init__(self, tokens):
         self.declared = {}
         self.required = set()
-        self.pending = set()
         self.findings = []
         for name, group in tokens.groups.items():
             for fg, bg in group.pairs():
@@ -737,15 +892,10 @@ class CoverageAudit:
             inventory = COMPONENT_USES.get(component, {})
             for name, value in fields.items():
                 path = f"components.{component}.{name}"
-                if (component, name) in PENDING_BAR_FIELDS:
-                    self.pending.add("O3 bar label and notice pairings")
-                    continue
                 entry = inventory.get(name)
                 if entry is None or value != entry[1]:
                     self.findings.append(Diagnostic("unclassified-use", path, f"no classification for {value}", 1))
                 if (name in TEXT_FIELDS or (entry and entry[0] == "text")) and (component, name) != IDLE_GLYPH:
-                    if component == "chat-composer":
-                        continue  # Do not derive the pending composer text pairings.
                     fills = (background,) if background is not None else (entry[2:] if entry else ())
                     if not fills:
                         self.findings.append(Diagnostic("unresolved-text-fill", path, f"no fill for text {value}", 1))
@@ -755,13 +905,11 @@ class CoverageAudit:
                     for fill in entry[2:]:
                         self.component_pair("nontext", value, fill, path)
 
-            if component == "chat-composer" and background is not None:
-                self.pending.add("named design reviewer and composer foregrounds")
             if background is None:
                 continue
             fill_path = f"components.{component}.backgroundColor"
-            if component in ("strata-band-a", "strata-band-b"):
-                for fg in STRATA_TEXT:
+            if component in FILL_TEXT:
+                for fg in FILL_TEXT[component]:
                     self.component_pair("text", fg, background, fill_path)
                 continue
             parent = INHERITED_TEXT.get(component)
@@ -774,7 +922,7 @@ class CoverageAudit:
                                                     f"missing inherited components.{parent}.textColor", 1))
                 else:
                     self.component_pair("text", fg, background, path)
-            elif (component != "chat-composer" and fill_entry and fill_entry[0] == "text-fill"
+            elif (fill_entry and fill_entry[0] == "text-fill"
                   and TEXT_FIELDS.isdisjoint(fields)):
                 self.findings.append(Diagnostic("unresolved-text-fill", fill_path,
                                                 f"no text foreground for {background}", 1))
@@ -911,7 +1059,6 @@ class Measurements:
     passed: int = 0
     failed: int = 0
     incomplete: int = 0
-    pending: int = 0
     findings: list = field(default_factory=list)
     advisory: list = field(default_factory=list)
     observations: list = field(default_factory=list)
@@ -932,9 +1079,9 @@ class Measurements:
 
     def report(self, label):
         measured = self.passed + self.failed
-        expected = measured + self.incomplete + self.pending
+        expected = measured + self.incomplete
         print(f"{label}: expected={expected} measured={measured} passed={self.passed} failed={self.failed} "
-              f"incomplete={self.incomplete} pending={self.pending} advisory={len(self.advisory)}")
+              f"incomplete={self.incomplete} advisory={len(self.advisory)}")
         for message in sorted(self.advisory):
             print(f"Advisory: {message}")
         for message in self.observations:
@@ -1081,16 +1228,26 @@ def measure_color_limits(tokens, tokens_path):
 
 
 def bar_proxy_swatches(tokens):
-    # This models the tint only. O3 has not approved a label inventory or verdict.
+    """O3 default: the alpha-over proxy is advisory; opaque tint is the hard check (text_on_bar_tint)."""
     bar, opacity = tokens.bar_device, tokens.tint_opacity
     if bar is None or opacity is None:
         return
     for appearance in SLOTS:
         tint = tokens.effective_color(bar.tint, appearance)
         for backdrop in bar.static_backdrops:
-            blend = f"blended {alpha_over(tint, backdrop, opacity)}" if tint is not None else "missing tint swatch"
-            yield (f"Bar proxy arithmetic: {bar.tint}, {appearance}, opacity {opacity:g}, "
-                   f"backdrop {backdrop}, {blend}")
+            if tint is None:
+                yield (f"Bar proxy (advisory): {bar.tint}, {appearance}, opacity {opacity:g}, "
+                       f"backdrop {backdrop}, missing tint swatch")
+                continue
+            blend = alpha_over(tint, backdrop, opacity)
+            ratios = ", ".join(
+                f"{fg} {contrast_ratio(color, blend):.2f}:1" if (color := tokens.effective_color(fg, appearance))
+                else f"{fg} missing" for fg in bar.foregrounds)
+            yield (f"Bar proxy (advisory): {bar.tint}, {appearance}, opacity {opacity:g}, "
+                   f"backdrop {backdrop}, blended {blend}; {ratios}; floor {bar.floor:g}:1, not rendered evidence")
+    yield (f"Device-only: {', '.join(bar.foregrounds)} on {bar.tint} glass and opaque paths over "
+           f"{', '.join(bar.device_backdrops)}, both themes, each Reduce Transparency and Increase Contrast "
+           f"combination; not measured here")
 
 
 def main(argv=None):
@@ -1107,12 +1264,15 @@ def main(argv=None):
         diagnostics.extend(issue._replace(key=f"{args.tokens}:{issue.key}") for issue in tokens.diagnostics
                            if not comparable or issue.rule != "missing-base-slot")
         if comparable:
-            findings, matched, incomplete, pending_names = compare_slots(design, tokens, args.design, args.tokens)
+            findings, matched, incomplete = compare_slots(design, tokens, args.design, args.tokens)
             diagnostics.extend(findings)
             print(f"Slot parity: checked={matched + len(findings)} matched={matched} "
                   f"failed={len(findings)} incomplete={incomplete}")
-            if pending_names:
-                print(f"Unmapped front-matter colors pending O2: {', '.join(sorted(pending_names))}")
+            findings, matched = compare_mapped(design, tokens, args.design, args.tokens)
+            diagnostics.extend(findings)
+            print(f"Mapped parity: checked={matched + len(findings)} matched={matched} failed={len(findings)}")
+            if any(key.startswith("button.") for key in tokens.mirrors):
+                print(f"Unmapped for parity (no named front-matter component): {', '.join(UNMAPPED_BUTTONS)}")
         if tokens.colors is not None:
             audit = audit_coverage(design, tokens)
             diagnostics.extend(issue._replace(
@@ -1121,8 +1281,6 @@ def main(argv=None):
             missing = {key for key in audit.required if audit.declared.get(key[:-1], 0) < key.floor}
             print(f"Coverage: required={len(audit.required)} declared={len(audit.required) - len(missing)} "
                   f"missing={len(missing)} findings={len(audit.findings)}")
-            for pending in sorted(audit.pending):
-                print(f"Coverage pending: {pending}")
             for label, measurements in (("Opaque hull slots", audit_hull(tokens, args.tokens)),
                                         ("Declared pair measurements", measure_declared_pairs(tokens, args.tokens)),
                                         ("Dial step", measure_dial_step(tokens, args.tokens)),
@@ -1135,15 +1293,12 @@ def main(argv=None):
         diagnostics.extend(audit_declarations(tokens, args.tokens))
     status = max((issue.status for issue in diagnostics), default=0)
     if status != 2:
-        # A structurally valid input is not yet a contrast pass.
-        diagnostics.append(Diagnostic("checks-pending", "contrast",
-                                      "O2 mappings, composer review, and O3 bar inventory and verdict pending", 1))
         print(f"Inputs read: {len(design.component_colors)} component color fields, "
               f"{sum(len(group.foregrounds) * len(group.backgrounds) for group in tokens.groups.values())} declared pairs, "
               f"{int(tokens.bar_device is not None)} bar device declarations.")
     for issue in sorted(set(diagnostics)):
         print(issue, file=sys.stderr)
-    return max(status, 1)
+    return status
 
 
 if __name__ == "__main__":
