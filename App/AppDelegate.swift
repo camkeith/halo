@@ -67,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboardingModel: OnboardingModel?
     private let progress = OnboardingProgress(defaults: .standard)
     let modelEgressSettings: ModelEgressSettings
+    /// Update checks (add-release-pipeline D6): no controls and no driver unless the build carries strict feed settings.
+    private(set) lazy var updates = UpdateController.live(egress: modelEgressSettings, defaults: .standard)
     private lazy var downloadChoice = DownloadChoice(progress: progress, memoryBytes: HardwareMemory.bytes)
     /// The encrypted library; nil for a test host and a snapshot run, which never open it (add-local-store D10).
     private var localStore: LocalStore?
@@ -104,158 +106,191 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.notices = notices
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        do {
-            try HaloFonts.registerBundledFonts()
-        } catch {
-            HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
-        }
-        #if DEBUG
-            // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
-            if WindowSnapshot.runIfRequested() { return }
-            if NotchFixtures.runIfRequested() { return }
-            // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
-            if PermissionProbe.runIfRequested() { return }
-            // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
-            // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
-            if SelfTestProbe.runIfRequested() { return }
-            // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
-            if G0Runner.runIfRequested() { return }
-        #endif
-        statusItemController = StatusItemController(
-            openWindow: { [weak self] in self?.showMainWindow() },
-            openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
-            // Diagnostics… is hidden while "Halo Needs Attention" leads, so this is also the lead's action, which opens
-            // Settings › Models when only a failed model check needs the user (add-model-self-test D11).
-            openDiagnostics: { [weak self] in
-                guard let self else { return }
-                if attentionOpensModels { showSettings(tab: "Models") } else { showDiagnostics(nil) }
-            },
-            menuWillShow: { [weak self] in
-                self?.updateStatusItem()
-                self?.refreshSpeechStatusIfNotReady()
-            }
-        )
-
-        statusItemController?.menu.openShortcuts = { [weak self] in self?.showKeyboardShortcuts(source: "menu") }
-
-        // Launch diagnostic: a failed ping is logged and contained (design.md D6).
-        Task {
-            _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
-        }
-
-        // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-            showMainWindow()
-            return
-        }
-        let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
-        localStore = LocalStore(
-            root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
-        // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
-        let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
-        healthMonitor = monitor
-        HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
-        let producers = ModelDownloadProducers(settings: modelEgressSettings, defaults: .standard, progress: progress)
-        let coordinator = producers.resources
-        resourceCoordinator = coordinator
-        let installs = producers.installs
-        onboardingInstalls = installs
-        // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
-        let speech = SpeechServiceClient.embedded()
-        speechClient = speech
-        // History and replay exist before the controller, so its first session is journaled (D3).
-        let player = DictationPlayer()
-        self.player = player
-        let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
-        self.history = history
-        retry = DictationRetry.live(speech)
-        // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
-        // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
-        // D9, D10); the checks are created just below, over the controller's signals.
-        let cleanupGate = OSAllocatedUnfairLock(initialState: true)
-        let wiring = DictationWiring(
-            monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
-            allowsModel: { cleanupGate.withLock { $0 } },
-            engineRoute: { [weak self] pin in self?.selfTests?.preferredEngine(pin: pin) ?? pin })
-        dictation = wiring
-        // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
-        // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
-        let selfTests = ModelSelfTests(
-            installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
-            quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
-            speechPin: { [settings = wiring.settings] in settings.speechPin },
-            language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
-        selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
-        self.selfTests = selfTests
-        if let retry {
-            makeDictations(wiring: wiring, history: history, retry: retry, player: player)
-        }
-        attachDictation(wiring)
-        observeLibraryInputs()
-        observeSpeechStatus()
-        // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
-        let signals = wiring.controller.signals()
-        Task {
-            for await signal in signals {
-                switch signal {
-                case .keyDown(let session, _): coordinator.keyDown(session: session)
-                case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
-                }
-            }
-        }
-        let llmClient = LLMServiceClient.embedded()
-        let llm = LanguageModelCoordinator(
-            client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
-            defaults: .standard)
-        languageModels = llm
-
-        // Onboarding replaces the main window until it is complete, at the saved step (D12).
-        switch producers.launch.route {
-        case .mainWindow:
-            showMainWindow()
-        case .onboarding:
-            let onboarding = makeOnboarding(
-                monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
-            onboarding.show()
-        }
-        updateStatusItem()
-
-        Task {
-            await coordinator.refresh()
-            selfTests.start()
-            llm.start()
-            // A damaged model is offered for repair, never downloaded on its own (add-model-self-test D17).
-            offerRepair(coordinator: coordinator)
-            producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
-            #if DEBUG
-                await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
-            #endif
-            // Loads the installed speech models, including one installed just above (add-speech-service D11).
-            do {
-                let status = try await speech.prepare()
-                let engines = SpeechEngineID.allCases.compactMap { id in
-                    status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
-                }
-                let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
-                let line = "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
-                HaloLog.speech.notice("speech status \(line, privacy: .public)")
-            } catch {
-                HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
-            }
-            observeCleanupModel(coordinator: coordinator, speech: speech)
-            #if DEBUG
-                // Runs beside the speech path: the load conditions loop until the app quits (D18, D20).
-                Task { await LLMDebugTrigger.runIfRequested(client: llmClient, installs: coordinator) }
-                await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
-            #endif
-        }
-
-        // The store opens off the main actor. A test host returned above and does not create one (add-local-store D10).
-        Task {
-            await self.openStore()
-        }
+    /// Binds the admitted writer before the Library model captures it.
+    @MainActor static func prepareCommittedLibrary(_ store: LocalStore) async -> AppDelegate {
+        let delegate = AppDelegate()
+        delegate.localStore = store
+        await delegate.libraryModel.storeOpened()
+        return delegate
     }
+
+    // The shipping entry point has a separate composition; it cannot start interim writers.
+    #if !HALO_DISTRIBUTION
+        // Test-host evidence reads the actual startup objects, not the environment guard.
+        var liveStartupIsIdle: Bool {
+            localStore == nil && resourceCoordinator == nil && speechClient == nil
+                && languageModels == nil && selfTests == nil && dictation == nil && onboardingWindowController == nil
+        }
+
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            do {
+                try HaloFonts.registerBundledFonts()
+            } catch {
+                HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
+            }
+            #if DEBUG
+                // Debug snapshot mode: renders the registered windows to PNG and exits; nothing else starts (fix-main-window-chrome D6).
+                if WindowSnapshot.runIfRequested() { return }
+                if NotchFixtures.runIfRequested() { return }
+                // Debug permission probe: writes the TCC state to JSON and exits (add-permissions-onboarding D1).
+                if PermissionProbe.runIfRequested() { return }
+                // Debug self-test probe (`-HaloSelfTestProbe <absolute file>`): checks every installed model, writes
+                // one JSON line each and exits, before any store, monitor, hotkey or window exists (add-model-self-test D13).
+                if SelfTestProbe.runIfRequested() { return }
+                // Debug dictation load gate: drives fixture dictations into its own window and exits (add-dictation-cleanup D13).
+                if G0Runner.runIfRequested() { return }
+            #endif
+            statusItemController = StatusItemController(
+                openWindow: { [weak self] in self?.showMainWindow() },
+                openOnboarding: { [weak self] in self?.onboardingWindowController?.show() },
+                // Diagnostics… is hidden while "Halo Needs Attention" leads, so this is also the lead's action, which opens
+                // Settings › Models when only a failed model check needs the user (add-model-self-test D11).
+                openDiagnostics: { [weak self] in
+                    guard let self else { return }
+                    if attentionOpensModels { showSettings(tab: "Models") } else { showDiagnostics(nil) }
+                },
+                menuWillShow: { [weak self] in
+                    self?.updateStatusItem()
+                    self?.refreshSpeechStatusIfNotReady()
+                }
+            )
+
+            statusItemController?.menu.openShortcuts = { [weak self] in self?.showKeyboardShortcuts(source: "menu") }
+
+            // Launch diagnostic: a failed ping is logged and contained (design.md D6).
+            Task {
+                _ = await ServicePingCheck.run([.embedded(.speech), .embedded(.llm)])
+            }
+
+            // A test host never touches the real model store or shows onboarding (add-model-store design.md D3, D11).
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+                showMainWindow()
+                return
+            }
+            let identifier = Bundle.main.bundleIdentifier ?? "io.github.camkeith.halo"
+            localStore = LocalStore(
+                root: StoreLocation.defaultRoot(), keys: LoginKeychainStore(bundleIdentifier: identifier))
+            // The OS version and signature are read once per process; the monitor re-runs only the probes (D11).
+            let monitor = HealthMonitor(probes: .live, facts: SystemFacts.read())
+            healthMonitor = monitor
+            HaloLog.app.notice("\(monitor.report.logLine, privacy: .public)")
+            let producers = ModelDownloadProducers(
+                settings: modelEgressSettings, defaults: .standard, progress: progress)
+            let coordinator = producers.resources
+            resourceCoordinator = coordinator
+            let installs = producers.installs
+            onboardingInstalls = installs
+            // Created after the test-host guard, so a test host never makes the service load a model (D3, D11).
+            let speech = SpeechServiceClient.embedded()
+            speechClient = speech
+            // History and replay exist before the controller, so its first session is journaled (D3).
+            let player = DictationPlayer()
+            self.player = player
+            let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
+            self.history = history
+            retry = DictationRetry.live(speech)
+            // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
+            // The cleaner reads the self-tests' S1-mini gate and sessions take their route-around (add-model-self-test
+            // D9, D10); the checks are created just below, over the controller's signals.
+            let cleanupGate = OSAllocatedUnfairLock(initialState: true)
+            let wiring = DictationWiring(
+                monitor: monitor, speech: speech, hub: CaptureHub(), history: history.sink,
+                allowsModel: { cleanupGate.withLock { $0 } },
+                engineRoute: { [weak self] pin in self?.selfTests?.preferredEngine(pin: pin) ?? pin })
+            dictation = wiring
+            // After the coordinator and the speech client; started after the launch `refresh()` below. The quiet gate is
+            // the app's one dictation guard, fed below (add-model-self-test D6, D7; add-llm-service D9).
+            let selfTests = ModelSelfTests(
+                installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
+                quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
+                speechPin: { [settings = wiring.settings] in settings.speechPin },
+                language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
+            selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
+            self.selfTests = selfTests
+            if let retry {
+                makeDictations(wiring: wiring, history: history, retry: retry, player: player)
+            }
+            attachDictation(wiring)
+            observeLibraryInputs()
+            observeSpeechStatus()
+            // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
+            let signals = wiring.controller.signals()
+            Task {
+                for await signal in signals {
+                    switch signal {
+                    case .keyDown(let session, _): coordinator.keyDown(session: session)
+                    case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
+                    }
+                }
+            }
+            let llmClient = LLMServiceClient.embedded()
+            let llm = LanguageModelCoordinator(
+                client: llmClient, installs: coordinator, catalog: LanguageModelCoordinator.bundledCatalog(),
+                defaults: .standard)
+            languageModels = llm
+
+            // Onboarding replaces the main window until it is complete, at the saved step (D12).
+            switch producers.launch.route {
+            case .mainWindow:
+                showMainWindow()
+            case .onboarding:
+                let onboarding = makeOnboarding(
+                    monitor: monitor, installs: installs, speech: speech, selfTests: selfTests, dictation: wiring)
+                onboarding.show()
+            }
+            updateStatusItem()
+
+            Task {
+                await coordinator.refresh()
+                selfTests.start()
+                llm.start()
+                // A damaged model is offered for repair, never downloaded on its own (add-model-self-test D17).
+                offerRepair(coordinator: coordinator)
+                producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
+                #if DEBUG
+                    await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
+                #endif
+                // Loads the installed speech models, including one installed just above (add-speech-service D11).
+                do {
+                    let status = try await speech.prepare()
+                    let engines = SpeechEngineID.allCases.compactMap { id in
+                        status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
+                    }
+                    let apple = status.appleLanguages.map(\.rawValue).joined(separator: ",")
+                    let line =
+                        "\(engines.joined(separator: " ")) apple=\(apple) cleanup=\(Self.stateName(status.cleanup))"
+                    HaloLog.speech.notice("speech status \(line, privacy: .public)")
+                } catch {
+                    HaloLog.speech.notice("speech prepare failed: \(String(describing: error), privacy: .public)")
+                }
+                observeCleanupModel(coordinator: coordinator, speech: speech)
+                #if DEBUG
+                    // Runs beside the speech path: the load conditions loop until the app quits (D18, D20).
+                    Task { await LLMDebugTrigger.runIfRequested(client: llmClient, installs: coordinator) }
+                    await SpeechDebugTrigger.runIfRequested(client: speech, dictation: wiring)
+                #endif
+            }
+
+            // The store opens off the main actor. A test host returned above and does not create one (add-local-store D10).
+            Task {
+                await self.openStore()
+            }
+        }
+    #else
+        /// The shipping lane binds its committed library before AppKit runs (`AppLaunch`). Speech, dictation and the
+        /// model roots wait on the provisioned topology (OD6); this composition shows the library and offers updates,
+        /// asking the first-contact question before the updater starts (D6, OD7 defaults).
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            do {
+                try HaloFonts.registerBundledFonts()
+            } catch {
+                HaloLog.ui.error("font registration failed: \(String(describing: error), privacy: .public)")
+            }
+            showMainWindow()
+            updates.launch()
+            updates.askIfNeeded()
+        }
+    #endif
 
     /// Opens the store and reports to the library: its rows, or the unavailable state (add-library-views D20).
     private func openStore() async {
@@ -760,6 +795,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 commonWords: dictation.commonWords,
                 history: historySettingsModel,
                 network: modelEgressSettings,
+                updates: updates,
                 report: { monitor.report },
                 refreshHealth: { monitor.refresh() },
                 listener: { controller.listener },
@@ -899,6 +935,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showAbout(_ sender: Any?) {
         showSettings(tab: "About")
+    }
+
+    /// Check for Updates… (Distribution with feed settings only): asks the first-contact question if it is open.
+    @objc func checkForUpdates(_ sender: Any?) {
+        updates.checkNow()
     }
 
     @objc func showPrivacyPolicy(_ sender: Any?) {
@@ -1396,6 +1437,9 @@ extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(correctDictation(_:)) {
             return mainWindowController?.correctableDictation != nil
+        }
+        if menuItem.action == #selector(checkForUpdates(_:)) {
+            return updates.policy.canCheckNow
         }
         return libraryModel.validate(menuItem, editingText: NSApp.keyWindow?.firstResponder is NSText)
     }

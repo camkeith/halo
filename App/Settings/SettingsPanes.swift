@@ -251,4 +251,18 @@ enum AboutPaneBuilder {
         let build = info?["CFBundleVersion"] as? String ?? ""
         return state(version: version, build: build, languageModels: languageModels)
     }
+
+    /// Shows a bundled plain-text notice (`ThirdPartyNotices` in every build, `Sparkle-LICENSE` in Distribution); nil
+    /// when the build does not carry it.
+    static func noticeAction(
+        _ resource: String, in bundle: Bundle = .main,
+        show: @escaping @MainActor @Sendable (String) -> Void
+    ) -> (@MainActor @Sendable () -> Void)? {
+        guard let url = bundle.url(forResource: resource, withExtension: "txt") else { return nil }
+        return {
+            show(
+                (try? String(contentsOf: url, encoding: .utf8))
+                    ?? "These licenses and notices couldn't be read from this copy of Halo.")
+        }
+    }
 }

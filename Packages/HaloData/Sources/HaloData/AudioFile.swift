@@ -139,6 +139,44 @@ enum AudioFile {
         return (samples, offset, false, false)
     }
 
+    /// Checks the recording binding and one complete encrypted frame without replay or repair.
+    static func authenticatesFirstFrame(_ handle: FileHandle, id: UUID, fileKey: SymmetricKey, interrupted: Bool) throws
+        -> Bool
+    {
+        let limit = headerLength + frameLength(samples: samplesPerFrame)
+        var bytes = Data()
+        while bytes.count < limit {
+            guard let chunk = try handle.read(upToCount: limit - bytes.count), !chunk.isEmpty else { break }
+            bytes.append(chunk)
+        }
+        let header = try parseHeader(bytes)
+        guard header.recordingID == id else { throw StoreError.invalidAudio }
+        if bytes.count == headerLength { return false }
+        if interrupted && isIncompleteFirstFrame(bytes) { return false }
+        guard
+            openFrame(
+                bytes, at: headerLength, index: 0, recordingID: id, noncePrefix: header.noncePrefix, fileKey: fileKey)
+                != nil
+        else { throw StoreError.invalidAudio }
+        return true
+    }
+
+    /// A plausible short write has no tag to verify. It must never count as evidence for the audio key.
+    private static func isIncompleteFirstFrame(_ file: Data) -> Bool {
+        let count = file.count - headerLength
+        var fields = file.subdata(in: headerLength..<min(file.count, headerLength + 12))
+        fields.append(Data(count: 12 - fields.count))
+        let plain = readUInt32(fields, at: 4)
+        guard readUInt32(fields, at: 0) == 0, plain.isMultiple(of: 4), plain <= samplesPerFrame * 4,
+            count < 8 || plain > 0
+        else { return false }
+        var cipherLength = Data()
+        append(plain + 16, to: &cipherLength)
+        let available = min(4, max(0, count - 8))
+        return fields[8..<(8 + available)].elementsEqual(cipherLength.prefix(available))
+            && count < 12 + Int(plain) + 16
+    }
+
     /// Frame `index` at `offset`, decrypted, and the offset after it; nil when its header, length or tag fails.
     private static func openFrame(
         _ file: Data, at offset: Int, index: UInt32, recordingID: UUID, noncePrefix: Data, fileKey: SymmetricKey

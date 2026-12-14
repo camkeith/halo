@@ -10,36 +10,73 @@ public actor SpeechServiceClient {
     /// The latest status any call of this client read (add-model-self-test D9).
     public nonisolated let latest = LatestSpeechStatus()
 
-    private let endpoint: NSXPCListenerEndpoint?
+    /// The interruptions of the current connection. The interruption handler counts its own connection's
+    /// interruption on the connection's queue before its hop to the actor, and `beginSession` reads the count when
+    /// the service's reply arrives, so the hop can tell a session of the service that died from one the relaunched
+    /// service accepted in the gap (QA RES-4). A retired connection's late interruption is not counted.
+    struct InterruptionCount {
+        var transport: UUID?
+        var count = 0
+    }
+
+    private let destination: XPCConnection.Destination
+    private let peerSigning: PeerSigningPolicy.Configuration
     private let latencyInterval: LatencyInterval
-    private var connection: NSXPCConnection?
+    private var transport: XPCConnection.Transport?
+    private var connection: NSXPCConnection? { transport?.connection }
+    #if !HALO_DISTRIBUTION
+        var connectionIdentity: UUID? { transport?.id }
+    #endif
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
-    /// Counts interruptions. The interruption handler bumps it on the connection's queue before its hop to the
-    /// actor, and `beginSession` reads it when the service's reply arrives, so the hop can tell a session of the
-    /// service that died from one the relaunched service accepted in the gap (QA RES-4).
-    private let interruptions = OSAllocatedUnfairLock(initialState: 0)
+    /// Set when a transport is dropped: its replacement restarts the loads before anything else (D2, D6).
+    private var restartLoadsOnConnect = false
+    /// The last transport whose peer replied. Its interruption or failure is the running service exiting; a
+    /// transport that never answered was refused or never launched, and must not reconnect on its own.
+    private var answeredTransportID: UUID?
+    private let interruptions = OSAllocatedUnfairLock(initialState: InterruptionCount())
     /// Sessions the service accepted and the client has not finished or cancelled, each with the interruption count
     /// its acceptance was read under.
     private var openSessions: [UUID: Int] = [:]
-    /// Sessions that were open when the service was interrupted: they died with it, so their audio is dropped and
-    /// their finish fails at once instead of waiting behind the relaunched service's model loads (QA RES-4).
+    /// Sessions that were open when their service was interrupted or their connection retired: they died with it, so
+    /// their audio is dropped and their finish fails at once instead of waiting behind the relaunched service's model
+    /// loads (QA RES-4).
     private var lostSessions: Set<UUID> = []
 
     /// The speech service embedded in the running app.
-    public static func embedded() -> SpeechServiceClient {
-        SpeechServiceClient(endpoint: nil)
+    public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> SpeechServiceClient {
+        SpeechServiceClient(destination: .embedded, latencyInterval: Self.signpostInterval, peerSigning: peerSigning)
     }
 
-    /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
-    public init(endpoint: NSXPCListenerEndpoint?) {
-        self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval)
-    }
+    #if !HALO_DISTRIBUTION
+        public static func embedded() -> SpeechServiceClient { embedded(peerSigning: nil) }
 
-    init(endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval) {
-        self.endpoint = endpoint
+        /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
+        public init(endpoint: NSXPCListenerEndpoint?) {
+            self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval)
+        }
+
+        init(endpoint: NSXPCListenerEndpoint, peerSigning: PeerSigningPolicy?) {
+            self.init(endpoint: endpoint, latencyInterval: Self.signpostInterval, peerSigning: peerSigning)
+        }
+
+        init(
+            endpoint: NSXPCListenerEndpoint?, latencyInterval: @escaping LatencyInterval,
+            peerSigning: PeerSigningPolicy? = nil
+        ) {
+            self.init(
+                destination: .init(testEndpoint: endpoint), latencyInterval: latencyInterval, peerSigning: peerSigning)
+        }
+    #endif
+
+    private init(
+        destination: XPCConnection.Destination, latencyInterval: @escaping LatencyInterval,
+        peerSigning: PeerSigningPolicy.Configuration
+    ) {
+        self.destination = destination
         self.latencyInterval = latencyInterval
+        self.peerSigning = peerSigning
     }
 
     /// The `latency` signposter's interval, the production `LatencyInterval`.
@@ -96,26 +133,31 @@ public actor SpeechServiceClient {
         let data = try request.jsonData()
         let interruptions = interruptions
         let acceptedUnder = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        // `request` sends on this same transport: nothing suspends before it reads `activeTransport()` again.
+        let transportID = activeTransport().id
         let outcome: SessionStartOutcome = try await self.request { service, reply in
             service.beginSession(data) { @Sendable data in
-                let count = interruptions.withLock { $0 }
+                let count = interruptions.withLock { $0.count }
                 acceptedUnder.withLock { $0 = count }
                 reply(data)
             }
         }
         switch outcome {
         case .started(let engine):
-            sessionAccepted(request.sessionID, under: acceptedUnder.withLock { $0 } ?? interruptions.withLock { $0 })
+            sessionAccepted(
+                request.sessionID, on: transportID,
+                under: acceptedUnder.withLock { $0 } ?? interruptions.withLock { $0.count })
             return engine
         case .failed(let error): throw error
         }
     }
 
-    /// Records a session the service accepted, with the interruption count its reply was read under. A count below
-    /// the current one means that service died after its reply was read, and the interruption's hop may already
-    /// have run without this session, so it is lost at once (QA RES-4, #175).
-    func sessionAccepted(_ id: UUID, under count: Int) {
-        if count < interruptions.withLock({ $0 }) {
+    /// Records a session the service accepted on `transportID`, with the interruption count its reply was read under.
+    /// A count below the current one means that service died after its reply was read, and the interruption's hop may
+    /// already have run without this session, so it is lost at once (QA RES-4, #175); so is a session whose
+    /// connection was retired meanwhile.
+    func sessionAccepted(_ id: UUID, on transportID: UUID, under count: Int) {
+        if transport?.id != transportID || count < interruptions.withLock({ $0.count }) {
             lostSessions.insert(id)
         } else {
             openSessions[id] = count
@@ -200,21 +242,43 @@ public actor SpeechServiceClient {
             "connection interrupted service=speech lostSessions=\(lost.count, privacy: .public), sending prepare")
         for id in lost { openSessions[id] = nil }
         lostSessions.formUnion(lost)
-        let service = proxy()
-        // The relaunched service has nothing loaded yet, which every reader of the old one's status must hear.
-        service?.prepare { @Sendable [latest] data in
-            guard let status = try? SpeechServiceStatus(jsonData: data) else { return }
-            Task { await latest.note(status) }
+        restartLoads(on: activeTransport())
+    }
+
+    /// Acts on the interruption only when connection `id` is the current one and its service had answered. A late
+    /// interruption of a dropped connection is ignored: retiring it marked its sessions lost, and the replacement
+    /// restarts the loads.
+    func connectionInterrupted(_ id: UUID, count: Int) {
+        guard transport?.id == id, answeredTransportID == id else { return }
+        connectionInterrupted(count: count)
+    }
+
+    /// Counts one interruption of connection `id` and returns the new count, or nil when `id` is not the current
+    /// connection; the interruption handler calls it before its hop.
+    nonisolated func countInterruption(of id: UUID) -> Int? {
+        interruptions.withLock { state in
+            guard state.transport == id else { return nil }
+            state.count += 1
+            return state.count
+        }
+    }
+
+    private func restartLoads(on active: XPCConnection.Transport) {
+        let service = active.connection.remoteObjectProxy as? any HaloSpeechServiceXPC
+        let id = active.id
+        service?.prepare { @Sendable [weak self] data in
+            let status = try? SpeechServiceStatus(jsonData: data)
+            Task {
+                await self?.transportAnswered(id)
+                // The relaunched service has nothing loaded yet, which every reader of the old status must hear.
+                if let status { _ = await self?.noted(status) }
+            }
         }
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 
-    /// Counts one interruption and returns the new count; the interruption handler calls it before its hop.
-    nonisolated func countInterruption() -> Int {
-        interruptions.withLock {
-            $0 += 1
-            return $0
-        }
+    private func transportAnswered(_ id: UUID) {
+        if transport?.id == id { answeredTransportID = id }
     }
 
     /// Whether the held connection has an interruption handler; tests read it.
@@ -223,41 +287,71 @@ public actor SpeechServiceClient {
     private func request<Reply: SpeechJSONMessage & Sendable>(
         _ send: (any HaloSpeechServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Reply {
-        try await XPCConnection.call(on: activeConnection(), as: (any HaloSpeechServiceXPC).self) { service, finish in
-            send(service) { @Sendable data in
-                do {
-                    finish(.success(try Reply(jsonData: data)))
-                } catch {
-                    finish(.failure(.badReply(description: String(describing: error))))
+        let active = activeTransport()
+        do {
+            let reply: Reply = try await XPCConnection.call(
+                on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
+                as: (any HaloSpeechServiceXPC).self
+            ) { service, finish in
+                send(service) { @Sendable data in
+                    do {
+                        finish(.success(try Reply(jsonData: data)))
+                    } catch {
+                        finish(.failure(.badReply(description: String(describing: error))))
+                    }
                 }
             }
+            answeredTransportID = active.id
+            return reply
+        } catch let error as ServiceClientError {
+            if case .connectionFailed = error {
+                // A rejected peer can fail the call without promptly delivering invalidation.
+                connectionInvalidated(active.id)
+                active.connection.invalidate()
+                // The service had answered on this connection, so it exited during the call: reconnect now so the
+                // replacement restarts the loads before the next key-down (D2, D6), whichever of this failure and
+                // the interruption arrives first.
+                if answeredTransportID == active.id { _ = activeTransport() }
+            }
+            throw error
         }
     }
 
     /// A proxy for one-way messages; their failures surface through the connection's handlers.
     private func proxy() -> (any HaloSpeechServiceXPC)? {
-        activeConnection().remoteObjectProxy as? any HaloSpeechServiceXPC
+        activeTransport().connection.remoteObjectProxy as? any HaloSpeechServiceXPC
     }
 
-    private func activeConnection() -> NSXPCConnection {
-        if let connection { return connection }
-        let connection = XPCConnection.open(
-            kind: .speech, endpoint: endpoint, interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in
-                guard let count = self?.countInterruption() else { return }
-                Task { await self?.connectionInterrupted(count: count) }
+    private func activeTransport() -> XPCConnection.Transport {
+        if let transport { return transport }
+        let active = XPCConnection.open(
+            kind: .speech, destination: destination, peerSigning: peerSigning,
+            interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
+            interruptionHandler: { @Sendable [weak self] id in
+                guard let count = self?.countInterruption(of: id) else { return }
+                Task { await self?.connectionInterrupted(id, count: count) }
             },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
-        self.connection = connection
-        return connection
+        transport = active
+        let id = active.id
+        interruptions.withLock { $0.transport = id }
+        if restartLoadsOnConnect {
+            restartLoadsOnConnect = false
+            restartLoads(on: active)
+        }
+        return active
     }
 
-    /// Drops the invalidated connection so the next call reconnects.
-    private func connectionInvalidated(_ id: ObjectIdentifier) {
-        if let connection, ObjectIdentifier(connection) == id {
-            self.connection = nil
-        }
+    /// Drops the invalidated connection so the next call reconnects and restarts the loads first. Its service's
+    /// open sessions are gone with it, so they are lost (QA RES-4).
+    private func connectionInvalidated(_ id: UUID) {
+        guard transport?.id == id else { return }
+        transport = nil
+        interruptions.withLock { $0.transport = nil }
+        restartLoadsOnConnect = true
+        lostSessions.formUnion(openSessions.keys)
+        openSessions.removeAll()
     }
 }

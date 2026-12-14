@@ -4,7 +4,8 @@ import os
 /// The app's typed side of `HaloLLMServiceXPC` (add-llm-service D3, D9). Errors from a reply are thrown as the
 /// service's `LLMServiceError`. An interruption during a call ends it as cancelled: `generate` returns finish
 /// `.cancelled`, and other calls throw `LLMServiceError.cancelled`, so a service that exits never leaves the app
-/// waiting.
+/// waiting. With peer signing on, a connection first answers a ping before its first call; a connection that never
+/// answered was refused or never launched, so that call throws the content-free `connectionFailed` instead.
 ///
 /// The dictation guard never launches the service: `setGuard(held:)` only stores the state unless a connection
 /// opened for another call is live. Every new connection sends the stored state as its first message, and while
@@ -16,22 +17,62 @@ public actor LLMServiceClient {
     /// The heartbeat period while the guard is held (D9). The service releases after 45 s without a message.
     public static let heartbeatInterval: Duration = .seconds(20)
 
-    private let endpoint: NSXPCListenerEndpoint?
+    private let destination: XPCConnection.Destination
+    private let peerSigning: PeerSigningPolicy.Configuration
+    /// Whether transport errors are content-free and refusal is told apart from the service exiting.
+    private let authenticated: Bool
     private let sleep: Sleep
-    private var connection: NSXPCConnection?
+    private var transport: XPCConnection.Transport?
+    private var connection: NSXPCConnection? { transport?.connection }
+    #if !HALO_DISTRIBUTION
+        var connectionIdentity: UUID? { transport?.id }
+    #endif
+    /// The last connection whose peer replied. A failure on it is the running service exiting (`cancelled`).
+    private var answeredTransportID: UUID?
+    /// Generations not sent yet, because their connection has not answered; true once cancelled.
+    private var waitingGenerations: [UUID: Bool] = [:]
     private var guardHeld = false
     private var guardSequence: UInt64 = 0
     private var heartbeat: Task<Void, Never>?
 
     /// The language model service embedded in the running app.
-    public static func embedded() -> LLMServiceClient {
-        LLMServiceClient(endpoint: nil)
+    public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> LLMServiceClient {
+        LLMServiceClient(
+            destination: .embedded, sleep: { try await Task.sleep(for: $0) }, peerSigning: peerSigning,
+            authenticated: PeerSigningPolicy.authenticates(peerSigning))
     }
 
-    /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
-    public init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep = { try await Task.sleep(for: $0) }) {
-        self.endpoint = endpoint
+    #if !HALO_DISTRIBUTION
+        public static func embedded() -> LLMServiceClient { embedded(peerSigning: nil) }
+
+        /// A client for an explicit listener endpoint (tests use `NSXPCListener.anonymous()`).
+        public init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep = { try await Task.sleep(for: $0) }) {
+            self.init(endpoint: endpoint, sleep: sleep, peerSigning: nil)
+        }
+
+        init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy?) {
+            self.init(
+                destination: .init(testEndpoint: endpoint), sleep: sleep, peerSigning: peerSigning,
+                authenticated: PeerSigningPolicy.authenticates(peerSigning))
+        }
+
+        /// Tests only: the signed lane's transport handling against an unsigned test listener, which no signing
+        /// requirement admits.
+        init(signedLaneEndpoint endpoint: NSXPCListenerEndpoint) {
+            self.init(
+                destination: .init(testEndpoint: endpoint), sleep: { try await Task.sleep(for: $0) }, peerSigning: nil,
+                authenticated: true)
+        }
+    #endif
+
+    private init(
+        destination: XPCConnection.Destination, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy.Configuration,
+        authenticated: Bool
+    ) {
+        self.destination = destination
         self.sleep = sleep
+        self.peerSigning = peerSigning
+        self.authenticated = authenticated
     }
 
     isolated deinit {
@@ -51,18 +92,26 @@ public actor LLMServiceClient {
         return try await request { service, reply in service.activate(data, withReply: reply) }
     }
 
-    /// Returns finish `.cancelled` when the call is cancelled or the connection drops while it runs.
+    /// Returns finish `.cancelled` on cancellation or when the service exits. With peer signing on, a connection that
+    /// never answered throws `connectionFailed`.
     public func generate(_ generation: LLMRequest) async throws -> LLMResult {
         let data = try generation.jsonData()
         do {
-            return try await request { service, reply in service.generate(data, withReply: reply) }
+            return try await request(generationID: generation.id) { service, reply in
+                service.generate(data, withReply: reply)
+            }
         } catch LLMServiceError.cancelled {
             return .cancelled()
         }
     }
 
-    /// One way, over a live connection only: with no connection nothing is running to cancel.
+    /// One way, over a live connection only: with no connection nothing is running to cancel. The service ignores an
+    /// id it has not received, so a generation still waiting for its connection to answer is cancelled here.
     public func cancel(requestID: UUID) {
+        if waitingGenerations[requestID] != nil {
+            waitingGenerations[requestID] = true
+            return
+        }
         guard let connection else { return }
         Self.proxy(connection)?.cancel(requestID: requestID.uuidString)
     }
@@ -83,7 +132,7 @@ public actor LLMServiceClient {
 
     /// One way. Debug builds of the service run the pressure handler; Release ignores it (D18).
     public func simulatePressure(_ level: LLMPressure) {
-        Self.proxy(activeConnection())?.simulatePressure(level: level.rawValue)
+        Self.proxy(activeTransport().connection)?.simulatePressure(level: level.rawValue)
     }
 
     /// Stores the guard and sends a transition over a live connection only; it never opens one (D9).
@@ -118,12 +167,28 @@ public actor LLMServiceClient {
     }
 
     private func request<Value: Codable & Sendable>(
+        generationID: UUID? = nil,
         _ send: (any HaloLLMServiceXPC, @escaping @Sendable (Data) -> Void) -> Void
     ) async throws -> Value {
         let reply: LLMReply<Value>
+        let active = activeTransport()
         do {
-            reply = try await XPCConnection.call(on: activeConnection(), as: (any HaloLLMServiceXPC).self) {
-                service, finish in
+            if authenticated, answeredTransportID != active.id {
+                // A listener refusal interrupts like a crash, so a connection proves its peer with a ping first;
+                // a later failure on it is the service exiting (add-llm-service D9), not a refusal.
+                if let generationID { waitingGenerations[generationID] = false }
+                defer { if let generationID { waitingGenerations[generationID] = nil } }
+                let _: Bool = try await XPCConnection.call(
+                    on: active.connection, authenticated: true, as: (any HaloLLMServiceXPC).self
+                ) { service, finish in
+                    service.ping { @Sendable _ in finish(.success(true)) }
+                }
+                answeredTransportID = active.id
+                if let generationID, waitingGenerations[generationID] == true { throw LLMServiceError.cancelled }
+            }
+            reply = try await XPCConnection.call(
+                on: active.connection, authenticated: authenticated, as: (any HaloLLMServiceXPC).self
+            ) { service, finish in
                 send(service) { @Sendable data in
                     do {
                         finish(.success(try LLMReply<Value>(jsonData: data)))
@@ -132,7 +197,15 @@ public actor LLMServiceClient {
                     }
                 }
             }
-        } catch ServiceClientError.connectionFailed {
+            answeredTransportID = active.id
+        } catch let error as ServiceClientError {
+            guard case .connectionFailed = error else { throw error }
+            if authenticated {
+                // A rejected peer can fail the call without promptly delivering invalidation.
+                active.connection.invalidate()
+                connectionInvalidated(active.id)
+                if answeredTransportID != active.id { throw error }
+            }
             throw LLMServiceError.cancelled
         }
         switch reply {
@@ -146,31 +219,34 @@ public actor LLMServiceClient {
     }
 
     /// Opens a connection when none is live; its first message is the stored guard state.
-    private func activeConnection() -> NSXPCConnection {
-        if let connection { return connection }
-        let connection = XPCConnection.open(
-            kind: .llm, endpoint: endpoint, interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+    private func activeTransport() -> XPCConnection.Transport {
+        if let transport { return transport }
+        let transport = XPCConnection.open(
+            kind: .llm, destination: destination, peerSigning: peerSigning,
+            interface: NSXPCInterface(with: HaloLLMServiceXPC.self),
+            interruptionHandler: { @Sendable [weak self] id in Task { await self?.connectionInterrupted(id) } },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })
-        self.connection = connection
-        Self.proxy(connection)?.setDictationGuard(held: guardHeld, sequence: guardSequence)
+        self.transport = transport
+        Self.proxy(transport.connection)?.setDictationGuard(held: guardHeld, sequence: guardSequence)
         restartHeartbeat()
-        return connection
+        return transport
     }
 
     /// The service exited (for example under critical pressure). Drop the connection so the next call opens a new
     /// one, which sends the guard first; the relaunched service loads lazily.
-    private func connectionInterrupted() {
+    func connectionInterrupted(_ id: UUID) {
+        guard let transport, transport.id == id else { return }
         HaloLog.xpc.notice("connection interrupted service=llm")
-        connection?.invalidate()
+        connectionInvalidated(id)
+        transport.connection.invalidate()
     }
 
     /// Drops the invalidated connection so the next call reconnects, and stops the heartbeat.
-    private func connectionInvalidated(_ id: ObjectIdentifier) {
-        guard let connection, ObjectIdentifier(connection) == id else { return }
-        self.connection = nil
+    private func connectionInvalidated(_ id: UUID) {
+        guard transport?.id == id else { return }
+        transport = nil
         restartHeartbeat()
     }
 }
