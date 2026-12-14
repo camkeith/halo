@@ -336,9 +336,9 @@ import Testing
         let gone = DictationHistory.key(try await dictate(fixture.store, "delete this", minutesAgo: 5))
         final class Reports { var results: [DictationTrashResult] = [] }
         let reported = Reports()
-        let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber) {
-            reported.results.append($0)
-        }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            movedToTrash: { reported.results.append($0) })
         #expect(fixture.audioFiles().count == 2)
         await model.delete(id: gone)
         #expect(model.state.orderedIDs == [keep])
