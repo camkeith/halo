@@ -6,6 +6,10 @@ import Testing
 
 /// Writing says why after a macOS update, on the notch (add-model-self-test D16, D19).
 @Suite @MainActor struct NotchGettingReadyTests {
+    @MainActor final class Engine {
+        var recompiling = true
+    }
+
     private func write(_ rig: NotchRig) {
         let session = UUID()
         rig.update { $0.state = .listening(.pushToTalk, sessionID: session) }
@@ -27,10 +31,10 @@ import Testing
     }
 
     @Test func nothingIsSaidOnceTheEngineIsReady() {
-        var recompiling = true
-        let rig = NotchRig(gettingReady: { recompiling })
+        let engine = Engine()
+        let rig = NotchRig(gettingReady: { engine.recompiling })
         write(rig)
-        recompiling = false
+        engine.recompiling = false
         rig.host.writingIsSlow()
         #expect(rig.canvas.commits.last?.content.accessibilityValue == "Writing")
         #expect(rig.announcements.texts.isEmpty)
