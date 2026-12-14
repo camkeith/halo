@@ -240,10 +240,16 @@ import Testing
 /// known issue instead of failing, and run in full whenever the window is on the active Space (fix-test-stability).
 @MainActor func withOffSpaceKnownIssue(_ window: NSWindow, _ body: () throws -> Void) {
     let offSpace = !window.isOnActiveSpace
-    withKnownIssue("the window is not on the active Space", isIntermittent: true) {
-        try body()
-    } when: {
-        offSpace
+    // `withKnownIssue` records an error thrown by the body itself; it rethrows only from its precondition, which
+    // cannot throw here, so anything caught is still recorded rather than lost.
+    do {
+        try withKnownIssue("the window is not on the active Space", isIntermittent: true) {
+            try body()
+        } when: {
+            offSpace
+        }
+    } catch {
+        Issue.record(error)
     }
 }
 
