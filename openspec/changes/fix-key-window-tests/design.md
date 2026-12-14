@@ -34,6 +34,8 @@ A regular app's windows open on one of its own Spaces, which is hidden while ano
 
 The class keeps its pending reads without a lock, and only main actor code uses it. Its async method ran off the main actor because a nested type does not inherit its suite's isolation. The other test classes with async methods were checked: each is `Sendable` through its protocol, or on the main actor.
 
+Another compile error came in with `add-release-pipeline`: Xcode 27 rejects a `weak var` that is only initialized and asks for `weak let`, which Xcode 26.0.1 does not accept. The one such variable, in `ShippingRelocationTests`, is now declared first and then assigned, which both accept.
+
 ### D5: The timeline finds its own list
 
 A background view gives `RailViewport` the list's scroll view, which the opening position, paging and Back read. It took the first table as tall as its own frame. On macOS 27.0.1 the canary shows the sidebar's list first: it is as tall, and it touches the timeline's leading edge, so it passed the height check. The timeline then read the sidebar's table, whose row count never matches, and skipped every step that needs its rows. The lookup now takes the scroll view that contains the whole frame. The existing `TimelineRailWindowTests` cover it on both systems.
