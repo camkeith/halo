@@ -53,6 +53,24 @@ import Testing
         #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).kind == .dictation)
     }
 
+    @Test func wordTimesAreOptInAndOlderPayloadsDecode() throws {
+        let legacy = #"{"sessionID":"00000000-0000-0000-0000-000000000003","language":"en","kind":"history"}"#
+        #expect(try SpeechSessionRequest(jsonData: Data(legacy.utf8)).wordTimes == false)
+        let request = SpeechSessionRequest(sessionID: UUID(), language: .en, kind: .history, wordTimes: true)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)
+        #expect(try SpeechSessionRequest(jsonData: request.jsonData()).wordTimes)
+
+        let oldTranscript = try JSONEncoder().encode(Self.transcript)
+        #expect(try JSONDecoder().decode(Transcript.self, from: oldTranscript).words == nil)
+        var timed = Self.transcript
+        timed.words = [
+            TranscriptWord(text: "hello", startMilliseconds: 120, endMilliseconds: 480),
+            TranscriptWord(text: "there", startMilliseconds: 520, endMilliseconds: 900),
+        ]
+        try Self.roundTrip(timed)
+        try Self.roundTrip(TranscriptionOutcome.transcribed(timed))
+    }
+
     @Test func jsonHelpersRoundTrip() throws {
         let request = SpeechSessionRequest(sessionID: UUID(), language: .zh)
         #expect(try SpeechSessionRequest(jsonData: request.jsonData()) == request)

@@ -284,9 +284,17 @@ Plan review 1 (2026-12-13). Each finding was checked against the code on this br
 - Plan review: word click dims the text. Applied: while not playing, a click waits for the double-click interval and only moves the waveform playhead and arms Play; an idle player does not engage (D12); scenario added.
 - Plan review: waveform at meeting scale. Applied: 90th percentile above 1 s per column, max below; silences drop to the 1 pt line (D10); 3 s and 45 minute snapshots in D17 and a 90 minute two-lane entry in B12.
 
+Implementation run 1 (2026-12-13, Part A). No lead answer to open questions 2, 5 and 6 was on the branch or the pull request. The run brief's lead decisions cover question 5 in substance; questions 2 and 6 were decided by the implementing agent under the owner's standing "no questions, reviewers decide" directive and are recorded here for the lead to confirm or reverse at merge. These lines are deliberately not prefixed `- Lead:`, so task A1.1 stays open until the lead confirms.
+
+- Agent, question 5 (D15): proceed with the waveform amendment. The run brief says "the waveform is drawn from the decrypted audio in memory (downsampled peaks ...) with a played/unplayed tint and a smooth playhead", which is exactly the narrowing D15 records (recorded audio only, never the live meter, never gold).
+- Agent, question 2 (D12): keep the 1.5 pt ink underline under the current word only with Increase Contrast on. It appears only when the user asked the system for more contrast, and the no-outline rule targets controls at rest, not text emphasis.
+- Agent, question 6 (Integration): no code consequence in Part A; the wording is narrowed at merge if add-speech-timing lands first.
+- Agent, question 3: the owner's same message asked for clean in-chat components; that is CLEAN CHAT in the Ask changes, not this change.
+
 ## Records
 
-(Filled during implementation: pin rechecks, baselines, measured budgets.)
+- A1.2 (2026-12-13): FluidAudio is `0.18.5` (revision `84f3724a`) in `Packages/HaloML/Package.swift` and `Package.resolved`; `public func buildWordTimings(from:)` and `TokenTiming` are public in that tag's `ASR/Parakeet/AsrTypes.swift`; the Xcode 26.0.1 macOS SDK's Speech module has `SpeechTranscriber.ResultAttributeOption.audioTimeRange`.
+- A2 budgets (debug `swift test`, M4 Max): 2,000 shown tokens with 10 percent edits align in about 4 ms after the ASCII fold fast path (the first version took 75 ms, nearly all in `String.folding`); 10 minutes of samples reduce to peaks in under 10 ms with `vDSP_maxmgv`.
 
 ## Snapshot review
 
