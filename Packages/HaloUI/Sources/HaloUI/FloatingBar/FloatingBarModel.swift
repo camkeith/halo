@@ -68,6 +68,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
     case pausedTooLong
     case interrupted
     case secureField
+    case pasteboardRejected
     case microphoneUnavailable
     case noSpeechEngine
     case transcriptionFailed
@@ -109,6 +110,8 @@ public enum FloatingBarNotice: Equatable, Sendable {
             "Interrupted by sleep. Use Paste Last Transcript."
         case .secureField:
             "Not typed into a password field."
+        case .pasteboardRejected:
+            "Couldn't write to the clipboard. Use Paste Last Transcript."
         case .microphoneUnavailable:
             "Microphone unavailable."
         case .noSpeechEngine:
@@ -207,7 +210,8 @@ public enum FloatingBarNotice: Equatable, Sendable {
             .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
             .info
         case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed, .modelDamaged: .problem
-        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .teachHaloLocked: .attention
+        case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .pasteboardRejected, .teachHaloLocked:
+            .attention
         }
     }
 }
