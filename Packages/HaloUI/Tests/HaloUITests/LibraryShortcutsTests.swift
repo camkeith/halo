@@ -54,9 +54,14 @@ import Testing
             global.map(\.chord) == [
                 KeyChord(KeyChord.space, [.control, .shift]), KeyChord("v", [.control, .command]),
                 KeyChord("c", [.control, .command]), KeyChord("r", [.option, .command]),
+                KeyChord("n", [.control, .shift, .command]), KeyChord("h", [.control, .shift, .command]),
             ])
-        #expect(global.map(\.owner) == ["add-dictation", "add-dictation", "add-dictation", "add-meeting-capture"])
-        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R"])
+        #expect(
+            global.map(\.owner) == [
+                "add-dictation", "add-dictation", "add-dictation", "add-meeting-capture", "improve-notch-island",
+                "improve-notch-island",
+            ])
+        #expect(global.map(\.chord.display) == ["⌃⇧Space", "⌃⌘V", "⌃⌘C", "⌥⌘R", "⌃⇧⌘N", "⌃⇧⌘H"])
         #expect(global.map(\.meaning)[1] == "Paste Last Transcript")
     }
 

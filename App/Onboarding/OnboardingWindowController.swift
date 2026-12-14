@@ -21,15 +21,15 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
     private static func makeWindow(rootView: some View) -> NSWindow {
         let size = NSSize(width: HaloTokens.Onboarding.windowWidth, height: HaloTokens.Onboarding.windowHeight)
-        let hosting = NSHostingController(rootView: rootView)
-        // The window keeps its token size: SwiftUI's own sizes would resize it.
-        hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        let hosting = NSHostingController(rootView: window.contentWithToast(rootView))
+        // The window keeps its token size: SwiftUI's own sizes would resize it.
+        hosting.sizingOptions = []
         window.contentViewController = hosting
         window.title = "Set Up Halo"
         window.identifier = identifier

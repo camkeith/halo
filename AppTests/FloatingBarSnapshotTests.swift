@@ -11,7 +11,7 @@
         )
         func longNoticeCopyIsVisible(appearance: String) async throws {
             let dark = appearance == "dark"
-            let window = FloatingBarFixtures.window(.personal(.copiedInstead(appName: "Quarterly Planning Notes")))
+            let window = FloatingBarFixtures.window(.noticeD5Word)
             defer { WindowSnapshot.dismiss(window) }
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.center()

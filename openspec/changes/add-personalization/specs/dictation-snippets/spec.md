@@ -17,6 +17,17 @@ Halo SHALL store each snippet in the encrypted library with a trigger of 1 to 60
 - **WHEN** the user saves the triggers "住所" and "署名"
 - **THEN** both are stored as separate snippets
 
+### Requirement: Triggers are spoken words, not typed shortcuts
+A snippet trigger SHALL NOT start with punctuation or end with punctuation other than `.`, `!`, `?` or `,`, because Halo hears words, not punctuation, and such a trigger would expand the bare word in ordinary speech. The snippet editor SHALL refuse it, an import SHALL skip it as a typed shortcut and count it, and snippets already stored SHALL be kept.
+
+#### Scenario: Typed shortcut in the editor
+- **WHEN** the user types the trigger ";email" in the snippet sheet
+- **THEN** the sheet says "A trigger can't start or end with punctuation. Halo hears words, not punctuation." and Save is disabled
+
+#### Scenario: Typed shortcuts in Text Replacements
+- **WHEN** the user imports Text Replacements with the shortcuts ";email" and "omw"
+- **THEN** the sheet offers one snippet, "omw", and says 1 is a typed shortcut that starts or ends with punctuation, which Halo would expand in ordinary speech
+
 ### Requirement: Triggers match whole phrases, longest first
 A trigger SHALL match when its words equal the text's words case-insensitively by the snippet key and neither side of the match touches a letter or digit. For a trigger written in a script without spaces between words, a script change, punctuation, whitespace or the text's edge SHALL count as a boundary. When triggers overlap, the longest SHALL win.
 

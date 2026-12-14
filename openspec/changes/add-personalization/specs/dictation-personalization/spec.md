@@ -245,6 +245,10 @@ With Learn from my corrections on, saving a corrected dictation in Dictations SH
 - **WHEN** the user corrects "Shivon" to "Siobhan" in a dictation and saves
 - **THEN** "Siobhan" is a learned entry with the learned alias "Shivon", and the detail says "Halo will write “Siobhan” for “Shivon”." with Undo
 
+#### Scenario: A capital that starts a sentence is grammar
+- **WHEN** the user capitalizes only the first word of a sentence, such as "so" to "So" at the start or after a period, or lowercases a common word, and saves
+- **THEN** the corrected text is kept and nothing is learned; an accent or spacing fix such as "cafe" to "café" or "note book" to "notebook" is still learned
+
 #### Scenario: A rewrite is not a correction
 - **WHEN** the user replaces most of a dictation's words and saves
 - **THEN** the corrected text is kept and nothing is learned

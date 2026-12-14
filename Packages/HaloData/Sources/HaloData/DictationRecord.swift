@@ -42,12 +42,14 @@ public struct DictationSummary: Equatable, Sendable {
     public let aiEditUndone: Bool
     /// True when the dictation has corrected text, which Undo AI Edit does not change (add-personalization D23).
     public let corrected: Bool
+    /// The full saved text has content that Copy can write.
+    public let hasCopyText: Bool
 
     public init(
         id: String, createdAt: Date, preview: String, appName: String?, audioMilliseconds: Int?,
         state: DictationState, outcome: DictationOutcomeCode?, recovered: Bool, shownEqualsRaw: Bool,
         language: String? = nil, engine: String? = nil, hasAudio: Bool = false, cleanedDiffers: Bool = false,
-        aiEditUndone: Bool = false, corrected: Bool = false
+        aiEditUndone: Bool = false, corrected: Bool = false, hasCopyText: Bool = true
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -64,6 +66,7 @@ public struct DictationSummary: Equatable, Sendable {
         self.cleanedDiffers = cleanedDiffers
         self.aiEditUndone = aiEditUndone
         self.corrected = corrected
+        self.hasCopyText = hasCopyText
     }
 }
 
