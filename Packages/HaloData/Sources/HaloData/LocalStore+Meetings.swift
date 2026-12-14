@@ -87,8 +87,20 @@ extension LocalStore {
                 try await self.salvageTrack(recordingID: recordingID, relativePath: relativePath)
                 return
             }
-            try await self.durableWrite { db in
-                try Self.storeEnd(db, end)
+            do {
+                try await self.durableWrite { db in
+                    try Self.storeEnd(db, end)
+                }
+            } catch let commitError {
+                // The file is in `Audio/` but the row still names `Staging/` with no frame count: repair the row
+                // from the file now, so the final pass has the track. If that fails too, recovery keeps it later.
+                guard case .audio(let recordingID, _, _, let relativePath, _) = end else { throw commitError }
+                do {
+                    try await self.salvageTrack(recordingID: recordingID, relativePath: relativePath)
+                } catch {
+                    throw commitError
+                }
+                return
             }
             try await self.settleNoAudio(end)
         }
@@ -693,7 +705,11 @@ extension LocalStore {
     /// recording; a corrupt one stays as it is with no frame count.
     private func recoverTrack(_ track: InterruptedTrack, audioKey: Data) async throws {
         let recordingID = track.recordingID
-        guard let url = try? fileURL(track.relativePath), fileManager.fileExists(atPath: url.path) else {
+        let finished = "Audio/\(recordingID).haloaudio"
+        // A finish (or an earlier recovery) that moved the file but whose commit failed or was cut off leaves the
+        // row naming `Staging/` while the file is already in `Audio/`.
+        let path = recordingFileExists(track.relativePath) ? track.relativePath : finished
+        guard let url = try? fileURL(path), fileManager.fileExists(atPath: url.path) else {
             try await shred(pathsSQL: "SELECT relative_path FROM recording WHERE id = ?", arguments: [recordingID]) {
                 db in
                 try db.execute(sql: "DELETE FROM recording WHERE id = ?", arguments: [recordingID])
@@ -720,8 +736,7 @@ extension LocalStore {
         try truncate(url, to: frames.validLength)
         try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
         try setMode(0o600, at: url)
-        let finished = "Audio/\(recordingID).haloaudio"
-        if track.relativePath != finished {
+        if path != finished {
             do {
                 try fileManager.moveItem(at: url, to: try fileURL(finished))
             } catch {

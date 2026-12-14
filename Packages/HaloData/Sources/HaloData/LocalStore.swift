@@ -1603,7 +1603,7 @@ public actor LocalStore {
         }
     }
 
-    private func recordingFileExists(_ relative: String) -> Bool {
+    func recordingFileExists(_ relative: String) -> Bool {
         guard let url = try? fileURL(relative) else { return false }
         return fileManager.fileExists(atPath: url.path)
     }

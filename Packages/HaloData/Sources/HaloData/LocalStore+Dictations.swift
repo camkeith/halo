@@ -883,9 +883,15 @@ extension LocalStore {
     private func recoverJournal(_ item: InterruptedJournal, audioKey: Data, recovered: Bool = true) async throws
         -> Bool
     {
-        guard let recordingID = item.recordingID, let path = item.relativePath, let wrapped = item.wrappedKey,
-            let url = try? fileURL(path), fileManager.fileExists(atPath: url.path)
-        else {
+        guard let recordingID = item.recordingID, let stored = item.relativePath, let wrapped = item.wrappedKey else {
+            try await deleteDictationNow(id: item.dictationID)
+            return false
+        }
+        let finished = "Audio/\(recordingID).haloaudio"
+        // A finish that moved the file but whose commit failed or was cut off leaves the row naming `Staging/`
+        // while the file is already in `Audio/`.
+        let path = recordingFileExists(stored) ? stored : finished
+        guard let url = try? fileURL(path), fileManager.fileExists(atPath: url.path) else {
             try await deleteDictationNow(id: item.dictationID)
             return false
         }
@@ -914,8 +920,6 @@ extension LocalStore {
         // Protect before the move, so the move is the last file step before the commit.
         try protect(url, complete: Self.canApplyClassA, excludeBackup: false)
         try setMode(0o600, at: url)
-        let finished = "Audio/\(recordingID).haloaudio"
-        // A crash after the finish moved the file but before its commit leaves it in `Audio/` already.
         if path != finished {
             do {
                 try fileManager.moveItem(at: url, to: try fileURL(finished))
