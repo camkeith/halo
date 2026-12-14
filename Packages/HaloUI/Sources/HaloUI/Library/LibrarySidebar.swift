@@ -14,6 +14,7 @@ struct LibrarySidebar: View {
         List(selection: selection) {
             ForEach(state.registry.visibleSections(in: .primary), id: \.self) { section in
                 Label(section.title, systemImage: section.systemImage)
+                    .sidebarHover(selected: state.destination == .section(section))
                     .help(help(for: section))
                     .tag(LibraryDestination.section(section))
             }
@@ -27,6 +28,7 @@ struct LibrarySidebar: View {
                             title: LibrarySection.trash.title, systemImage: LibrarySection.trash.systemImage,
                             count: state.trash.count
                         )
+                        .sidebarHover(selected: state.destination == .section(.trash))
                         .tag(LibraryDestination.section(.trash))
                     }
                 }
@@ -54,6 +56,7 @@ struct LibrarySidebar: View {
             }
         } label: {
             SidebarRow(title: LibrarySection.folders.title, systemImage: LibrarySection.folders.systemImage, count: nil)
+                .sidebarHover(selected: state.destination == .section(.folders))
                 .contextMenu {
                     Button("New Folder…") { state.sheet = .newFolder(parentID: nil) }
                 }
@@ -68,6 +71,7 @@ struct LibrarySidebar: View {
             }
         } label: {
             SidebarRow(title: LibrarySection.tags.title, systemImage: LibrarySection.tags.systemImage, count: nil)
+                .sidebarHover(selected: state.destination == .section(.tags))
         }
         .tag(LibraryDestination.section(.tags))
     }
@@ -126,6 +130,7 @@ private struct FolderRow: View {
 
     private var row: some View {
         SidebarRow(title: folder.name, systemImage: "folder", count: folder.noteCount)
+            .sidebarHover(selected: state.destination == .folder(folder.id))
             .tag(LibraryDestination.folder(folder.id))
             .contextMenu {
                 Button("New Folder…") { state.sheet = .newFolder(parentID: folder.id) }
@@ -167,6 +172,7 @@ private struct TagRow: View {
 
     private var row: some View {
         SidebarRow(title: node.name, systemImage: "number", count: node.noteCount)
+            .sidebarHover(selected: state.destination == .tag(node.path))
             .tag(LibraryDestination.tag(node.path))
             .contextMenu {
                 if let id = node.tagID {
@@ -182,6 +188,48 @@ private struct TagRow: View {
                 return true
             }
     }
+}
+
+/// The sidebar rows' hover (owner rule HOVER STATES, QA round 1 F6): the source list draws no hover of its own, so an
+/// unselected row shows half the sidebar selection fill in the selection's shape, one quiet step below it. It fades
+/// in over `wind` and out over the slightly slower `quick`; Reduce Motion makes it instant. A selected row shows only
+/// its selection.
+enum SidebarHover {
+    static func fillVisible(hovering: Bool, selected: Bool) -> Bool { hovering && !selected }
+
+    static func animation(entering: Bool, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .easeOut(duration: entering ? HaloTokens.Motion.wind : HaloTokens.Motion.quick)
+    }
+}
+
+private struct SidebarHoverModifier: ViewModifier {
+    let selected: Bool
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                // The source list's selection shape: 6 pt past the row's content on each side and the full 32 pt row.
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.lg, style: .continuous)
+                    .fill(HaloTokens.Color.sidebarSelection.color.opacity(0.5))
+                    .padding(.horizontal, -(HaloTokens.Spacing.sm - HaloTokens.Spacing.xxs))
+                    .padding(.vertical, -HaloTokens.Spacing.sm)
+                    .opacity(SidebarHover.fillVisible(hovering: hovering, selected: selected) ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .onHover { inside in
+                withAnimation(SidebarHover.animation(entering: inside, reduceMotion: reduceMotion)) {
+                    hovering = inside
+                }
+            }
+    }
+}
+
+extension View {
+    fileprivate func sidebarHover(selected: Bool) -> some View { modifier(SidebarHoverModifier(selected: selected)) }
 }
 
 /// Rows drag their `<kind>:<id>`; only notes can be filed or tagged.

@@ -371,7 +371,8 @@ xcrun() { cp "$LATENCY_TEST_LAUNCHER" "$6"; }
                     if process.poll() is None:
                         process.send_signal(signal.SIGTERM)
                 try:
-                    stdout, stderr = process.communicate(timeout=4)
+                    # A hang guard only: a case finishes in well under a second, but a loaded self-hosted Mac can stall it for seconds.
+                    stdout, stderr = process.communicate(timeout=30)
                 except subprocess.TimeoutExpired:
                     process.kill()
                     stdout, stderr = process.communicate()

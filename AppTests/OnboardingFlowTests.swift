@@ -10,26 +10,28 @@ import Testing
     @Test func accessibilityWithFullScope() {
         #expect(
             OnboardingFlow.steps(regime: .accessibility, scope: .full, skipped: [])
-                == [.welcome, .microphone, .typing, .tryIt, .anywhere, .complete])
+                == [.welcome, .microphone, .typing, .tryIt, .shortcuts, .anywhere, .complete])
     }
 
     @Test func accessibilityWithTypingSkippedAddsHotkeyBeforeTryIt() {
         #expect(
             OnboardingFlow.steps(regime: .accessibility, scope: .notGranted, skipped: [.typing])
-                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .anywhere, .complete])
+                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere, .complete])
         #expect(
             OnboardingFlow.steps(regime: .accessibility, scope: .full, skipped: [.typing])
-                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .anywhere, .complete])
+                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere, .complete])
     }
 
     @Test func deviceControlNotGrantedKeepsHotkey() {
         #expect(
             OnboardingFlow.steps(regime: .deviceControl, scope: .notGranted, skipped: [])
-                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .anywhere, .complete])
+                == [.welcome, .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere, .complete])
     }
 
     @Test func protectionOverrideAlwaysAsksInputMonitoringFirst() {
-        let expected: [OnboardingStep] = [.welcome, .microphone, .hotkey, .typing, .tryIt, .anywhere, .complete]
+        let expected: [OnboardingStep] = [
+            .welcome, .microphone, .hotkey, .typing, .tryIt, .shortcuts, .anywhere, .complete,
+        ]
         for scope in ControlScope.allCases {
             for skipped: Set<OnboardingStep> in [[], [.typing], [.hotkey], [.microphone, .typing, .hotkey]] {
                 #expect(OnboardingFlow.steps(regime: .protectionOverride, scope: scope, skipped: skipped) == expected)
@@ -37,20 +39,31 @@ import Testing
         }
     }
 
-    /// Any app follows Try it and precedes Complete on every regime and skip combination (add-dictation D12).
-    @Test func anywhereSitsBetweenTryItAndCompleteEverywhere() {
+    /// Shortcuts follows Try it, and Any app follows Shortcuts and precedes Complete, on every regime and skip
+    /// combination (add-dictation D12, add-onboarding-shortcuts D1).
+    @Test func shortcutsAndAnywhereSitBetweenTryItAndCompleteEverywhere() {
         let skips: [Set<OnboardingStep>] = [
-            [], [.typing], [.hotkey], [.microphone], [.tryIt], [.anywhere], [.typing, .hotkey],
-            [.microphone, .typing, .hotkey, .tryIt, .anywhere],
+            [], [.typing], [.hotkey], [.microphone], [.tryIt], [.shortcuts], [.anywhere], [.typing, .hotkey],
+            [.microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere],
         ]
         for regime in [PermissionRegime.accessibility, .deviceControl, .protectionOverride] {
             for scope in ControlScope.allCases {
                 for skipped in skips {
                     let steps = OnboardingFlow.steps(regime: regime, scope: scope, skipped: skipped)
-                    #expect(steps.suffix(3) == [.tryIt, .anywhere, .complete], "\(regime) \(scope) \(skipped)")
+                    #expect(
+                        steps.suffix(4) == [.tryIt, .shortcuts, .anywhere, .complete], "\(regime) \(scope) \(skipped)")
                     #expect(steps.filter { $0 == .anywhere }.count == 1)
+                    #expect(steps.filter { $0 == .shortcuts }.count == 1)
                 }
             }
+        }
+    }
+
+    @Test func savedShortcutsRoutesToIt() {
+        withSuite { progress in
+            progress.step = .shortcuts
+            #expect(LaunchRoute.decide(progress: progress).route == .onboarding(.shortcuts))
+            #expect(progress.defaults.string(forKey: "onboarding.step") == "shortcuts")
         }
     }
 

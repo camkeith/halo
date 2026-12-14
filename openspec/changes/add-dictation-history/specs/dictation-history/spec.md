@@ -193,6 +193,10 @@ The Dictations section SHALL show a real state for every condition, with no plac
 - **THEN** it names Control and Option only while Globe has another action, the fallback chord is enabled and VoiceOver is off, and otherwise names Fn
 - **AND** selecting Right Option or Right Command always shows the selected key's name.
 
+#### Scenario: The explicitly selected chord is used by VoiceOver
+- **WHEN** the empty Dictations section is open, Control and Option is the selected dictation key, and VoiceOver is on
+- **THEN** the section explains that VoiceOver uses the chord, keeps the retention description, and offers Open Dictation Settings to choose another key.
+
 #### Scenario: VoiceOver changes while Dictations is open
 - **WHEN** VoiceOver is turned on or off while the empty Dictations section is open
 - **THEN** the hint updates in place using the new VoiceOver state.
@@ -207,7 +211,7 @@ The Dictations section SHALL show a real state for every condition, with no plac
 
 #### Scenario: Library locked
 - **WHEN** the encrypted library cannot be opened
-- **THEN** the section shows "The library is locked." with "Open Diagnostics"
+- **THEN** the section shows "Couldn't open your library" with "Try Again", which opens the library again (QA RES-1), or "Your Mac is out of space" with "Try Again" when the library's disk is nearly full (QA RES-3)
 
 #### Scenario: Hostable
 - **WHEN** the library window hosts the list view as the Dictations section root and the detail view as a pushed dictation

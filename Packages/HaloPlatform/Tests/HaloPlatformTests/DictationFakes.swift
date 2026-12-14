@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
@@ -473,6 +474,8 @@ final class SignalLog {
 final class DictationRig {
     static let notes = FrontmostApp(pid: 501, bundleID: "com.apple.Notes", name: "Notes", bundleURL: nil)
     static let mail = FrontmostApp(pid: 502, bundleID: "com.apple.mail", name: "Mail", bundleURL: nil)
+    /// Halo itself, whose text views take the words on the main actor (`OwnWindowText`).
+    static let halo = FrontmostApp(pid: 500, bundleID: "io.github.camkeith.halo", name: "Halo", bundleURL: nil)
     static let pauseChord = SessionHotkey(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | shiftKey))
     static let builtIn = InputDevice(name: "MacBook Pro Microphone", uid: "BuiltIn", transport: .builtIn)
     static let usb = InputDevice(name: "Desk Mic", uid: "USB-1", transport: .wired)
@@ -506,6 +509,8 @@ final class DictationRig {
     var trusted = true
     var microphoneAccess = MicrophoneAccess.granted
     var frontmost: FrontmostApp? = DictationRig.notes
+    /// Halo's focused text view while `frontmost` is `halo`.
+    var ownTextView: NSTextView?
     var active = false
     /// Key events the controller has handled (it asks whether Halo is active once per event).
     private(set) var handledEvents = 0
@@ -527,7 +532,8 @@ final class DictationRig {
             accessibility: ax, pasteboard: pasteboard, snapshotter: snapshotter,
             poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
-            osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))
+            osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
+            ownWindow: OwnWindowText(pid: Self.halo.pid) { [weak self] in self?.ownTextView })
         controller = DictationController(
             .init(
                 source: source,
@@ -595,6 +601,22 @@ final class DictationRig {
     func fnUp() { key(down: false, code: 63, bits: .maskSecondaryFn) }
     func rightCommandDown() {
         key(down: true, code: 54, bits: CGEventFlags(rawValue: 0x10 | CGEventFlags.maskCommand.rawValue))
+    }
+
+    /// Left Control and left Option with their device bits.
+    private static let controlBits = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x1)
+    private static let optionBits = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x20)
+
+    /// Left Control, then left Option.
+    func controlOptionDown() {
+        key(down: true, code: CGKeyCode(kVK_Control), bits: Self.controlBits)
+        key(down: true, code: CGKeyCode(kVK_Option), bits: Self.optionBits)
+    }
+
+    /// Option released first, then Control.
+    func controlOptionUp() {
+        key(down: false, code: CGKeyCode(kVK_Option), bits: Self.optionBits)
+        key(down: false, code: CGKeyCode(kVK_Control), bits: Self.controlBits)
     }
 
     func otherKey(_ code: CGKeyCode = CGKeyCode(kVK_LeftArrow)) {

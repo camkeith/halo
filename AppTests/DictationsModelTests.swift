@@ -48,7 +48,8 @@ import Testing
         history: DictationHistory? = nil, player: DictationPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
-        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
+        copyClock: any Clock<Duration> = ContinuousClock(),
+        chord: @escaping @MainActor (Bool) -> String? = { _ in "Fn" }
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -99,6 +100,32 @@ import Testing
             self.checker = checker
             await store.rebuild()
         }
+    }
+
+    /// QA RES-1, RES-3: with the library closed, Dictations offers the library's Try Again (never a dead end) and
+    /// names a full disk.
+    @Test func aClosedLibraryOffersTryAgain() async throws {
+        final class Calls {
+            var tryAgain = 0
+            var outOfSpace = false
+        }
+        let calls = Calls()
+        let model = DictationsModel(
+            retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { Self.status }),
+            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
+            settings: temporaryHistorySettings(),
+            environment: DictationsModel.Environment(
+                tryAgain: { calls.tryAgain += 1 }, libraryOutOfSpace: { calls.outOfSpace }, clock: { Self.clock }),
+            cleanup: nil)
+        await model.attach(nil)
+        #expect(model.state(voiceOverRunning: false).emptyKind == .libraryLocked)
+        #expect(model.state(voiceOverRunning: false).emptyKind.action == .tryAgain)
+        model.actions.tryAgain()
+        #expect(calls.tryAgain == 1)
+
+        calls.outOfSpace = true
+        #expect(model.state(voiceOverRunning: false).emptyKind == .libraryOutOfSpace)
     }
 
     /// An interrupted-style dictation with one second of audio and no text yet.
@@ -517,6 +544,29 @@ import Testing
         #expect(await model.deleteAll() == false)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func emptyStateNamesTheInstructedKeyWithAnActingGlobe(fallback: Bool, voiceOverRunning: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let name = "DictationsModelTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = DictationSettings(defaults: defaults, globe: { .emojiAndSymbols })
+        settings.key = .fn
+        settings.controlOption = fallback
+
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: settings.key, globeFree: false, controlOption: settings.controlOption,
+                    voiceOverRunning: voiceOverRunning)
+            })
+        let expected = fallback && !voiceOverRunning ? "Control and Option" : "Fn"
+        let sentence = try #require(model.state(voiceOverRunning: voiceOverRunning).emptyKind.sentence)
+        #expect(sentence.hasPrefix("Hold \(expected) in any app and speak."))
+    }
+
     // MARK: Replacements, corrections and learning (add-personalization tasks 9.1 to 9.3)
 
     static let shivon = StoredReplacement(
@@ -863,7 +913,7 @@ import Testing
 
     @Test(arguments: [false, true], [false, true])
     func emptyStateNamesAnAvailableDictationKey(controlOption: Bool, voiceOverRunning: Bool) {
-        func hint(_ key: DictationKey, globeFree: Bool) -> String {
+        func hint(_ key: DictationKey, globeFree: Bool) -> String? {
             DictationsModel.chordName(
                 key: key, globeFree: globeFree, controlOption: controlOption, voiceOverRunning: voiceOverRunning)
         }
@@ -874,7 +924,30 @@ import Testing
         for globeFree in [false, true] {
             #expect(hint(.rightOption, globeFree: globeFree) == "Right Option")
             #expect(hint(.rightCommand, globeFree: globeFree) == "Right Command")
+            #expect(hint(.controlOption, globeFree: globeFree) == (voiceOverRunning ? nil : "Control and Option"))
         }
+    }
+
+    @Test func emptyHintOffersDictationSettingsWhenVoiceOverUsesTheSelectedChord() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let model = await makeModel(
+            fixture.store, speech: ScriptedSpeech([]).transcriber,
+            chord: { voiceOverRunning in
+                DictationsModel.chordName(
+                    key: .controlOption, globeFree: true, controlOption: true, voiceOverRunning: voiceOverRunning)
+            })
+
+        let ready = model.state(voiceOverRunning: false).emptyKind
+        #expect(ready.sentence?.hasPrefix("Hold Control and Option in any app and speak.") == true)
+        #expect(ready.action == .openPrivacySettings)
+        let conflict = model.state(voiceOverRunning: true).emptyKind
+        #expect(
+            conflict.sentence
+                == "VoiceOver uses Control and Option. Choose another dictation key in Settings. Each dictation is kept here, encrypted, for 30 days."
+        )
+        #expect(conflict.action == .openDictationSettings)
+        #expect(model.state(voiceOverRunning: false).emptyKind == ready)
     }
 
     @Test func emptyHintUpdatesForVoiceOverWithoutReloadingTheLibrary() async throws {

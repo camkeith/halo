@@ -50,7 +50,7 @@ public struct DialView: View {
                 .lineLimit(2)
                 .frame(height: 40, alignment: .topLeading)
         } else {
-            Text("Hold \(model.chord) to dictate")
+            Text(model.dictationInstruction)
                 .haloTextStyle(HaloTokens.Typography.readingHuman)
                 .foregroundStyle(HaloTokens.Color.ink2.color)
                 .frame(height: 40, alignment: .topLeading)
@@ -68,7 +68,8 @@ public struct DialView: View {
 
     private func button(_ control: DialControl) -> some View {
         let hovered = model.hoveredID == control.id
-        return Button(control.help) { onAction(control.id) }
+        let title = control.id == "dictate" && model.chord == nil ? "Start dictation" : control.help
+        return Button(title) { onAction(control.id) }
             .buttonStyle(.plain)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle((hovered && !control.labelled ? HaloTokens.Color.ink : HaloTokens.Color.ink2).color)
