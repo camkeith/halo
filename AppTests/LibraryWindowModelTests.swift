@@ -329,9 +329,15 @@ import Testing
         var announcements: [String] = []
         model.announce = { announcements.append($0) }
         await model.storeOpened()
-        let timeline = model.state.timelineDays.flatMap(\.rows)
-        #expect(Set(timeline.map(\.itemID)) == [legacy, audio, text, second])
-        #expect(timeline.filter(\.hasCopyText).map(\.itemID) == [text, second])
+        // The Timeline rail draws oldest first (improve-timeline D2); its rows take Copy from the snapshot's items.
+        let timeline = model.state.timelineRail.rowIDs.compactMap(LibraryWindowState.route(rowID:)).compactMap {
+            route -> String? in
+            guard case .item(.dictation, let id) = route else { return nil }
+            return id
+        }
+        #expect(Set(timeline) == [legacy, audio, text, second])
+        let copyable = Set(model.state.snapshot.dictations.filter(\.hasCopyText).map(\.id))
+        #expect(timeline.filter(copyable.contains) == [second, text])
         #expect(model.state.listRows.filter(\.hasCopyText).map(\.itemID) == [text, second])
 
         let textRow = LibraryWindowState.rowID(.dictation, text)
