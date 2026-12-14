@@ -78,7 +78,7 @@ Loading a note into the editor, styling it in source mode, rendering it in the R
 - **THEN** no row in `property_type` or `note_property` names `salary_bob`
 
 ### Requirement: Templates without code
-Template expansion SHALL support only `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` and `{{time:FORMAT}}`, where FORMAT accepts the tokens `YYYY YY MMMM MMM MM M DD D dddd ddd HH H hh h mm ss A a` and keeps other characters literally. Unknown `{{...}}` text SHALL be inserted unchanged. Expansion SHALL carry the template's taint runs onto the inserted text.
+Template expansion SHALL support only `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` and `{{time:FORMAT}}`. FORMAT accepts the tokens `YYYY YY MMMM MMM MM M DD D dddd ddd HH H hh h mm ss A a` and keeps other characters literally. Unknown `{{...}}` text SHALL be inserted unchanged. Expansion SHALL carry the template's taint runs onto the inserted text.
 
 #### Scenario: Daily template
 - **WHEN** the template `# {{date:dddd, D MMMM YYYY}}` is expanded on 2026-12-07 with the en_US_POSIX locale
@@ -87,6 +87,13 @@ Template expansion SHALL support only `{{title}}`, `{{date}}`, `{{time}}`, `{{da
 #### Scenario: Unknown variable
 - **WHEN** a template contains `{{tp.file.title}}`
 - **THEN** the expansion contains `{{tp.file.title}}` unchanged
+
+### Requirement: Template time follows the Mac's clock
+`{{time}}` SHALL follow the hour cycle of the Mac's locale and 24-hour setting (`h:mm A` or `HH:mm`); an explicit `{{time:FORMAT}}` SHALL be used as written.
+
+#### Scenario: Time in the Mac's hour cycle
+- **WHEN** `{{time}} {{time:HH:mm}}` is expanded at 14:02 with the en_US locale, and again with the en_GB locale
+- **THEN** the results are `2:02 PM 14:02` and `14:02 14:02`
 
 ### Requirement: HTML conversion never fetches
 `HaloNotes.HTMLToMarkdown` SHALL convert pasted HTML to Markdown with its own tokenizer and SHALL NOT use `NSAttributedString` HTML import, WebKit or any network API. Images SHALL become `![alt](src)` text.

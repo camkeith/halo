@@ -47,7 +47,7 @@ import Testing
 
         let inserted = session.view.string.utf16.count - end
         #expect(inserted > 0)
-        #expect(session.view.string.hasSuffix("- 14:02 first\n- 14:02 second\n"))
+        #expect(session.view.string.hasSuffix("- 2:02 PM first\n- 2:02 PM second\n"))
         #expect(session.view.selectedRange() == NSRange(location: end + inserted, length: 0))
     }
 
@@ -86,7 +86,7 @@ import Testing
         #expect(!session.view.isBusy)
         #expect(session.view.isEditable)
         #expect(session.view.string.hasPrefix("Top"))
-        #expect(session.view.string.contains("- 14:02 call the bank"))
+        #expect(session.view.string.contains("- 2:02 PM call the bank"))
         #expect(session.view.string.contains("!?"))
         #expect(session.view.string.contains(" dictated"))
         #expect(session.view.pendingKeyCount == 0)

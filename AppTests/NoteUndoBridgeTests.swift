@@ -58,15 +58,15 @@ import Testing
 
         try await rig.coordinator.appendToToday(text: "call the bank", at: rig.instant)
         try await waitUntil { undo.canUndo }
-        #expect(session.view.string == "Morning\n\n- 14:02 call the bank\n")
+        #expect(session.view.string == "Morning\n\n- 2:02 PM call the bank\n")
         try await Task.sleep(for: .milliseconds(50))
         session.view.setSelectedRange(NSRange(location: 0, length: 0))
         type("ok ", in: session.view)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(session.view.string == "ok Morning\n\n- 14:02 call the bank\n")
+        #expect(session.view.string == "ok Morning\n\n- 2:02 PM call the bank\n")
 
         undo.undo()
-        #expect(session.view.string == "Morning\n\n- 14:02 call the bank\n")
+        #expect(session.view.string == "Morning\n\n- 2:02 PM call the bank\n")
         rig.tick()
         undo.undo()
         try await waitUntil { session.view.string == "Morning" }

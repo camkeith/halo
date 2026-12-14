@@ -12,6 +12,7 @@ import Testing
         var events: [String] = []
         var loads: [URL] = []
         var answer = true
+        var offline = false
     }
 
     private func opener(_ recorder: Recorder) -> LinkOpener {
@@ -70,6 +71,32 @@ import Testing
         await group.load(0)
         #expect(recorder.events == ["load img.example"])
         #expect(group.states == [.loaded])
+    }
+
+    /// Offline in Settings › Privacy stops remote images too: Load and Load All request nothing, ask nothing, and the
+    /// placeholder says why; turning Offline off lets the next click load.
+    @Test func offlineLoadsNothingAndSaysWhy() async {
+        let recorder = Recorder()
+        recorder.offline = true
+        var links = opener(recorder)
+        links.isOffline = { recorder.offline }
+        let text = Self.threeImages + "\n\nPasted: ![](https://d.example/4.png)"
+        let length = (text as NSString).length
+        let plan = ReadingRenderer.plan(
+            ReadingSource(text: text, taint: [EditorTaintRun(start: length - 40, end: length, label: .thirdParty)]))
+        let group = RemoteImageGroup(images: plan.remoteImages, policy: LinkPolicy(opener: links))
+
+        await group.load(0)
+        await group.loadAll()
+        #expect(recorder.events.isEmpty)
+        #expect(group.states == [.offline, .offline, .offline, .offline])
+        #expect(RemoteImageView.line(.offline, host: "a.example") == RemoteImageView.offlineLine)
+        #expect(RemoteImageView.line(.idle, host: "a.example") == "Leaves this Mac: a.example")
+
+        recorder.offline = false
+        await group.load(0)
+        #expect(recorder.events == ["load a.example"])
+        #expect(group.states.first == .loaded)
     }
 
     @Test func loadInPastedTextAsksFirst() async {

@@ -64,7 +64,10 @@ import Testing
         #expect(
             SlashCommand.insertTemplate.edit(replacing: range, atLineStart: true, now: now).command == .insertTemplate)
         #expect(text(.todaysDate) == "2026-12-07")
-        #expect(text(.currentTime) == "09:05")
+        // The Mac's hour cycle (CLOCK TIMES), never a fixed `HH:mm`.
+        #expect(
+            text(.currentTime)
+                == MomentFormat.clockTime(date: now, calendar: .current, locale: .autoupdatingCurrent))
         #expect(text(.heading2, lineStart: false) == "\n## ")
         #expect(
             SlashCommand.allCases.map(\.title) == [

@@ -277,11 +277,12 @@ import HaloUI
         HaloLog.notes.notice("notes rename referrers=\(result.editedIDs.count - 1, privacy: .public)")
     }
 
-    /// Appends `- HH:mm text` to today's note, creating it when needed (D17). Returns the note.
+    /// Appends `- <time> text` to today's note in the Mac's hour cycle ("2:02 PM" or "14:02"), creating it when
+    /// needed (D17). Returns the note.
     @discardableResult
     func appendToToday(text: String, at time: Date) async throws -> String {
         let id = try await dailyNote(for: time)
-        let clock = days.title(time, format: "HH:mm")
+        let clock = MomentFormat.clockTime(date: time, calendar: days.calendar, locale: days.locale)
         try await write("Add to Today", touching: [id]) { store, now in
             guard let note = try await store.noteRecord(id: id) else { throw StoreError.invalidJournal }
             let change = TodayAppend.appending(TodayAppend.line(text: text, time: clock), to: note.body)

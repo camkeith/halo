@@ -18,6 +18,7 @@
             case linkPopover, mentionPopover, tagPopover, headingPopover, blockPopover, slashMenu, formatMenu
             case templates, templateChooser, insertTemplate, today, dictateRest, dictateListening, titleTaken
             case propertyTypeMenu, refusedType, refusedSize, embedSelf, pdfSheet, remoteConfirm, remoteLoadAllConfirm
+            case remoteOffline
             case schemeConfirm, removeHistoryConfirm
         }
 
@@ -111,6 +112,7 @@
             links.openInMail = { _ in }
             links.openOutside = { _ in }
             links.loadImage = { _ in nil }
+            links.isOffline = { [scene] in scene == .remoteOffline }
             context = NoteViewContext(
                 coordinator: coordinator, readingStyle: ReadingStyle(defaults: defaults),
                 paste: NotePasteSupport(settings: settings, attachments: attachments), links: links)
@@ -259,6 +261,13 @@
                 Task { _ = await LinkPolicy(opener: context.links).loadAll(images) }
             case .schemeConfirm:
                 LinkPolicy(opener: context.links).open(URL(filePath: "/Users/Shared/Budget 2027.numbers"))
+            case .remoteOffline:
+                // Load pressed while Offline is on (merge decision M4): the placeholder says why nothing loaded.
+                host.showReading()
+                try await wait { host.editor.documentView === host.editor.readingView }
+                host.editor.readingView.scrollToEndOfDocument(nil)
+                try await wait { host.editor.renderer.remoteImages != nil }
+                await host.editor.renderer.remoteImages?.load(0)
             }
         }
 

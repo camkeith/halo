@@ -519,7 +519,7 @@ struct PDFCardView: View {
 /// Load or Load All; `LinkPolicy` asks first when the image is in text from outside Halo.
 @MainActor @Observable public final class RemoteImageGroup {
     public enum State: Equatable, Sendable {
-        case idle, loading, loaded, failed
+        case idle, loading, loaded, failed, offline
     }
 
     public let images: [RemoteImage]
@@ -544,7 +544,7 @@ struct PDFCardView: View {
     }
 
     public func loadAll() async {
-        let pending = images.indices.filter { states[$0] == .idle || states[$0] == .failed }
+        let pending = images.indices.filter { [.idle, .failed, .offline].contains(states[$0]) }
         guard !pending.isEmpty else { return }
         for index in pending { states[index] = .loading }
         let results = await policy.loadAll(pending.map { images[$0] })
@@ -563,6 +563,8 @@ struct PDFCardView: View {
             onSizeChange[index]?()
         case .failed:
             states[index] = .failed
+        case .offline:
+            states[index] = .offline
         case .declined:
             states[index] = .idle
         }
@@ -585,12 +587,9 @@ struct RemoteImageView: View {
                 .accessibilityLabel("Image from \(image.host)")
         } else {
             HStack(spacing: HaloTokens.Spacing.md) {
-                Text(
-                    group.states[index] == .failed
-                        ? "Couldn't load the image from \(image.host)." : "Leaves this Mac: \(image.host)"
-                )
-                .haloTextStyle(HaloTokens.Typography.callout)
-                .foregroundStyle(HaloTokens.Color.ink2.color)
+                Text(Self.line(group.states[index], host: image.host))
+                    .haloTextStyle(HaloTokens.Typography.callout)
+                    .foregroundStyle(HaloTokens.Color.ink2.color)
                 Spacer(minLength: HaloTokens.Spacing.sm)
                 if group.states[index] == .loading {
                     ProgressView().controlSize(.small)
@@ -612,6 +611,18 @@ struct RemoteImageView: View {
             .accessibilityLabel(Self.placeholderLabel(host: image.host))
         }
     }
+
+    /// The placeholder's line: where the image would come from, or why it did not load.
+    static func line(_ state: RemoteImageGroup.State, host: String) -> String {
+        switch state {
+        case .failed: "Couldn't load the image from \(host)."
+        case .offline: offlineLine
+        default: "Leaves this Mac: \(host)"
+        }
+    }
+
+    /// Offline in Settings › Privacy stops remote images too, so a click says why nothing loaded.
+    static let offlineLine = "Halo is Offline. Turn off Offline in Settings > Privacy to load it."
 
     /// What VoiceOver reads for a placeholder, before its Load image button (task 11.5).
     static let loadTitle = "Load image"

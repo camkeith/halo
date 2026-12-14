@@ -72,7 +72,7 @@ public struct PrivacySettingsViewState: Sendable, Equatable {
     public static let leavesTitle = "Leaves this Mac"
     public static let offlineTitle = "Offline"
     public static let offlineDetail =
-        "Stops model downloads and keeps what was already saved. Downloads paused by Offline resume only when you ask."
+        "Stops model downloads and remote images in notes, and keeps what was already saved. Downloads paused by Offline resume only when you ask."
     public static let leavesDetail =
         "Model downloads. Halo downloads speech, cleanup and word boosting models from huggingface.co when you choose "
         + "Download or Re-download."

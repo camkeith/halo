@@ -260,7 +260,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The note views' context: the window's stack, the library's notes and tags for completion, and the Dictate
     /// item over the live controller (D11, D18).
     private func makeNoteViews(_ coordinator: NotesCoordinator) -> NoteViewContext {
-        let context = NoteViewContext.live(coordinator: coordinator, settings: notesSettings)
+        let context = NoteViewContext.live(coordinator: coordinator, settings: notesSettings) { [weak self] in
+            self?.modelEgressSettings.isOffline ?? false
+        }
         context.openNote = { [weak self] id in self?.libraryModel.state.open(.item(.note, id)) }
         context.isOpenInWindow = { [weak self] id in
             self?.libraryModel.state.path.contains(.item(.note, id)) ?? false

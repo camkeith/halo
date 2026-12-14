@@ -279,6 +279,7 @@
             ("notes-pdf-sheet", { N.window(.pdfSheet) }),
             ("notes-remote-confirm", { N.window(.remoteConfirm) }),
             ("notes-remote-load-all-confirm", { N.window(.remoteLoadAllConfirm) }),
+            ("notes-remote-offline", { N.window(.remoteOffline) }),
             ("notes-scheme-confirm", { N.window(.schemeConfirm) }),
             ("notes-remove-history-confirm", { N.window(.removeHistoryConfirm) }),
             ("notes-quit-saving", { NoteTermination.progressPanel() }),

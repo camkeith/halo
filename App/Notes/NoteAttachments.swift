@@ -453,9 +453,11 @@ private final class CappedLoad: NSObject, URLSessionDataDelegate, @unchecked Sen
 extension LinkOpener {
     /// The live opener (D12): `http`, `https` and `mailto:` open with `NSWorkspace` on a click; every other scheme
     /// opens only after the question `LinkPolicy` asks, shown as a sheet on `window` (or an app-modal alert); remote
-    /// images load through `loader`. The PDF sheet's delegate uses the same opener.
+    /// images load through `loader`, never while `isOffline` (Settings › Privacy). The PDF sheet's delegate uses the
+    /// same opener.
     @MainActor static func live(
-        loader: RemoteImageLoader, window: @escaping @MainActor () -> NSWindow? = { NSApp.keyWindow }
+        loader: RemoteImageLoader, window: @escaping @MainActor () -> NSWindow? = { NSApp.keyWindow },
+        isOffline: @escaping @MainActor () -> Bool = { false }
     ) -> LinkOpener {
         LinkOpener(
             openInBrowser: { NSWorkspace.shared.open($0) },
@@ -471,6 +473,6 @@ extension LinkOpener {
                 }
                 return alert.runModal() == .alertFirstButtonReturn
             },
-            loadImage: { await loader.load($0) })
+            loadImage: { await loader.load($0) }, isOffline: isOffline)
     }
 }

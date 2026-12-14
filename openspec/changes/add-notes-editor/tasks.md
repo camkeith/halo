@@ -248,4 +248,16 @@ Sections 5 and 6 run before task 7.1 and therefore must not read or write librar
 - [x] 20.8 No em dash in any file this change touched, and nothing staged outside the change's paths. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/add-notes-editor && ! git diff --name-only develop... | xargs grep -ln "$(printf '\342\200\224')" 2>/dev/null && echo ok` prints `ok`.
   Done on `061e07226d368cc650836debdee03aff49253778`: `ok`; a byte scan covered all 252 changed paths with zero matches. Only this task ledger was staged.
 
+## 21. Merge with develop (2026-12-13, design.md Merge record and M1 to M6)
+
+- [x] 21.1 Merge `develop` (`23fbcae8`) into this branch (M1), keeping both sides of every conflict. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/w1-notes && git merge-base --is-ancestor 23fbcae8 HEAD && ! git grep -n '^<<<<<<< ' -- . ':!*.sql'` exits 0.
+- [x] 21.2 Renumber the migration to `v7-notes-editor` (bytes and digest unchanged) with the former-name bridge (D23). Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/w1-notes && swift test --package-path Packages/HaloData --filter 'MigrationTests|OpenTests'` passes.
+- [x] 21.3 `NotesWorkGate` on `DictationGuard` (task 17.1). Verify: hosted `NotesWorkGateTests` pass (`make test BUILD_SETTINGS=-only-testing:HaloAppTests/NotesWorkGateTests`).
+- [x] 21.4 Clock times follow the Mac's hour cycle (M3). Verify: `swift test --package-path Packages/HaloNotes --filter TemplateTests` and hosted `TodayDictationTests`, `BusyReloadTests`, `NoteUndoBridgeTests` pass.
+- [x] 21.5 Notes save at least every 10 s (M5). Verify: hosted `NoteSessionTests.continuousTypingCommitsAtLeastEveryTenSeconds` passes.
+- [x] 21.6 Offline stops remote note images (M4), with the `notes-remote-offline` snapshot. Verify: `swift test --package-path Packages/HaloUI --filter RemotePolicyTests` passes.
+- [x] 21.7 ⌘E stays Correct Dictation; Use Selection for Find has no chord (M2), and Settings is 800 pt for ten tabs (M6). Verify: hosted `ShortcutCollisionTests` and `SettingsWindowTests` pass.
+- [ ] 21.8 `make snapshots` on the merged tree, with the changed Settings, notes, bar and island PNGs read in light and dark. Verify: `cd /Users/cameronkeith/.paradev/projects/halo-worktrees/w1-notes && make snapshots && grep -qx 'snapshot done' build/snapshots.log && ! grep -q 'key=false' build/snapshots.log`.
+- [ ] 21.9 Hosted CI (`ci.yml` build-test) is green on the pull request head.
+
 Review reconciliation: D7, D9, D10, D12, D14 and D15 and the matching spec scenarios now describe the already-implemented safeguards for failed saves, edits during a pending save, the first unsaved referrer, stale mention ranges, exact history bytes, bounded file reads, native pasteboard images, tracked attachment insertion and redirect headers. Quit behavior was already documented in D7 and `notes-editor`. Documentation verification is separate from the full 20.4 test plan.

@@ -58,14 +58,17 @@ struct NoteDictation {
 
     /// The live context over `store`'s coordinator: paste and attachments through the coordinator's sessions, links
     /// and remote images through the live opener.
-    static func live(coordinator: NotesCoordinator, settings: NotesSettings) -> NoteViewContext {
+    static func live(
+        coordinator: NotesCoordinator, settings: NotesSettings, isOffline: @escaping @MainActor () -> Bool = { false }
+    ) -> NoteViewContext {
         let attachments = NoteAttachments(store: coordinator.store) { [weak coordinator] view in
             coordinator?.session(for: view)?.noteID
         }
         let paste = NotePasteSupport(settings: settings, attachments: attachments)
         let loader = RemoteImageLoader(configuration: RemoteImageLoader.productionConfiguration())
         return NoteViewContext(
-            coordinator: coordinator, readingStyle: ReadingStyle(), paste: paste, links: .live(loader: loader))
+            coordinator: coordinator, readingStyle: ReadingStyle(), paste: paste,
+            links: .live(loader: loader, isOffline: isOffline))
     }
 
     // MARK: Hosts

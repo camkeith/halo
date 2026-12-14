@@ -19,7 +19,8 @@ import Testing
 
         type("Hello", in: session.view)
         #expect(session.hasPendingEdits)
-        try await waitUntil { rig.clock.sleepers == 1 }
+        // The idle save and the 10 s maximum wait.
+        try await waitUntil { rig.clock.sleepers == 2 }
         rig.clock.advance(by: .seconds(1))
         #expect(try await rig.body(id) == "")
         rig.clock.advance(by: .seconds(1))
@@ -28,6 +29,29 @@ import Testing
         #expect(try await rig.versionCount(id) == before + 1)
         #expect(try await rig.store.noteText(id: id, asOf: rig.instant) == "Hello")
         try await waitUntil { !session.hasPendingEdits }
+    }
+
+    /// Typing with no 2 s pause still commits at least every 10 s (magic audit T4(e)): an edit every 200 ms for 25 s
+    /// is saved at least twice before it stops.
+    @Test func continuousTypingCommitsAtLeastEveryTenSeconds() async throws {
+        let rig = try await NotesRig()
+        defer { rig.close() }
+        let id = try await rig.store.createNote(title: "Draft", at: rig.instant)
+        let session = try await rig.open(id)
+        let before = try await rig.versionCount(id)
+
+        for _ in 0..<125 {
+            type("a", in: session.view)
+            try await waitUntil { rig.clock.sleepers == (session.hasScheduledMaximum ? 2 : 1) }
+            rig.tick(0.2)
+            rig.clock.advance(by: .milliseconds(200))
+        }
+
+        try await waitUntil { try await rig.versionCount(id) >= before + 2 }
+        #expect(session.hasPendingEdits)
+        #expect(try await rig.body(id).count >= 50)
+        await session.flush()
+        #expect(try await rig.body(id) == String(repeating: "a", count: 125))
     }
 
     @Test func typingDuringACommitLandsInTheNextCommit() async throws {

@@ -1,24 +1,32 @@
 import Foundation
+import HaloCore
 import HaloPlatform
 
-/// Background notes work never slows dictation (add-notes-editor D22): the gate is held from each dictation's
-/// `keyDown` until 1 s after its `settled`, overlapping sessions included. P4 work (the backfill, index passes) and
-/// idle saves wait while it is held; blur, close and terminate saves do not consult it. When `add-llm-service`'s
-/// `DictationGuard` is on develop, it replaces this (task 17.1).
+/// Background notes work never slows dictation (add-notes-editor D22): the gate is `add-llm-service`'s
+/// `DictationGuard` (task 17.1), held from each dictation's `keyDown` until 1 s after the last open session's
+/// `settled`, overlapping sessions included. P4 work (the backfill, index passes) and scheduled saves wait while it is
+/// held; blur, close and terminate saves do not consult it. The hold-over is timed on the injected clock, so tests
+/// move it with a test clock.
 @MainActor final class NotesWorkGate {
-    static let releaseDelay = Duration.seconds(1)
+    static let releaseDelay = DictationGuard.holdOver
 
     private let clock: any Clock<Duration>
-    /// Sessions between `keyDown` and their release.
-    private var open: Set<UUID> = []
-    private var releases: [UUID: Task<Void, Never>] = [:]
+    private var guardState = DictationGuard()
+    /// The hold-over after the last open session settled; nil when none is running.
+    private var holdOver: Task<Void, Never>?
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(clock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
     }
 
-    var isHeld: Bool { !open.isEmpty }
+    /// A session is open, or the hold-over after the last one is still running.
+    var isHeld: Bool { hasOpenSession || holdOver != nil }
+
+    /// At its own release time the guard is held only by an open session.
+    private var hasOpenSession: Bool {
+        guardState.isHeld(at: guardState.releaseTime ?? ContinuousClock.now)
+    }
 
     /// Follows the controller's published signals until the stream ends.
     func follow(_ signals: AsyncStream<DictationSignal>) async {
@@ -31,22 +39,26 @@ import HaloPlatform
     }
 
     func keyDown(_ session: UUID) {
-        releases.removeValue(forKey: session)?.cancel()
-        open.insert(session)
+        guardState.keyDown(session: session)
+        holdOver?.cancel()
+        holdOver = nil
     }
 
-    /// Releases the session 1 s after it settled.
+    /// When the last open session settles, the gate opens 1 s later; a settled event without a keyDown changes
+    /// nothing.
     func settled(_ session: UUID) {
-        guard open.contains(session) else { return }
-        releases[session]?.cancel()
+        let before = guardState.releaseTime
+        guardState.settled(session: session, at: ContinuousClock.now)
+        guard let after = guardState.releaseTime, after != before else { return }
+        holdOver?.cancel()
         let clock = self.clock
-        releases[session] = Task { [weak self] in
+        holdOver = Task { [weak self] in
             do {
                 try await clock.sleep(for: Self.releaseDelay)
             } catch {
                 return
             }
-            self?.release(session)
+            self?.endHoldOver()
         }
     }
 
@@ -56,10 +68,9 @@ import HaloPlatform
         await withCheckedContinuation { waiters.append($0) }
     }
 
-    private func release(_ session: UUID) {
-        releases[session] = nil
-        open.remove(session)
-        guard open.isEmpty else { return }
+    private func endHoldOver() {
+        holdOver = nil
+        guard !isHeld else { return }
         let ready = waiters
         waiters = []
         for waiter in ready { waiter.resume() }

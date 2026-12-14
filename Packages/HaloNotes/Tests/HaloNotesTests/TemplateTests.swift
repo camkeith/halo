@@ -60,8 +60,22 @@ import Testing
     }
 
     @Test func defaultDateAndTime() {
-        #expect(expand("{{date}} {{time}}").text == "2026-12-07 14:02")
+        #expect(expand("{{date}} {{time}}").text == "2026-12-07 2:02 PM")
         #expect(expand("{{title}}: {{date}}", title: "Weekly review").text == "Weekly review: 2026-12-07")
+    }
+
+    /// `{{time}}` follows the hour cycle the Mac's locale prefers (CLOCK TIMES); an explicit format stays literal,
+    /// so an Obsidian template with `{{time:HH:mm}}` keeps its 24-hour clock.
+    @Test(arguments: [
+        ("en_US", "2:02 PM"), ("en_US_POSIX", "2:02 PM"), ("en_GB", "14:02"), ("de_DE", "14:02"),
+        ("en_US@hours=h23", "14:02"), ("en_GB@hours=h12", "2:02 pm"), ("ja_JP", "14:02"),
+    ])
+    func timeFollowsTheHourCycle(_ identifier: String, _ expected: String) {
+        let locale = Locale(identifier: identifier)
+        #expect(MomentFormat.clockTime(date: date, calendar: calendar, locale: locale) == expected)
+        let expansion = TemplateExpander.expand(
+            "{{time}} {{time:HH:mm}}", title: "", date: date, calendar: calendar, locale: locale)
+        #expect(expansion.text == "\(expected) 14:02")
     }
 
     @Test func literalTextInAFormatIsKept() {
@@ -101,7 +115,7 @@ import Testing
     @Test func literalOffsetsShiftByTheValueLengths() {
         let template = "{{date}}é👍{{time}}!"
         let expansion = expand(template)
-        #expect(expansion.text == "2026-12-07é👍14:02!")
+        #expect(expansion.text == "2026-12-07é👍2:02 PM!")
         let bang = (template as NSString).range(of: "!").location
         #expect(expansion.offset(forTemplateOffset: bang) == (expansion.text as NSString).range(of: "!").location)
         #expect(expansion.offset(forTemplateOffset: 8) == 10)

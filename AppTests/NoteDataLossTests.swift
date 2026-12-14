@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HaloData
+import HaloNotes
 import HaloPlatform
 import HaloUI
 import Synchronization
@@ -193,7 +194,8 @@ import Testing
         _ = try await write.value
         await session.flush()
 
-        let clock = rig.coordinator.days.title(rig.now, format: "HH:mm")
+        let clock = MomentFormat.clockTime(
+            date: rig.now, calendar: rig.coordinator.days.calendar, locale: rig.coordinator.days.locale)
         let expected = "keep draft\n\n- \(clock) call back\n"
         #expect(session.view.string == expected)
         #expect(try await rig.body(today) == expected)

@@ -69,7 +69,8 @@ import Testing
         rig.gate.keyDown(dictation)
 
         type("idle", in: session.view)
-        try await waitUntil { rig.clock.sleepers == 1 }
+        // The idle save and the 10 s maximum wait.
+        try await waitUntil { rig.clock.sleepers == 2 }
         rig.clock.advance(by: .seconds(2))
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await rig.body(id) == "")

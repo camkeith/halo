@@ -76,8 +76,8 @@ public enum BlockIDs {
 
 /// Dictation with no text field, added to today's note (design D17).
 public enum TodayAppend {
-    /// `- HH:mm text`, with continuation lines indented two spaces so they stay in
-    /// the list item. `time` is already formatted (`HH:mm`). Lines are joined with
+    /// `- <time> text`, with continuation lines indented two spaces so they stay in
+    /// the list item. `time` is already formatted (`MomentFormat.clockTime`). Lines are joined with
     /// `\n`, and there is no line ending at the end.
     public static func line(text: String, time: String) -> String {
         var lines: [Substring] = []

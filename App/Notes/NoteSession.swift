@@ -4,12 +4,14 @@ import HaloData
 import HaloUI
 
 /// One open note (add-notes-editor D7, D8, D15): the editor's text, its pending save and its provenance. It commits
-/// the editor's text and taint runs after 2 s without an edit (from a utility task, waiting while a dictation runs,
-/// D22), and at once on blur, a mode switch, close, terminate and before any Halo write to the note (`flush`). The
+/// the editor's text and taint runs after 2 s without an edit, and at least every 10 s while edits keep coming (from
+/// utility tasks, waiting while a dictation runs, D22), and at once on blur, a mode switch, close, terminate and before any Halo write to the note (`flush`). The
 /// commit runs off the main thread; the editor keeps taking input, and typing that lands during a commit goes into
 /// the next one.
 @MainActor final class NoteSession {
     static let idleDelay = Duration.seconds(2)
+    /// The longest unsaved typing can wait: continuous typing with no 2 s pause still commits this often.
+    static let maximumDelay = Duration.seconds(10)
 
     let noteID: String
     private(set) var view: HaloTextView
@@ -29,6 +31,8 @@ import HaloUI
     private var savedBody = ""
     private var savedRuns: [EditorTaintRun] = []
     private var idleTask: Task<Void, Never>?
+    /// Started by the first edit after a save, cleared by the next commit.
+    private var maximumTask: Task<Void, Never>?
     private var inFlight: Task<Bool, Never>?
     private var observer: (any NSObjectProtocol)?
     private var closed = false
@@ -48,6 +52,8 @@ import HaloUI
 
     /// Whether the editor holds text that is not saved yet.
     var hasPendingEdits: Bool { editGeneration != savedGeneration }
+    /// Whether a maximum wait is running (tests).
+    var hasScheduledMaximum: Bool { maximumTask != nil }
     var hasWorkInFlight: Bool { inFlight != nil || view.isBusy || view.pendingAttachmentPaste != nil }
 
     /// Loads the stored body and its runs into the editor (outside Undo) and starts following edits.
@@ -79,39 +85,51 @@ import HaloUI
         }
     }
 
-    /// An edit: the idle save starts again from now.
+    /// An edit: the idle save starts again from now; the maximum wait keeps running from the first unsaved edit.
     func textDidChange() {
         guard !closed else { return }
         editGeneration += 1
         idleTask?.cancel()
+        idleTask = scheduledCommit(after: Self.idleDelay)
+        if maximumTask == nil { maximumTask = scheduledCommit(after: Self.maximumDelay, isMaximum: true) }
+    }
+
+    private func scheduledCommit(after delay: Duration, isMaximum: Bool = false) -> Task<Void, Never> {
         let clock = self.clock
         let gate = self.gate
-        idleTask = Task(priority: .utility) { [weak self] in
+        return Task(priority: .utility) { [weak self] in
             do {
-                try await clock.sleep(for: Self.idleDelay)
+                try await clock.sleep(for: delay)
             } catch {
                 return
             }
             await gate?.waitUntilOpen()
             guard !Task.isCancelled else { return }
+            // A commit that cannot run now (the editor is busy) leaves the next edit to start a new maximum wait.
+            if isMaximum { self?.maximumTask = nil }
             _ = await self?.commitPending()
         }
+    }
+
+    private func cancelScheduledCommits() {
+        idleTask?.cancel()
+        idleTask = nil
+        maximumTask?.cancel()
+        maximumTask = nil
     }
 
     /// Commits pending text now at the caller's priority, after any commit already running. Blur, a mode switch,
     /// close, terminate and the coordinator call it; it never waits for the dictation gate.
     @discardableResult
     func flush(whileBusy: Bool = false) async -> Bool {
-        idleTask?.cancel()
-        idleTask = nil
+        cancelScheduledCommits()
         guard await commitPending(whileBusy: whileBusy) else { return false }
         return !hasPendingEdits
     }
 
     /// Quit waits until the editor can be read. A false result means a commit failed, not that work is pending.
     func flushForQuit() async -> Bool {
-        idleTask?.cancel()
-        idleTask = nil
+        cancelScheduledCommits()
         return await commitPending(waitForEditor: true)
     }
 
@@ -199,6 +217,10 @@ import HaloUI
         }
         guard hasPendingEdits, whileBusy || !view.isBusy else { return !hasPendingEdits }
         let generation = editGeneration
+        // This commit takes every edit so far; the next edit starts a new maximum wait. A task cancelled here may be
+        // the caller itself, which only stops its sleep, never this commit.
+        maximumTask?.cancel()
+        maximumTask = nil
         // A native copy: the view's string is bridged from its text storage, which keeps changing.
         var body = view.string
         body.makeContiguousUTF8()

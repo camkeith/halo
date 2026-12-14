@@ -79,11 +79,15 @@ In an `-O` build on the M4 Max, typing in source mode on a 50,000-word note SHAL
 - **THEN** `EditorTypingPerformanceTests` and `BusyWindowPerformanceTests` are skipped
 
 ### Requirement: Saving versions
-The editor SHALL commit the note's text and taint runs as a version after 2 seconds without an edit, and at blur, mode switch, window close and app termination.
+The editor SHALL commit the note's text and taint runs as a version after 2 seconds without an edit, at least every 10 seconds while edits continue, and at blur, mode switch, window close and app termination.
 
 #### Scenario: Idle save
 - **WHEN** the owner types and then stops for 2 seconds
 - **THEN** one new version holds the typed text and `noteText(id:asOf: now)` returns it
+
+#### Scenario: Continuous typing
+- **WHEN** the owner types a character every 200 ms for 25 seconds without a 2 second pause
+- **THEN** at least two versions are committed before the typing stops
 
 #### Scenario: Closing after a failed save
 - **WHEN** the owner closes an Untitled note with unsaved text and taint runs and the save fails
@@ -244,6 +248,13 @@ Nothing rendered in a note SHALL fetch a remote resource without a click. A remo
 #### Scenario: Plain-http image
 - **WHEN** a note contains `![](http://img.example/a.png)`
 - **THEN** the Reading view shows a link that opens the browser and offers no Load control
+
+### Requirement: Offline stops remote images
+While Offline in Settings › Privacy is on, Load and Load All SHALL request nothing and ask nothing, and the placeholder SHALL say "Halo is Offline. Turn off Offline in Settings > Privacy to load it."
+
+#### Scenario: Offline
+- **WHEN** Offline is on and the owner presses Load or Load All
+- **THEN** the image loader is never called, no question is asked, and the placeholder shows the Offline line
 
 ### Requirement: Links that leave the Mac
 `http` and `https` links, including links inside PDFs shown from a note, SHALL open the browser on a click and say "Opens in your browser"; `mailto:` SHALL open Mail; `file:`, application and other schemes SHALL ask "Open <target>? It opens outside Halo." before opening.

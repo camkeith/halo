@@ -13,19 +13,23 @@ public struct LinkOpener {
     public var confirm: @MainActor (_ message: String, _ confirmTitle: String) async -> Bool
     /// Fetches a remote image once through the App's ephemeral session; nil when it failed.
     public var loadImage: @MainActor (URL) async -> Data?
+    /// Offline in Settings › Privacy is on: no remote image loads, even on a click.
+    public var isOffline: @MainActor () -> Bool
 
     public init(
         openInBrowser: @escaping @MainActor (URL) -> Void,
         openInMail: @escaping @MainActor (URL) -> Void,
         openOutside: @escaping @MainActor (URL) -> Void,
         confirm: @escaping @MainActor (_ message: String, _ confirmTitle: String) async -> Bool,
-        loadImage: @escaping @MainActor (URL) async -> Data?
+        loadImage: @escaping @MainActor (URL) async -> Data?,
+        isOffline: @escaping @MainActor () -> Bool = { false }
     ) {
         self.openInBrowser = openInBrowser
         self.openInMail = openInMail
         self.openOutside = openOutside
         self.confirm = confirm
         self.loadImage = loadImage
+        self.isOffline = isOffline
     }
 
     /// Does nothing and refuses every question: for previews and fixtures.
@@ -113,6 +117,8 @@ public struct LinkOpener {
     public enum ImageLoad: Equatable, Sendable {
         /// The owner said no to the question; nothing was requested.
         case declined
+        /// Offline is on; nothing was requested and nothing was asked.
+        case offline
         case failed
         case loaded(Data)
     }
@@ -121,6 +127,7 @@ public struct LinkOpener {
     /// question naming the host when the text came from outside Halo. Only `https` loads.
     public func load(_ image: RemoteImage) async -> ImageLoad {
         guard image.url.scheme?.lowercased() == "https" else { return .declined }
+        if opener.isOffline() { return .offline }
         if image.isTainted, !(await opener.confirm(Self.loadQuestion(host: image.host), "Load")) { return .declined }
         return await opener.loadImage(image.url).map(ImageLoad.loaded) ?? .failed
     }
@@ -129,6 +136,12 @@ public struct LinkOpener {
     /// question names every host first, and only a yes loads those too.
     public func loadAll(_ images: [RemoteImage]) async -> [URL: ImageLoad] {
         let secure = images.filter { $0.url.scheme?.lowercased() == "https" }
+        if opener.isOffline() {
+            var results: [URL: ImageLoad] = [:]
+            for image in images { results[image.url] = .declined }
+            for image in secure { results[image.url] = .offline }
+            return results
+        }
         var allowed = secure.filter { !$0.isTainted }
         if secure.contains(where: \.isTainted) {
             var hosts: [String] = []

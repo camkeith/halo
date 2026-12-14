@@ -78,7 +78,8 @@ public enum SlashCommand: String, Sendable, CaseIterable {
         case .insertTemplate:
             return CompletionEdit(range: range, text: "", caret: 0, keepsOpen: false, command: .insertTemplate)
         case .todaysDate: return inline(Self.format("YYYY-MM-DD", now))
-        case .currentTime: return inline(Self.format("HH:mm", now))
+        case .currentTime:
+            return inline(MomentFormat.clockTime(date: now, calendar: .current, locale: .autoupdatingCurrent))
         }
     }
 

@@ -8,6 +8,22 @@ public enum MomentFormat {
         "YYYY", "YY", "MMMM", "MMM", "MM", "M", "DD", "D", "dddd", "ddd", "HH", "H", "hh", "h", "mm", "ss", "A", "a",
     ]
 
+    /// The clock time in the hour cycle `locale` prefers, including the Mac's 24-hour setting: `h:mm A` ("2:02 PM")
+    /// for a 12-hour locale, else `HH:mm` ("14:02"). ASCII digits and a plain space, so the note's Markdown stays
+    /// plain text (CLOCK TIMES: never a fixed `HH:mm`).
+    public static func clockTime(date: Date, calendar: Calendar, locale: Locale) -> String {
+        format(clockFormat(locale: locale), date: date, calendar: calendar, locale: locale)
+    }
+
+    /// The Moment format `clockTime` uses for `locale`.
+    public static func clockFormat(locale: Locale) -> String {
+        let pattern = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? "HH"
+        // Quoted text is literal ("HH 'Uhr'" in German), so only the unquoted pattern names the hour field.
+        let fields = pattern.split(separator: "'", omittingEmptySubsequences: false).enumerated()
+            .filter { $0.offset.isMultiple(of: 2) }.map(\.element).joined()
+        return fields.contains("h") || fields.contains("K") ? "h:mm A" : "HH:mm"
+    }
+
     public static func format(_ format: String, date: Date, calendar: Calendar, locale: Locale) -> String {
         let parts = calendar.dateComponents([.year, .month, .day, .weekday, .hour, .minute, .second], from: date)
         let symbols = DateFormatter()
@@ -55,7 +71,8 @@ public enum MomentFormat {
 }
 
 /// Template expansion without code (design D16): `{{title}}`, `{{date}}`
-/// (`YYYY-MM-DD`), `{{time}}` (`HH:mm`), `{{date:FORMAT}}` and `{{time:FORMAT}}`.
+/// (`YYYY-MM-DD`), `{{time}}` (the Mac's hour cycle, `MomentFormat.clockTime`),
+/// `{{date:FORMAT}}` and `{{time:FORMAT}}` (an explicit format stays literal).
 /// Any other `{{...}}` text is kept unchanged.
 public enum TemplateExpander {
     public struct Expansion: Sendable, Equatable {
@@ -138,7 +155,7 @@ public enum TemplateExpander {
         switch name {
         case "title": return title
         case "date": return MomentFormat.format("YYYY-MM-DD", date: date, calendar: calendar, locale: locale)
-        case "time": return MomentFormat.format("HH:mm", date: date, calendar: calendar, locale: locale)
+        case "time": return MomentFormat.clockTime(date: date, calendar: calendar, locale: locale)
         default:
             for prefix in ["date:", "time:"] where name.hasPrefix(prefix) {
                 let format = String(name.dropFirst(prefix.count))

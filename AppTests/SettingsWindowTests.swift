@@ -185,7 +185,7 @@ import Testing
             content.bounds.size
                 == NSSize(
                     width: HaloTokens.Layout.settingsWindowWidth, height: HaloTokens.Layout.settingsWindowHeight))
-        #expect(content.bounds.size == NSSize(width: 720, height: 620))
+        #expect(content.bounds.size == NSSize(width: 800, height: 620))
         #expect(!window.styleMask.contains(.resizable))
         #expect(window.styleMask.contains(.fullSizeContentView))
         #expect(window.styleMask.contains(.titled))
@@ -214,7 +214,8 @@ import Testing
         #expect(visible == labels, "visible \(visible)")
         // `visibleItems` lists an item even when it sits under the window buttons, so the drawn items are measured
         // too: ten, inside the window, clear of the zoom button. AppKit centers them; at 720 pt the leftmost
-        // starts 88 pt in (measured 2026-12-07; nine labels span 543 pt).
+        // started 88 pt in with nine labels (measured 2026-12-07; they span 543 pt) and 49 pt in with Notes' tenth,
+        // under the zoom button, so the window is 800 pt (add-notes-editor M6).
         let frame = try #require(window.contentView?.superview)
         let zoom = try #require(window.standardWindowButton(.zoomButton))
         let zoomEdge = zoom.convert(zoom.bounds, to: nil).maxX

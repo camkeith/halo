@@ -34,12 +34,21 @@ import Testing
         #expect(notice.message == "No text field. Saved to Dictations and Today.")
         await today.settled(Self.noField, text: "call the bank", at: rig.instant)
 
-        #expect(try await todayBody(rig)?.hasSuffix("- 14:02 call the bank\n") == true)
+        #expect(try await todayBody(rig)?.hasSuffix("- 2:02 PM call the bank\n") == true)
         #expect(today.destinations() == [.dictations, .today])
         // Open shows the Today note.
         #expect(FloatingBarStateMap.opensToday(notice))
         #expect(today.todayNoteID == (try await rig.store.dailyNoteID(for: "2026-12-07")))
         #expect(!FloatingBarStateMap.opensToday(.noTextField(savedTo: .dictations)))
+    }
+
+    /// The time follows the Mac's hour cycle (CLOCK TIMES): "2:02 PM" for en_US above, "14:02" for a 24-hour locale.
+    @Test(arguments: ["en_GB", "en_US@hours=h23"]) func twentyFourHourLocale(_ identifier: String) async throws {
+        let rig = try await NotesRig(now: NotesRig.day(7, 14, 2))
+        defer { rig.close() }
+        rig.coordinator.days = DailyNoteCalendar(calendar: .current, locale: Locale(identifier: identifier))
+        await today(rig).settled(Self.noField, text: "call the bank", at: rig.instant)
+        #expect(try await todayBody(rig)?.hasSuffix("- 14:02 call the bank\n") == true)
     }
 
     @Test func settingOff() async throws {
@@ -70,7 +79,7 @@ import Testing
         rig.settings.dictationToToday = true
         #expect(today.destinations() == [.today])
         await today.settled(Self.noField, text: "call the bank", at: rig.instant)
-        #expect(try await todayBody(rig)?.hasSuffix("- 14:02 call the bank\n") == true)
+        #expect(try await todayBody(rig)?.hasSuffix("- 2:02 PM call the bank\n") == true)
     }
 
     @Test func libraryLocked() async throws {
@@ -112,7 +121,7 @@ import Testing
 
         await today.settled(Self.noField, text: "first line\nsecond line", at: rig.instant)
 
-        #expect(try await todayBody(rig)?.hasSuffix("- 14:02 first line\n  second line\n") == true)
+        #expect(try await todayBody(rig)?.hasSuffix("- 2:02 PM first line\n  second line\n") == true)
     }
 
     @Test func otherOutcomesAndEmptyTextChangeNothing() async throws {

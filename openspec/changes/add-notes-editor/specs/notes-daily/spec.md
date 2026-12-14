@@ -43,11 +43,11 @@ Templates SHALL be notes flagged as templates, edited in the same editor, versio
 - **THEN** the template's History lists the edit
 
 ### Requirement: Dictation with no text field goes to Today
-When a dictation ends with no text field and non-empty text, and Settings › Dictation › "Also add to Today" is on, Halo SHALL append `- HH:mm <text>` at the end of today's daily note, creating the note when needed, as a first-party owner edit in one change set, after the dictation outcome is shown and never on the insertion path.
+When a dictation ends with no text field and non-empty text, and Settings › Dictation › "Also add to Today" is on, Halo SHALL append `- <time> <text>` at the end of today's daily note, the time in the hour cycle of the Mac's locale and 24-hour setting, creating the note when needed, as a first-party owner edit in one change set, after the dictation outcome is shown and never on the insertion path.
 
 #### Scenario: Saved to both
 - **WHEN** dictation history is on, "Also add to Today" is on, and a 14:02 dictation "call the bank" ends with no text field
-- **THEN** today's note ends with `- 14:02 call the bank`, the notice reads "No text field. Saved to Dictations and Today.", and Open shows the Today note
+- **THEN** on a Mac with a 12-hour locale today's note ends with `- 2:02 PM call the bank` (`- 14:02 call the bank` with a 24-hour locale), the notice reads "No text field. Saved to Dictations and Today.", and Open shows the Today note
 
 #### Scenario: Setting off
 - **WHEN** "Also add to Today" is off and a dictation ends with no text field
