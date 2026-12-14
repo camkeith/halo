@@ -48,6 +48,8 @@ enum FloatingBarStateMap {
             .interrupted
         case .notInserted(.secureField, _):
             .secureField
+        case .notInserted(.pasteboardRejected, _):
+            .pasteboardRejected
         case .microphoneUnavailable:
             .microphoneUnavailable
         case .noSpeechEngine:

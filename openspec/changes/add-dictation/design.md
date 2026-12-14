@@ -201,7 +201,9 @@ Pause applies to locked sessions only: in push-to-talk the pause chord is not re
 
 **Threads:** `AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)` once at startup; every AX call on the AX queue; the chord on the poster's queue; clipboard reads on the snapshotter's queue; the main actor never blocks on any of them.
 
-**Clipboard-only** writes the text as a plain string with the markers and `.currentHostOnly` and never restores. **Paste last** goes through the same engine with the current target and no focus-change rule.
+**Clipboard-only** writes the text as a plain string with the markers and `.currentHostOnly`. An accepted copy leaves the text on the clipboard. **Paste last** goes through the same engine with the current target and no focus-change rule.
+
+**Rejected pasteboard writes:** a rejected promise never posts the Paste chord and a rejected fallback never reports a copy. The outcome is `notInserted(.pasteboardRejected)` and the words remain available for Paste Last Transcript. Preparation can clear the clipboard before the write is rejected. Restore only when policy permits, the already available snapshot matches the generation before preparation, and the generation from preparation is still current. Clipboard-only fallback starts no snapshot and waits for none. Record a refused restoration as `restore=rejected`.
 
 ### D9. Last transcript, paste last, copy last
 
@@ -213,7 +215,7 @@ Pause applies to locked sessions only: in push-to-talk the pause chord is not re
 public enum DictationMode: String, Sendable { case pushToTalk, toggle, handsFree }
 public enum InsertionVerification: String, Sendable { case verified, unverified }
 public enum CopyReason: String, Sendable { case typingOff, appNotAllowed, noTextField, couldNotType }
-public enum HoldReason: String, Sendable { case focusChanged, pausedTooLong, secureField, interrupted }
+public enum HoldReason: String, Sendable { case focusChanged, pausedTooLong, secureField, interrupted, pasteboardRejected }
 public enum DictationFailure: Sendable, Equatable {
     case copiedInstead(CopyReason, appName: String?)   // the words are on the clipboard
     case notInserted(HoldReason, appName: String?)      // the words wait for Paste Last only

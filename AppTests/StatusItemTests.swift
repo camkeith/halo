@@ -124,6 +124,10 @@ import Testing
             ),
             (.failed(.notInserted(.interrupted, appName: nil)), "Interrupted by sleep. Use Paste Last Transcript."),
             (.failed(.notInserted(.secureField, appName: nil)), "Not typed into a password field."),
+            (
+                .failed(.notInserted(.pasteboardRejected, appName: "Notes")),
+                "Couldn't write to the clipboard. Use Paste Last Transcript."
+            ),
             (.failed(.microphoneUnavailable), "Microphone unavailable."),
             (.failed(.noSpeechEngine), "The speech model isn't ready yet."),
             (.failed(.transcriptionFailed), "Couldn't transcribe that."),
@@ -134,6 +138,9 @@ import Testing
         for (outcome, notice) in cases {
             #expect(Content.notice(outcome, keptCancel: false) == notice)
         }
+        #expect(
+            FloatingBarStateMap.inputKind(.failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+                == .failed(.pasteboardRejected))
     }
 
     @Test func nothingStoredDisablesPasteAndCopy() {

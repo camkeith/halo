@@ -16,6 +16,7 @@ public enum IslandCapture: Sendable, Equatable {
 
 public enum IslandFault: Sendable, Equatable {
     case couldNotType
+    case pasteboardRejected
     case noField
     case transcriptionFailed
     case microphone
@@ -138,6 +139,7 @@ public struct IslandMachine: Sendable, Equatable {
     /// Whether a dictation is kept in Dictations now (history on and the library open), which words the no-field
     /// announcement (add-dictation-history D13).
     public var savesToDictations = true
+    private var lastPasteboardRejectionID: UUID?
 
     public init(showLatency: Bool = true, reduceMotion: Bool = false) {
         capture = .rest
@@ -294,6 +296,15 @@ public struct IslandMachine: Sendable, Equatable {
             destination = .empty
             return apply(.rest, token: shape(.land), destination: .empty, announce: nil, wings: (0, 0))
         }
+    }
+
+    /// A refresh of the same failure must not reopen a dismissed notice.
+    public mutating func showPasteboardRejection(id: UUID) -> IslandStep? {
+        guard id != lastPasteboardRejectionID else { return nil }
+        lastPasteboardRejectionID = id
+        return enterFault(
+            .pasteboardRejected, token: .none, announcement: FloatingBarNotice.pasteboardRejected.message,
+            priority: true)
     }
 
     /// Commits the hotkey animation and flushes it before capture work (design.md D4).
