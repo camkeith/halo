@@ -177,11 +177,13 @@ public struct LanguageModelsInput: Sendable, Equatable {
     public var ranking: Ranking?
     public var lastExit: LastExit
     public var queuedSwitch: QueuedSwitch?
+    /// The locale the lab run date is written in: the Mac's, so tests pin it.
+    public var locale: Locale
 
     public init(
         offerEnabled: Bool, memory: Memory, models: [Model], pickID: String?,
         pickChecked: Bool = true, ranking: Ranking? = nil, lastExit: LastExit = .none,
-        queuedSwitch: QueuedSwitch? = nil
+        queuedSwitch: QueuedSwitch? = nil, locale: Locale = .autoupdatingCurrent
     ) {
         self.offerEnabled = offerEnabled
         self.memory = memory
@@ -191,6 +193,7 @@ public struct LanguageModelsInput: Sendable, Equatable {
         self.ranking = ranking
         self.lastExit = lastExit
         self.queuedSwitch = queuedSwitch
+        self.locale = locale
     }
 }
 
@@ -586,7 +589,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             useAsMainID = nil
             listed = [bestModel] + alternatives
         }
-        let date = labDate(ranking.labRunDate)
+        let date = labDate(ranking.labRunDate, locale: input.locale)
         return BestBlock(
             lead: lead,
             useAsMainID: useAsMainID,
@@ -654,12 +657,13 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         }.map(\.0)
     }
 
-    private static func labDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_GB")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "d MMM yyyy"
-        return formatter.string(from: date)
+    /// The lab run's day in the Mac's locale, abbreviated: "Dec 6, 2026" in en_US, "6 Dec 2026" in en_GB. The run
+    /// is dated in UTC, so the day never shifts with the Mac's time zone.
+    static func labDate(_ date: Date, locale: Locale) -> String {
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.locale = locale
+        style.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        return date.formatted(style)
     }
 
     // MARK: Announcements (D16)
