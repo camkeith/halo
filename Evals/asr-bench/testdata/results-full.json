@@ -1,0 +1,248 @@
+{
+  "schema": 1,
+  "measured": "2026-12-08",
+  "mac": {
+    "model": "Mac16,5",
+    "chip": "Apple M4 Max",
+    "memoryGB": 48,
+    "macOS": "26.1",
+    "macOSBuild": "25B78",
+    "power": "AC Power",
+    "loadAverage": {
+      "start": [
+        59.67,
+        110.15,
+        241.11
+      ],
+      "end": [
+        67.25,
+        96.53,
+        91.56
+      ]
+    }
+  },
+  "halo": {
+    "commit": "adf1342f61a8a3f9757a354aeb087941fb5c362d",
+    "engine": "Parakeet Ultra",
+    "model": {
+      "repo": "FluidInference/parakeet-ultra-coreml",
+      "revision": "95eaa59a39d4394f047a4dc5cce480388a60d1b6"
+    },
+    "fluidAudio": "0.18.5",
+    "cleanupModel": {
+      "repo": "superwhisper/s1-mini-GGUF",
+      "revision": "34add00a48a2e5d24e5a4ee5405a99620a3a240c"
+    }
+  },
+  "normalizer": {
+    "source": "huggingface/open_asr_leaderboard normalizer/",
+    "commit": "4ac5ee1cc95ebfd61a942596578dab3b3b7e0a4f"
+  },
+  "scorer": {
+    "python": "3.9.6",
+    "unicode": "13.0.0"
+  },
+  "cleanup": {
+    "deadlineMs": 10000,
+    "overProductDeadline": 412
+  },
+  "short": {
+    "sets": [
+      "ami-cleaned",
+      "monsoon-en-in",
+      "voxpopuli-cleaned"
+    ],
+    "clips": 10276,
+    "hours": 14.691,
+    "words": 141390,
+    "werRaw": 6.33,
+    "werCleaned": 8.23
+  },
+  "sets": [
+    {
+      "id": "ami-cleaned",
+      "name": "Meetings (AMI)",
+      "description": "far-field meeting microphones",
+      "leaderboardName": "AMI-Cleaned",
+      "source": "hf-audio/open-asr-leaderboard",
+      "revision": "de79e57adf9983993bcc72586d7313460825f5eb",
+      "license": "CC-BY-4.0 (AMI Meeting Corpus; the license column of the ESB dataset card at this revision)",
+      "attribution": "AMI Meeting Corpus, University of Edinburgh and partners; cleaned test split from the Open ASR Leaderboard (Hugging Face)",
+      "clips": 7805,
+      "hours": 8.016,
+      "words": 82348,
+      "werRaw": 8.32,
+      "werCleaned": 11.04,
+      "rtfx": 612.4,
+      "routes": {
+        "model": 6757,
+        "rules": 1048,
+        "none": 0
+      }
+    },
+    {
+      "id": "earnings22-chunked",
+      "name": "Earnings calls (Earnings-22)",
+      "description": "phone-quality company earnings calls",
+      "leaderboardName": "Earnings22-Cleaned-AA-chunked",
+      "source": "ArtificialAnalysis/Earnings22-Cleaned-AA-chunked",
+      "revision": "27f7d0056d593231974a752ce03c1e965da69b3f",
+      "license": "Apache-2.0 (dataset cards of both repositories); derived from Rev's Earnings-22, CC-BY-SA-4.0",
+      "attribution": "Earnings-22, Rev.com; cleaned references and chunks by Artificial Analysis",
+      "clips": 341,
+      "hours": 1.917,
+      "words": 15396,
+      "werRaw": 6.52,
+      "werCleaned": 7.29,
+      "rtfx": 488.9,
+      "routes": {
+        "model": 94,
+        "rules": 247,
+        "none": 0
+      }
+    },
+    {
+      "id": "monsoon-en-in",
+      "name": "Indian English (Voice Arena Monsoon)",
+      "description": "Indian-English conversation",
+      "leaderboardName": "Voice Arena Monsoon",
+      "source": "VoiceArena/MonsoonASR-Open-ASR-leaderboard-en-IN",
+      "revision": "bc1da7b42ef6e2853123c97bf6d22067e4802d11",
+      "license": "CC-BY-4.0 (dataset card)",
+      "attribution": "MonsoonASR Indian-English test set, Voice Arena",
+      "clips": 2102,
+      "hours": 5.624,
+      "words": 48869,
+      "werRaw": 3.83,
+      "werCleaned": 4.87,
+      "rtfx": 701.3,
+      "routes": {
+        "model": 1647,
+        "rules": 455,
+        "none": 0
+      }
+    },
+    {
+      "id": "voxpopuli-cleaned",
+      "name": "European Parliament (VoxPopuli)",
+      "description": "parliament speeches",
+      "leaderboardName": "Voxpopuli-AA-Cleaned",
+      "source": "hf-audio/open-asr-leaderboard",
+      "revision": "de79e57adf9983993bcc72586d7313460825f5eb",
+      "license": "CC0 (VoxPopuli transcribed data; the license column of the ESB dataset card at this revision)",
+      "attribution": "VoxPopuli, Meta AI; cleaned references by Artificial Analysis, from the Open ASR Leaderboard (Hugging Face)",
+      "clips": 628,
+      "hours": 1.978,
+      "words": 17781,
+      "werRaw": 3.02,
+      "werCleaned": 3.07,
+      "rtfx": 655.0,
+      "routes": {
+        "model": 491,
+        "rules": 137,
+        "none": 0
+      }
+    }
+  ],
+  "reference": {
+    "name": "Open ASR Leaderboard",
+    "version": "1.18.1",
+    "retrieved": "2026-12-07",
+    "model": "moondream/parakeet-ultra",
+    "sets": {
+      "ami-cleaned": 8.42,
+      "earnings22-chunked": 5.77,
+      "monsoon-en-in": 3.87,
+      "voxpopuli-cleaned": 3.1
+    }
+  },
+  "latency": [
+    {
+      "fixture": "latency-3s",
+      "count": 30,
+      "inserted": 30,
+      "p50": 212.0,
+      "p95": 268.0,
+      "max": 301.0,
+      "outcomes": {
+        "inserted": 30
+      },
+      "routes": {
+        "axWrite": 30
+      },
+      "target": "com.apple.TextEdit",
+      "loadAverage": {
+        "start": [
+          2.1,
+          2.4,
+          2.6
+        ],
+        "end": [
+          2.0,
+          2.3,
+          2.5
+        ]
+      },
+      "power": "AC Power",
+      "note": "Audio came from a file through the add-dictation harness, so neither microphone buffering nor the capture hub is included."
+    },
+    {
+      "fixture": "latency-6s",
+      "count": 30,
+      "inserted": 30,
+      "p50": 236.0,
+      "p95": 297.0,
+      "max": 344.0,
+      "outcomes": {
+        "inserted": 30
+      },
+      "routes": {
+        "axWrite": 30
+      },
+      "target": "com.apple.TextEdit",
+      "loadAverage": {
+        "start": [
+          2.1,
+          2.4,
+          2.6
+        ],
+        "end": [
+          2.0,
+          2.3,
+          2.5
+        ]
+      },
+      "power": "AC Power",
+      "note": "Audio came from a file through the add-dictation harness, so neither microphone buffering nor the capture hub is included."
+    },
+    {
+      "fixture": "latency-10s",
+      "count": 30,
+      "inserted": 30,
+      "p50": 281.0,
+      "p95": 352.0,
+      "max": 399.0,
+      "outcomes": {
+        "inserted": 30
+      },
+      "routes": {
+        "axWrite": 30
+      },
+      "target": "com.apple.TextEdit",
+      "loadAverage": {
+        "start": [
+          2.1,
+          2.4,
+          2.6
+        ],
+        "end": [
+          2.0,
+          2.3,
+          2.5
+        ]
+      },
+      "power": "AC Power",
+      "note": "Audio came from a file through the add-dictation harness, so neither microphone buffering nor the capture hub is included."
+    }
+  ]
+}

@@ -78,6 +78,11 @@
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
             ("onboarding-microphone-granted", { F.window(F.microphoneGranted) }),
             ("onboarding-microphone-no-sound", { F.window(F.microphoneNoSound) }),
+            ("onboarding-microphone-quiet", { F.window(F.microphoneQuiet) }),
+            ("onboarding-microphone-good", { F.window(F.microphoneGood) }),
+            ("onboarding-microphone-loud", { F.window(F.microphoneLoud) }),
+            ("onboarding-microphone-heard-loud", { F.window(F.microphoneHeardLoud) }),
+            ("onboarding-microphone-no-sound-quiet", { F.window(F.microphoneNoSoundQuiet) }),
             ("onboarding-microphone-no-device", { F.window(F.microphoneNoDevice) }),
             ("onboarding-microphone-bluetooth", { F.window(F.microphoneBluetooth) }),
             ("onboarding-microphone-denied", { F.window(F.microphoneDenied) }),
@@ -99,6 +104,7 @@
             ("onboarding-try-globe-advice", { F.window(F.tryGlobeAdvice) }),
             ("onboarding-try-listening", { F.window(F.tryListening) }),
             ("onboarding-try-hands-free", { F.window(F.tryHandsFree) }),
+            ("onboarding-try-writing", { F.window(F.tryWriting) }),
             ("onboarding-try-too-short", { F.window(F.tryTooShort) }),
             ("onboarding-try-silence", { F.window(F.trySilence) }),
             ("onboarding-try-error", { F.window(F.tryError) }),
@@ -209,6 +215,7 @@
                 "bar-ask-answer-ready",
                 { FloatingBarFixtures.window(.personal(.answerReady(title: "Release plan"))) }
             ),
+            ("live-mark-family", { LiveMarkFixtures.familyWindow() }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
@@ -431,7 +438,7 @@
         private typealias LM = LanguageModelFixtures
         private typealias B = FloatingBarFixtures
 
-        private enum SnapshotError: String, Error {
+        enum SnapshotError: String, Error {
             case relativeFolder
             case missingScreen
             case missingWindow
@@ -592,7 +599,7 @@
         }
 
         /// The error's type and case or code only; a description can embed a file path.
-        private static func describe(_ error: any Error) -> String {
+        static func describe(_ error: any Error) -> String {
             if let error = error as? SnapshotError { return "SnapshotError.\(error.rawValue)" }
             let nsError = error as NSError
             return "\(type(of: error)) \(nsError.domain) \(nsError.code)"

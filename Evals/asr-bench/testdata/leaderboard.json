@@ -1,0 +1,35 @@
+{
+  "leaderboard": "Test Leaderboard",
+  "version": "0.0.1",
+  "initEntry": "01-01-2026",
+  "retrieved": "2026-01-01",
+  "source": "written for the selftest",
+  "spaceRevision": "none",
+  "elemId": "leaderboard-table",
+  "sets": [
+    "AMI-Cleaned",
+    "Earnings22-Cleaned-AA-chunked",
+    "Voice Arena Monsoon",
+    "Voxpopuli-AA-Cleaned"
+  ],
+  "note": "Values written for bench.py selftest; the Voxpopuli column is missing on purpose.",
+  "models": {
+    "moondream/parakeet-ultra": {
+      "average": 2.0,
+      "rtfx": 1000.0,
+      "entityMatch": 80.0,
+      "AMI-Cleaned": 1.0,
+      "Earnings22-Cleaned-AA-chunked": 2.0,
+      "Voice Arena Monsoon": 3.0
+    },
+    "nvidia/parakeet-tdt-0.6b-v2": {
+      "average": 4.0,
+      "rtfx": 2000.0,
+      "entityMatch": 70.0,
+      "AMI-Cleaned": 5.0,
+      "Earnings22-Cleaned-AA-chunked": 6.0,
+      "Voice Arena Monsoon": 7.0,
+      "Voxpopuli-AA-Cleaned": 8.0
+    }
+  }
+}

@@ -162,6 +162,48 @@ public actor LiveAccessibilityClient: AccessibilityClient {
         return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 
+    #if DEBUG
+        /// The ordinary writer trusts a captured token. The benchmark also verifies the exact
+        /// document immediately before writing to that same element.
+        public func writeToScratch(
+            _ text: String, token: ElementToken, pid: pid_t, document: DebugScratchDocument
+        ) -> DebugScratchWrite {
+            guard let element = element(for: token) else { return .wrongTarget }
+            let app = AXUIElementCreateApplication(pid)
+            return document.writeIfFocused {
+                focusedDocument(of: element, app: app, pid: pid)
+            } readBack: {
+                readBack(token: token)
+            } stillFocused: {
+                guard let current = self.element(for: token) else { return false }
+                return hasFocus(current, app: AXUIElementCreateApplication(pid), pid: pid)
+            } write: {
+                write(text, to: token)
+            }
+        }
+
+        private func focusedDocument(of element: AXUIElement, app: AXUIElement, pid: pid_t) -> String? {
+            var settable = DarwinBoolean(false)
+            guard hasFocus(element, app: app, pid: pid),
+                stringAttribute(element, kAXRoleAttribute) == kAXTextAreaRole,
+                AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
+                settable.boolValue, let window = elementAttribute(element, kAXWindowAttribute),
+                let focusedWindow = elementAttribute(app, kAXFocusedWindowAttribute), CFEqual(window, focusedWindow)
+            else { return nil }
+            return stringAttribute(window, kAXDocumentAttribute)
+        }
+
+        private func hasFocus(_ element: AXUIElement, app: AXUIElement, pid: pid_t) -> Bool {
+            let system = AXUIElementCreateSystemWide()
+            var focusedPID: pid_t = 0
+            guard let focusedApp = elementAttribute(system, kAXFocusedApplicationAttribute),
+                AXUIElementGetPid(focusedApp, &focusedPID) == .success, focusedPID == pid,
+                let focused = elementAttribute(app, kAXFocusedUIElementAttribute)
+            else { return false }
+            return CFEqual(focused, element)
+        }
+    #endif
+
     public func readBack(token: ElementToken) -> TextState? {
         guard let element = element(for: token) else { return nil }
         var value: CFTypeRef?
