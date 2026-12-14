@@ -133,11 +133,11 @@ public enum AnywherePhase: Sendable, Equatable {
 
 /// The Any app step's messages (D14). `key` is the dictation key's name ("Fn", or "Control and Option").
 public enum AnywhereMessage: Sendable, Equatable {
-    case noTextField, ownWindow, secureField, couldNotType, clipboardUnavailable
+    case noTextField, ownWindow, secureField, couldNotType
     case appNotAllowed(app: String)
     case tooShort, nothingHeard, transcriptionFailed
     /// The status item's notices (D14) for the words held for Paste Last and the waiting failures.
-    case focusChanged, pausedTooLong, interrupted, microphoneUnavailable, noEngine
+    case focusChanged, pausedTooLong, interrupted, pasteboardRejected, microphoneUnavailable, noEngine
 
     public func text(key: String) -> String {
         switch self {
@@ -153,10 +153,10 @@ public enum AnywhereMessage: Sendable, Equatable {
         case .tooShort: TryPhase.tooShortMessage
         case .nothingHeard: TryPhase.silenceMessage
         case .transcriptionFailed: TryPhase.failureMessage
-        case .clipboardUnavailable: "Couldn't copy. Use Paste Last Transcript."
         case .focusChanged: "Not inserted: you switched apps. Use Paste Last Transcript."
         case .pausedTooLong: "Paused too long, so not inserted. Use Paste Last Transcript."
         case .interrupted: "Interrupted by sleep. Use Paste Last Transcript."
+        case .pasteboardRejected: "Couldn't write to the clipboard. Use Paste Last Transcript."
         case .microphoneUnavailable: "Microphone unavailable."
         case .noEngine: "The speech model isn't ready yet."
         }

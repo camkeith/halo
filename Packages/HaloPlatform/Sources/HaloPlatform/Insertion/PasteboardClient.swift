@@ -96,25 +96,22 @@ public final class PasteboardWriter: PasteboardWriting {
     public func writePromise(_ text: String) -> PasteboardWriteResult {
         let provider = PromiseProvider(text: text)
         let item = markedItem()
-        let previous = pasteboard.changeCount
         self.provider = nil
         guard item.setDataProvider(provider, forTypes: [.string]) else {
-            return .rejected(previous: previous, prepared: nil)
+            return .rejected(previous: pasteboard.changeCount, prepared: nil)
         }
-        let prepared = pasteboard.prepareForNewContents(with: .currentHostOnly)
-        guard pasteboard.writeObjects([item]) else { return .rejected(previous: previous, prepared: prepared) }
-        self.provider = provider
-        return .written(changeCount: pasteboard.changeCount)
+        let result = write(item, currentHostOnly: true)
+        if case .written = result { self.provider = provider }
+        return result
     }
 
     public func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
         provider = nil
         let item = markers ? markedItem() : NSPasteboardItem()
-        let previous = pasteboard.changeCount
-        guard item.setString(text, forType: .string) else { return .rejected(previous: previous, prepared: nil) }
-        let prepared = markers ? pasteboard.prepareForNewContents(with: .currentHostOnly) : pasteboard.clearContents()
-        guard pasteboard.writeObjects([item]) else { return .rejected(previous: previous, prepared: prepared) }
-        return .written(changeCount: pasteboard.changeCount)
+        guard item.setString(text, forType: .string) else {
+            return .rejected(previous: pasteboard.changeCount, prepared: nil)
+        }
+        return write(item, currentHostOnly: markers)
     }
 
     public func restore(_ snapshot: ClipboardSnapshot) -> Bool {
@@ -136,6 +133,14 @@ public final class PasteboardWriter: PasteboardWriting {
         }
         item.setString(sourceBundleID, forType: Self.sourceType)
         return item
+    }
+
+    private func write(_ item: NSPasteboardItem, currentHostOnly: Bool) -> PasteboardWriteResult {
+        let previous = pasteboard.changeCount
+        let prepared =
+            currentHostOnly ? pasteboard.prepareForNewContents(with: .currentHostOnly) : pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else { return .rejected(previous: previous, prepared: prepared) }
+        return .written(changeCount: pasteboard.changeCount)
     }
 }
 

@@ -1867,8 +1867,6 @@ struct NotchEnvironment: Equatable {
             status = .notTranscribed
         case .failed(.copiedInstead(.noTextField, _))?:
             status = .pasteable(prefix: saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.copied)
-        case .failed(.notInserted(.clipboardUnavailable, _))?:
-            status = .pasteable(prefix: saved ? DialCatalog.Prefix.saved : DialCatalog.Prefix.notInserted)
         case .failed(.copiedInstead(_, let app))?:
             status = .pasteable(prefix: DialCatalog.Prefix.copied)
             destination = app

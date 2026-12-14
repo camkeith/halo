@@ -159,6 +159,7 @@ struct IslandFullScreenState {
     private var signalsTask: Task<Void, Never>?
     private var failureNoticeTask: Task<Void, Never>?
     private var savedDictationSession: UUID?
+    private var seenPasteboardRejection: UUID?
     private var silenceTask: Task<Void, Never>?
     private var silenceSession: UUID?
     private let meterActivity: NotchMeterActivity?
@@ -252,7 +253,7 @@ struct IslandFullScreenState {
                     switch outcome {
                     case .failed(.transcriptionFailed):
                         self.checkFailureAudio(session: session, context: context)
-                    case .failed(.copiedInstead(.noTextField, _)), .failed(.notInserted(.clipboardUnavailable, _)):
+                    case .failed(.copiedInstead(.noTextField, _)):
                         self.checkSavedTranscript(session: session, outcome: outcome, context: context)
                     default:
                         self.sources.notices.dictationEnded(outcome, sessionID: session, context: context)
@@ -317,6 +318,18 @@ struct IslandFullScreenState {
         }
     }
 
+    /// A dictation's own rejected write arrives with its settled signal. A rejected Paste Last write has no session
+    /// (`lastOutcomeSessionID` nil), so each new rejection ID posts the toast again, and with it the announcement.
+    private func pasteLastRejection(_ controller: DictationController) {
+        let rejection = controller.pasteboardRejectionID
+        guard rejection != seenPasteboardRejection else { return }
+        seenPasteboardRejection = rejection
+        guard rejection != nil, controller.lastOutcomeSessionID == nil,
+            case .failed(let failure)? = controller.lastOutcome
+        else { return }
+        sources.notices.pasteLastRejected(failure, sessionID: controller.lastTranscript?.sessionID)
+    }
+
     // MARK: Observation
 
     private func observe() {
@@ -356,6 +369,7 @@ struct IslandFullScreenState {
     private func push() {
         let controller = sources.controller
         let settings = sources.settings
+        pasteLastRejection(controller)
         let capturing: Bool =
             switch controller.state {
             case .listening, .paused, .finalizing: true

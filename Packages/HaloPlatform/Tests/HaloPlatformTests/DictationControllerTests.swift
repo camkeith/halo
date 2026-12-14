@@ -146,29 +146,6 @@ struct DictationControllerTests {
         #expect(rig.world.snapshot.value.value == "Hi hello there")
     }
 
-    // MARK: Manual recovery
-
-    @Test func rejectedFallbackCopyLeavesWordsForPasteLast() async {
-        let store = RecordingPasteboard()
-        defer { store.release() }
-        store.rejectNextWrite = {}
-        let rig = DictationRig(pasteboard: PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo"))
-        let controller = rig.controller!
-        let log = SignalLog(controller.signals())
-        rig.scope = .notGranted
-        controller.startListening()
-        await dictate(rig)
-
-        #expect(await eventually { log.settled.count == 1 })
-        #expect(log.settled.first?.outcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
-        #expect(controller.lastTranscript?.text == "hello there")
-        #expect(store.rejectNextWrite == nil)
-
-        rig.scope = .full
-        controller.pasteLast()
-        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
-    }
-
     // MARK: Focus-change rule
 
     @Test func handsFreeFocusChangeHoldsForPasteLast() async {
@@ -629,6 +606,35 @@ struct DictationControllerTests {
         controller.cancelFromMenu()
         rig.fnUp()
         #expect(await rig.waitForIdle())
+    }
+
+    /// The failure is spoken by its toast (add-app-notification-toasts), not by the controller; each rejection,
+    /// including an identical Paste Last retry, gets a fresh rejection ID the toast observes.
+    @Test func clipboardRejectionKeepsTheTranscriptAndMarksEveryAttempt() async throws {
+        rig.scope = .notGranted
+        rig.pasteboard.rejectsPlainWrites = true
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.pasteboardRejected, appName: "Notes")) })
+        #expect(!rig.announcements.contains { $0.contains("clipboard") })
+        #expect(controller.lastOutcomeSessionID != nil)
+        #expect(controller.lastTranscript?.text == "hello there")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.events.isEmpty)
+
+        let firstFailure = try #require(controller.pasteboardRejectionID)
+        controller.pasteLast()
+        #expect(await eventually { controller.pasteboardRejectionID != firstFailure })
+        let retryFailure = try #require(controller.pasteboardRejectionID)
+        #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+        // No dictation session owns a Paste Last outcome.
+        #expect(controller.lastOutcomeSessionID == nil)
+        #expect(rig.world.snapshot.events.isEmpty)
+
+        rig.scope = .full
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
+        #expect(controller.pasteboardRejectionID == retryFailure)
     }
 
     @Test func keyToAudioUsesTheTimebase() async {

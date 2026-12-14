@@ -216,11 +216,13 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// The one observable dictation state (D10).
     public private(set) var state = DictationState.idle
-    /// How the last session ended; stays readable after `state` returns to idle.
+    /// How the last session ended or a Paste Last write was rejected. Remains readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
     @ObservationIgnored public private(set) var lastOutcomeSessionID: UUID?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
+    /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts.
+    public private(set) var pasteboardRejectionID: UUID?
     /// The most recent transcript (D9); in memory only.
     public private(set) var lastTranscript: LastTranscript?
     /// Display eligibility follows the buffered transcript, not a subsequent session's outcome.
@@ -609,7 +611,13 @@ public struct InputEnvironment: Sendable, Equatable {
             guard permit.open.withLock({ $0 }) else { return }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-            _ = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
+            let result = await inserter.insert(text, into: target, proceed: { permit.open.withLock { $0 } })
+            guard case .failed(let failure) = result.outcome, case .notInserted(.pasteboardRejected, _) = failure
+            else { return }
+            // No session owns this outcome; an identical retry is still a fresh attempt with a new rejection ID.
+            recordOutcome(result.outcome, session: nil)
+            show(.failed(failure))
+            refreshState()
         }
     }
 
@@ -1513,9 +1521,7 @@ public struct InputEnvironment: Sendable, Equatable {
             .settled(
                 sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
                 cleanupModel: session.cleaned?.modelID))
-        lastOutcome = outcome
-        lastOutcomeDate = Date()
-        lastOutcomeSessionID = session.id
+        recordOutcome(outcome, session: session.id)
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))
@@ -1525,6 +1531,16 @@ public struct InputEnvironment: Sendable, Equatable {
         guard !session.delivering else { return }
         logDone(session, outcome: outcome, insertion: nil)
         sessions[number] = nil
+    }
+
+    /// `session` is nil for a rejected Paste Last write, which no dictation session owns.
+    private func recordOutcome(_ outcome: DictationOutcome, session: UUID?) {
+        lastOutcome = outcome
+        lastOutcomeDate = Date()
+        lastOutcomeSessionID = session
+        if case .failed(.notInserted(.pasteboardRejected, _)) = outcome {
+            pasteboardRejectionID = UUID()
+        }
     }
 
     /// Shows an inserted or failed outcome for 1.5 s (D10).

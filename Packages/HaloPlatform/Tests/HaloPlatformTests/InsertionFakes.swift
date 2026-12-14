@@ -221,6 +221,7 @@ final class World: AccessibilityClient {
 final class FakePasteboard: PasteboardWriting {
     let world: World
     var accessBehavior: PasteboardAccess = .default
+    var rejectsPlainWrites = false
 
     init(world: World) { self.world = world }
 
@@ -230,7 +231,8 @@ final class FakePasteboard: PasteboardWriting {
     func writePromise(_ text: String) -> PasteboardWriteResult { .written(changeCount: write(.promise(text))) }
 
     func writePlain(_ text: String, markers: Bool) -> PasteboardWriteResult {
-        .written(changeCount: write(.plain(text)))
+        if rejectsPlainWrites { return .rejected(previous: changeCount, prepared: nil) }
+        return .written(changeCount: write(.plain(text)))
     }
 
     func restore(_ snapshot: ClipboardSnapshot) -> Bool {

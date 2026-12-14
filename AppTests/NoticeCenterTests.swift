@@ -1019,6 +1019,25 @@ import Testing
         }
     }
 
+    /// add-dictation's "Paste Last Transcript is rejected again": each attempt renews the toast and announces again.
+    @Test func everyRejectedPasteLastAttemptPresentsAndAnnouncesAgain() throws {
+        let log = EffectLog()
+        let rig = NotchRig(effects: log.effects)
+        let toast = FakeToast()
+        rig.notices.toast = toast
+        let failure = DictationFailure.notInserted(.pasteboardRejected, appName: "Notes")
+
+        rig.notices.pasteLastRejected(failure, sessionID: nil)
+        let first = try #require(toast.shown)
+        #expect(first.notice.row == .pasteboardRejected)
+        rig.notices.pasteLastRejected(failure, sessionID: nil)
+        let second = try #require(toast.shown)
+        #expect(second.notice.row == .pasteboardRejected)
+        #expect(second.presentationID != first.presentationID)
+        #expect(rig.announcements.texts == [first.notice.announce.text, second.notice.announce.text])
+        #expect(rig.status.noticeLine == nil)
+    }
+
     @Test func everyOutcomeMapsToItsRow() {
         typealias Context = NoticeMapping.Context
         let cases: [(DictationOutcome, Context, HaloNotice.Row?, String?, String?)] = [

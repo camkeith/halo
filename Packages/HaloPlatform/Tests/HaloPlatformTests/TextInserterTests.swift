@@ -243,6 +243,44 @@ struct TextInserterTests {
         #expect(world.snapshot.targetGot == .promise(Self.text))
     }
 
+    @Test(arguments: [true, false])
+    func policyChangedDuringARejectedWritePreventsRestoring(promise: Bool) async throws {
+        let store = RecordingPasteboard()
+        defer { store.release() }
+        store.accessBehavior = .alwaysAllow
+        try #require(store.pasteboard.setString("before", forType: .string))
+        let pending = PendingSnapshot()
+        pending.finish(
+            ClipboardSnapshot(
+                changeCount: store.changeCount,
+                items: [[.init(type: NSPasteboard.PasteboardType.string.rawValue, data: Data("before".utf8))]]))
+        store.rejectNextWrite = { store.accessBehavior = .ask }
+
+        let result = await inserter(
+            pasteboard: PasteboardWriter(pasteboard: store, sourceBundleID: "test.halo"),
+            scope: promise ? .full : .notGranted,
+            os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), snapshot: pending)
+
+        #expect(result.restore == .skippedPolicy)
+        #expect(result.outcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+        #expect(store.clears == 0)
+        #expect(world.snapshot.events.isEmpty)
+    }
+
+    @Test func policyChangedAfterDispatchPreventsRestoring() async {
+        let pasteboard = FakePasteboard(world: world)
+        pasteboard.accessBehavior = .alwaysAllow
+        let result = await inserter(
+            pasteboard: pasteboard, os: OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+        ).insert(Self.text, into: fakeTarget(.web), onLanded: { _ in pasteboard.accessBehavior = .ask })
+
+        #expect(result.verify == .verified)
+        #expect(result.restore == .skippedPolicy)
+        #expect(world.snapshot.restores == 0)
+        #expect(world.snapshot.clip == .promise(Self.text))
+    }
+
     @Test func unverifiedRestoresAfterOneSecond() async throws {
         world.update { $0.readable = false }
         var landed: [DictationOutcome] = []
@@ -460,9 +498,8 @@ struct TextInserterTests {
             trusted: false, pasteKey: fallback == .noPasteKey || fallback == .typingDidNotLand ? nil : 9
         ).insert(Self.text, into: target, onLanded: { landed.append($0) })
 
-        let failure: HoldReason = fallback == .noTextField ? .clipboardUnavailable : .pasteboardRejected
         #expect(result.route == route)
-        #expect(result.outcome == .failed(.notInserted(failure, appName: "Notes")))
+        #expect(result.outcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
         #expect(landed == [result.outcome])
         #expect(result.restore == .skippedLarge)
         #expect(store.rejectNextWrite == nil)

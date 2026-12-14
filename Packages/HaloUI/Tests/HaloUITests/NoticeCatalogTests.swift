@@ -18,7 +18,7 @@ enum NoticeFixtures {
             NoticeCatalog.d1(app: app), NoticeCatalog.d2(), NoticeCatalog.d3(), NoticeCatalog.d4(),
             NoticeCatalog.d5(app: app), NoticeCatalog.d6(), NoticeCatalog.d7(), NoticeCatalog.d8(),
             NoticeCatalog.d9(), NoticeCatalog.d10(), NoticeCatalog.d10(retried: true), NoticeCatalog.d11(),
-            NoticeCatalog.d12(), NoticeCatalog.d13(app: app), NoticeCatalog.noTextFieldUncopied(),
+            NoticeCatalog.d12(), NoticeCatalog.d13(app: app),
             NoticeCatalog.pasteboardRejected(), NoticeCatalog.c1(untilRelaunch: false),
             NoticeCatalog.c1(untilRelaunch: true), NoticeCatalog.t1(chord: chord),
             NoticeCatalog.h1(), NoticeCatalog.h2(), NoticeCatalog.h3(), NoticeCatalog.h4(), NoticeCatalog.h5(),
@@ -128,7 +128,7 @@ enum NoticeFixtures {
         let tiers: [HaloNotice.Tier: Set<HaloNotice.Row>] = [
             .p0: [.b1, .b2, .b4, .b5],
             .p1: [
-                .d1, .d2, .d3, .d4, .d5, .d6, .d7, .d8, .d9, .d10, .d11, .d12, .d13, .noTextFieldUncopied,
+                .d1, .d2, .d3, .d4, .d5, .d6, .d7, .d8, .d9, .d10, .d11, .d12, .d13,
                 .pasteboardRejected, .c1, .t1, .personal, .operationResult,
             ],
             .p2: [.h1, .h2, .h3, .h4, .h5, .l1, .m3, .m4, .m5],

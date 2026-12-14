@@ -37,6 +37,11 @@ A toast SHALL expose its message, optional action, and dismissal to accessibilit
 - **WHEN** the next toast appears while an earlier toast is being dismissed
 - **THEN** the earlier timeout cannot dismiss the new toast or invoke its action.
 
+#### Scenario: Paste Last Transcript is rejected again
+
+- **WHEN** the clipboard refuses a Paste Last Transcript write while the earlier rejection's toast is still shown or after it closed
+- **THEN** Halo presents the rejection toast again as a new presentation and announces it again, and no dictation session's state changes.
+
 ### Requirement: Status menu
 
 Halo SHALL present transient outcomes in toasts and remove their duplicate status rows from the menu. When presentation is suppressed, the existing durable commands SHALL remain available. The Recovered Dictations entry SHALL remain available until the owner sees the recovered list.

@@ -265,6 +265,14 @@ import QuartzCore
         post(notice)
     }
 
+    /// Paste Last's write was rejected. No session settled, so the session state stays; the same row posts again for
+    /// each attempt, which renews the toast and repeats its announcement.
+    func pasteLastRejected(_ failure: DictationFailure, sessionID: UUID?) {
+        var notice = NoticeMapping.notice(for: failure)
+        notice.sourceSessionID = sessionID
+        post(notice)
+    }
+
     /// Withdraw every notice and retry tied to a deleted dictation.
     func dictationsDeleted(_ sessions: Set<UUID>) {
         guard !sessions.isEmpty else { return }

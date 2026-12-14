@@ -491,6 +491,7 @@ final class DictationRig {
     let world = World()
     let ax: FakeTargetAX
     let snapshotter: FakeSnapshotter
+    let pasteboard: FakePasteboard
     let personalization: PersonalizationSettings
     /// The glossary and snippets the controller copies at key-down.
     var appGlossary = AppGlossary.empty
@@ -517,19 +518,19 @@ final class DictationRig {
     private(set) var controller: DictationController!
 
     init(
-        timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none,
-        pasteboard: (any PasteboardWriting)? = nil
+        timebase: MachTimebase = MachTimebase(numer: 1, denom: 1), history: DictationHistorySink = .none
     ) {
         settings = DictationSettings(defaults: UserDefaults(suiteName: suiteName)!, globe: { .doNothing })
         personalization = PersonalizationSettings(defaults: UserDefaults(suiteName: suiteName)!)
         cleanupSettings = CleanupSettings(defaults: UserDefaults(suiteName: suiteName)!)
         ax = FakeTargetAX(world: world)
         snapshotter = FakeSnapshotter(world: world)
+        pasteboard = FakePasteboard(world: world)
         ax.setFocus(focus(.native), pid: Self.notes.pid)
         ax.setFocus(focus(.native, token: 7, window: 200), pid: Self.mail.pid)
         // Weak captures: a controller task can run after its test returned and freed the rig.
         let inserter = TextInserter(
-            accessibility: ax, pasteboard: pasteboard ?? FakePasteboard(world: world), snapshotter: snapshotter,
+            accessibility: ax, pasteboard: pasteboard, snapshotter: snapshotter,
             poster: world.makePoster(), clock: world.clock, scope: { [weak self] in self?.scope ?? .notGranted },
             trusted: { _ in true }, pasteKey: { 9 }, inputMode: { false },
             osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0))

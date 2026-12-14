@@ -75,11 +75,13 @@ struct PasteboardClientTests {
         let store = RecordingPasteboard()
         defer { store.release() }
         let writer = PasteboardWriter(pasteboard: store, sourceBundleID: "io.github.camkeith.halo.dev")
-        _ = writer.writePlain("words", markers: false)
+        try #require(writer.copyPlain("words"))
         #expect(store.options.isEmpty)
         #expect(store.clears == 1)
         let item = try #require(store.pasteboard.pasteboardItems?.first)
         #expect(item.types == [.string])
+        store.rejectNextWrite = {}
+        #expect(!writer.copyPlain("rejected"))
     }
 
     @Test func restoreWritesEveryItemAndType() throws {
