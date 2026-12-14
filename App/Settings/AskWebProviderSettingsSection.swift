@@ -21,8 +21,10 @@ struct AskWebProviderSettingsSection: View {
                     .disabled(instance == (settings.instanceURL?.absoluteString ?? "") || instance.isEmpty)
                 Text("The instance must support JSON search results.").font(.footnote)
             case .exa:
-                SecureField("Exa API key", text: $key)
-                    .onSubmit(saveKey)
+                SecureField(
+                    "Exa API key", text: $key, prompt: Text(hasKey == true ? "Paste a new key" : "Paste your key")
+                )
+                .onSubmit(saveKey)
                 HStack {
                     Button(hasKey == true ? "Replace key" : "Save key", action: saveKey).disabled(key.isEmpty)
                     if hasKey == true { Button("Remove key", action: removeKey) }
