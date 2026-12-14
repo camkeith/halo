@@ -58,7 +58,7 @@ Conventions for every task:
 
 - [x] A7.1 Register the D17 entries in `App/WindowSnapshot.swift` from `DictationsFixtures` with a synthetic envelope and timeline (no audio files), including the speed popover at rest and mid-drag (each also with Increase Contrast), the 3 s and 45 minute dictations, the player fixture with synthetic chapters and marks, and the engage, timeline-arrival, end-of-playback and 3× stills. Run `halo-slot.sh gui make -C <worktree> snapshots`, review every new PNG in light and dark against `Design/System/screens/light-07-window.png` and `dark-07-window.png`, and record the review (truncation, outlines, gold, band under the toolbar, sticky row, a readable contour at both 3 s and 45 minutes, chapter gaps) under design.md "Snapshot review". Verify: `make snapshots` exits 0 and every new entry has a light and a dark PNG in `build/snapshots/`.
 - [x] A7.2 DESIGN.md: amend the two waveform lines, add the "Transcript player" subsection and the 2026-12-13 Decisions Log entry (D15). Verify: `grep -q 'Transcript player' DESIGN.md && grep -q '2026-12-13' DESIGN.md && make lint` passes.
-- [ ] A7.3 Commit section A7. Verify: as A2.4 for `App DESIGN.md openspec`.
+- [x] A7.3 Commit section A7. Verify: as A2.4 for `App DESIGN.md openspec`.
 
 ## A8. Documentation
 
@@ -72,7 +72,7 @@ Conventions for every task:
 - [x] A9.3 Opt-in real-model check of the finished pipeline (A1.4 measured the decode alone): with `TEST_RUNNER_HALO_MODEL_TESTS=1` in a slot, a `say` recording of about 60 s generated into `build/transcript-player/` at test time (never committed, deleted after) gets a timing pass under 1 s with Ultra and a timeline coverage of at least 0.9 against the batch text. Record the numbers under design.md "Records". Verify: the test passes and `git ls-files build | wc -l` prints 0 (no audio is tracked).
 - [ ] A9.4 Opt-in real-audio position check (lead-scheduled idle-Mac run): play the same recording at 1× and 3× and record the measured lead of the reported position over the heard audio (R2). Verify: the record exists; if the lead exceeds 80 ms, a fixed offset is added and the record repeats.
 - [ ] A9.5 Dictation during a timing pass (lead-scheduled idle-Mac run): start a dictation while a timing pass of a 10 minute recording runs and record its end-of-speech to inserted latency against the idle baseline (R3). Verify: the record exists and the latency is inside the dictation budget.
-- [ ] A9.6 Push the branch and update the draft pull request description with the Part A result. Verify: `git status --porcelain` shows only the untracked `build` and `.spm` symlinks.
+- [x] A9.6 Push the branch and update the draft pull request description with the Part A result. Verify: `git status --porcelain` shows only the untracked `build` and `.spm` symlinks.
 
 ## Part B: meeting replay (after add-meeting-capture merges; not in this run)
 
