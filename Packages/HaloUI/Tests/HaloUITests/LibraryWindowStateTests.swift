@@ -343,6 +343,19 @@ import struct SwiftUI.Binding
         #expect(
             header?.accessibilityLabel
                 == "Hold Right Option to dictate in any app. This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.dictationKeyName = nil
+        let blocked = state.homeHeader
+        #expect(blocked?.keyName == nil)
+        #expect(blocked?.week == header?.week)
+        #expect(
+            blocked?.instructionText == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
+        #expect(
+            blocked?.accessibilityLabel
+                == "VoiceOver uses Control and Option. Choose another key in Dictation Settings. "
+                + "This week: 2 dictations, 1 minute 2 seconds spoken.")
+        state.dictationKeyName = "Right Option"
+        #expect(state.homeHeader == header)
+
         state.lens.range = DateInterval(start: now.addingTimeInterval(-60), end: now)
         #expect(state.homeHeader == nil)
         state.lens.range = nil

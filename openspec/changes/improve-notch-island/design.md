@@ -281,6 +281,14 @@ Each gets a DESIGN.md Decisions Log row worded "default adopted, owner may chang
 - **`update-legal-terms`**: no Privacy Policy change is needed here (no new data, no new storage, no network); the notch shows the last dictation's words on screen as v1 did, now with the 120 s rule.
 - **Settings files** (`DictationSettingsView`, `GeneralSettingsView`, `SettingsInputs`, `SettingsWindowController`) are touched by several branches; seams are additive rows and sections only.
 
+Merge with `develop` at `b49757c2` (2026-12-13; `add-onboarding-shortcuts`, `onboarding-live-mark`, `add-design-contrast-check`). Decisions, each the lead default with a one-line rationale:
+
+- **The dial's dictation key follows `availableInstructionKey(voiceOverRunning:)`.** `DialInputs.Chords.dictationKey` is optional; while VoiceOver reserves Control and Option the rest hint reads "VoiceOver uses Control and Option." and Start stays (develop's v1 dial behaviour, carried into the v2 catalog). The VoiceOver observation calls `shortcutsDidChange()`, which now also pushes the island and Settings.
+- **`HourglassMark` lives in `LiveMarkView.swift` and carries `ghostOpacity`, `warmingSince` and `meterActivity`.** This is D11's reuse, now that `onboarding-live-mark` has merged; `NotchWingMark` keeps its Reduce Motion stills at the bar's 18 pt. The warmup draw-on scales with `ribbonHeight`.
+- **A failed onboarding attempt is `.notice(NoticeCatalog.d11())`.** The v2 bar model has no `.failed` input; a notice draws the still ink-3 ribbon with no gold, as `onboarding-live-mark` D4 requires.
+- **The status menu's Cancel keeps develop's Esc key equivalent** (add-onboarding-shortcuts D13 and its test); it is still hidden unless a dictation can be cancelled.
+- **The Touchstone contrast check follows the v2 tokens.** `RIBBON` is `island_ghost` with the ghost endpoints only (the processing ribbon and its two opacities are retired, D24), and the notch pairs are named by policy (`hallmark_on_sunken_dark`, `badge_on_island_hull`, `notch_edges_on_island_hull`, fixed-dark) instead of an `appearance` key. `on_graphite_4.5` was dropped because `text_on_graphite_4.5` already covers it in every appearance, and `border-hc` is the `border` token's darkHC slot.
+
 ## Dependencies
 
 No new dependency. Reused and re-checked on 2026-12-07:

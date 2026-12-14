@@ -25,6 +25,8 @@
             ("library-shipping-home-calendar-month", { L.window(L.shipped(mode: .calendar)) }),
             ("library-shipping-home-calendar-week", { L.window(L.shipped(mode: .calendar, period: .week)) }),
             ("library-shipping-home-empty", { L.window(L.emptyLibrary(.home)) }),
+            ("library-shipping-home-voiceover", { L.window(L.voiceOver(L.shipped())) }),
+            ("library-shipping-home-empty-voiceover", { L.window(L.voiceOver(L.emptyLibrary(.home))) }),
             ("library-shipping-search-results", { L.window(L.searching("call")) }),
             ("library-shipping-search-none", { L.window(L.searching("passport")) }),
             ("library-shipping-search-none-range", { L.window(L.searching("dentist", range: L.today)) }),
@@ -60,6 +62,11 @@
             ("onboarding-microphone-waiting", { F.window(F.microphoneWaiting) }),
             ("onboarding-microphone-granted", { F.window(F.microphoneGranted) }),
             ("onboarding-microphone-no-sound", { F.window(F.microphoneNoSound) }),
+            ("onboarding-microphone-quiet", { F.window(F.microphoneQuiet) }),
+            ("onboarding-microphone-good", { F.window(F.microphoneGood) }),
+            ("onboarding-microphone-loud", { F.window(F.microphoneLoud) }),
+            ("onboarding-microphone-heard-loud", { F.window(F.microphoneHeardLoud) }),
+            ("onboarding-microphone-no-sound-quiet", { F.window(F.microphoneNoSoundQuiet) }),
             ("onboarding-microphone-no-device", { F.window(F.microphoneNoDevice) }),
             ("onboarding-microphone-bluetooth", { F.window(F.microphoneBluetooth) }),
             ("onboarding-microphone-denied", { F.window(F.microphoneDenied) }),
@@ -81,6 +88,7 @@
             ("onboarding-try-globe-advice", { F.window(F.tryGlobeAdvice) }),
             ("onboarding-try-listening", { F.window(F.tryListening) }),
             ("onboarding-try-hands-free", { F.window(F.tryHandsFree) }),
+            ("onboarding-try-writing", { F.window(F.tryWriting) }),
             ("onboarding-try-too-short", { F.window(F.tryTooShort) }),
             ("onboarding-try-silence", { F.window(F.trySilence) }),
             ("onboarding-try-error", { F.window(F.tryError) }),
@@ -191,6 +199,7 @@
             ("floating-bar-notice-d5-word", { FloatingBarFixtures.window(.noticeD5Word) }),
             ("floating-bar-notice-m4", { FloatingBarFixtures.window(.noticeM4) }),
             ("floating-bar-ptt-hidden-indicator", { FloatingBarFixtures.window(.pttHiddenIndicator) }),
+            ("live-mark-family", { LiveMarkFixtures.familyWindow() }),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
@@ -211,6 +220,31 @@
             ("dictations-search-results", { D.window(.searchResults) }),
             ("dictations-no-matches", { D.window(.noMatches) }),
             ("main-window-home-dictations", { D.homeWindow() }),
+            // add-onboarding-shortcuts D15: the Shortcuts step, Complete, Try it, the Keyboard Shortcuts window,
+            // Settings and Diagnostics with Control and Option.
+            ("onboarding-shortcuts", { F.shortcutsWindow(F.shortcutsDefault) }),
+            ("onboarding-shortcuts-pressed", { F.shortcutsWindow(F.shortcutsPressed) }),
+            ("onboarding-shortcuts-writing", { F.shortcutsWindow(F.shortcutsWriting) }),
+            ("onboarding-shortcuts-locked", { F.shortcutsWindow(F.shortcutsLocked) }),
+            ("onboarding-shortcuts-practiced", { F.shortcutsWindow(F.shortcutsPracticed) }),
+            ("onboarding-shortcuts-reduce-motion", { F.shortcutsWindow(F.shortcutsReduceMotion) }),
+            ("onboarding-shortcuts-globe", { F.shortcutsWindow(F.shortcutsGlobe) }),
+            ("onboarding-shortcuts-voiceover", { F.shortcutsWindow(F.shortcutsVoiceOver) }),
+            ("onboarding-shortcuts-taken", { F.shortcutsWindow(F.shortcutsTaken) }),
+            ("onboarding-shortcuts-other-app", { F.shortcutsWindow(F.shortcutsOtherApp) }),
+            ("onboarding-shortcuts-recording", { F.shortcutsWindow(F.shortcutsRecording, focusRecorder: true) }),
+            ("onboarding-shortcuts-refused", { F.shortcutsWindow(F.shortcutsRefused, refused: F.refusal) }),
+            ("onboarding-shortcuts-right-option", { F.shortcutsWindow(F.shortcutsRightOption) }),
+            ("onboarding-shortcuts-tap", { F.shortcutsWindow(F.shortcutsTap) }),
+            ("onboarding-complete-shortcuts", { F.completeShortcutsWindow() }),
+            ("onboarding-try-it-right-option", { F.window(F.tryRightOption) }),
+            ("shortcut-sheet", { F.shortcutSheetWindow(F.sheet()) }),
+            ("shortcut-sheet-custom", { F.shortcutSheetWindow(F.customSheet) }),
+            ("shortcut-sheet-not-set", { F.shortcutSheetWindow(F.notSetSheet) }),
+            ("shortcut-sheet-voiceover", { F.shortcutSheetWindow(F.voiceOverSheet) }),
+            ("settings-dictation-control-option", { S.window(S.dictationControlOption) }),
+            ("diagnostics-control-option", { F.diagnosticsWindow(F.diagnosticsControlOption) }),
+            ("diagnostics-voiceover", { F.diagnosticsWindow(F.diagnosticsVoiceOver) }),
             // add-personalization D19: Dictionary, Snippets, the other panes, Dictations and the notices.
             ("settings-dictionary", { S.dictionaryWindow() }),
             ("settings-dictionary-empty", { S.dictionaryWindow(DictionarySettingsViewState(now: S.personalNow)) }),
@@ -314,7 +348,7 @@
         private typealias D = DictationsFixtures
         private typealias LM = LanguageModelFixtures
 
-        private enum SnapshotError: String, Error {
+        enum SnapshotError: String, Error {
             case relativeFolder
             case missingScreen
             case missingWindow
@@ -469,7 +503,7 @@
         }
 
         /// The error's type and case or code only; a description can embed a file path.
-        private static func describe(_ error: any Error) -> String {
+        static func describe(_ error: any Error) -> String {
             if let error = error as? SnapshotError { return "SnapshotError.\(error.rawValue)" }
             let nsError = error as NSError
             return "\(type(of: error)) \(nsError.domain) \(nsError.code)"

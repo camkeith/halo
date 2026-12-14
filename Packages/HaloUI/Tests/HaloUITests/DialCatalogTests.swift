@@ -281,6 +281,18 @@ import Testing
         #expect(DialCatalog.metaRow(for: Self.rest(Self.last(.deleted))) == "Hold Fn to dictate")
     }
 
+    /// VoiceOver reserves Control and Option (add-onboarding-shortcuts): the rest hint says so and Start stays.
+    @Test func reservedDictationKeyChangesTheHintAndKeepsStart() {
+        var inputs = Self.rest(nil)
+        inputs.chords.dictationKey = "Control and Option"
+        #expect(DialCatalog.metaRow(for: inputs) == "Hold Control and Option to dictate")
+        inputs.chords.dictationKey = nil
+        #expect(DialCatalog.metaRow(for: inputs) == "VoiceOver uses Control and Option.")
+        let start = DialCatalog.slots(for: inputs)[0]
+        #expect(start?.id == .start)
+        #expect(start?.caption == "Start dictation")
+    }
+
     @Test func pinnedFocusSkipsEmptySlotsAndEntersTheShelf() {
         let slots = DialCatalog.slots(for: Self.rest(Self.last(cleaned: false), showRecent: true, rows: 3))
         #expect(Self.ids(slots) == [.start, .paste, .copy, nil, .recent, .microphone, nil, .more])

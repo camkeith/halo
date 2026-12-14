@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import shlex
 import shutil
 import subprocess
@@ -35,7 +36,7 @@ if args[0] == "-resolvePackageDependencies":
     packages.mkdir(exist_ok=True)
     if Path("interrupt").exists():
         sys.exit(17)
-    for name in ["mlx-swift", "mlx-swift-lm"]:
+    for name in ["mlx-swift", "mlx-swift-lm", "fluidaudio"]:
         checkout = packages / "checkouts" / name
         if not checkout.exists():
             subprocess.run(["git", "-c", "protocol.file.allow=always", "clone", "-q", "--recurse-submodules",
@@ -63,6 +64,13 @@ else:
             time.sleep(0.08)
             with open("calls", "a") as log:
                 print(json.dumps(args), file=log)
+            if "-only-testing:HaloSpeechEngineTests/AsrBenchTests" in args:
+                assert os.environ["TEST_RUNNER_HALO_BENCH"] == "1"
+                assert os.getpriority(os.PRIO_PROCESS, 0) == min(20, int(os.environ["FIXTURE_BASE_NICE"]) + 10)
+                plan = json.loads(Path("build/bench/plan.json").read_text())
+                run = Path("build/bench/runs") / plan["run"]
+                run.mkdir(parents=True, exist_ok=True)
+                (run / "executed-plan.json").write_text(json.dumps(plan))
             if "-resultBundlePath" in args:
                 Path(arg("-resultBundlePath")).mkdir()
             core = packages / "checkouts/mlx-swift/Source/Cmlx/mlx"
@@ -137,7 +145,7 @@ class GuardedBuild(unittest.TestCase):
         scripts.mkdir()
         shutil.copy(ROOT / "Scripts/prepare-mlx-build.py", scripts)
         signer = scripts / "dev-signing.sh"
-        write_file(signer, '#!/bin/sh\necho "${FIXTURE_SIGNER:-fixture-signer}"\n')
+        write_file(signer, '#!/bin/sh\necho "${FIXTURE_SIGNER-fixture-signer}"\n')
         signer.chmod(0o755)
         xcode = self.root / "xcodebuild"
         write_file(xcode, FAKE_XCODE)
@@ -159,7 +167,7 @@ class GuardedBuild(unittest.TestCase):
         write_file(patch, git(core, "diff") + "\n")
         git(core, "restore", ".")
         pins = {}
-        for name in ["mlx-swift", "mlx-swift-lm"]:
+        for name in ["mlx-swift", "mlx-swift-lm", "fluidaudio"]:
             repo = self.root / "upstream" / name
             repository(repo)
             write_file(repo / "Package.swift", "// fixture")
@@ -220,6 +228,121 @@ class GuardedBuild(unittest.TestCase):
         self.command("build", "BUILD_SETTINGS=-skipPackageUpdates=NO", success=False)
         (self.root / "reset-in-build").touch()
         self.command("build", success=False)
+
+    def build_with_bench_artifact(self):
+        self.env["FIXTURE_BASE_NICE"] = str(os.getpriority(os.PRIO_PROCESS, 0))
+        git(self.root, "init", "-q")
+        git(self.root, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+            "commit", "-qm", "fixture", "--allow-empty")
+        self.command("build")
+        packages = Path((self.root / "resolve.log").read_text().strip())
+        bundle = packages / "artifacts/fluidaudio/NemoTextProcessing/NemoTextProcessing.xcframework"
+        library = bundle / "macos-arm64/libtext.a"
+        write_file(library, "fixture library")
+        (bundle / "Info.plist").write_bytes(plistlib.dumps({"AvailableLibraries": [
+            {"LibraryIdentifier": "macos-arm64", "LibraryPath": "libtext.a", "BinaryPath": "libtext.a",
+             "SupportedPlatform": "macos", "SupportedArchitectures": ["arm64"]}]}))
+        state = packages / "workspace-state.json"
+        state.write_text(json.dumps({"object": {"artifacts": [
+            {"path": str(bundle), "targetName": "NemoTextProcessing", "packageRef": {"identity": "fluidaudio"},
+             "kind": {"xcframework": {}}, "source": {"type": "remote"}}]}}))
+        return state, library
+
+    def test_offline_bench_requires_its_cached_remote_artifact(self):
+        state, library = self.build_with_bench_artifact()
+        old_result = self.root / "build/Bench.xcresult/old"
+        write_file(old_result, "preserve")
+        calls = (self.root / "calls").read_bytes()
+        library.unlink()
+        self.assertIn("cached", self.command("bench", success=False))
+        escaped = json.loads(state.read_text())
+        escaped["object"]["artifacts"][0]["path"] = str(self.root)
+        state.write_text(json.dumps(escaped))
+        self.assertIn("outside", self.command("bench", success=False))
+        state.write_text(json.dumps({"object": {"artifacts": []}}))
+        self.assertIn("NemoTextProcessing", self.command("bench", success=False))
+        self.assertEqual((self.root / "calls").read_bytes(), calls)
+        self.assertTrue(old_result.is_file())
+        self.assertFalse((self.root / "build/bench/plan.json").exists())
+
+    def test_asr_bench_uses_guarded_test_and_its_own_result(self):
+        write_file(self.root / "Evals/asr-bench/bench.py", """\
+import fcntl, hashlib, json, os, sys
+from pathlib import Path
+lock_dir = Path("/private/tmp") / f"halo-mlx-build-locks-{os.getuid()}"
+resource = hashlib.sha256(os.fsencode(Path("build").resolve())).hexdigest()
+with (lock_dir / resource).open("r") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError("score ran outside the build lock")
+run = Path(sys.argv[2])
+assert sys.argv[1] == "score" and run == Path("build/bench/runs/" + run.name)
+plan = json.loads((run / "executed-plan.json").read_text())
+assert plan == json.loads(Path("build/bench/plan.json").read_text())
+assert Path("build/DerivedData/mlx-Debug-bench.json").is_file()
+(run / "scored").touch()
+""")
+        self.assertIn("Debug only", self.command("bench", "CONFIG=Release", success=False))
+        self.assertIn("make build", self.command("bench", success=False))
+        log = self.root / "resolve.log"
+        self.assertFalse(log.exists())
+        self.build_with_bench_artifact()
+        before = log.read_bytes()
+        self.assertIn("make build", self.command("bench", success=False,
+                                                 env=dict(self.env, FAKE_XCODE_VERSION="Xcode 27.2")))
+        build = self.root / "build"
+        derived = build / "DerivedData"
+        receipt = derived / "mlx-Debug-bench.json"
+        previous = json.loads((derived / "mlx-Debug-build.json").read_text())
+        shutil.rmtree(derived / "Build/Intermediates.noindex")
+        service = derived / "Build/Products/Debug/Halo.app/Contents/XPCServices/keep"
+        write_file(service, "previous service")
+        for name in ("Bench", "Test", "TestTSan"):
+            write_file(build / (name + ".xcresult") / "old", name)
+        self.command("bench", "BENCH_LIMIT=bad", "BENCH_RUN=invalid", success=False,
+                     env=dict(self.env, FIXTURE_SIGNER="another-signer"))
+        self.assertTrue((build / "Bench.xcresult/old").is_file())
+        self.assertTrue(service.is_file())
+        self.assertFalse((build / "bench/runs/invalid").exists())
+        self.command("bench", "BENCH_RUN=trial", "BENCH_SETS=one two", "BENCH_VARIANT=split2",
+                     "BENCH_LIMIT=2", "BENCH_CLEANUP=0", "BENCH_ENGINE=parakeetV2")
+        command = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        self.assertEqual(command[0], "test")
+        self.assertEqual(command[command.index("-resultBundlePath") + 1], str((build / "Bench.xcresult").resolve()))
+        self.assertIn("SWIFT_OPTIMIZATION_LEVEL=-O", command)
+        self.assertIn("CODE_SIGN_IDENTITY=fixture-signer", command)
+        self.assertIn("CODE_SIGN_STYLE=Manual", command)
+        self.assertTrue(service.exists())
+        self.assertFalse((build / "Bench.xcresult/old").exists())
+        for name in ("Test", "TestTSan"):
+            self.assertTrue((build / (name + ".xcresult") / "old").is_file())
+        self.assertEqual(json.loads(receipt.read_text()), dict(previous, action="bench"))
+        self.assertEqual(json.loads((build / "bench/plan.json").read_text()),
+                         {"sets": ["one", "two"], "engine": "parakeetV2", "variant": "split2", "limit": 2,
+                          "run": "trial", "cleanup": False, "commit": git(self.root, "rev-parse", "HEAD")})
+        self.assertTrue((build / "bench/runs/trial/scored").is_file())
+        # Queued benchmarks must consume and score their own plan under the same worktree lock.
+        procs = [subprocess.Popen(["make", "bench", "BENCH_RUN=" + run], cwd=self.root, env=self.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                 for run in ("first", "second")]
+        for run, proc in zip(("first", "second"), procs):
+            output, _ = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0, output)
+            self.assertTrue((build / "bench/runs" / run / "scored").is_file())
+        self.command("bench", "BENCH_RUN=adhoc", env=dict(self.env, FIXTURE_SIGNER=""))
+        command = json.loads((self.root / "calls").read_text().splitlines()[-1])
+        self.assertFalse(any(arg.startswith(("CODE_SIGN_IDENTITY=", "CODE_SIGN_STYLE=")) for arg in command))
+        self.assertFalse(service.exists())
+        self.assertEqual((derived / "signer-Debug").read_text(), "adhoc\n")
+        (self.root / "warm").touch()
+        shutil.rmtree(derived / "Build/Intermediates.noindex")
+        self.command("bench", "BENCH_RUN=failed", success=False)
+        self.assertFalse(receipt.exists())
+        self.assertFalse((build / "bench/runs/failed/scored").exists())
+        self.assertEqual(log.read_bytes(), before)
 
     def test_interrupted_checkout_resumes_without_resetting_modified_sources(self):
         interrupt = self.root / "interrupt-with-state"

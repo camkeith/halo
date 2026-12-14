@@ -15,6 +15,69 @@ public enum HourglassPath {
         return path
     }
 
+    /// The thick master's silhouette (the ribbon with its inner faces, the glossy mark's base layer), y up and scaled
+    /// to the box of `ribbon()`: y from 0 to 18, centred on x 9. Read from the bundled `halo-mark-thick.svg`, so a
+    /// large live mark keeps the glossy mark's weight. Nil if the file cannot be read.
+    public static func silhouette() -> CGPath? {
+        cachedSilhouette
+    }
+
+    // The transformed copy is immutable; Core Graphics does not declare CGPath Sendable.
+    nonisolated(unsafe) private static let cachedSilhouette: CGPath? = {
+        guard let url = Bundle.module.url(forResource: "halo-mark-thick", withExtension: "svg", subdirectory: "Brand"),
+            let svg = try? String(contentsOf: url, encoding: .utf8),
+            let match = svg.firstMatch(of: /<path d="([^"]*)" fill="url\(#halo-gold\)"/)
+        else { return nil }
+        let raw = parse(String(match.1))
+        let box = raw.boundingBoxOfPath
+        guard box.height > 0 else { return nil }
+        let k = canvas / box.height
+        // The SVG is y down: flip it and centre it in the ribbon's box.
+        var transform = CGAffineTransform(
+            a: k, b: 0, c: 0, d: -k, tx: canvas / 2 - box.midX * k, ty: canvas / 2 + box.midY * k)
+        return raw.copy(using: &transform)
+    }()
+
+    /// Absolute `M`, `L`, `C` and `Z` with space-separated numbers, the only path syntax the brand generator writes.
+    static func parse(_ d: String) -> CGPath {
+        let path = CGMutablePath()
+        var command: Character = "M"
+        var numbers: [CGFloat] = []
+        var token = ""
+        func take() {
+            if let value = Double(token) { numbers.append(CGFloat(value)) }
+            token = ""
+            let p = { (i: Int) in CGPoint(x: numbers[i], y: numbers[i + 1]) }
+            switch (command, numbers.count) {
+            case ("M", 2):
+                path.move(to: p(0))
+                command = "L"
+            case ("L", 2):
+                path.addLine(to: p(0))
+            case ("C", 6):
+                path.addCurve(to: p(4), control1: p(0), control2: p(2))
+            default:
+                return
+            }
+            numbers.removeAll()
+        }
+        for character in d {
+            if character == "Z" {
+                take()
+                path.closeSubpath()
+            } else if character.isLetter {
+                take()
+                command = character
+            } else if character == " " {
+                take()
+            } else {
+                token.append(character)
+            }
+        }
+        take()
+        return path
+    }
+
     /// The figure-eight centerline, closed, in the same box as `ribbon()`.
     public static func centerline() -> CGPath {
         let path = CGMutablePath()

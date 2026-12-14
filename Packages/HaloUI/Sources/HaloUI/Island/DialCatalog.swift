@@ -129,8 +129,8 @@ public struct DialInputs: Sendable, Equatable {
 
     /// Bound chords as display strings; nil when unbound.
     public struct Chords: Sendable, Equatable {
-        /// The dictation key ("Fn").
-        public var dictationKey: String
+        /// The dictation key ("Fn"); nil while VoiceOver reserves the configured Control and Option key.
+        public var dictationKey: String?
         public var toggleDictation: String?
         public var pauseDictation: String?
         public var pasteLast: String?
@@ -138,7 +138,7 @@ public struct DialInputs: Sendable, Equatable {
         public var openDictations: String?
 
         public init(
-            dictationKey: String = "Fn", toggleDictation: String? = nil, pauseDictation: String? = nil,
+            dictationKey: String? = "Fn", toggleDictation: String? = nil, pauseDictation: String? = nil,
             pasteLast: String? = nil, copyLast: String? = nil, openDictations: String? = nil
         ) {
             self.dictationKey = dictationKey
@@ -265,7 +265,9 @@ public enum DialCatalog {
     /// The meta row at rest (D14, report 17 §3.3): the outcome within 120 s, else "destination · time", else
     /// the dictation hint.
     public static func metaRow(for inputs: DialInputs) -> String {
-        let hint = "\(inputs.holdToTalk ? "Hold" : "Press") \(inputs.chords.dictationKey) to dictate"
+        let hint =
+            inputs.chords.dictationKey.map { "\(inputs.holdToTalk ? "Hold" : "Press") \($0) to dictate" }
+            ?? "VoiceOver uses Control and Option."
         guard let last = inputs.lastDictation else { return hint }
         let fresh = inputs.now - last.endedAt < freshWindow
         let plain = [last.destination, last.time].compactMap { $0 }.joined(separator: " \u{00B7} ")

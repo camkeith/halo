@@ -53,14 +53,18 @@ public struct HomeHeader: Equatable, Sendable {
     public static let instruction = "Hold to dictate in any app"
     public static let weekTitle = "This week"
 
-    /// The configured dictation key ("Fn").
-    public let keyName: String
+    /// The available dictation key. A nil value means the selected chord is reserved by VoiceOver.
+    public let keyName: String?
     /// "7 dictations · 1:51", the count and the total length spoken this week.
     public let week: String
     public let accessibilityLabel: String
 
+    public var instructionText: String {
+        keyName == nil ? EmptyStateCopy.voiceOverDictationInstruction : Self.instruction
+    }
+
     /// This calendar week's dictations among `dictations`, counted against `now`.
-    public init(keyName: String, dictations: [LibraryItem], calendar: Calendar, now: Date) {
+    public init(keyName: String?, dictations: [LibraryItem], calendar: Calendar, now: Date) {
         self.keyName = keyName
         let week = calendar.dateInterval(of: .weekOfYear, for: now)
         let thisWeek = dictations.filter { item in
@@ -69,8 +73,11 @@ public struct HomeHeader: Equatable, Sendable {
         let milliseconds = thisWeek.reduce(0) { $0 + ($1.audioMilliseconds ?? 0) }
         let count = ItemKind.dictation.count(thisWeek.count)
         self.week = count + " \u{00B7} " + DictationsViewState.duration(milliseconds)
+        let instruction =
+            keyName.map { "Hold \($0) to dictate in any app." }
+            ?? EmptyStateCopy.voiceOverDictationInstruction
         accessibilityLabel =
-            "Hold \(keyName) to dictate in any app. This week: \(count), "
+            "\(instruction) This week: \(count), "
             + DictationsViewState.spokenDuration(milliseconds) + " spoken."
     }
 }
@@ -153,8 +160,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     /// The open palette or switcher.
     public var overlay: CommandOverlayState.Mode?
     public var footer: LibraryFooter
-    /// The configured dictation key, as the status menu names it.
-    public var dictationKeyName: String
+    /// The key available for instruction, if VoiceOver does not reserve the configured chord.
+    public var dictationKeyName: String?
     /// Dictation text by id (cleaned, else raw) for the read-only item view.
     public var texts: [String: String]
     /// Row ids whose time glyph shows the copied checkmark right now.
@@ -186,7 +193,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         selection: Set<String> = [], listSort: ListSort = ListSort(), calendarPeriod: CalendarGrid.Period = .month,
         search: SearchResultsState? = nil, searchHints: [String] = [], focusSearchRequest: Int = 0,
         overlay: CommandOverlayState.Mode? = nil, footer: LibraryFooter = LibraryFooter(),
-        dictationKeyName: String = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
+        dictationKeyName: String? = "Fn", texts: [String: String] = [:], copied: Set<String> = [],
         hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil, sheet: LibrarySheet? = nil,
         alert: LibraryAlert? = nil, calendar: Calendar = .current, fixedNow: Date? = nil,
         skeletonDelay: TimeInterval = LibraryLoadState.skeletonDelay, ownedSections: Set<LibrarySection> = [],

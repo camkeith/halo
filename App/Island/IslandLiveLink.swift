@@ -415,7 +415,8 @@ struct IslandFullScreenState {
         let microphone = settings.microphoneName ?? InputDevice.current()?.name
         snapshot.microphone = microphone
         snapshot.chords = DialInputs.Chords(
-            dictationKey: Self.keyName(settings.key),
+            dictationKey: settings.availableInstructionKey(voiceOverRunning: NSWorkspace.shared.isVoiceOverEnabled)?
+                .displayName,
             toggleDictation: Self.chord(sources.shortcuts.menuKey(.toggleDictation)),
             pauseDictation: Self.chord(sources.shortcuts.menuKey(.pauseDictation)),
             pasteLast: Self.chord(sources.shortcuts.menuKey(.pasteLastTranscript)),
@@ -664,14 +665,6 @@ struct IslandFullScreenState {
             app.processIdentifier != ProcessInfo.processInfo.processIdentifier
         else { return nil }
         return app.localizedName
-    }
-
-    private static func keyName(_ key: DictationKey) -> String {
-        switch key {
-        case .fn: "Fn"
-        case .rightOption: "Right Option"
-        case .rightCommand: "Right Command"
-        }
     }
 
     /// "Keep notices on screen" as the notice queue takes it.

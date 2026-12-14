@@ -3,16 +3,18 @@ import SwiftUI
 /// The floating dictation bar. It takes a value state and its actions (`open` runs the action of a notice that
 /// offers one).
 /// The level closure is read by the hourglass on a display link while listening, and is not observed by SwiftUI.
+/// `rehearsal` draws the same shapes and motion without gold, for the onboarding demo and practice, which do not
+/// listen (add-onboarding-shortcuts D6); the live panel never sets it.
 public struct FloatingBarView: View {
     private let model: FloatingBarModel
     private let level: @MainActor () -> Double
+    private let rehearsal: Bool
     private let pause: () -> Void
     private let hide: () -> Void
     private let open: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
     @State private var hovering = false
 
     public init(
@@ -20,10 +22,12 @@ public struct FloatingBarView: View {
         level: @escaping @MainActor () -> Double,
         pause: @escaping () -> Void,
         hide: @escaping () -> Void,
-        open: @escaping () -> Void = {}
+        open: @escaping () -> Void = {},
+        rehearsal: Bool = false
     ) {
         self.model = model
         self.level = level
+        self.rehearsal = rehearsal
         self.pause = pause
         self.hide = hide
         self.open = open
@@ -107,14 +111,10 @@ public struct FloatingBarView: View {
         .animation(badgeAnimation, value: showsBadge)
     }
 
-    @ViewBuilder private var mark: some View {
-        if motionReduced {
-            ReducedMotionMark(kind: model.kind, dark: colorScheme == .dark)
-        } else {
-            HourglassMark(model: model, level: level)
-                .frame(width: 28, height: 28)
-                .accessibilityHidden(true)
-        }
+    private var mark: some View {
+        LiveMarkView(model: model, level: level, rehearsal: rehearsal)
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
     }
 
     private var showsBadge: Bool {
@@ -193,12 +193,14 @@ public struct FloatingBarView: View {
         .accessibilityLabel(label)
     }
 
+    /// The rehearsal bar sits on the onboarding plate's stone, so it takes the solid plate: glass there has nothing
+    /// to refract and, in the window captures, drew over the mark and the label.
     @ViewBuilder private var plate: some View {
         let foreground =
             content
             .padding(HaloTokens.Spacing.xs)
             .frame(width: model.size.width, height: model.size.height)
-        if reduceTransparency {
+        if reduceTransparency || rehearsal {
             foreground.background {
                 shape.fill(HaloTokens.Color.barTint.color)
                     .overlay(shape.strokeBorder(HaloTokens.Color.border.color, lineWidth: 1))
@@ -209,66 +211,6 @@ public struct FloatingBarView: View {
                     .regular.tint(HaloTokens.Color.barTint.color.opacity(0.92)).interactive(),
                     in: shape)
         }
-    }
-}
-
-/// Reduce Motion stills. Listening, writing, ready and paused crossfade over 120 ms.
-/// The panel's show and hide are not the only opacity.
-struct ReducedMotionMark: View {
-    var kind: FloatingBarKind
-    var dark: Bool
-
-    var body: some View {
-        let token = Self.token(kind, dark: dark)
-        ZStack {
-            if let image = FloatingBarGlyph.image(for: kind, dark: dark) {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 28, height: 28)
-                    .id(token)
-                    .transition(.opacity)
-            }
-        }
-        .frame(width: 28, height: 28)
-        .animation(.easeOut(duration: FloatingBarMotion.reduceMotion), value: token)
-        .accessibilityHidden(true)
-    }
-
-    private static func token(_ kind: FloatingBarKind, dark: Bool) -> String {
-        let appearance = dark ? "dark" : "light"
-        switch kind {
-        case .listening(let labeled): return "listening-\(labeled)-\(appearance)"
-        case .writing(let labeled): return "writing-\(labeled)-\(appearance)"
-        case .ready(let labeled): return "ready-\(labeled)-\(appearance)"
-        case .paused(let labeled): return "paused-\(labeled)-\(appearance)"
-        case .notice: return "notice-\(appearance)"
-        case .hidden: return "hidden-\(appearance)"
-        }
-    }
-}
-
-struct HourglassMark: NSViewRepresentable {
-    var model: FloatingBarModel
-    var level: @MainActor () -> Double
-    var ghostOpacity: CGFloat = FloatingBarMotion.ghostOpacity
-    var warmingSince: TimeInterval? = nil
-    var meterActivity: NotchMeterActivity? = nil
-
-    func makeNSView(context: Context) -> HourglassMarkView {
-        let view = HourglassMarkView(frame: .zero)
-        view.level = level
-        view.meterActivity = meterActivity
-        view.ghostOpacity = ghostOpacity
-        view.apply(model, warmingSince: warmingSince)
-        return view
-    }
-
-    func updateNSView(_ view: HourglassMarkView, context: Context) {
-        view.level = level
-        view.meterActivity = meterActivity
-        view.ghostOpacity = ghostOpacity
-        view.apply(model, warmingSince: warmingSince)
     }
 }
 
