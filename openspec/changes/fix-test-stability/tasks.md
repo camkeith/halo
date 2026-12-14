@@ -124,3 +124,4 @@ Worktree `/Users/cameronkeith/.paradev/projects/halo-worktrees/w1-stability` (lo
 - [x] 10.7 Hosted CI (`ci.yml`) is green on the pull request's head.
   Result (2026-12-13): PR #152, run 49182224526 on 032eb386 concluded `success`; the ledger-only commit after it is checked by its own run.
 
+- [x] 10.8 Bring the spec delta and proposal in line with the rebase (review finding). The "Capture tests do not race the drain" requirement described the dropped D2 `settle()` calls; it now describes `develop`'s clock wait (a1ef773c). proposal.md marks D1 and D2 as landed through `develop` and lists only the files this diff changes. Verify: `openspec validate fix-test-stability --strict` passes; `grep -n "settle()" openspec/changes/fix-test-stability/specs/test-stability/spec.md` prints nothing; `git diff origin/develop --name-only` names every file in proposal.md's "Affected files" and no other code file.

@@ -36,12 +36,12 @@ A test fake whose closures are handed to a controller, session or sink that can 
 - **WHEN** `grep -n "unowned" Packages/HaloPlatform/Tests/HaloPlatformTests/DictationHistorySinkTests.swift Packages/HaloPlatform/Tests/HaloPlatformTests/DictationControllerTests.swift Packages/HaloPlatform/Tests/HaloPlatformTests/DictationFakes.swift` runs
 - **THEN** it prints nothing
 
-### Requirement: Capture tests do not race the drain
-A capture hub test that stops a client and starts it again SHALL wait until the drain has released the input before the restart, by calling `settle()` and checking that the input stopped. A restarted client SHALL report no first-buffer host time until a cycle captured after its start has been drained. `CaptureHub` production behavior SHALL NOT change for this.
+### Requirement: Capture tests do not race the stamped cycles
+A capture hub test that stops a client and starts it again SHALL, before the restart, wait until the clock has passed the host times of the cycles it already stepped, so the restart instant never falls inside the old history. A restarted client SHALL report no first-buffer host time until a cycle stamped at or after its start has been drained, and that cycle's stamp SHALL then be its first-buffer host time. `CaptureHub` production behavior SHALL NOT change for this.
 
 #### Scenario: Restart after a stop
-- **WHEN** `firstBufferHostTimeIsTheFirstSampleSinceStart` stops its client, settles the hub and starts the client again
-- **THEN** the input was not running before the restart, and `firstBufferHostTime` is nil after a drain pass that ran after the restart (a second `settle()`), on every run
+- **WHEN** `firstBufferHostTimeIsTheFirstSampleSinceStart` steps two cycles stamped `base` and `base + period`, stops its client, waits until `mach_absolute_time()` is past `base + 2 * period`, and starts the client again
+- **THEN** `firstBufferHostTime` is nil right after the restart, and equals the restart instant after one cycle stamped at that instant is stepped
 
 #### Scenario: First buffer after a start
 - **WHEN** a started client receives two cycles stamped `base` and `base + period`
