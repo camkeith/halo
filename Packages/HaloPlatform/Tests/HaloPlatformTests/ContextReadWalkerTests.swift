@@ -200,6 +200,24 @@ final class FakeNode: ContextNode {
         #expect(read.around == "hello there")
     }
 
+    /// The limits count from the selection's start, so selecting a whole document reads no more than a caret there
+    /// (issue #196).
+    @Test func aLongSelectionIsReadToTheSameLimits() {
+        let clock = StepClock()
+        let text = String(repeating: "0123456789", count: 10_000)
+        let options = ContextReadOptions(caret: true, around: true, learn: true)
+        let whole = FakeNode(clock: clock, role: "AXTextArea", value: text, selection: 0..<100_000)
+        let read = ContextReadWalker.read(target: whole, window: nil, options: options, clock: clock)
+        #expect(whole.ranges == [0..<500, 0..<4_000])
+        #expect(read.around?.utf16.count == 500)
+        #expect(read.aroundCaret == 0)
+        #expect(read.fieldRegion?.utf16.count == 4_000)
+        let part = FakeNode(clock: clock, role: "AXTextArea", value: text, selection: 10_000..<90_000)
+        let middle = ContextReadWalker.read(target: part, window: nil, options: options, clock: clock)
+        #expect(part.ranges == [8_500..<10_500, 6_000..<14_000])
+        #expect(middle.aroundCaret == 1_500)
+    }
+
     @Test func aSelectionOutsideTheFieldReadsNoText() {
         // NSNotFound, a range ending past the field, and Int.max: none may trap or read text.
         for selection in [Int.max..<Int.max, 3..<40, (Int.max - 1)..<Int.max] {

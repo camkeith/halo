@@ -1852,11 +1852,15 @@ struct NotchEnvironment: Equatable {
     /// never shown or pasted.
     private func lastDictation(now: TimeInterval) -> LastDictationInput? {
         guard let transcript = snapshot.lastTranscript else {
-            if case .failed(.transcriptionFailed)? = snapshot.lastOutcome, let date = snapshot.lastOutcomeDate {
-                return LastDictationInput(
-                    status: .notTranscribed, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
+            let status: LastDictationInput.Status
+            switch snapshot.lastOutcome {
+            case .failed(.transcriptionFailed)?: status = .notTranscribed
+            case .failed(.notInserted(.secureField, _))?: status = .passwordField
+            default: return nil
             }
-            return nil
+            guard let date = snapshot.lastOutcomeDate else { return nil }
+            return LastDictationInput(
+                status: status, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
         }
         if snapshot.lastTranscriptDisposition == .pending { return nil }
         if snapshot.lastTranscriptDisposition == .passwordField {
@@ -1871,10 +1875,15 @@ struct NotchEnvironment: Equatable {
             return LastDictationInput(
                 status: .deleted, time: Self.time(date), endedAt: date.timeIntervalSinceReferenceDate)
         }
+        // A dictation refused at a password field never becomes the last transcript, so these are the words of the one
+        // before it, at its own time (fix-secure-field-history D4).
+        if case .failed(.notInserted(.secureField, _))? = snapshot.lastOutcome {
+            return LastDictationInput(
+                status: .pasteable(prefix: nil), cleanedDiffers: transcript.rawText != transcript.text,
+                time: Self.time(transcript.time), endedAt: transcript.time.timeIntervalSinceReferenceDate)
+        }
         let saved = snapshot.savedDictationSession == transcript.sessionID
         switch snapshot.lastOutcome {
-        case .failed(.notInserted(.secureField, _))?:
-            status = .passwordField
         case .failed(.transcriptionFailed)?:
             status = .notTranscribed
         case .failed(.copiedInstead(.noTextField, _))?:

@@ -175,7 +175,7 @@ import Testing
             ),
             (
                 .failed(.notInserted(.secureField, appName: "Safari")),
-                "That's a password field, so Halo didn't type there."
+                "That's a password field, so Halo didn't type your words there or keep them."
             ),
             (
                 .failed(.notInserted(.pasteboardRejected, appName: "Notes")),

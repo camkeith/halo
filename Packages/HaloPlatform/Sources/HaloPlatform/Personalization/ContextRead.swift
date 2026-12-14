@@ -6,7 +6,8 @@ import Foundation
 public struct ContextReadOptions: Sendable, Equatable {
     /// 16 UTF-16 units before and 8 after the caret (cleanup's caret context), only for an empty selection.
     public var caret: Bool
-    /// 1,500 units before and 500 after the caret: screen names, and the anchors of the learning record (D12).
+    /// 1,500 units before and 500 after the caret (over a selection, after its start): screen names, and the anchors
+    /// of the learning record (D12).
     public var around: Bool
     /// The focused window's title (Use names on screen).
     public var screenNames: Bool
@@ -129,9 +130,10 @@ public enum ContextReadWalker {
             let count = message(target, before: deadline, { target.characterCount() }),
             selection.lowerBound >= 0, selection.upperBound <= count
         {
+            // Over a selection both limits count from its start, so a selected document is never read whole.
             func text(before: Int, after: Int) -> (text: String, caret: Int)? {
                 let start = selection.lowerBound - min(before, selection.lowerBound)
-                let end = selection.upperBound + min(after, count - selection.upperBound)
+                let end = selection.lowerBound + min(after, count - selection.lowerBound)
                 guard end > start, let units = message(target, before: deadline, { target.units(in: start..<end) })
                 else { return nil }
                 return whole(units, caretAt: selection.lowerBound - start)

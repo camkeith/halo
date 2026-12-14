@@ -3,8 +3,8 @@ import HaloPlatform
 import Testing
 
 /// Dictation into Halo's own field, the Ask composer (add-ask D13), through `DictationController` with fakes for every
-/// seam: the provider is consulted before every target read, and an in-process session never reads AX, never touches
-/// the clipboard and never calls the insertion engine.
+/// seam: the provider is consulted before every target read, and an in-process session never touches the clipboard,
+/// never calls the insertion engine, and reads AX only for the password field check once the focus left the field.
 @MainActor
 struct DictationControllerInProcessTests {
     /// The composer's focus flag and the words its field received.
@@ -131,6 +131,47 @@ struct DictationControllerInProcessTests {
         #expect(controller.presenter == .system)
     }
 
+    /// The panel lies over another app, whose focused field may be a password field: the words go to the composer, so
+    /// that app is not read and nothing is refused (add-ask D44).
+    @Test func aPasswordFieldUnderThePanelIsNotReadAndRefusesNothing() async {
+        rig.ax.setFocus(focus(.native, secure: true), pid: DictationRig.notes.pid)
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        #expect(composer.words == ["hello there"])
+        expectNoSystemInsertion()
+    }
+
+    /// Once the focus has left the composer for a password field, the dictation is refused and nothing is kept, like
+    /// any other (fix-secure-field-history D1): at release, or while cleanup runs.
+    @Test(arguments: [false, true])
+    func leavingTheComposerForAPasswordFieldKeepsNothing(duringCleanup: Bool) async throws {
+        rig.speech.setDefaultText("um hello there")
+        if duringCleanup { rig.cleanup.answer(.hang) }
+        defer { rig.cleanup.releaseHung() }
+        controller.startListening()
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        rig.advance(.milliseconds(300))
+        func moveToThePasswordField() {
+            rig.ax.setFocus(focus(.native, token: 2, secure: true), pid: DictationRig.notes.pid)
+            composer.focused = false
+        }
+        if !duringCleanup { moveToThePasswordField() }
+        rig.fnUp()
+        if duringCleanup {
+            #expect(await eventually { !rig.cleanup.requests.isEmpty })
+            moveToThePasswordField()
+            rig.cleanup.releaseHung()
+        }
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: "Notes")) })
+        #expect(composer.words.isEmpty)
+        #expect(controller.lastTranscript == nil)
+        let id = try #require(history.starts.first?.id)
+        #expect(history.terminals == [.discarded(id)])
+        #expect(!history.events.contains { if case .transcribed = $0 { true } else { false } })
+    }
+
     @Test(arguments: [false, true])
     func focusMovingDuringCleanupDoesNotInsertIntoEitherField(replacementFocused: Bool) async throws {
         rig.speech.setDefaultText("um hello there")
@@ -149,7 +190,8 @@ struct DictationControllerInProcessTests {
         try expectFocusLossKeepingHistory(rawText: "um hello there")
         #expect(composer.words.isEmpty)
         #expect(replacement.words.isEmpty)
-        expectNoSystemInsertion()
+        // With no field of Halo's focused, the read after the model request look for a password field (D44).
+        expectNoSystemInsertion(targetReads: replacementFocused ? 0 : 1)
     }
 
     @Test func aFieldThatDeclinesInsertionDoesNotReportSuccess() async {
@@ -215,6 +257,7 @@ struct DictationControllerInProcessTests {
         try expectFocusLossKeepingHistory(rawText: "hello there")
         #expect(composer.words.isEmpty)
         #expect(replacement.words.isEmpty)
-        expectNoSystemInsertion()
+        // With no field of Halo's focused, the reads at release and before cleanup look for a password field (D44).
+        expectNoSystemInsertion(targetReads: replacementFocused ? 0 : 2)
     }
 }
