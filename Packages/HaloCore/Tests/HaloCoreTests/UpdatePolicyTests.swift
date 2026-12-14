@@ -16,7 +16,6 @@ struct UpdatePolicyTests {
             "SUVerifyUpdateBeforeExtraction": true,
             "SUSignedFeedFailureExpirationInterval": 0,
             "SUAllowsAutomaticUpdates": false,
-            "SUEnableAutomaticChecks": false,
         ]
         for (name, value) in overrides { info[name] = value }
         return info
@@ -35,10 +34,16 @@ struct UpdatePolicyTests {
 
     @Test(arguments: [
         "SUFeedURL", "SUPublicEDKey", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction",
-        "SUSignedFeedFailureExpirationInterval", "SUAllowsAutomaticUpdates", "SUEnableAutomaticChecks",
+        "SUSignedFeedFailureExpirationInterval", "SUAllowsAutomaticUpdates",
     ])
     func everyStrictKeyIsRequired(_ name: String) {
         #expect(UpdateFeedSettings(info: Self.info([name: nil])) == nil)
+    }
+
+    /// The shipping lane omits the key and the offline fixture lane sets it false; Sparkle's own prompt never runs.
+    @Test func automaticChecksKeyIsAbsentOrFalse() {
+        #expect(UpdateFeedSettings(info: Self.info()) != nil)
+        #expect(UpdateFeedSettings(info: Self.info(["SUEnableAutomaticChecks": false])) != nil)
     }
 
     @Test func weakenedValuesAreRefused() {

@@ -15,8 +15,9 @@ public struct UpdateFeedSettings: Sendable, Equatable {
         guard Self.isBool(info["SURequireSignedFeed"], true),
             Self.isBool(info["SUVerifyUpdateBeforeExtraction"], true),
             Self.isBool(info["SUAllowsAutomaticUpdates"], false),
-            // Present and false: Halo asks the first-contact question itself; Sparkle never prompts.
-            Self.isBool(info["SUEnableAutomaticChecks"], false),
+            // Absent (the shipping lane) or false (the offline fixture lane): Halo asks the first-contact question
+            // itself and sets Sparkle's preference before startup, so Sparkle never prompts. True is refused.
+            info["SUEnableAutomaticChecks"] == nil || Self.isBool(info["SUEnableAutomaticChecks"], false),
             Self.isInteger(info["SUSignedFeedFailureExpirationInterval"], 0),
             Self.forbiddenKeys.allSatisfy({ info[$0] == nil }),
             let feed = info["SUFeedURL"] as? String, let url = Self.feedURL(feed),

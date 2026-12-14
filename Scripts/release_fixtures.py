@@ -50,7 +50,7 @@ CHOICE_ARMS = {".undecided", ".automatic", ".manual"}
 UPDATE_POLICY_ARMS = {
     "everyStrictKeyIsRequired(_:)": {f'"{key}"' for key in (
         "SUFeedURL", "SUPublicEDKey", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction",
-        "SUSignedFeedFailureExpirationInterval", "SUAllowsAutomaticUpdates", "SUEnableAutomaticChecks")},
+        "SUSignedFeedFailureExpirationInterval", "SUAllowsAutomaticUpdates")},
     "unsafeFeedURLsAreRefused(_:)": {f'"{url}"' for url in (
         "", "http://camkeith.github.io/halo/appcast.xml", "https://example.invalid/halo-offline/appcast.xml",
         "https://user:pass@camkeith.github.io/appcast.xml", "https://camkeith.github.io/appcast.xml?x=1",
@@ -62,7 +62,8 @@ UPDATE_POLICY_ARMS = {
     "aBuildWithoutSettingsNeverContactsAnything(_:)": CHOICE_ARMS,
 }
 UPDATE_POLICY_CASES = (
-    "strictSettingsAreAccepted()", "plainDistributionHasNoUpdater()", "weakenedValuesAreRefused()",
+    "strictSettingsAreAccepted()", "plainDistributionHasNoUpdater()", "automaticChecksKeyIsAbsentOrFalse()",
+    "weakenedValuesAreRefused()",
     "noRequestBeforeTheFirstAnswer()", "automaticChecksAfterContinue()", "turnedOffKeepsLabeledManualChecks()",
     *UPDATE_POLICY_ARMS,
 )
