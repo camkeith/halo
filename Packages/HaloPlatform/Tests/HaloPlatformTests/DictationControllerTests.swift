@@ -547,6 +547,34 @@ struct DictationControllerTests {
             ])
     }
 
+    @Test func clipboardRejectionAnnouncesFailureAndKeepsTheTranscriptForPasteLast() async throws {
+        rig.scope = .notGranted
+        rig.pasteboard.rejectsPlainWrites = true
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.pasteboardRejected, appName: "Notes")) })
+        #expect(rig.announcements == ["Listening", "Couldn't write to the clipboard. Use Paste Last Transcript."])
+        #expect(controller.lastTranscript?.text == "hello there")
+        #expect(rig.world.snapshot.value.value == "Hi ")
+        #expect(rig.world.snapshot.events.isEmpty)
+
+        let firstFailure = try #require(controller.pasteboardRejectionID)
+        controller.pasteLast()
+        #expect(await eventually { controller.pasteboardRejectionID != firstFailure })
+        let retryFailure = try #require(controller.pasteboardRejectionID)
+        #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
+        #expect(
+            rig.announcements.suffix(2).allSatisfy {
+                $0 == "Couldn't write to the clipboard. Use Paste Last Transcript."
+            })
+        #expect(rig.world.snapshot.events.isEmpty)
+
+        rig.scope = .full
+        controller.pasteLast()
+        #expect(await eventually { rig.world.snapshot.value.value == "Hi hello there" })
+        #expect(controller.pasteboardRejectionID == retryFailure)
+    }
+
     @Test func keyToAudioUsesTheTimebase() async {
         let rig = DictationRig(timebase: MachTimebase(numer: 125, denom: 3))
         let log = SignalLog(rig.controller.signals())
