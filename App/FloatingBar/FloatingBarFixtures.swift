@@ -6,29 +6,21 @@
     /// Fixed bars for `make snapshots`. Nothing is live: the level is a constant, and the actions do nothing.
     @MainActor enum FloatingBarFixtures {
         enum Sample {
-            case listening, writing, ready, paused, notice, savedToDictations, recovered, secureField
-            /// A learning or Teach Halo notice (add-personalization D17).
-            case personal(FloatingBarNotice)
-        }
-
-        /// The learning and Teach Halo notices, by snapshot name, for the bar and the island (D19).
-        static let personalNotices: [(name: String, notice: FloatingBarNotice)] = [
-            ("learned", .learned(term: "Siobhan", alias: "Shivon")),
-            ("teach-confirm", .teachHaloConfirm(text: "Mairéad")),
-            ("teach-needs-selection", .teachHaloNeedsSelection),
-            ("teach-needs-copy", .teachHaloNeedsCopy),
-            ("teach-too-long", .teachHaloTooLong),
-        ]
-
-        static func personal(_ name: String) -> FloatingBarNotice {
-            personalNotices.first { $0.name == name }?.notice ?? .teachHaloNeedsSelection
+            case listening, writing, ready, paused, notice, savedToDictations, recovered
+            // improve-notch-island task 15.1: the card's longest notices and O16's capture-only state.
+            case noticeD12, noticeB2Long, noticeD5Word, noticeM4, pttHiddenIndicator
+            /// A dictation refused at a password field (fix-secure-field-history D5).
+            case secureField
+            /// Listening past an hour: the timer reads h:mm:ss and the bar is 256 pt wide.
+            case listeningHour
         }
 
         static func window(_ sample: Sample) -> NSWindow {
             let model = model(sample)
             let view = FloatingBarView(model: model, level: { level(sample) }, pause: {}, hide: {})
+            let size = model.size(at: Date())
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: model.size.width + 80, height: model.size.height + 80),
+                contentRect: NSRect(x: 0, y: 0, width: size.width + 80, height: size.height + 80),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Halo"
             window.contentView = NSHostingView(
@@ -44,6 +36,9 @@
             switch sample {
             case .listening:
                 return FloatingBarModel(kind: .listening(labeled: true), fill: 0.72, startedAt: started)
+            case .listeningHour:
+                return FloatingBarModel(
+                    kind: .listening(labeled: true), fill: 0.72, startedAt: Date().addingTimeInterval(-3_730))
             case .writing:
                 return FloatingBarModel(
                     kind: .writing(labeled: true), fill: 0.72, showStreak: true, startedAt: started)
@@ -54,21 +49,36 @@
                 return FloatingBarModel(
                     kind: .paused(labeled: true), fill: 0.4, startedAt: started, frozenElapsed: 12)
             case .notice:
-                return FloatingBarModel(kind: .notice(.copiedInstead(appName: "Notes")))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d1(app: "Notes")))
             case .savedToDictations:
-                return FloatingBarModel(kind: .notice(.noTextField(saved: true)))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d2()))
             case .recovered:
-                return FloatingBarModel(kind: .notice(.recovered(count: 2)))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.l1(count: 2)))
             case .secureField:
-                return FloatingBarModel(kind: .notice(.secureField))
-            case .personal(let notice):
-                return FloatingBarModel(kind: .notice(notice))
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d9()))
+            case .noticeD12:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d12()))
+            case .noticeB2Long:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.b2(device: "MacBook Pro Microphone")))
+            case .noticeD5Word:
+                return FloatingBarModel(kind: .notice(NoticeCatalog.d5(app: "Microsoft Word")))
+            case .noticeM4:
+                return FloatingBarModel(
+                    kind: .notice(
+                        NoticeCatalog.m4(
+                            modelID: "parakeet-ultra", modelName: "Parakeet Ultra", neededGB: 2.4, freeGB: 0.8)))
+            case .pttHiddenIndicator:
+                return FloatingBarReducer.step(
+                    .hidden,
+                    FloatingBarInput(
+                        kind: .listening(labeled: false), levelDBFS: level(sample), reduceMotion: false,
+                        at: started, markOnly: true))
             }
         }
 
         private static func level(_ sample: Sample) -> Double {
             switch sample {
-            case .listening: -16
+            case .listening, .listeningHour, .pttHiddenIndicator: -16
             case .paused: -36
             default: -60
             }

@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -69,13 +69,15 @@ smoke:
 	Scripts/smoke-check.sh $(APP) $(CONFIG)
 
 # Debug only: renders every registered window in light and dark to build/snapshots (fix-main-window-chrome D6).
+# ONLY=<prefix>[,<prefix>...] renders only the entries whose name starts with one of the prefixes (issue #170).
 # Launched through LaunchServices so the app is activated and its windows are key; `open` hides the exit status,
 # so the recipe checks the app's own output instead.
 snapshots:
 	@if [ "$(CONFIG)" != Debug ]; then echo "error: snapshots are Debug only (CONFIG=$(CONFIG))" >&2; exit 2; fi
 	@$(MAKE) --no-print-directory build
 	rm -rf build/snapshots build/snapshots.log
-	open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args -HaloSnapshotWindows "$(CURDIR)/build/snapshots"
+	open -W -n $(APP) --stdout "$(CURDIR)/build/snapshots.log" --args -HaloSnapshotWindows "$(CURDIR)/build/snapshots" \
+		$(if $(ONLY),-HaloSnapshotOnly '$(ONLY)')
 	@cat build/snapshots.log
 	@grep -qx 'snapshot done' build/snapshots.log || { echo "error: the snapshot run failed" >&2; exit 1; }
 	@if grep -q 'key=false' build/snapshots.log; then \
@@ -132,6 +134,10 @@ g0:
 # The g0 report's percentiles and gate clauses on in-memory cases and the committed samples; no app (D13).
 g0-check:
 	$(PYTHON) -I Evals/dictation-load/g0.py selftest
+
+# The Touchstone contrast checker's own fixture suite; no app, no network (add-design-contrast-check).
+design-contrast-check:
+	$(PYTHON) -I Scripts/design-contrast/test_check.py
 
 # Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
 # build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.
@@ -263,6 +269,7 @@ lint:
 	xcrun swift-format lint --strict --recursive $(SWIFT_PATHS) || status=1; \
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
+	$(PYTHON) -I -S Scripts/design-contrast/check.py > /dev/null || status=1; \
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	exit $$status

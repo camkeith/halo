@@ -4,6 +4,7 @@ import HaloModels
 import HaloPlatform
 import HaloUI
 import Observation
+import SwiftUI
 
 @MainActor protocol OnboardingMicrophoneCapture: MicrophoneCapturing {
     var inputSample: CaptureInputSample? { get }
@@ -43,11 +44,27 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private(set) var tryIt: TryItSession!
     /// The Any app step (add-dictation D12); created at the end of `init` because it reads the model.
     @ObservationIgnored private(set) var anywhere: AnywhereStep!
+    /// The Shortcuts step's practice and demonstration (add-onboarding-shortcuts D5, D6).
+    @ObservationIgnored private(set) var practice: ShortcutPractice!
+    /// The Shortcuts step's chord conflicts, read on entry, on activation and after a recorder change (D7).
+    private var shortcutConflicts: [ShortcutAction: ShortcutConflict] = [:]
+    /// VoiceOver, read while setup is visible (add-onboarding-shortcuts D7).
+    private var voiceOver = false
+    /// The action whose recorder is open on the Shortcuts step (D8).
+    private var recording: ShortcutAction?
+    /// Bumped when a recorder saves: recorded shortcuts are not observable, so the sheet re-reads them (D12).
+    private var shortcutsTick = 0
     /// The input devices for the Microphone step's picker, read on each check (add-dictation D12).
     private var environment: InputEnvironment
 
     /// Runs when the user presses Open Halo on Complete, after `onboarding.completed` is stored.
     @ObservationIgnored var onComplete: () -> Void = {}
+    /// Opens the Keyboard Shortcuts window (add-onboarding-shortcuts D9, D12).
+    @ObservationIgnored var onShowKeyboardShortcuts: () -> Void = {}
+    /// A recorder on the Shortcuts step saved a chord, so the App's other shortcut surfaces refresh (D12).
+    @ObservationIgnored var onShortcutsChanged: () -> Void = {}
+    /// Gives the open recorder keyboard focus, so Change starts recording at once (D8); the window sets it.
+    @ObservationIgnored var focusRecorder: @MainActor () -> Void = {}
 
     @ObservationIgnored private let progress: OnboardingProgress
     @ObservationIgnored private let monitor: HealthMonitor
@@ -103,6 +120,11 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     @ObservationIgnored private var anywherePanel: AnywherePanelContent?
     /// Ends an earlier panel watch when the step is entered again.
     @ObservationIgnored private var panelWatch = 0
+    /// The Shortcuts step's local key monitor and its window observers (D3, D8).
+    @ObservationIgnored private var practiceMonitor: Any?
+    @ObservationIgnored private var practiceObservers: [any NSObjectProtocol] = []
+    /// Toggle, Paste Last and Copy Last are off while the Shortcuts step shows (D4).
+    @ObservationIgnored private var shortcutsSuspended = false
 
     /// `monitor` holds the probes and the 500 ms poll interval, so onboarding, Diagnostics and the status item share
     /// one report (D11). The step starts at the saved one, moved forward when the flow no longer has it.
@@ -163,10 +185,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             settings: dictation.settings,
             cleanup: TryItCleanup(
                 settings: dictation.cleanupSettings, cleaner: dictation.cleaner, lowPower: dictation.lowPower),
-            clock: clock)
+            clock: clock, voiceOver: dictation.voiceOver)
         anywhere = AnywhereStep(
             source: dictation.source, clock: clock, now: now, ownPID: ownPID,
             hotkeyReady: { [weak monitor] in monitor?.report.hotkeyReady ?? false })
+        practice = ShortcutPractice(
+            settings: dictation.settings, lookup: dictation.lookup(), voiceOver: dictation.voiceOver,
+            reduceMotion: dictation.reduceMotion(), clock: clock, date: now)
         watchReport()
         watchReadiness()
         let center = NotificationCenter.default
@@ -184,6 +209,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         for observer in activationObservers { NotificationCenter.default.removeObserver(observer) }
         for task in [meterTask, eventsTask, advanceTask, staleTask, enginePoll] { task?.cancel() }
         capture?.stop()
+        removePracticeMonitor()
     }
 
     // MARK: View
@@ -195,10 +221,29 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             captureHasNoDevice: captureHasNoDevice, captureFailed: captureFailed, level: level,
             levelVerdict: levelVerdict, tryPhase: tryIt.phase, language: tryIt.language, fastestTest: tryIt.fastest,
             anywherePhase: anywhere.phase, anywhereWait: anywhereWait, anywhereResult: anywhere.result,
-            dictationKey: dictation.settings.key, environment: environment, microphone: dictation.settings.microphone,
-            microphoneName: dictation.settings.microphoneName, ledger: ledger,
-            modelDownloadsOffline: installs.isOffline,
-            recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true)
+            dictationKey: dictation.settings.instructedKey(globeActs: globeActs),
+            voiceOver: voiceOver, environment: environment,
+            microphone: dictation.settings.microphone, microphoneName: dictation.settings.microphoneName,
+            ledger: ledger, modelDownloadsOffline: installs.isOffline,
+            recommendedIDs: choice.recommended, memoryKnown: choice.memoryKnown, animateTurn: true,
+            sheet: sheet, shortcuts: step == .shortcuts ? shortcutsInputs : nil)
+    }
+
+    /// The Globe key does something other than Do Nothing.
+    private var globeActs: Bool { monitor.report.globe != .doNothing }
+
+    /// The shortcut sheet for the instructed key (add-onboarding-shortcuts D10).
+    private var sheet: ShortcutSheet {
+        _ = shortcutsTick
+        return ShortcutSheetInputs.make(
+            settings: dictation.settings, globeActs: globeActs, lookup: dictation.lookup(), registry: .shipping)
+    }
+
+    private var shortcutsInputs: ShortcutsInputs {
+        ShortcutsInputs(
+            selectedKey: dictation.settings.key, keysDown: practice.keysDown, chordsDown: practice.chordsDown,
+            practiced: practice.practiced, emphasized: practice.emphasized, conflicts: shortcutConflicts,
+            voiceOver: voiceOver, recording: recording, demo: practice.demo, bar: practice.bar)
     }
 
     /// Why no engine serves the dictation language for the Any app step; nil when one does.
@@ -255,8 +300,26 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             openPrivacy: { [weak self] in self?.effects.openLegal("privacy") },
             // The plate's live mark reads the step's capture each frame; Try it records from it too
             // (onboarding-live-mark D9).
-            level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor }
+            level: { [weak self] in self?.capture?.level ?? MicrophoneCapture.floor },
+            shortcuts: shortcutsActions
         )
+    }
+
+    private var shortcutsActions: ShortcutsStepActions {
+        ShortcutsStepActions(
+            chooseKey: { [weak self] key in
+                if let key = DictationKey(rawValue: key.rawValue) { self?.chooseKey(key) }
+            },
+            replay: { [weak self] in self?.practice.playDemo() },
+            openKeyboardSettings: { [weak self] in self?.openWithGuide(.keyboard) },
+            useControlOption: { [weak self] in self?.chooseKey(.controlOption) },
+            change: { [weak self] id in self?.change(id) },
+            showKeyboardShortcuts: { [weak self] in self?.onShowKeyboardShortcuts() },
+            level: { [weak self] in self?.practice.level() ?? FloatingBarMotion.stoppedLevelDBFS },
+            recorder: { [weak self] id in
+                guard let self, let action = ShortcutAction(rawValue: id) else { return AnyView(EmptyView()) }
+                return dictation.recorder(action) { [weak self] in self?.recorderChanged() }
+            })
     }
 
     // MARK: Window
@@ -300,9 +363,10 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     }
 
     /// Download in the ledger after Download Later (or on Try it), and Settings' Download Models. Stores consent
-    /// and installs the checked models. A removed model that is still checked comes back (D8).
-    func downloadModels() {
-        let ids = choice.installOrder
+    /// and installs the checked models. A removed model that is still checked comes back (D8). The ledger
+    /// downloads only the first-run models it shows; Settings passes its whole checked selection.
+    func downloadModels(_ selection: [String]? = nil) {
+        let ids = selection ?? choice.firstRunOrder
         guard installs.download(ids) else { return }
         consent = true
         let ultra = ModelRegistry.parakeetUltra.id
@@ -504,21 +568,25 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// advance for a step that is already granted.
     private func startStep() {
         guard visible else { return }
+        refreshVoiceOver()
         switch step {
-        case .microphone, .typing, .hotkey, .tryIt, .anywhere:
+        case .microphone, .typing, .hotkey, .tryIt, .shortcuts, .anywhere:
             if liveToken == nil { liveToken = monitor.beginLive() }
             monitor.refresh()
         case .welcome, .complete:
             break
         }
         granted = isGranted(step)
-        // Try it's own test owns Fn while it shows, so global dictation waits (add-dictation D12).
-        dictation.setSuspended(step == .tryIt)
+        // Try it's own test and the Shortcuts step's practice own the dictation key while they show, so global
+        // dictation waits (add-dictation D12, add-onboarding-shortcuts D4).
+        dictation.setSuspended([.tryIt, .shortcuts].contains(step))
         if step == .tryIt {
             if !dictation.settings.hasStoredLanguage { dictation.settings.language = defaultLanguage }
+            storeStartingKey()
             tryIt.installKeyMonitor()
             refreshSpeechStatus()
         }
+        if step == .shortcuts { enterShortcuts() }
         if step == .anywhere {
             anywhere.enter(active: effects.isActive())
             refreshSpeechStatus()
@@ -539,6 +607,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         staleTask = nil
         stopCapture()
         tryIt.removeKeyMonitor()
+        leaveShortcuts()
         dictation.setSuspended(false)
         anywhere.leave()
         panelWatch += 1
@@ -553,7 +622,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         case .microphone, .tryIt: report.microphone == .granted
         case .typing: report.scope == .full
         case .hotkey: report.hotkeyReady
-        case .welcome, .anywhere, .complete: false
+        case .welcome, .shortcuts, .anywhere, .complete: false
         }
     }
 
@@ -625,7 +694,13 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
     /// Halo came back. After it opened the typing or Input Monitoring pane, a check still off `staleDelay` later
     /// offers Quit and Reopen (D5 "Known caches"). The Microphone check is live, so it never does.
     func applicationDidBecomeActive() {
+        refreshVoiceOver()
         activityChanged()
+        if visible, step == .shortcuts {
+            // The Globe key, VoiceOver or another app's chord may have changed while Halo was away (D7).
+            monitor.refresh()
+            readShortcutConditions()
+        }
         guard visible, awaitingReturn, step == .typing || step == .hotkey else { return }
         awaitingReturn = false
         let from = step
@@ -709,6 +784,8 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
             } else {
                 requestInputMonitoring()
             }
+        case .shortcuts:
+            advance()
         case .anywhere:
             switch state.anywherePhase {
             case .microphoneNeeded(let denied): denied ? openWithGuide(.microphone) : requestMicrophone()
@@ -731,7 +808,7 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         case .hotkey: openWithGuide(.inputMonitoring)
         case .anywhere:
             if case .copied = state.anywherePhase { openWithGuide(.typing) } else { practiceNote.create() }
-        case .tryIt, .complete: break
+        case .tryIt, .shortcuts, .complete: break
         }
     }
 
@@ -786,6 +863,178 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
         guide.show(pane, monitor.report.regime, lines)
         effects.openPane(pane)
         if pane == .typing || pane == .inputMonitoring { awaitingReturn = true }
+    }
+
+    // MARK: Shortcuts step (add-onboarding-shortcuts D3 to D8, D20)
+
+    /// On a first run, before Try it uses a key: Control and Option when the Globe key acts or no keyboard with Fn
+    /// is attached, Fn otherwise. Never replaces a stored key (D20).
+    private func storeStartingKey() {
+        let settings = dictation.settings
+        guard !settings.hasStoredKey else { return }
+        let hasFnKeyboard = dictation.hasFnKeyboard()
+        let key = DictationKey.starting(globeActs: globeActs, hasFnKeyboard: hasFnKeyboard)
+        settings.key = key
+        let reason = globeActs ? "globe" : hasFnKeyboard == false ? "noFnKeyboard" : "default"
+        HaloLog.app.notice(
+            "onboarding starting key=\(key.rawValue, privacy: .public) reason=\(reason, privacy: .public)")
+    }
+
+    /// Global shortcuts step aside (D4), the conflicts are read with them off (D7), the practice takes the
+    /// window's keys (D3) and the demonstration plays (D6).
+    private func enterShortcuts() {
+        if !shortcutsSuspended {
+            dictation.suspendShortcuts(true)
+            shortcutsSuspended = true
+        }
+        practice.reduceMotion = dictation.reduceMotion()
+        practice.reload(lookup: dictation.lookup(), settings: dictation.settings)
+        readShortcutConditions()
+        installPracticeMonitor()
+        practice.playDemo()
+    }
+
+    /// Every way off the step: the monitor goes, the practice ends and the shortcuts come back (D4).
+    private func leaveShortcuts() {
+        removePracticeMonitor()
+        practice.stop()
+        recording = nil
+        guard shortcutsSuspended else { return }
+        shortcutsSuspended = false
+        dictation.suspendShortcuts(false)
+    }
+
+    func refreshVoiceOver() {
+        voiceOver = dictation.voiceOver()
+    }
+
+    /// Reads VoiceOver and the chord conflicts again, logging each conflict the step now shows (D7, D16).
+    private func readShortcutConditions() {
+        refreshVoiceOver()
+        let conflicts = dictation.shortcutConflicts()
+        if conflicts != shortcutConflicts { shortcutConflicts = conflicts }
+        practice.reload(lookup: dictation.lookup(), settings: dictation.settings)
+        logKeyConflict()
+        for action in ShortcutAction.allCases {
+            if let conflict = shortcutConflicts[action] {
+                logConflict(kind: conflict.rawValue, action: action.rawValue)
+            }
+        }
+    }
+
+    /// The chosen key's conflict, if any: the Globe key for Fn, VoiceOver for Control and Option (D7).
+    private func logKeyConflict() {
+        let key = dictation.settings.key
+        if key == .fn, globeActs { logConflict(kind: "globe", action: "key") }
+        if key == .controlOption, voiceOver { logConflict(kind: "voiceover", action: "key") }
+    }
+
+    private func logConflict(kind: String, action: String) {
+        HaloLog.app.notice(
+            "onboarding shortcuts conflict kind=\(kind, privacy: .public) action=\(action, privacy: .public)")
+    }
+
+    /// A card, or Use Control and Option: stores the key at once (D3).
+    private func chooseKey(_ key: DictationKey) {
+        let settings = dictation.settings
+        guard settings.key != key else { return }
+        settings.key = key
+        HaloLog.app.notice("onboarding shortcuts key=\(key.rawValue, privacy: .public)")
+        practice.reload(lookup: dictation.lookup(), settings: settings)
+        logKeyConflict()
+    }
+
+    /// Change on a row: its recorder replaces the caps and takes focus (D8).
+    private func change(_ id: String) {
+        guard let action = ShortcutAction(rawValue: id) else { return }
+        recording = action
+        focusRecorder()
+    }
+
+    /// A recorder saved a chord. While the step shows its shortcuts stay off, the sheet and the practice read the
+    /// new chord and the conflicts are read again; the row returns to caps (D4, D8).
+    func recorderChanged() {
+        shortcutsTick += 1
+        onShortcutsChanged()
+        guard step == .shortcuts, visible else { return }
+        dictation.suspendShortcuts(true)
+        shortcutsSuspended = true
+        recording = nil
+        readShortcutConditions()
+    }
+
+    /// Where a key event of the step's monitor counts (D3).
+    enum PracticeGate: Equatable {
+        /// Another window is key, or the event has no window: ignored.
+        case elsewhere
+        /// A recorder or another field is editing: passed through untouched.
+        case editing
+        case practice
+
+        @MainActor static func of(_ window: NSWindow?) -> PracticeGate {
+            guard let window, window.isKeyWindow, window.identifier == OnboardingWindowController.identifier else {
+                return .elsewhere
+            }
+            let responder = window.firstResponder
+            if let text = responder as? NSTextView, text.isFieldEditor { return .editing }
+            if responder is NSSearchField { return .editing }
+            return .practice
+        }
+    }
+
+    /// One key event of the Shortcuts step; returns whether it is consumed (a matched practice chord, D5). An event
+    /// that counts after a recorder stopped editing returns its row to caps (D8).
+    func practiceKey(_ read: PracticeKeyReader, gate: PracticeGate) -> Bool {
+        guard step == .shortcuts, gate == .practice else { return false }
+        if recording != nil { recording = nil }
+        return practice.handle(read)
+    }
+
+    private func installPracticeMonitor() {
+        guard practiceMonitor == nil else { return }
+        practiceMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp]) {
+            [weak self] event in
+            let consumed = MainActor.assumeIsolated {
+                guard let self, let read = PracticeKeyReader(event) else { return false }
+                return self.practiceKey(read, gate: .of(event.window))
+            }
+            return consumed ? nil : event
+        }
+        let center = NotificationCenter.default
+        practiceObservers = [
+            // A recorder stopped editing: by the next turn a restart has editing active again (KeyboardShortcuts
+            // restarts it internally), while a real end has removed the field editor (D8).
+            center.addObserver(forName: NSControl.textDidEndEditingNotification, object: nil, queue: .main) {
+                [weak self] note in
+                // Delivered on the main queue, so the object never leaves the main thread.
+                nonisolated(unsafe) let object = note.object
+                MainActor.assumeIsolated {
+                    let window = (object as? NSView)?.window
+                    guard window?.identifier == OnboardingWindowController.identifier else { return }
+                    Task { @MainActor [weak self, weak window] in
+                        if PracticeGate.of(window) != .editing { self?.recording = nil }
+                    }
+                }
+            },
+            // Keys held while the window loses key would never come up here.
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) {
+                [weak self] note in
+                nonisolated(unsafe) let object = note.object
+                MainActor.assumeIsolated {
+                    guard (object as? NSWindow)?.identifier == OnboardingWindowController.identifier else {
+                        return
+                    }
+                    self?.practice.stop()
+                }
+            },
+        ]
+    }
+
+    private func removePracticeMonitor() {
+        if let practiceMonitor { NSEvent.removeMonitor(practiceMonitor) }
+        practiceMonitor = nil
+        for observer in practiceObservers { NotificationCenter.default.removeObserver(observer) }
+        practiceObservers = []
     }
 
     // MARK: Microphone proof (D10)

@@ -11,7 +11,7 @@
         )
         func longNoticeCopyIsVisible(appearance: String) async throws {
             let dark = appearance == "dark"
-            let window = FloatingBarFixtures.window(.personal(.copiedInstead(appName: "Quarterly Planning Notes")))
+            let window = FloatingBarFixtures.window(.noticeD5Word)
             defer { WindowSnapshot.dismiss(window) }
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.center()
@@ -48,6 +48,16 @@
             #expect(
                 strongPixels > Int(80 * scale * scale),
                 "Notice copy is washed out (\(appearance)): \(strongPixels) strong pixels")
+        }
+    }
+
+    /// The bar never activates Halo, so its controls' tags show only when the panel allows tooltips while Halo is
+    /// inactive (QA F12, review of #179).
+    @Suite @MainActor struct FloatingBarPanelTests {
+        @Test func tooltipsShowWhileHaloIsInactive() {
+            let panel = FloatingBarPanel(level: { -60 }, pause: {}, hide: {}, open: {})
+            #expect(panel.allowsToolTipsWhenApplicationIsInactive)
+            #expect(panel.styleMask.contains(.nonactivatingPanel))
         }
     }
 #endif

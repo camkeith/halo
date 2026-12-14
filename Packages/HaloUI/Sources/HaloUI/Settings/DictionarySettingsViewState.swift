@@ -169,8 +169,6 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public var duplicate: Row?
     /// The import waiting for its confirmation.
     public var pendingImport: ImportSummary?
-    /// A refused import's message.
-    public var importRefusal: ImportRefusal?
     /// A write that failed, in words.
     public var failure: String?
     /// For the Learned filter's dates.
@@ -182,7 +180,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public init(
         rows: [Row] = [], suggestions: [Suggestion] = [], filter: Filter = .all, search: String = "",
         searchKey: String = "", boosting: Boosting = .missing, boostingBytes: Int64 = 102_802_455,
-        duplicate: Row? = nil, pendingImport: ImportSummary? = nil, importRefusal: ImportRefusal? = nil,
+        duplicate: Row? = nil, pendingImport: ImportSummary? = nil,
         failure: String? = nil, now: Date = Date(), calendar: Calendar = .current, locked: Bool = false
     ) {
         self.rows = rows
@@ -194,7 +192,6 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         self.boostingBytes = boostingBytes
         self.duplicate = duplicate
         self.pendingImport = pendingImport
-        self.importRefusal = importRefusal
         self.failure = failure
         self.now = now
         self.calendar = calendar
@@ -214,9 +211,10 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public static let deleteAllConfirmTitle = "Delete All Words"
     public static let clearLearnedConfirm =
         "Remove the words and spellings Halo learned, and its suggestions? Words you added stay. "
-        + "Edit › Undo brings them back."
+        + "Edit › Undo brings them back until you quit Halo."
     public static let deleteAllConfirm =
-        "Delete every word in your dictionary, with its spellings and suggestions? Edit › Undo brings them back."
+        "Delete every word in your dictionary, with its spellings and suggestions? "
+        + "Edit › Undo brings them back until you quit Halo."
 
     // MARK: Table
 
@@ -448,38 +446,55 @@ public struct ImportSummary: Sendable, Equatable {
         case words, snippets
     }
 
-    /// Identifies the pending rows even when two previews have identical counts.
-    public let confirmationID = UUID()
+    /// Binds the presented confirmation to this preview, including when two files have identical counts.
+    public let confirmationID: UUID
     public var kind: Kind
-    /// Rows Import adds.
+    /// The words or snippets Import adds.
     public var adding: Int
+    /// The "sounds like" spellings Import adds; a spelling of a new word also counts that word in `adding`.
+    public var spellings: Int
     public var duplicates: Int
     public var tooLong: Int
     public var empty: Int
+    /// Snippet triggers left out because they start or end with punctuation (";email").
+    public var typedShortcuts: Int
     /// Rows past the first 1,000, left out.
     public var overLimit: Int
 
-    public init(kind: Kind, adding: Int, duplicates: Int = 0, tooLong: Int = 0, empty: Int = 0, overLimit: Int = 0) {
+    public init(
+        kind: Kind, adding: Int, spellings: Int = 0, duplicates: Int = 0, tooLong: Int = 0, empty: Int = 0,
+        typedShortcuts: Int = 0, overLimit: Int = 0
+    ) {
+        confirmationID = UUID()
         self.kind = kind
         self.adding = adding
+        self.spellings = spellings
         self.duplicates = duplicates
         self.tooLong = tooLong
         self.empty = empty
+        self.typedShortcuts = typedShortcuts
         self.overLimit = overLimit
     }
 
     public static let importTitle = "Import"
     public static let refusedTitle = "Halo can't import this file."
 
-    /// "Import 212 words." or, with nothing new, "Nothing new to import."
+    /// "Import 212 words.", "Import 2 words and 1 sounds-like spelling." or, with nothing new, "Nothing new to import."
     public var title: String {
-        guard adding > 0 else { return "Nothing new to import." }
-        let noun =
-            switch kind {
-            case .words: adding == 1 ? "word" : "words"
-            case .snippets: adding == 1 ? "snippet" : "snippets"
-            }
-        return "Import \(Self.number(adding)) \(noun)."
+        guard canImport else { return "Nothing new to import." }
+        var parts: [String] = []
+        if adding > 0 {
+            let noun =
+                switch kind {
+                case .words: adding == 1 ? "word" : "words"
+                case .snippets: adding == 1 ? "snippet" : "snippets"
+                }
+            parts.append("\(Self.number(adding)) \(noun)")
+        }
+        if spellings > 0 {
+            parts.append("\(Self.number(spellings)) sounds-like \(spellings == 1 ? "spelling" : "spellings")")
+        }
+        return "Import \(parts.joined(separator: " and "))."
     }
 
     /// "3 are already in your dictionary; 1 is longer than 60 characters." with the over-limit sentence after it.
@@ -492,8 +507,18 @@ public struct ImportSummary: Sendable, Equatable {
             reasons.append("\(Self.count(tooLong)) \(limit)")
         }
         if empty > 0 { reasons.append("\(Self.count(empty)) empty") }
+        if typedShortcuts > 0 {
+            reasons.append(
+                typedShortcuts == 1
+                    ? "1 is a typed shortcut that starts or ends with punctuation"
+                    : "\(Self.number(typedShortcuts)) are typed shortcuts that start or end with punctuation")
+        }
         var sentences: [String] = []
         if !reasons.isEmpty { sentences.append(reasons.joined(separator: "; ") + ".") }
+        if typedShortcuts > 0 {
+            let pronoun = typedShortcuts == 1 ? "it" : "they"
+            sentences.append("Halo hears words, not punctuation, so \(pronoun) would expand ordinary speech.")
+        }
         if overLimit > 0 {
             let rows = overLimit == 1 ? "1 row was" : "\(Self.number(overLimit)) rows were"
             sentences.append("Halo imports up to 1,000 at a time. \(rows) left out; import the file again to add them.")
@@ -501,7 +526,7 @@ public struct ImportSummary: Sendable, Equatable {
         return sentences.joined(separator: " ")
     }
 
-    public var canImport: Bool { adding > 0 }
+    public var canImport: Bool { adding > 0 || spellings > 0 }
 
     /// "1 is", "3 are".
     private static func count(_ value: Int) -> String {
@@ -513,34 +538,26 @@ public struct ImportSummary: Sendable, Equatable {
     }
 }
 
-/// Identifies each refusal separately, including repeated errors with the same message.
-public struct ImportRefusal: Sendable, Equatable {
-    public let id = UUID()
-    public let message: String
-
-    public init(message: String) {
-        self.message = message
-    }
-}
-
 /// The Dictionary pane's actions; defaults do nothing, for fixtures. Each write is one journaled change set that the
 /// App registers with the window's undo manager.
 public struct DictionarySettingsActions: Sendable {
     /// Adds a word with its sounds-like spellings; true when it was written, false for a duplicate or a failure.
-    public var add: @MainActor @Sendable (_ word: String, _ aliases: [String]) async -> Bool
+    public var add:
+        @MainActor @Sendable (_ word: String, _ aliases: [String], _ editorIsOpen: @MainActor () -> Bool) async -> Bool
     /// Changes an entry's word and sounds-like spellings; true when it was written or nothing changed.
-    public var edit: @MainActor @Sendable (_ id: String, _ word: String, _ aliases: [String]) async -> Bool
+    public var edit:
+        @MainActor @Sendable (_ id: String, _ word: String, _ aliases: [String], _ editorIsOpen: @MainActor () -> Bool)
+            async -> Bool
     public var setStarred: @MainActor @Sendable (_ id: String, _ starred: Bool) -> Void
     public var remove: @MainActor @Sendable (_ ids: [String]) -> Void
     public var setFilter: @MainActor @Sendable (DictionarySettingsViewState.Filter) -> Void
     public var setSearch: @MainActor @Sendable (String) -> Void
     /// Clears the duplicate message (the new row was cancelled or changed).
     public var clearDuplicate: @MainActor @Sendable () -> Void
-    /// Opens the file panel; the App parses the file and sets `pendingImport` or `importRefusal`.
+    /// Opens the file panel; the App parses the file and retains a positive preview until confirmed.
     public var chooseImport: @MainActor @Sendable () -> Void
     public var confirmImport: @MainActor @Sendable (UUID) -> Void
     public var cancelImport: @MainActor @Sendable (UUID) -> Void
-    public var dismissImportRefusal: @MainActor @Sendable (UUID) -> Void
     public var clearLearned: @MainActor @Sendable () -> Void
     public var deleteAll: @MainActor @Sendable () -> Void
     public var addSuggestion: @MainActor @Sendable (String) -> Void
@@ -550,8 +567,11 @@ public struct DictionarySettingsActions: Sendable {
     public var dismissFailure: @MainActor @Sendable () -> Void
 
     public init(
-        add: @escaping @MainActor @Sendable (String, [String]) async -> Bool = { _, _ in true },
-        edit: @escaping @MainActor @Sendable (String, String, [String]) async -> Bool = { _, _, _ in true },
+        add: @escaping @MainActor @Sendable (String, [String], @MainActor () -> Bool) async -> Bool = { _, _, _ in true
+        },
+        edit: @escaping @MainActor @Sendable (String, String, [String], @MainActor () -> Bool) async -> Bool = {
+            _, _, _, _ in true
+        },
         setStarred: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in },
         remove: @escaping @MainActor @Sendable ([String]) -> Void = { _ in },
         setFilter: @escaping @MainActor @Sendable (DictionarySettingsViewState.Filter) -> Void = { _ in },
@@ -560,7 +580,6 @@ public struct DictionarySettingsActions: Sendable {
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
         confirmImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         cancelImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
-        dismissImportRefusal: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         clearLearned: @escaping @MainActor @Sendable () -> Void = {},
         deleteAll: @escaping @MainActor @Sendable () -> Void = {},
         addSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -579,7 +598,6 @@ public struct DictionarySettingsActions: Sendable {
         self.chooseImport = chooseImport
         self.confirmImport = confirmImport
         self.cancelImport = cancelImport
-        self.dismissImportRefusal = dismissImportRefusal
         self.clearLearned = clearLearned
         self.deleteAll = deleteAll
         self.addSuggestion = addSuggestion

@@ -3,7 +3,7 @@ import Foundation
 /// The onboarding steps (design.md D4, D12). Welcome and Complete are unnumbered. A later change adds a step as
 /// one case, one view and one line in the App's flow.
 public enum OnboardingStep: String, Sendable, Equatable, CaseIterable, Codable {
-    case welcome, microphone, typing, hotkey, tryIt, anywhere, complete
+    case welcome, microphone, typing, hotkey, tryIt, shortcuts, anywhere, complete
 }
 
 /// A permission step's state (DESIGN.md "Row states", design.md D5).
@@ -156,7 +156,7 @@ public enum AnywhereMessage: Sendable, Equatable {
         case .focusChanged: "Not inserted: you switched apps. Use Paste Last Transcript."
         case .pausedTooLong: "Paused too long, so not inserted. Use Paste Last Transcript."
         case .interrupted: "Interrupted by sleep. Use Paste Last Transcript."
-        case .pasteboardRejected: FloatingBarNotice.pasteboardRejected.message
+        case .pasteboardRejected: "Couldn't write to the clipboard. Use Paste Last Transcript."
         case .microphoneUnavailable: "Microphone unavailable."
         case .noEngine: "The speech model isn't ready yet."
         }
@@ -281,6 +281,19 @@ public struct LedgerRow: Sendable, Equatable, Identifiable {
         }
     }
 
+    /// The glyph beside the remove control: the ready check only once the model is ready; a model that is still
+    /// loading shows the pending glyph. Nil when the row has no remove control.
+    public var removalStatus: HealthStatus? {
+        switch phase {
+        case .ready: .ready
+        case .loading: .pending
+        default: nil
+        }
+    }
+
+    /// The icon-only remove control's tooltip; the ellipsis says a confirmation follows.
+    public var removeHelp: String { "Remove \(name)\u{2026}" }
+
     /// Posted when the row changes to it: download completion and failures.
     public var announcement: String? {
         switch phase {
@@ -300,6 +313,8 @@ public struct CompletionRow: Sendable, Equatable, Identifiable {
         case hallmark
         /// A measured figure in Martian Mono.
         case figure
+        /// The "Your shortcuts" block (add-onboarding-shortcuts D9); the status and value are the key listener's.
+        case shortcuts(HealthStatus)
     }
 
     public var name: String
@@ -389,8 +404,10 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var anywherePhase: AnywherePhase
     /// A dictation typed or copied on the Any app step, so its primary is Continue.
     public var anywhereDone: Bool
-    /// The dictation key's name ("Fn", "Right Option", "Right Command").
+    /// The name of the key Halo tells the user to press (add-onboarding-shortcuts D20): "Fn", "Right Option",
+    /// "Right Command" or "Control and Option".
     public var dictationKey: String
+    public var dictationKeyBlockedByVoiceOver: Bool
     /// The Microphone step's picker (add-dictation D12); no devices hides it.
     public var microphoneChoice: MicrophoneChoice
     public var ledger: [LedgerRow]
@@ -404,6 +421,10 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var guideLines: [String]
     /// The mark's one turn on the window's first appearance in a process (design.md D9).
     public var animateTurn: Bool
+    /// The Shortcuts step (add-onboarding-shortcuts D1); nil on the other steps.
+    public var shortcuts: ShortcutsStepState?
+    /// The sheet Complete's "Your shortcuts" block reads (add-onboarding-shortcuts D9).
+    public var completionSheet: ShortcutSheet?
 
     public init(
         currentStep: OnboardingStep,
@@ -425,6 +446,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         anywherePhase: AnywherePhase = .ready,
         anywhereDone: Bool = false,
         dictationKey: String = "Fn",
+        dictationKeyBlockedByVoiceOver: Bool = false,
         microphoneChoice: MicrophoneChoice = MicrophoneChoice(),
         ledger: [LedgerRow] = [],
         modelDownloadsOffline: Bool = false,
@@ -432,7 +454,9 @@ public struct OnboardingViewState: Sendable, Equatable {
         memoryKnown: Bool = true,
         completion: [CompletionRow] = [],
         guideLines: [String] = [],
-        animateTurn: Bool = false
+        animateTurn: Bool = false,
+        shortcuts: ShortcutsStepState? = nil,
+        completionSheet: ShortcutSheet? = nil
     ) {
         self.currentStep = currentStep
         self.numberedSteps = numberedSteps
@@ -453,6 +477,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.anywherePhase = anywherePhase
         self.anywhereDone = anywhereDone
         self.dictationKey = dictationKey
+        self.dictationKeyBlockedByVoiceOver = dictationKeyBlockedByVoiceOver
         self.microphoneChoice = microphoneChoice
         self.ledger = ledger
         self.modelDownloadsOffline = modelDownloadsOffline
@@ -461,6 +486,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         self.completion = completion
         self.guideLines = guideLines
         self.animateTurn = animateTurn
+        self.shortcuts = shortcuts
+        self.completionSheet = completionSheet
     }
 
     // MARK: Step index
@@ -473,6 +500,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         case .typing: typingListName
         case .hotkey: "Input Monitoring"
         case .tryIt: "Try it"
+        case .shortcuts: "Shortcuts"
         case .anywhere: "Any app"
         case .complete: "Complete"
         }
@@ -515,8 +543,7 @@ public struct OnboardingViewState: Sendable, Equatable {
     // MARK: Copy (design.md D13)
 
     private var microphoneDoesLine: String {
-        "Halo listens only when you ask it to: while you hold its key, test it here, or record a meeting. "
-            + "The audio stays on this Mac."
+        "Halo listens only when you ask it to: while you hold its key or test it here. The audio stays on this Mac."
     }
 
     private var microphoneShowsProof: Bool {
@@ -524,19 +551,26 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     /// The hotkey step's and the Any app step's privacy line while the idle listener sees modifier changes only
-    /// (add-dictation D3, D12, D14).
-    public static let modifiersOnlyLine =
-        "When you're not dictating, Halo sees only modifier keys like Fn, never the letters you type."
+    /// (add-dictation D3, D12, D14), naming Fn.
+    public static let modifiersOnlyLine = modifiersOnlyLine(key: "Fn")
 
-    /// "<Key>" in the Any app copy: "Control and Option" while the Globe key does something and the key is Fn,
-    /// as Try it (add-dictation D14).
-    public var keyName: String {
-        globeKey != .doNothing && dictationKey == "Fn" ? "Control and Option" : dictationKey
+    /// The privacy line with the dictation key as its example (add-onboarding-shortcuts D19).
+    public static func modifiersOnlyLine(key: String) -> String {
+        "When you're not dictating, Halo sees only modifier keys like \(key), never the letters you type."
     }
+
+    /// The already-resolved key name. Globe advice does not change which key Halo tells the user to press.
+    public var keyName: String { dictationKey }
 
     /// "Fn key", or "Control and Option keys".
     private var keyNoun: String {
         keyName == "Control and Option" ? "Control and Option keys" : "\(keyName) key"
+    }
+
+    /// The hotkey step's object (add-onboarding-shortcuts D19): "the Right Option key", or "Control and Option".
+    private var hotkeyObject: String {
+        if dictationKeyBlockedByVoiceOver { return "dictation shortcuts" }
+        return keyName == "Control and Option" ? keyName : "the \(keyName) key"
     }
 
     public var headline: String {
@@ -561,18 +595,24 @@ public struct OnboardingViewState: Sendable, Equatable {
             default: return "Let Halo type for you."
             }
         case .hotkey:
-            return permission == .granted ? "Halo can notice the Fn key." : "Let Halo notice the Fn key."
+            return permission == .granted ? "Halo can notice \(hotkeyObject)." : "Let Halo notice \(hotkeyObject)."
         case .tryIt:
             if case .microphoneNeeded = tryPhase { return "Halo can't hear you yet." }
             if tryPhase == .noInputDevice { return "Connect a microphone." }
-            return globeKey == .doNothing ? "Hold Fn and say hello." : "Hold Control and Option and say hello."
+            if dictationKeyBlockedByVoiceOver { return "Try dictation here." }
+            return "Hold \(keyName) and say hello."
+        case .shortcuts:
+            return "Your shortcuts."
         case .anywhere:
             switch anywherePhase {
             case .typed(let app, _, _): return "Typed into \(app)."
             case .copied(let app): return "Copied for \(app)."
-            case .hotkeyOff: return "Let Halo notice the \(keyNoun)."
+            case .hotkeyOff:
+                return dictationKeyBlockedByVoiceOver
+                    ? "Let Halo notice dictation shortcuts." : "Let Halo notice the \(keyNoun)."
             case .notNoticed: return "Halo didn't notice the \(keyNoun)."
             case .microphoneNeeded: return "Halo can't hear you yet."
+            case .ready where dictationKeyBlockedByVoiceOver: return "VoiceOver uses Control and Option."
             case .ready, .listening, .writing, .message, .waitingForModel: return "Now try it in any app."
             }
         case .complete:
@@ -609,9 +649,12 @@ public struct OnboardingViewState: Sendable, Equatable {
             }
         case .hotkey:
             if permission == .granted { return nil }
+            if dictationKeyBlockedByVoiceOver {
+                return "Input Monitoring lets Halo listen for dictation shortcuts. VoiceOver uses Control and Option."
+            }
             return protectionOverride
-                ? "Input Monitoring lets Halo start dictation when you hold Fn in any app."
-                : "Typing is off, so Halo needs Input Monitoring to notice when you hold Fn in other apps."
+                ? "Input Monitoring lets Halo start dictation when you hold \(keyName) in any app."
+                : "Typing is off, so Halo needs Input Monitoring to notice when you hold \(keyName) in other apps."
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return "Try it records a few seconds on this Mac, so it needs the microphone."
@@ -619,10 +662,18 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .waitingForModel(let reason): return reason.line
             case .message(let message): return message
             case .result: return nil
+            case .ready where dictationKeyBlockedByVoiceOver:
+                return "VoiceOver uses Control and Option. Activate Hold to Talk to start, then activate Stop."
             case .ready, .listening, .writing: return "Halo writes what you say right here, on this Mac, and times it."
             }
+        case .shortcuts:
+            return nil
         case .anywhere:
             switch anywherePhase {
+            case .ready where dictationKeyBlockedByVoiceOver:
+                return anywhereDone
+                    ? "Choose another key in Halo Settings › Dictation."
+                    : "Skip this test and choose another key in Halo Settings › Dictation."
             case .ready:
                 return
                     "Click into a text field in another app, like Notes or Mail. Hold \(keyName), speak, and let go. "
@@ -633,11 +684,18 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .copied:
                 return "Typing into apps is off, so Halo put your words on the clipboard. Press ⌘V to paste them."
             case .message(let message): return message.text(key: keyName)
-            case .hotkeyOff, .notNoticed: return "To start dictation in other apps, Halo needs Input Monitoring."
+            case .hotkeyOff, .notNoticed:
+                if dictationKeyBlockedByVoiceOver {
+                    return "Halo needs Input Monitoring to listen for shortcuts. VoiceOver uses Control and Option."
+                }
+                return "To start dictation in other apps, Halo needs Input Monitoring."
             case .microphoneNeeded: return "To type what you say in other apps, Halo needs the microphone."
             case .waitingForModel(let reason): return reason.line
             }
         case .complete:
+            if dictationKeyBlockedByVoiceOver {
+                return "VoiceOver uses Control and Option. Choose another key in Halo Settings › Dictation."
+            }
             return "Here's what's set up on this Mac. Diagnostics shows each of these and how to fix it."
         }
     }
@@ -646,8 +704,16 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var doesLine: String? {
         switch currentStep {
         case .welcome:
-            return "Get Started downloads Halo's speech and writing models (1.1 GB, once) from Hugging Face. "
-                + "Setup continues while they download."
+            // The checked selection, so unchecking a model changes the figure; nothing to say when none is checked
+            // or every model is already on this Mac.
+            let chosen = checkedDownloadBytes
+            guard !chosen.isEmpty else { return nil }
+            let size = ModelDownloadCopy.size(chosen.reduce(0, +))
+            return chosen.count == 1
+                ? "Get Started downloads the checked model (\(size), once) from Hugging Face. Setup continues while "
+                    + "it downloads."
+                : "Get Started downloads the checked models (\(size), once) from Hugging Face. Setup continues "
+                    + "while they download."
         case .microphone:
             return permission == .granted ? nil : microphoneDoesLine
         case .typing:
@@ -659,21 +725,26 @@ public struct OnboardingViewState: Sendable, Equatable {
                     + "or what you type."
             }
         case .hotkey:
-            return permission == .granted ? nil : Self.modifiersOnlyLine
+            guard permission != .granted, !dictationKeyBlockedByVoiceOver else { return nil }
+            return Self.modifiersOnlyLine(key: keyName)
         case .tryIt:
             switch tryPhase {
             case .microphoneNeeded: return microphoneDoesLine
+            case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
-                return globeKey == .doNothing
-                    ? "No Fn key? Hold Control and Option. Or click the button to start and click again to stop."
-                    : "Or click the button to start and click again to stop."
+                // The key is chosen on the next step (add-onboarding-shortcuts D1); Try it uses the stored one.
+                return "Or click the button to start and click again to stop."
             default: return nil
             }
+        case .shortcuts:
+            return nil
         case .anywhere:
             switch anywherePhase {
+            case .ready where dictationKeyBlockedByVoiceOver: return nil
             case .ready:
                 return "Halo types only while you hold its key, into the field you're in. It never records your screen."
-            case .hotkeyOff, .notNoticed: return Self.modifiersOnlyLine
+            case .hotkeyOff, .notNoticed:
+                return dictationKeyBlockedByVoiceOver ? nil : Self.modifiersOnlyLine(key: keyName)
             case .microphoneNeeded: return microphoneDoesLine
             default: return nil
             }
@@ -709,6 +780,7 @@ public struct OnboardingViewState: Sendable, Equatable {
         guard globeKey != .doNothing else { return nil }
         switch currentStep {
         case .tryIt:
+            guard dictationKey == "Fn" else { return nil }
             switch tryPhase {
             case .ready, .waitingForModel, .message: return globeKey.advice
             default: return nil
@@ -778,7 +850,7 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .hotkeyOff, .notNoticed: return "Input Monitoring"
             default: return nil
             }
-        case .welcome, .complete: return nil
+        case .welcome, .shortcuts, .complete: return nil
         }
     }
 
@@ -842,6 +914,8 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .result: return .continue
             case .waitingForModel, .ready, .listening, .writing: return .holdToTalk
             }
+        case .shortcuts:
+            return .continue
         case .anywhere:
             switch anywherePhase {
             case .microphoneNeeded(let denied): return denied ? .openSystemSettings : .allowMicrophone
@@ -873,7 +947,8 @@ public struct OnboardingViewState: Sendable, Equatable {
     public var secondaryButtons: [OnboardingButton] {
         switch currentStep {
         case .welcome:
-            return [.downloadLater]
+            // With nothing checked to download, Download Later would do the same as Get Started.
+            return checkedDownloadBytes.isEmpty ? [] : [.downloadLater]
         case .microphone:
             switch permission {
             case .waiting: return []
@@ -897,9 +972,11 @@ public struct OnboardingViewState: Sendable, Equatable {
             case .result: return [.tryAgain]
             default: return [.skip]
             }
+        case .shortcuts:
+            return []
         case .anywhere:
             switch anywherePhase {
-            case .ready: return [.openPracticeNote]
+            case .ready: return dictationKeyBlockedByVoiceOver ? [] : [.openPracticeNote]
             case .listening, .writing, .waitingForModel(.loading), .waitingForModel(.downloading): return []
             case .typed, .message: return [.tryAgain]
             case .copied: return [.allowTyping]
@@ -949,6 +1026,8 @@ public struct OnboardingViewState: Sendable, Equatable {
         guard checked == recommended else { return nil }
         // Fixtures with no checklist and no tier ids do not invent a recommendation.
         guard !boxes.isEmpty || !recommendedIDs.isEmpty else { return nil }
+        // Every model is already on this Mac, so there is nothing to recommend.
+        guard ledger.contains(where: { !$0.isDownloaded }) else { return nil }
         return memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine
     }
 
@@ -976,12 +1055,16 @@ public struct OnboardingViewState: Sendable, Equatable {
     }
 
     private var selectedDownloadTitle: String {
-        let chosen = ledger.filter { $0.showsCheckbox && $0.checked }
-        let bytes = chosen.reduce(Int64(0)) { total, row in
-            guard case .notDownloaded(let size) = row.phase else { return total }
-            return total + size
+        let chosen = checkedDownloadBytes
+        return ModelDownloadCopy.title(count: chosen.count, bytes: chosen.reduce(0, +))
+    }
+
+    /// The size of each checked model that is not downloaded yet.
+    private var checkedDownloadBytes: [Int64] {
+        ledger.compactMap { row in
+            guard row.checked, case .notDownloaded(let size) = row.phase else { return nil }
+            return size
         }
-        return ModelDownloadCopy.title(count: chosen.count, bytes: bytes)
     }
 
     // MARK: Announcements (design.md D14)
@@ -1066,6 +1149,8 @@ public struct OnboardingActions: Sendable {
     /// Welcome's Terms and Privacy Policy, both opened inside Halo.
     public var openTerms: @MainActor @Sendable () -> Void
     public var openPrivacy: @MainActor @Sendable () -> Void
+    /// The Shortcuts step and Complete's Keyboard Shortcuts button (add-onboarding-shortcuts D17).
+    public var shortcuts: ShortcutsStepActions
     /// The live level in dBFS for the plate's mark, read on its display link (onboarding-live-mark D9).
     public var level: (@MainActor @Sendable () -> Double)?
 
@@ -1090,7 +1175,8 @@ public struct OnboardingActions: Sendable {
         setMicrophone: @escaping @MainActor @Sendable (String?) -> Void = { _ in },
         openTerms: @escaping @MainActor @Sendable () -> Void = {},
         openPrivacy: @escaping @MainActor @Sendable () -> Void = {},
-        level: (@MainActor @Sendable () -> Double)? = nil
+        level: (@MainActor @Sendable () -> Double)? = nil,
+        shortcuts: ShortcutsStepActions = ShortcutsStepActions()
     ) {
         self.primary = primary
         self.secondary = secondary
@@ -1112,6 +1198,7 @@ public struct OnboardingActions: Sendable {
         self.setMicrophone = setMicrophone
         self.openTerms = openTerms
         self.openPrivacy = openPrivacy
+        self.shortcuts = shortcuts
         self.level = level
     }
 

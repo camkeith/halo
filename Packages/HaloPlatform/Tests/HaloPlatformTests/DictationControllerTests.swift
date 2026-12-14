@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
@@ -312,6 +313,26 @@ struct DictationControllerTests {
         #expect(!rig.hotkeys.registered.contains(.fnSpace))
     }
 
+    /// Control and Option as the key (add-onboarding-shortcuts D2): the chord held 800 ms runs a push-to-talk
+    /// session that finishes, with the fallback setting off and Fn ignored.
+    @Test func controlOptionKeyRunsAPushToTalkSession() async {
+        rig.settings.controlOption = false
+        rig.settings.key = .controlOption
+        controller.startListening()
+        rig.fnDown()
+        rig.fnUp()
+        #expect(await rig.waitForHandled(2))
+        #expect(controller.state == .idle)
+        rig.controlOptionDown()
+        #expect(await rig.waitFor(isListening(.pushToTalk)))
+        #expect(!rig.hotkeys.registered.contains(.fnSpace))
+        #expect(await pushToTalkTimersScheduled())
+        rig.advance(.milliseconds(800))
+        rig.controlOptionUp()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        #expect(controller.lastOutcome == .inserted(.verified))
+    }
+
     @Test func fnSpaceLocksHandsFreeWhileFnIsHeld() async {
         controller.startListening()
         rig.fnDown()
@@ -541,20 +562,84 @@ struct DictationControllerTests {
         #expect(await rig.waitForListening())
         controller.shortcutPressed(.toggleDictation)
         #expect(await rig.waitFor { $0 == .failed(.copiedInstead(.typingOff, appName: "Notes")) })
+        // On headphones (the rig's route) "Listening" is spoken; a key-down within 3 s of an announcement
+        // interrupts it with a single space (improve-notch-island D18).
         #expect(
             rig.announcements == [
-                "Listening", "Listening", "Dictation paused", "Text inserted into Notes", "Listening",
-                "Couldn't type here. Copied instead.",
+                "Listening", " ", "Listening", "Dictation paused", "Inserted into Notes", " ", "Listening",
             ])
+        #expect(rig.tones == 0)
     }
 
-    @Test func clipboardRejectionAnnouncesFailureAndKeepsTheTranscriptForPasteLast() async throws {
+    @Test func onSpeakersVoiceOverHearsATone() async {
+        rig.headphones = false
+        rig.voiceOver = true
+        controller.startListening()
+        controller.shortcutPressed(.toggleDictation)
+        #expect(await rig.waitForListening())
+        #expect(rig.tones == 1)
+        #expect(rig.announcements.isEmpty)
+        controller.cancelFromMenu()
+        #expect(await rig.waitForIdle())
+        #expect(rig.announcements == ["Dictation cancelled"])
+    }
+
+    @Test func aRetriedTranscriptReplacesOnlyItsOwnFailedTranscription() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        let stale = LastTranscript(text: "Late.", language: .en, time: Date(), cancelled: false, sessionID: UUID())
+        #expect(!controller.adoptRetriedTranscript(stale))
+        #expect(controller.lastTranscript == nil)
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == words)
+        #expect(controller.lastOutcome == nil)
+        // Once the failure is no longer the last outcome, a later retry changes nothing.
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == words)
+    }
+
+    @Test func anActiveDictationPreventsAdoptingThePreviousFailure() async throws {
+        rig.microphone.chunks = 20
+        rig.speech.failBegin(.engineFailed(description: "test"))
+        let log = SignalLog(controller.signals())
+        controller.startListening()
+        await dictate()
+        #expect(await eventually { log.settled.first?.outcome == .failed(.transcriptionFailed) })
+        let session = try #require(log.settled.first?.id)
+        #expect(controller.canFinishRetry(sessionID: session))
+
+        rig.fnDown()
+        #expect(await rig.waitForListening())
+        #expect(controller.lastOutcome == .failed(.transcriptionFailed))
+        #expect(!controller.canFinishRetry(sessionID: session))
+        let words = LastTranscript(
+            text: "Retried words.", language: .en, time: Date(), cancelled: false, sessionID: session)
+        #expect(!controller.adoptRetriedTranscript(words))
+        #expect(controller.lastTranscript == nil)
+        controller.cancelFromMenu()
+        rig.fnUp()
+        #expect(await rig.waitForIdle())
+    }
+
+    /// The failure is spoken by its toast (add-app-notification-toasts), not by the controller; each rejection,
+    /// including an identical Paste Last retry, gets a fresh rejection ID the toast observes.
+    @Test func clipboardRejectionKeepsTheTranscriptAndMarksEveryAttempt() async throws {
         rig.scope = .notGranted
         rig.pasteboard.rejectsPlainWrites = true
         controller.startListening()
         await dictate()
         #expect(await rig.waitFor { $0 == .failed(.notInserted(.pasteboardRejected, appName: "Notes")) })
-        #expect(rig.announcements == ["Listening", "Couldn't write to the clipboard. Use Paste Last Transcript."])
+        #expect(!rig.announcements.contains { $0.contains("clipboard") })
+        #expect(controller.lastOutcomeSessionID != nil)
         #expect(controller.lastTranscript?.text == "hello there")
         #expect(rig.world.snapshot.value.value == "Hi ")
         #expect(rig.world.snapshot.events.isEmpty)
@@ -564,10 +649,8 @@ struct DictationControllerTests {
         #expect(await eventually { controller.pasteboardRejectionID != firstFailure })
         let retryFailure = try #require(controller.pasteboardRejectionID)
         #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: "Notes")))
-        #expect(
-            rig.announcements.suffix(2).allSatisfy {
-                $0 == "Couldn't write to the clipboard. Use Paste Last Transcript."
-            })
+        // No dictation session owns a Paste Last outcome.
+        #expect(controller.lastOutcomeSessionID == nil)
         #expect(rig.world.snapshot.events.isEmpty)
 
         rig.scope = .full
@@ -615,6 +698,41 @@ struct DictationControllerTests {
         #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
         controller.copyLast()
         #expect(rig.world.snapshot.clip == .plain("hello there"))
+        #expect(rig.announcements.last == "Copied")
+    }
+
+    /// QA F4: a Copy Last the clipboard refused says so, as a refused Paste Last does, and never says "Copied".
+    @Test func aRejectedCopyLastShowsTheClipboardNotice() async {
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Notes") })
+        rig.pasteboard.rejectsPlainWrites = true
+        controller.copyLast()
+        #expect(controller.state == .failed(.notInserted(.pasteboardRejected, appName: nil)))
+        #expect(controller.lastOutcome == .failed(.notInserted(.pasteboardRejected, appName: nil)))
+        #expect(controller.pasteboardRejectionID != nil)
+        // The app posts the clipboard toast for the new rejection ID, and the toast carries the announcement
+        // (add-app-notification-toasts); the controller never says "Copied" for it.
+        #expect(!rig.announcements.contains("Copied"))
+    }
+
+    /// QA F1: dictation and Paste Last into Halo's own field never reach the AX client, whose queue would run AppKit
+    /// off the main thread; the field's text view takes the words on the main actor.
+    @Test func dictatingAndPastingIntoHalosOwnFieldNeverUsesAX() async {
+        let view = NSTextView()
+        rig.ownTextView = view
+        rig.frontmost = DictationRig.halo
+        controller.startListening()
+        await dictate()
+        #expect(await rig.waitFor { $0 == .inserted(.verified, appName: "Halo") })
+        #expect(view.string == "hello there")
+        controller.pasteLast()
+        #expect(await eventually { view.string == "hello therehello there" })
+        #expect(rig.ax.targetReads == 0)
+        #expect(rig.ax.contextReads.isEmpty)
+        #expect(rig.world.snapshot.axWrites == 0)
+        #expect(rig.world.snapshot.events.isEmpty)
+        #expect(rig.world.snapshot.clip == .user)
     }
 
     // MARK: Cleanup (add-dictation-cleanup D5, D9)
@@ -680,6 +798,7 @@ struct DictationControllerTests {
             DictationHistorySink(
                 willCapture: {}, began: { [weak self] start in self?.began.append(start.id) },
                 audio: { [weak self] _, _ in self?.audio += 1 },
+                // Weak: a test can end while the controller still settles its last dictation.
                 transcribed: { [weak self] id, text in self?.texts.append((id, text)) },
                 settled: { [weak self] _, outcome in self?.settled.append(outcome) },
                 untranscribed: { [weak self] id in self?.untranscribed.append(id) },
@@ -1384,6 +1503,32 @@ struct DictationControllerTests {
         #expect(history.untranscribed.isEmpty)
         #expect(history.texts.isEmpty)
         #expect(rig.controller.lastTranscript == nil)
+    }
+
+    /// Halo's own window takes the words where its focus is when they are written, so a password field focused after
+    /// the release reads (key-down, the release check and delivery's read) is refused before history and Paste Last
+    /// get them (D14).
+    @Test func aPasswordFieldFocusedInHaloAfterTheReleaseReadsIsRefused() async {
+        let history = HistoryTexts()
+        let rig = DictationRig(history: history.sink)
+        let view = NSTextView()
+        let field = NSSecureTextField()
+        let editor = OwnWindowInsertionTests.fieldEditor(editing: field)
+        rig.ownTextView = view
+        rig.nextOwnTextView = (3, editor)
+        rig.frontmost = DictationRig.halo
+        rig.controller.startListening()
+        await dictate(rig)
+        #expect(await rig.waitFor { $0 == .failed(.notInserted(.secureField, appName: "Halo")) })
+        #expect(await eventually { history.discarded.count == 1 })
+        #expect(rig.ownTextView === editor)
+        #expect(history.discarded == history.began)
+        #expect(history.texts.isEmpty)
+        #expect(history.settled.isEmpty)
+        #expect(rig.controller.lastTranscript == nil)
+        #expect(view.string.isEmpty)
+        #expect(editor.string.isEmpty)
+        #expect(rig.world.snapshot.clip == .user)
     }
 
     /// The same after Esc while listening: the background finish fails, and the late secure read keeps no audio.

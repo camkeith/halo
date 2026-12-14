@@ -35,11 +35,31 @@ import Testing
             #expect(Array(summary.preview.utf8) == Array(entry.expected.utf8))
             #expect(Array(payload.utf8) == Array(entry.expected.utf8))
             #expect(library.hasCopyText == !entry.expected.isEmpty)
+            #expect(summary.hasCopyText == library.hasCopyText)
             #expect(summary.shownEqualsRaw == (entry.expected == entry.raw))
             #expect(record.rawText == entry.raw && record.cleanedText == (entry.cleaned ?? entry.raw))
             #expect(record.correctedText == entry.corrected)
             if entry.cleaned == "\t" { #expect(!summary.cleanedDiffers) }
         }
+    }
+
+    @Test func copyAvailabilityUsesFullSavedText() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.insertDictation(rawText: "raw", cleanedText: "clean", bundleID: nil, createdAt: .now)
+        try await store.setCorrectedText(id: id, text: " \r\n\t")
+        let blank = try #require(try await store.dictationSummaries(before: nil, limit: 4).first)
+        #expect(blank.preview.isEmpty && !blank.hasCopyText)
+        #expect(try await store.dictationTexts(ids: [id])[id] == "")
+
+        let padded = String(repeating: " ", count: 201) + "saved correction"
+        try await store.setCorrectedText(id: id, text: padded)
+        let beyondPreview = try #require(try await store.dictationSummaries(before: nil, limit: 4).first)
+        #expect(beyondPreview.preview == String(repeating: " ", count: 200))
+        #expect(beyondPreview.hasCopyText)
+        #expect(try await store.dictationTexts(ids: [id])[id] == padded)
     }
 
     @Test func summariesPageNewestFirst() async throws {
@@ -140,6 +160,49 @@ import Testing
         #expect(!(try await reopened.restorePreviousTranscript(id: id)))
     }
 
+    /// Retry then Restore keeps the cleanup (QA F2): the cleaned text, the cleanup model and time, and the Undo AI
+    /// Edit choice come back, not the raw words; a second Restore brings back the retry exactly.
+    @Test func retryThenRestoreKeepsTheCleanedText() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let session = UUID()
+        let id = LocalStore.key(session)
+        try await beginJournal(store, id: session)
+        try await appendInChunks(store, id: session, samples: sineSamples(16_000))
+        var cleaned = textFields("um so the meeting is at three")
+        cleaned.cleanedText = "So the meeting is at 3."
+        cleaned.cleanupModel = "s1-mini-q4km"
+        cleaned.cleanupMilliseconds = 140
+        try await store.finishDictationJournal(id: session, text: cleaned)
+        var retried = textFields("so the meeting is at three", engine: "parakeetV2")
+        retried.cleanedText = "So the meeting is at three."
+        retried.cleanupModel = "rules"
+        retried.cleanupMilliseconds = 2
+        try await store.retryDictation(id: id, fields: retried)
+        try await store.setAIEditUndone(id: id, true)
+
+        #expect(try await store.restorePreviousTranscript(id: id))
+        let restored = try #require(try await store.dictation(id: id))
+        #expect(restored.shownText == "So the meeting is at 3.")
+        #expect(restored.rawText == "um so the meeting is at three")
+        #expect(restored.cleanupModel == "s1-mini-q4km")
+        #expect(restored.cleanupMilliseconds == 140)
+        #expect(!restored.aiEditUndone)
+        #expect(restored.engine == "parakeetUltra")
+        #expect(try await store.search(.dictation, query: "3") == [id])
+
+        #expect(try await store.restorePreviousTranscript(id: id))
+        let again = try #require(try await store.dictation(id: id))
+        #expect(again.rawText == "so the meeting is at three")
+        #expect(again.cleanedText == "So the meeting is at three.")
+        #expect(again.cleanupModel == "rules")
+        #expect(again.cleanupMilliseconds == 2)
+        #expect(again.aiEditUndone)
+        #expect(again.engine == "parakeetV2")
+    }
+
     @Test func deleteAllKeepsMeetingsAndNotes() async throws {
         let fixture = StoreFixture()
         defer { fixture.remove() }
@@ -156,7 +219,11 @@ import Testing
         #expect(try await store.dictationCount(createdBefore: Date().addingTimeInterval(60)) == 2)
         #expect(try await store.dictationAudioCount(createdBefore: Date().addingTimeInterval(60)) == 2)
 
-        try await store.deleteAllDictations()
+        let live = UUID()
+        try await beginJournal(store, id: live)
+        let deleted = try await store.deleteAllDictations()
+        #expect(deleted == [first, session.uuidString.lowercased()])
+        #expect(try await store.dictation(id: live.uuidString.lowercased())?.state == .recording)
         #expect(try await store.dictationSummaries(before: nil, limit: 10).isEmpty)
         #expect(try await store.meetingTitle(id: meeting) == "Standup")
         #expect(try await store.noteBody(id: note) == "keep me\n")
@@ -164,7 +231,7 @@ import Testing
         let recordings = try await store.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM recording") ?? -1
         }
-        #expect(recordings == 0)
+        #expect(recordings == 1)
     }
 
     @Test func appendDuringALongReadKeepsFramesIntact() async throws {

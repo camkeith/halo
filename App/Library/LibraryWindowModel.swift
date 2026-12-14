@@ -30,6 +30,7 @@ enum LibraryMenuCommand: Equatable {
 final class LibraryWindowModel {
     /// The App's part of the window's commands.
     struct Host {
+        var postOutcome: @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in }
         /// Settings on a tab ("Models", "Dictation"), or on its current tab for nil.
         var openSettings: @MainActor (String?) -> Void = { _ in }
         var showDiagnostics: @MainActor () -> Void = {}
@@ -40,6 +41,9 @@ final class LibraryWindowModel {
         /// Try Again opened the store that failed at launch, so the App can hand it to dictation history.
         var storeReopened: @MainActor () -> Void = {}
     }
+
+    /// How long a live arrival stays in `state.arrivals`: its motion takes 370 ms (improve-timeline D8, D13).
+    static let arrivalHold: Duration = .milliseconds(400)
 
     var state: LibraryWindowState {
         didSet { stateChanged(from: oldValue) }
@@ -63,16 +67,34 @@ final class LibraryWindowModel {
     @ObservationIgnored private var copiedTasks: [String: Task<Void, Never>] = [:]
     /// Each dictation's fineness as the Dictations model measured it, applied to every load.
     @ObservationIgnored private var dictationFineness: [String: DictationFineness] = [:]
+    /// The dictation ids of the last load, nil until the first load after open or Try Again, so that load never
+    /// counts as an arrival (improve-timeline D13).
+    @ObservationIgnored private var loadedDictationIDs: Set<String>?
+    /// The wall clock the window's `state.clock` follows (D13); tests inject one.
+    @ObservationIgnored private let currentDate: @MainActor () -> Date
+    @ObservationIgnored private let notificationCenter: NotificationCenter
+    @ObservationIgnored private let workspaceNotificationCenter: NotificationCenter
+    @ObservationIgnored private let minuteClock: any Clock<Duration>
+    @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
+    /// Moves the clock at each minute boundary while the main window is visible.
+    @ObservationIgnored private var minuteTask: Task<Void, Never>?
 
     /// `store` is nil for a test host, which keeps the empty snapshot and never opens the real library. With a store
     /// the window loads until `storeOpened()` or `storeOpenFailed()` (D20).
     init(
         store: LocalStore?, search: LibrarySearch? = nil, registry: LibrarySectionRegistry = .shipping,
         defaults: UserDefaults = .standard, pasteboard: any PasteboardStore = NSPasteboard.general,
-        calendar: Calendar = .current, copyClock: any Clock<Duration> = ContinuousClock()
+        calendar: Calendar = .current, copyClock: any Clock<Duration> = ContinuousClock(),
+        currentDate: @escaping @MainActor () -> Date = { Date() }, notificationCenter: NotificationCenter = .default,
+        workspaceNotificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        minuteClock: any Clock<Duration> = ContinuousClock()
     ) {
         self.copyClock = copyClock
         self.store = store
+        self.currentDate = currentDate
+        self.notificationCenter = notificationCenter
+        self.workspaceNotificationCenter = workspaceNotificationCenter
+        self.minuteClock = minuteClock
         self.search =
             search ?? { query, kinds, range, calendar in
                 guard let store else { return SearchResults(groups: [], problems: query.problems) }
@@ -84,11 +106,82 @@ final class LibraryWindowModel {
         let modes = Dictionary(uniqueKeysWithValues: LibrarySection.allCases.map { ($0, memory.mode(for: $0)) })
         state = LibraryWindowState(
             registry: registry, load: store == nil ? .ready : .loading, modes: modes,
-            searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar)
+            searchHints: SearchQuery.hints(visibleKinds: Self.scopes(registry.visibleKinds)), calendar: calendar,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, clock: currentDate())
+        observeClockAndMotion()
     }
 
     isolated deinit {
+        minuteTask?.cancel()
+        for (center, token) in observers { center.removeObserver(token) }
         for task in copiedTasks.values { task.cancel() }
+    }
+
+    // MARK: The clock and Reduce Motion (improve-timeline D8, D13)
+
+    /// Moves the clock on a day change and a system clock change (on the injected center), and on wake; follows
+    /// Reduce Motion. Each is a state change, not motion.
+    private func observeClockAndMotion() {
+        let workspace = workspaceNotificationCenter
+        let names: [(NotificationCenter, Notification.Name)] = [
+            (notificationCenter, .NSCalendarDayChanged), (notificationCenter, .NSSystemClockDidChange),
+            (workspace, NSWorkspace.didWakeNotification),
+        ]
+        for (center, name) in names {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resyncClock() }
+            }
+            observers.append((center, token))
+        }
+        let motion = workspace.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                if self?.state.reduceMotion != reduce { self?.state.reduceMotion = reduce }
+            }
+        }
+        observers.append((workspace, motion))
+    }
+
+    private func tick() {
+        let now = currentDate()
+        if state.clock != now { state.clock = now }
+    }
+
+    private func resyncClock() {
+        tick()
+        // A pending monotonic sleep still targets the boundary from before wake or a wall-clock change.
+        if minuteTask != nil { scheduleMinuteTicks() }
+    }
+
+    /// The main window became visible or stopped being visible (shown, covered, minimized, closed). While visible
+    /// the clock moves at each minute boundary, with 1 s tolerance; hidden, the timer stops.
+    func setWindowVisible(_ visible: Bool) {
+        guard visible else {
+            minuteTask?.cancel()
+            minuteTask = nil
+            return
+        }
+        guard minuteTask == nil else { return }
+        tick()
+        scheduleMinuteTicks()
+    }
+
+    private func scheduleMinuteTicks() {
+        minuteTask?.cancel()
+        minuteTask = Task { [weak self, minuteClock] in
+            while !Task.isCancelled {
+                guard let seconds = self?.secondsToNextMinute() else { return }
+                do { try await minuteClock.sleep(for: .seconds(seconds), tolerance: .seconds(1)) } catch { return }
+                guard !Task.isCancelled else { return }
+                self?.tick()
+            }
+        }
+    }
+
+    private func secondsToNextMinute() -> Double {
+        60 - currentDate().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60)
     }
 
     // MARK: Loading (D20)
@@ -96,11 +189,14 @@ final class LibraryWindowModel {
     /// The App opened the store: load the library.
     func storeOpened() async {
         storeIsOpen = true
+        loadedDictationIDs = nil
         await reload()
     }
 
-    /// The App could not open the store: the unavailable state, never the empty copy.
-    func storeOpenFailed() {
+    /// The App could not open the store: the unavailable state, never the empty copy. `outOfSpace` names a nearly
+    /// full disk as the cause (QA RES-3).
+    func storeOpenFailed(outOfSpace: Bool = false) {
+        state.outOfSpace = outOfSpace
         state.load = .unavailable
     }
 
@@ -108,14 +204,16 @@ final class LibraryWindowModel {
     func tryAgain() async {
         guard let store else { return }
         state.load = .loading
+        loadedDictationIDs = nil
         if !storeIsOpen {
             do {
                 try await store.open()
                 storeIsOpen = true
+                state.outOfSpace = false
                 host.storeReopened()
             } catch {
                 // LocalStore.open logs the case name.
-                state.load = .unavailable
+                storeOpenFailed(outOfSpace: store.isLowOnSpace)
                 return
             }
         }
@@ -165,6 +263,12 @@ final class LibraryWindowModel {
             }
             guard generation == loadGeneration else { return }
             storeIsOpen = true
+            let arrived = RailArrivals.detect(previous: loadedDictationIDs, current: dictations)
+            loadedDictationIDs = Set(dictations.map(\.id))
+            if !arrived.isEmpty { showArrivals(arrived) }
+            // The clock first: a dictation's `createdAt` is its recording start, later than a clock that last moved
+            // at the minute, so the row lands above the now line rather than after it (D2, D13).
+            tick()
             state.snapshot = LibrarySnapshot(
                 meetings: meetings, notes: notes, dictations: dictations, folders: folders, tags: tags)
             state.trash = trash
@@ -178,6 +282,17 @@ final class LibraryWindowModel {
             return
         }
         if state.isSearching { runSearch() }
+    }
+
+    /// Marks live arrivals so their rows draw in (D8), and unmarks them once the motion is over.
+    private func showArrivals(_ ids: Set<String>) {
+        state.arrivals.formUnion(ids)
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.arrivalHold)
+            guard let self else { return }
+            let remaining = self.state.arrivals.subtracting(ids)
+            if remaining != self.state.arrivals { self.state.arrivals = remaining }
+        }
     }
 
     // MARK: State changes
@@ -207,9 +322,11 @@ final class LibraryWindowModel {
 
     // MARK: Inputs from the App (D2, D10, D20)
 
-    /// The footer's model, the dictation key the empty states name, and the palette's Copy Last Transcript row.
+    /// The footer's model, the dictation key the empty states name, the palette's Copy Last Transcript row, and
+    /// whether Halo is listening, which turns the now line gold-ink (improve-timeline D4, D13).
     func setInputs(
-        modelName: String?, dictationKeyName: String, hasLastTranscript: Bool, copyLastTranscriptHint: String?
+        modelName: String?, dictationKeyName: String?, hasLastTranscript: Bool, copyLastTranscriptHint: String?,
+        isLive: Bool = false
     ) {
         let footer = LibraryFooter(modelName: modelName)
         if state.footer != footer { state.footer = footer }
@@ -218,6 +335,14 @@ final class LibraryWindowModel {
         if state.copyLastTranscriptHint != copyLastTranscriptHint {
             state.copyLastTranscriptHint = copyLastTranscriptHint
         }
+        if state.isLive != isLive { state.isLive = isLive }
+    }
+
+    /// Live for the now line (D13): only while listening. Idle, paused, finalizing, a settled state and no
+    /// controller are not.
+    static func isLive(_ state: HaloPlatform.DictationState?) -> Bool {
+        guard let state, case .listening = state else { return false }
+        return true
     }
 
     /// What the Dictations list shows (add-dictation-history D10): each row's fineness and whether it shows, so Home
@@ -489,7 +614,7 @@ final class LibraryWindowModel {
 
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the
     /// change sets it recorded, in order. Its sheet or confirmation has already closed, so a refusal the window could
-    /// not predict (a name taken since, a folder child's name) is shown in a notice alert.
+    /// not predict (a name taken since, a folder child's name) is reported by the toast owner.
     private func write(
         _ name: String?, _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
@@ -500,29 +625,30 @@ final class LibraryWindowModel {
                 if let name, !sets.isEmpty { registerUndo(name: name) { sets } }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                state.alert = .changeNotMade(Self.refusal(error))
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
             await reload()
         }
     }
 
     /// The notice sentence for a write the store refused or could not make. Never names user text.
-    static func refusal(_ error: any Error) -> String {
+    static func refusal(_ error: any Error) -> NoticeCatalog.LibraryOutcome.Refusal {
         switch error as? StoreError {
-        case .tagExists: "Another tag already has one of the new names."
-        case .invalidFolder: "Another folder in the same place already has that name, or the folder is gone."
-        case .invalidTag: "Tags use letters, digits, _ and -, with / between levels."
-        default: "Halo couldn't save the change to your library."
+        case .tagExists: .tagExists
+        case .invalidFolder: .invalidFolder
+        case .invalidTag: .invalidTag
+        default: .failed
         }
     }
 
     // MARK: Undo and Redo (D12)
 
-    /// What one Undo or Redo did: the change sets it recorded, and the alert to show when part or all of it could
+    /// What one Undo or Redo did: the change sets it recorded, and the outcome to report when part or all of it could
     /// not be reverted.
     private struct RevertOutcome {
         var recorded: [String] = []
-        var notice: LibraryAlert?
+        var failure: NoticeCatalog.LibraryOutcome.UndoFailure?
+        var kept = false
     }
 
     /// The registration's own target, so a Redo that would do nothing can be removed alone.
@@ -547,38 +673,42 @@ final class LibraryWindowModel {
     }
 
     /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
-    /// expired) or a field kept because it changed later is reported in an alert. A thrown write ends the group,
-    /// keeping any committed inverses. When nothing was recorded, the inverse registration is removed.
+    /// expired) or a field kept because it changed later is reported by the toast owner. A thrown write stops
+    /// the group and keeps committed inverses. When nothing was recorded, the empty inverse is removed.
     private func revert(name: String, _ pending: @escaping @MainActor () async -> [String]) {
         let store = self.store
-        let isRedo = undoManager()?.isRedoing == true
+        let operation: NoticeCatalog.LibraryOutcome.Revert = undoManager()?.isRedoing == true ? .redo : .undo
         let task = Task {
-            guard let store else { return RevertOutcome() }
             var outcome = RevertOutcome()
-            var kept = false
-            // The newest change set first. The inverses are recorded in the order they ran, so the next revert
-            // undoes them newest first too.
+            guard let store else { return outcome }
             for id in await pending().reversed() {
                 do {
                     let result = try await store.undoChangeSet(id: id, at: Date())
                     if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
-                    if let reason = result.unavailableReason { outcome.notice = .undoUnavailable(reason) }
-                    if !result.keptFields.isEmpty { kept = true }
+                    switch result.state {
+                    case .tombstone: outcome.failure = .erased
+                    case .expired: outcome.failure = .expired
+                    case .available, .undone: break
+                    }
+                    if !result.keptFields.isEmpty { outcome.kept = true }
                 } catch {
-                    outcome.notice = .revertFailed(isRedo: isRedo, hasInverse: !outcome.recorded.isEmpty)
+                    outcome.failure = .failed
                     HaloLog.store.notice(
-                        "library revert write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                    return outcome
+                        "library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                    break
                 }
             }
-            if outcome.notice == nil, kept { outcome.notice = .undoKeptLaterChange }
             return outcome
         }
         let inverse = registerUndo(name: name) { await task.value.recorded }
         Task {
             let outcome = await task.value
             if outcome.recorded.isEmpty, let inverse { undoManager()?.removeAllActions(withTarget: inverse) }
-            if let notice = outcome.notice { state.alert = notice }
+            if let failure = outcome.failure {
+                host.postOutcome(.revertUnavailable(operation, failure, partial: !outcome.recorded.isEmpty))
+            } else if outcome.kept {
+                host.postOutcome(.keptLaterChange(operation))
+            }
             await reload()
         }
     }

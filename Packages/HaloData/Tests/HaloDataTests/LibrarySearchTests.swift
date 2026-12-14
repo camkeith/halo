@@ -243,6 +243,17 @@ import Testing
         #expect(ids(try await search(store, "content:launch")) == [bodied, dictation])
     }
 
+    /// `content:` covers the corrected text, as a plain search does: it is the text the dictation shows (QA F5).
+    @Test func contentMatchesTheCorrectedText() async throws {
+        let (fixture, store) = try await seededStore()
+        defer { fixture.remove() }
+        let dictation = try await store.insertDictation(
+            rawText: "call shivon", cleanedText: nil, bundleID: nil, createdAt: december(1))
+        try await store.setCorrectedText(id: dictation, text: "Call Siobhan.")
+        #expect(ids(try await search(store, "siobhan")) == [dictation])
+        #expect(ids(try await search(store, "content:siobhan")) == [dictation])
+    }
+
     @Test func excerptMarksTheMatch() async throws {
         let (fixture, store) = try await seededStore()
         defer { fixture.remove() }

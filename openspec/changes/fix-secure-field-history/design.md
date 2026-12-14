@@ -138,12 +138,22 @@ The reviewer checks both PNGs for truncation (the whole sentence on one line, th
 
 Lead default (2026-12-13): #71 (notch toasts) merges into develop before this change, so this branch does not merge the unmerged #71 branch (that would put all of #71 in this pull request). When develop has #71, the merge train merges develop and applies task 10.2: the D5 sentence in `NoticeCatalog` and `DialCatalog`, and D4 in the dial's last-dictation row. Rationale: the privacy fix stays reviewable on its own, and the wording follows D5 wherever the notice lives.
 
+### D14. How the port landed (2026-12-14, with #71 on develop)
+
+This replaces D5's island parts and D11's island entry, whose code (`NoticeKind`, `IslandFault`, `BodyWidth`, `DialView`, `IslandDial`, `IslandFixtures`) #71 removed.
+
+- **One notice.** `NoticeCatalog.d9()` carries D5's sentence as its title, with no detail and no action. `NoticeMapping` already maps `notInserted(.secureField)` to it before the other reasons, so the bar, the notch, the toast and the status menu line show the same words once, announced by `NoticeCenter`. The title is below the 308 pt notch column and takes two lines on the bar card (`NoticeCopyFitTests`).
+- **The dial.** `DialCatalog.Prefix.passwordField` says "Not typed into a password field, not kept", which fits the 296 pt meta row. #71 hid the words of `LastTranscript` whenever the last outcome was a refusal, because the words it held could be the refused ones. After D4 they are always the previous dictation's, so `IslandHost` shows them with their own time, Paste and Copy; with no previous dictation the dial is short and its meta row shows the refusal. `DictationController.lastTranscriptDisposition == .passwordField` (#71) stays as the display backstop: it needs a refused session that is also the last transcript, which D1 no longer lets happen.
+- **Halo's own window.** #172 (dictation QA F1) writes into Halo's own fields through `OwnWindowText`, which inserts at the focus of that moment, not at the target `deliver` read. A password field focused in Halo between the two was refused by the inserter only after history and `LastTranscript` had the words. `deliver` now reads that focus once more just before history gets them; the check, `historyTranscribed`, `keep` and the write run in one main-actor turn, so the inserter cannot refuse later. D1's rejected third check was about other apps, whose target is not re-read by the inserter; this one is. The three `InsertionTarget.capture` calls this change added also pass `inserter.ownWindow`, so Halo's own focus is never read through AX.
+- **Snapshots.** `floating-bar-secure-field` stays; `island-notice-secure-field` becomes `notch-notice-d9`.
+- The synthesis row is 22b, because `improve-notch-island` took 22a.
+
 ## Conflicts resolved
 
 - **C1.** Synthesis 2.8 item 9 says text that was not typed stays in History and is pasteable. Resolution: the lead's 2026-12-07 security fix wins for secure-field refusals only; every other `notInserted` reason keeps the item 9 behaviour.
 - **C2.** add-dictation-cleanup D11 says history gets the words before insertion and every check. Resolution: unchanged for every dictation except a secure target, which is decided before history gets anything.
 
-The synthesis is the source of truth (CLAUDE.md section 1), so `tasks.md` 6.0 amends it in the same change: a section 10 row `22a fix-secure-field-history` in the style of 2a, and one clause on section 2.8 item 9 carving out the secure-field refusal (and D2's hands-free case). Without it, a later change that follows item 9 would bring the hole back.
+The synthesis is the source of truth (CLAUDE.md section 1), so `tasks.md` 6.0 amends it in the same change: a section 10 row `22b fix-secure-field-history` in the style of 2a, and one clause on section 2.8 item 9 carving out the secure-field refusal (and D2's hands-free case). Without it, a later change that follows item 9 would bring the hole back.
 
 ## Supersedes
 
@@ -153,6 +163,8 @@ The synthesis is the source of truth (CLAUDE.md section 1), so `tasks.md` 6.0 am
 2. add-dictation-history, `dictation-history`, scenario "Held or focus changed": such a dictation is kept as `held`. Exception: never for a password field (D1, D3).
 3. add-dictation-history, `dictation-history`, "History never delays insertion": "The transcribed text SHALL be handed to history before insertion starts." Exception: a dictation whose target is a password field hands history no text, only `discarded` (D1).
 4. add-dictation-cleanup, `dictation-cleanup`, scenario "Focus moves during cleanup": a toggle or hands-free dictation follows the focus-change rule. Exception: when the target read again after the model request is a password field, it is refused as `secureField` (D1).
+
+5. improve-notch-island, `notch-presentation`, "Words that must not show", scenario "Password field": the short dial with no words and no Paste after a refusal. It applies only when no earlier dictation exists; otherwise the dial keeps the previous dictation (D4, D14).
 
 ## Dependency pins
 

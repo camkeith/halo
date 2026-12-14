@@ -33,6 +33,10 @@ Halo SHALL discard, through the library's existing discard path, every dictation
 - **WHEN** a push-to-talk dictation's focus moved to an ordinary field of another app during the model request, so its words are cleaned again with a second model request, and a password field has focus after that request
 - **THEN** the session is refused as `notInserted(.secureField)` and discarded, nothing is typed, history never receives its text and the last transcript is unchanged
 
+#### Scenario: A password field focused in Halo's own window after the release read
+- **WHEN** a dictation is released toward an ordinary field in Halo's own window and a password field there has focus when the words are about to be written
+- **THEN** the session is refused as `notInserted(.secureField)` and discarded, history never receives its text, and the last transcript is unchanged
+
 #### Scenario: Esc before the release read
 - **WHEN** a dictation was inserted with the words "first note", the next dictation starts in an ordinary field, the focus moves to a password field, the user releases Fn and presses Esc while the words are still being transcribed
 - **THEN** the release target is still read, the session is refused as `notInserted(.secureField)` and discarded, no cleanup request is sent, the last outcome, the published settle and the notice say `notInserted(.secureField)` after the cancelled settle the Esc published, and the last transcript is still "first note" and is not marked cancelled
@@ -101,7 +105,7 @@ Halo SHALL NOT use a dictation refused at a password field for any learned words
 - **THEN** no history row, last transcript or landed insertion exists for it that a learner could read
 
 ### Requirement: The refusal says plainly that nothing was kept
-The floating bar, the status item notice and the notch island SHALL say "Not typed into a password field, and not kept." for a `notInserted(.secureField)` outcome. VoiceOver SHALL hear the same sentence. The island notice SHALL offer OK only, with no Paste. Onboarding's Any app step SHALL say "That's a password field, so Halo didn't type your words there or keep them."
+The floating bar, the status item notice and the notch island SHALL say "Not typed into a password field, and not kept." for a `notInserted(.secureField)` outcome. VoiceOver SHALL hear the same sentence. The notice SHALL offer no action, never Paste. Onboarding's Any app step SHALL say "That's a password field, so Halo didn't type your words there or keep them."
 
 #### Scenario: The bar
 - **WHEN** a dictation is refused at a password field and Halo shows the floating bar
@@ -109,8 +113,7 @@ The floating bar, the status item notice and the notch island SHALL say "Not typ
 
 #### Scenario: The island
 - **WHEN** a dictation is refused at a password field and Halo shows the notch island
-- **THEN** the island shows the secure-field notice with that sentence on one line, untruncated, with an OK button and no Paste, no gold, and VoiceOver announces the sentence at high priority
-- **AND** the island body is at least as wide as the notice's measured need, while the other notices keep their 320 pt body
+- **THEN** the island shows the notice with that sentence on one line, untruncated, with no Paste and no gold, and VoiceOver announces the sentence once
 
 #### Scenario: The status item
 - **WHEN** the status item reports the last outcome `failed(notInserted(.secureField))`
@@ -141,6 +144,10 @@ Where an earlier change's requirement keeps or hands on the words of a dictation
 #### Scenario: No text before insertion for a password field
 - **WHEN** a dictation's target at release is a password field
 - **THEN** history receives no transcribed text for it, only the discard, and no row with outcome `held` is written
+
+#### Scenario: The notch dial after a refusal
+- **WHEN** a dictation was inserted with the words "first note", the next dictation is refused at a password field, and the user opens the notch dial
+- **THEN** the dial shows "first note" with its own time, Paste and Copy, and nothing of the refused dictation; with no earlier dictation it shows no words, no Paste and no Copy, and its meta row says "Not typed into a password field, not kept" for 120 s
 
 #### Scenario: Focus moves into a password field during cleanup
 - **WHEN** a toggle dictation started in Notes and the focus is in a password field when the target is read again after the model request

@@ -13,6 +13,8 @@ protocol DictationHistoryStore: Sendable {
     func appendJournal(id: UUID, samples: [Float]) async throws
     func finishDictationJournal(id: UUID, text: DictationTextFields) async throws
     func markUntranscribed(id: UUID) async throws
+    func dictation(id: String) async throws -> DictationRecord?
+    func readSamples(recordingID: String) async throws -> [Float]
     func discardDictation(id: UUID) async throws
     func setDictationOutcome(id: UUID, _ outcome: DictationOutcomeCode) async throws
     func runRetention(at instant: Date) async throws
@@ -24,12 +26,17 @@ extension LocalStore: DictationHistoryStore {}
 enum DictationHistoryChange: Sendable, Equatable {
     case changed(id: String)
     case removed(id: String)
-    /// Many rows may have changed (a retention sweep, Delete All): reload.
+    /// Delete All committed. Its exact removals already reached the in-memory consumers on the main actor.
+    case deletedAll
+    /// Many rows may have changed (a retention sweep): reload.
     case reloaded
     /// Launch recovery started transcribing this dictation; a `changed` for it follows when the pass ends.
     case transcribing(id: String)
     /// Launch recovery transcribed `count` dictations; `newestID` is the newest of them (D4).
     case recoveredNotice(count: Int, newestID: String)
+    /// A finished dictation's words could not be written, so it is not in Dictations; `diskFull` when the store
+    /// said the disk is full (QA RES-2).
+    case notSaved(id: String, diskFull: Bool)
 }
 
 /// Keeps every dictation session in the encrypted library (add-dictation-history D3). The controller's sink closures
@@ -117,6 +124,28 @@ actor DictationHistory {
         await withCheckedContinuation { events.yield(.barrier($0)) }
     }
 
+    /// Confirm the settled session has a completed transcript, not just a recording journal.
+    func hasCommittedTranscript(session: UUID) async -> Bool {
+        await flush()
+        guard !Task.isCancelled, let store,
+            let record = try? await store.dictation(id: Self.key(session))
+        else { return false }
+        return record.state == .done
+    }
+
+    /// Only the exact failed session's committed, readable audio earns a Retry notice.
+    func hasRetryAudio(session: UUID) async -> Bool {
+        guard await isKeeping, !Task.isCancelled else { return false }
+        // The controller enqueues the terminal journal event before it publishes the settled signal.
+        await flush()
+        guard !Task.isCancelled, let store, let record = try? await store.dictation(id: Self.key(session)),
+            record.state == .untranscribed, record.hasAudio, !record.audioUnreadable,
+            let recordingID = record.recordingID,
+            let samples = try? await store.readSamples(recordingID: recordingID)
+        else { return false }
+        return !samples.isEmpty
+    }
+
     /// The changes from now on, in order, until the stream is dropped.
     func changes() -> AsyncStream<DictationHistoryChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: DictationHistoryChange.self)
@@ -155,8 +184,10 @@ actor DictationHistory {
         }
     }
 
-    /// A store error's case name, or `other`; never text.
+    /// `diskFull` for a full disk (the store's `diskFull` or SQLite's `SQLITE_FULL`), else a store error's case name,
+    /// or `other`; never text.
     static func reason(_ error: any Error) -> String {
+        if StoreError.isDiskFull(error) { return "diskFull" }
         if let error = error as? StoreError { return String(describing: error) }
         return "other"
     }
@@ -228,8 +259,14 @@ actor DictationHistory {
             engine: transcript.engine.rawValue, language: transcript.language.rawValue,
             audioMilliseconds: transcript.audioMilliseconds, decodeMilliseconds: transcript.decodeMilliseconds,
             replacements: Self.stored(text.replacements))
-        guard await run("history journal failed", { try await store.finishDictationJournal(id: id, text: fields) })
-        else { return }
+        do {
+            try await store.finishDictationJournal(id: id, text: fields)
+        } catch {
+            HaloLog.app.notice("history journal failed reason=\(Self.reason(error), privacy: .public)")
+            // The bar may already have said "Saved to Dictations"; say that it was not (QA RES-2).
+            post(.notSaved(id: Self.key(id), diskFull: StoreError.isDiskFull(error)))
+            return
+        }
         // "Until transcribed": the audio's window ended when the dictation began, so the sweep shreds it now.
         if session.windows.untilTranscribed {
             _ = await run("retention failed", { try await store.runRetention(at: Date()) })

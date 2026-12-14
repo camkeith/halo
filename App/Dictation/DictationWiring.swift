@@ -82,6 +82,10 @@ final class DictationWiring {
             sourceBundleID: Bundle.main.bundleIdentifier ?? "", accessibility: accessibility)
         self.inserter = inserter
         let shortcuts = DictationShortcuts.live
+        // The output route is read off the hotkey path and cached for the announcer (improve-notch-island D18).
+        let route = OutputRoute()
+        route.start()
+        let clock = SystemInsertionClock()
         controller = DictationController(
             DictationController.Dependencies(
                 source: tap,
@@ -102,8 +106,8 @@ final class DictationWiring {
                 frontmost: { FrontmostApp.current() },
                 isActive: { NSApp.isActive },
                 voiceOverRunning: { NSWorkspace.shared.isVoiceOverEnabled },
-                announcer: .live,
-                clock: SystemInsertionClock(),
+                announcer: .live(route: route, settings: settings, clock: clock),
+                clock: clock,
                 history: vocabulary.sink(wrapping: history),
                 personalization: personalization,
                 commonWords: commonWords,
@@ -113,9 +117,10 @@ final class DictationWiring {
                 learned: { _, pairs in vocabulary.learned(pairs) }))
         chromium = ChromiumAccessibility(accessibility: accessibility, typingAllowed: Self.typingAllowed)
 
-        shortcuts.install { [weak self] action in
+        shortcuts.handlers.dictation = { [weak self] action in
             if action == .teachHalo { self?.teachHalo() } else { self?.controller.shortcutPressed(action) }
         }
+        shortcuts.install()
         observe(NSWorkspace.shared.notificationCenter, NSWorkspace.willSleepNotification) { wiring in
             wiring.controller.systemWillSleep()
             wiring.hub.systemWillSleep()

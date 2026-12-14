@@ -18,6 +18,12 @@ public struct SessionHotkey: Hashable, Sendable {
     /// never fires for Fn+Space; this one fires only while Fn is held (spike S1).
     public static let fnSpace = SessionHotkey(
         keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(kEventKeyModifierFnMask))
+    /// The bare arrows and Return, registered only while the notch dial is pinned (improve-notch-island D17).
+    public static let dialLeft = SessionHotkey(keyCode: UInt32(kVK_LeftArrow))
+    public static let dialRight = SessionHotkey(keyCode: UInt32(kVK_RightArrow))
+    public static let dialUp = SessionHotkey(keyCode: UInt32(kVK_UpArrow))
+    public static let dialDown = SessionHotkey(keyCode: UInt32(kVK_DownArrow))
+    public static let dialReturn = SessionHotkey(keyCode: UInt32(kVK_Return))
 }
 
 /// Halo's own Carbon hotkey adapter for the session-only keys (D4). It registers and

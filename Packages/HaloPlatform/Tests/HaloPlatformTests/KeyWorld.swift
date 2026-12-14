@@ -208,6 +208,7 @@ final class KeyWorld {
         case .fn: .maskSecondaryFn
         case .rightOption: CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
         case .rightCommand: CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+        case .controlOption: [.maskControl, .maskAlternate]
         }
     }
 
@@ -216,6 +217,7 @@ final class KeyWorld {
         case .fn: CGKeyCode(kVK_Function)
         case .rightOption: CGKeyCode(kVK_RightOption)
         case .rightCommand: CGKeyCode(kVK_RightCommand)
+        case .controlOption: CGKeyCode(kVK_Control)
         }
     }
 

@@ -68,7 +68,24 @@ import Testing
         let about = AboutPaneBuilder.state(version: "0.1.0", build: "1")
         let credit = about.models.first { $0.id == ModelRegistry.parakeetCtc110m.id }
         #expect(credit?.name == "Parakeet CTC 110M")
-        #expect(credit?.detail.hasPrefix("CC-BY-4.0. Parakeet CTC 110M by NVIDIA") == true)
+        #expect(credit?.detail.hasPrefix("Parakeet CTC 110M by NVIDIA") == true)
+    }
+
+    /// Each model credit states its license once: the registry's attribution already ends with it, so the license
+    /// prefix is left out; S1-mini's naming term is not in its attribution, so its license stays (QA DIAG-15).
+    @Test func modelCreditsStateTheLicenseOnce() throws {
+        let about = AboutPaneBuilder.state(version: "0.1.0", build: "1", languageModels: ModelRegistry.languageModels)
+        let ultra = try #require(about.models.first { $0.id == ModelRegistry.parakeetUltra.id })
+        #expect(ultra.detail == ModelRegistry.parakeetUltra.attribution)
+        #expect(!ultra.detail.contains("CC-BY-4.0"))
+        for spec in ModelRegistry.languageModels {
+            let detail = try #require(about.models.first { $0.id == spec.id }?.detail)
+            #expect(detail.components(separatedBy: "Apache-2.0").count == 2, "\(detail)")
+        }
+        let s1 = try #require(about.models.first { $0.id == ModelRegistry.s1MiniQ4KM.id })
+        #expect(s1.detail.hasPrefix("Apache-2.0 with an additional naming term. S1-mini by Superwhisper"))
+        #expect(
+            AboutPaneBuilder.creditDetail(license: "MIT", attribution: "Model by someone.") == "MIT. Model by someone.")
     }
 
     // MARK: Status copy
@@ -418,7 +435,7 @@ import Testing
         history.store = FakeHistoryCounts()
         await AppDelegate.resetSettings(
             dictation: settings, cleanup: cleanup, personalization: PersonalizationSettings(defaults: defaults),
-            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history)
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, shortcuts: {})
 
         // A fresh read of the stored values, so the test sees what the next launch would.
         let stored = CleanupSettings(defaults: defaults)
@@ -432,6 +449,33 @@ import Testing
             #expect(read.effectiveRulesOnly == CleanupRouting.defaultRulesOnlyBundleIDs)
         }
         #expect(DictationSettings(defaults: defaults, globe: { .doNothing }).language == .en)
+    }
+
+    /// Reset Settings puts the recorded shortcuts back too (QA settings-6); the live closure resets KeyboardShortcuts'
+    /// names, which a test never touches because they live in the app's real defaults.
+    @Test func resetSettingsResetsTheShortcuts() async throws {
+        let suite = "SettingsInputsTests.resetShortcuts.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        final class Calls { var shortcuts = 0 }
+        let calls = Calls()
+        let history = HistorySettingsModel(settings: DictationHistorySettings(defaults: defaults))
+        history.store = FakeHistoryCounts()
+        await AppDelegate.resetSettings(
+            dictation: DictationSettings(defaults: defaults, globe: { .doNothing }),
+            cleanup: CleanupSettings(defaults: defaults), personalization: PersonalizationSettings(defaults: defaults),
+            alwaysOn: AlwaysOnSettings(defaults: defaults), history: history, shortcuts: { calls.shortcuts += 1 })
+        #expect(calls.shortcuts == 1)
+    }
+
+    /// Privacy and Advanced name the reset the same way and ask the same question, which names the shortcuts.
+    @Test func bothResetButtonsShareOneNameAndQuestion() {
+        #expect(AdvancedSettingsView.resetTitle == PrivacySettingsViewState.resetSettingsTitle)
+        #expect(AdvancedSettingsView.resetTitle == "Reset Settings")
+        #expect(AdvancedSettingsView.resetConfirm == PrivacySettingsViewState.resetSettingsConfirm)
+        for word in ["shortcuts", "microphone", "cleanup", "learning", "Always-on", "dictation history"] {
+            #expect(PrivacySettingsViewState.resetSettingsConfirm.contains(word), "\(word)")
+        }
     }
 
     @Test func resetSettingsRestoresTheHistoryDefaults() async throws {
@@ -457,7 +501,7 @@ import Testing
         model.store = counts
         await AppDelegate.resetSettings(
             dictation: dictation, cleanup: CleanupSettings(defaults: defaults), personalization: personalization,
-            alwaysOn: alwaysOn, history: model)
+            alwaysOn: alwaysOn, history: model, shortcuts: {})
         #expect(model.state.confirmation == nil)
         // add-personalization D16: both learning switches come back on; the dictionary is library data and stays.
         #expect(personalization.learn)
@@ -538,7 +582,7 @@ import Testing
     private struct RetentionCountFailure: Error {}
 
     private static func historyModel(
-        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> Bool = { true }
+        _ store: FakeHistoryCounts?, deleteAll: @escaping @MainActor () async -> DictationDeletion = { .finished }
     ) -> (HistorySettingsModel, DictationHistorySettings) {
         let settings = temporaryHistorySettings()
         let model = HistorySettingsModel(settings: settings, now: { Self.now }, deleteAll: deleteAll)
@@ -582,9 +626,43 @@ import Testing
         #expect(settings.keep == .sevenDays)
         #expect(model.state.confirmation == nil)
         let (locked, lockedSettings) = Self.historyModel(nil)
-        await locked.setKeep(.oneDay)
-        #expect(lockedSettings.keep == .oneDay)
+        await locked.setKeep(.forever)
+        #expect(lockedSettings.keep == .forever)
+        #expect(!locked.state.needsLibrary)
         #expect(!locked.state.canDeleteAll)
+    }
+
+    /// QA settings-8: without an open library Halo cannot count what a shorter window would delete, so it refuses the
+    /// choice and says so, instead of saving it for retention to apply unasked when the library opens.
+    @Test func aShorterWindowWhileTheLibraryIsClosedIsRefused() async {
+        let (model, settings) = Self.historyModel(nil)
+        await model.setKeep(.oneDay)
+        #expect(settings.keep == .thirtyDays)
+        #expect(model.state.keep == "thirtyDays")
+        #expect(model.state.confirmation == nil)
+        #expect(model.state.needsLibrary)
+        await model.setAudio(.oneDay)
+        #expect(settings.audio == .sameAsDictations)
+        #expect(model.state.needsLibrary)
+
+        // A longer window still applies and clears the line.
+        await model.setKeep(.forever)
+        #expect(settings.keep == .forever)
+        #expect(!model.state.needsLibrary)
+
+        // Reset from Forever keeps both windows, as a failed count does.
+        settings.audio = .sevenDays
+        await model.reset()
+        #expect(settings.keep == .forever)
+        #expect(settings.audio == .sevenDays)
+        #expect(model.state.needsLibrary)
+
+        // Once the library opens, the same choice asks first.
+        model.store = FakeHistoryCounts(dictations: 2)
+        #expect(!model.state.needsLibrary)
+        await model.setKeep(.oneDay)
+        #expect(model.state.confirmation != nil)
+        #expect(settings.keep == .forever)
     }
 
     @Test func failedDictationCountKeepsBothRetentionChoices() async {
@@ -693,8 +771,9 @@ import Testing
         writer.finish()
 
         if locked {
-            #expect(settings.keep == .oneDay)
+            #expect(settings.keep == .thirtyDays)
             #expect(model.state.confirmation == nil)
+            #expect(model.state.needsLibrary)
         } else {
             #expect(settings.keep == .thirtyDays)
             #expect(model.state.confirmation != nil)
@@ -727,7 +806,7 @@ import Testing
     }
 
     @Test func theAudioPickerOffersOnlyChoicesShorterThanTheDictationWindow() async {
-        let (model, _) = Self.historyModel(nil)
+        let (model, _) = Self.historyModel(FakeHistoryCounts())
         #expect(model.state.audioChoices == ["untilTranscribed", "oneDay", "sevenDays", "sameAsDictations"])
         await model.setKeep(.oneDay)
         #expect(model.state.audioChoices == ["untilTranscribed", "sameAsDictations"])
@@ -743,21 +822,21 @@ import Testing
         let calls = Calls()
         let (model, _) = Self.historyModel(FakeHistoryCounts()) {
             calls.deleteAll += 1
-            return true
+            return .finished
         }
         #expect(model.state.canDeleteAll)
         await model.deleteAll()
         #expect(calls.deleteAll == 1)
-        #expect(!model.state.deleteAllFailed)
+        #expect(model.state.deletionWarning == nil)
         model.store = nil
         await model.deleteAll()
         #expect(calls.deleteAll == 1)
     }
 
     @Test func aFailedDeleteAllSaysSo() async {
-        let (model, _) = Self.historyModel(FakeHistoryCounts()) { false }
+        let (model, _) = Self.historyModel(FakeHistoryCounts()) { .failed }
         await model.deleteAll()
-        #expect(model.state.deleteAllFailed)
+        #expect(model.state.deletionWarning == "Couldn't delete your dictations. They are still on this Mac.")
     }
 
     @Test func deleteAllEmptiesTheLibraryAndTheDictationsList() async throws {

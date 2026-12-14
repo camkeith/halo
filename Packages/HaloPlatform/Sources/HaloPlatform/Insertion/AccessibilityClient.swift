@@ -1,5 +1,6 @@
 import ApplicationServices
 import Dispatch
+import Foundation
 
 /// An opaque handle to an accessibility element held by the `AccessibilityClient`. Two reads
 /// of `CFEqual` elements give the same token, so comparing tokens compares elements (the D7
@@ -63,26 +64,47 @@ public struct TextState: Sendable, Equatable {
     }
 }
 
-/// The AX calls insertion makes (D8). Every call runs on one dedicated queue, never on the
-/// main thread; elements stay inside the client and callers hold `ElementToken`s.
+/// The AX calls insertion makes (D8). Every call on another app runs on one dedicated queue, never on the main
+/// thread. A call on Halo's own elements runs on the main thread (`AXCallThread`, add-dictation D20), because macOS
+/// answers it in process on the calling thread. Elements stay inside the client and callers hold `ElementToken`s.
 public protocol AccessibilityClient: Sendable {
     /// The focused element of the app with this pid, read from the app's element.
     func focusedTarget(pid: pid_t) async -> FocusRead
     /// Sets `kAXSelectedTextAttribute` when `proceed` is still true. False when it is not, the call
-    /// failed, or the token is unknown. The AX queue reads `proceed` before it sets the attribute,
-    /// so a cancel that arrives while this call is already awaited does not write.
+    /// failed, or the token is unknown. The thread that writes (the AX queue, or the main thread for
+    /// Halo's own pid) reads `proceed` immediately before it sets the attribute, so a cancel that
+    /// arrives while this call is already awaited does not write.
     func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool
     /// The element's string value and caret; nil when it exposes no readable string value.
     func readBack(token: ElementToken) async -> TextState?
     /// Reads the app element's `AXRole` once, which makes Chromium and Electron build their
     /// AX tree. Sets no attribute.
     func readRole(pid: pid_t) async
-    /// The one context read of a dictation (add-personalization D8): one job on the AX queue, bounded by
-    /// `ContextReadWalker`. Empty when the token is unknown. Mints no tokens.
+    /// The one context read of a dictation (add-personalization D8): one job on the AX queue (on the main thread for
+    /// Halo's own element), bounded by `ContextReadWalker`. Empty when the token is unknown. Mints no tokens.
     func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) async -> ContextRead
     /// The element's `kAXSelectedTextAttribute`, for Teach Halo (add-personalization D13): one user-initiated read
     /// outside any dictation. Nil when the token is unknown or the attribute cannot be read.
     func selectedText(token: ElementToken) async -> String?
+}
+
+/// Where an AX call on one element runs. macOS answers a call on an element of the calling process in process, on the
+/// calling thread, so a write to Halo's own text field from the AX queue edited AppKit views off the main thread and
+/// trapped (QA round 1 F1: dictating into the library search field). Calls on Halo's own elements run on the main
+/// thread; calls on other apps stay on the AX queue.
+enum AXCallThread {
+    /// Runs `body` on the main thread when `pid` is this process and the caller is not already on it, otherwise in
+    /// place. The caller must never be a queue the main thread waits on.
+    static func run<T>(pid: pid_t, own: pid_t = ProcessInfo.processInfo.processIdentifier, _ body: () -> T) -> T {
+        guard pid == own, !Thread.isMainThread else { return body() }
+        return DispatchQueue.main.sync(execute: body)
+    }
+
+    /// The process that owns `element`, 0 (never this process) when its pid cannot be read.
+    static func pid(of element: AXUIElement) -> pid_t {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(element, &pid) == .success ? pid : 0
+    }
 }
 
 /// The token-to-element map of an accessibility client, bounded to the last `limit` elements (the oldest is evicted).
@@ -122,44 +144,81 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     private let queue = DispatchSerialQueue(label: "io.github.camkeith.halo.ax")
     private var elements = ElementTokens<AXUIElement>(limit: mapLimit) { CFEqual($0, $1) }
     private let clock: any AXReaderClock = SystemAXReaderClock()
+    /// Told the target pid and whether each AX call runs on the main thread, just before it runs (tests only).
+    private let observeCall: (@Sendable (_ pid: pid_t, _ onMainThread: Bool) -> Void)?
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     /// Sets the 0.25 s messaging timeout on the system-wide element, which applies to every
     /// element this process messages. Create one client per process.
     public init() {
+        observeCall = nil
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
     }
 
+    /// A client that reports where each AX call runs, for tests that check Halo's own pid never reaches the AX queue.
+    init(observeCall: @escaping @Sendable (_ pid: pid_t, _ onMainThread: Bool) -> Void) {
+        self.observeCall = observeCall
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    /// Every AX call of this client goes through here: on the main thread for Halo's own pid, else in place on the AX
+    /// queue (`AXCallThread`, add-dictation D20).
+    private nonisolated func onCallThread<T>(pid: pid_t, _ body: () -> T) -> T {
+        AXCallThread.run(pid: pid) {
+            observeCall?(pid, Thread.isMainThread)
+            return body()
+        }
+    }
+
+    /// One focus read before tokens are minted: the raw elements stay on the actor.
+    private enum RawFocus {
+        case failed(FocusRead)
+        case focused(
+            element: AXUIElement, window: AXUIElement?, role: String?, subrole: String?, settable: Bool, web: Bool)
+    }
+
     public func focusedTarget(pid: pid_t) -> FocusRead {
+        switch onCallThread(pid: pid, { readFocus(pid: pid) }) {
+        case .failed(let read): return read
+        case .focused(let element, let window, let role, let subrole, let settable, let web):
+            return .focused(
+                FocusedElement(
+                    token: token(for: element), window: window.map(token(for:)), role: role, subrole: subrole,
+                    selectedTextSettable: settable, hasWebAreaAncestor: web))
+        }
+    }
+
+    private nonisolated func readFocus(pid: pid_t) -> RawFocus {
         let app = AXUIElementCreateApplication(pid)
         var focused: CFTypeRef?
         switch AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &focused) {
         case .success: break
-        case .apiDisabled: return .apiDisabled
-        case .noValue, .attributeUnsupported: return .noFocusedElement
-        default: return .unreadable
+        case .apiDisabled: return .failed(.apiDisabled)
+        case .noValue, .attributeUnsupported: return .failed(.noFocusedElement)
+        default: return .failed(.unreadable)
         }
-        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .noFocusedElement }
+        guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .failed(.noFocusedElement) }
         let element = focused as! AXUIElement
         var settable = DarwinBoolean(false)
         let settableStatus = AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
         return .focused(
-            FocusedElement(
-                token: token(for: element),
-                window: elementAttribute(element, kAXWindowAttribute).map(token(for:)),
-                role: stringAttribute(element, kAXRoleAttribute),
-                subrole: stringAttribute(element, kAXSubroleAttribute),
-                selectedTextSettable: settableStatus == .success && settable.boolValue,
-                hasWebAreaAncestor: hasWebAreaAncestor(element)))
+            element: element, window: elementAttribute(element, kAXWindowAttribute),
+            role: stringAttribute(element, kAXRoleAttribute), subrole: stringAttribute(element, kAXSubroleAttribute),
+            settable: settableStatus == .success && settable.boolValue, web: hasWebAreaAncestor(element))
     }
 
     public func write(
         _ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool = { true }
     ) -> Bool {
-        guard proceed() else { return false }
         guard let element = element(for: token) else { return false }
-        return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+        // `proceed` is read on the thread that writes, right before the write, so a cancel that the
+        // main thread handles while an own-pid call waits for it is still honored.
+        return onCallThread(pid: AXCallThread.pid(of: element)) {
+            guard proceed() else { return false }
+            return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
+                == .success
+        }
     }
 
     #if DEBUG
@@ -206,6 +265,10 @@ public actor LiveAccessibilityClient: AccessibilityClient {
 
     public func readBack(token: ElementToken) -> TextState? {
         guard let element = element(for: token) else { return nil }
+        return onCallThread(pid: AXCallThread.pid(of: element)) { readState(of: element) }
+    }
+
+    private nonisolated func readState(of element: AXUIElement) -> TextState? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success,
             let string = value as? String
@@ -214,24 +277,30 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     }
 
     public func readRole(pid: pid_t) {
-        _ = stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute)
+        _ = onCallThread(pid: pid) { stringAttribute(AXUIElementCreateApplication(pid), kAXRoleAttribute) }
     }
 
     public func selectedText(token: ElementToken) -> String? {
         guard let element = element(for: token) else { return nil }
-        return stringAttribute(element, kAXSelectedTextAttribute)
+        return onCallThread(pid: AXCallThread.pid(of: element)) {
+            stringAttribute(element, kAXSelectedTextAttribute)
+        }
     }
 
     /// Runs the walker over raw elements; the walker sets the target and window timeouts back to 0 (the global
     /// timeout) when it ends, so insertion's later calls are unchanged.
     public func contextRead(token: ElementToken, window: ElementToken?, options: ContextReadOptions) -> ContextRead {
         guard let target = element(for: token) else { return .empty }
-        return ContextReadWalker.read(
-            target: AXContextNode(element: target), window: window.flatMap(element(for:)).map(AXContextNode.init),
-            options: options, clock: clock)
+        let window = window.flatMap(element(for:))
+        let clock = clock
+        return onCallThread(pid: AXCallThread.pid(of: target)) {
+            ContextReadWalker.read(
+                target: AXContextNode(element: target), window: window.map(AXContextNode.init), options: options,
+                clock: clock)
+        }
     }
 
-    private func caret(of element: AXUIElement) -> Int? {
+    private nonisolated func caret(of element: AXUIElement) -> Int? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
             let value, CFGetTypeID(value) == AXValueGetTypeID()
@@ -241,7 +310,7 @@ public actor LiveAccessibilityClient: AccessibilityClient {
         return range.location + range.length
     }
 
-    private func hasWebAreaAncestor(_ element: AXUIElement) -> Bool {
+    private nonisolated func hasWebAreaAncestor(_ element: AXUIElement) -> Bool {
         var current = element
         for _ in 0..<Self.ancestorLimit {
             guard let parent = elementAttribute(current, kAXParentAttribute) else { return false }
@@ -251,13 +320,13 @@ public actor LiveAccessibilityClient: AccessibilityClient {
         return false
     }
 
-    private func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {
+    private nonisolated func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value as? String
     }
 
-    private func elementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    private nonisolated func elementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
             let value, CFGetTypeID(value) == AXUIElementGetTypeID()

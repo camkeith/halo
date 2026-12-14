@@ -42,7 +42,7 @@ import Testing
             (tryIt(.listening(level: -20, elapsed: 1, handsFree: false)), listening, "try listening"),
             (tryIt(.writing), .finalizing, "try writing"),
             (tryIt(.result(text: "Hello", hallmark: "h", caption: nil)), .inserted, "try result"),
-            (tryIt(.message(TryPhase.tooShortMessage)), .failed(.transcriptionFailed), "try message"),
+            (tryIt(.message(TryPhase.tooShortMessage)), .notice(NoticeCatalog.d11()), "try message"),
             (tryIt(.ready), nil, "try ready"),
             (tryIt(.waitingForModel(.loading)), nil, "try waiting"),
             (tryIt(.microphoneNeeded(denied: false)), nil, "try microphone needed"),
@@ -90,7 +90,7 @@ import Testing
         let messageInput = try #require(OnboardingLiveMark.input(for: tryIt(.message(TryPhase.silenceMessage))))
         let failed = OnboardingLiveMark.step(
             ready.model, input: messageInput, reduceMotion: false, at: start.addingTimeInterval(3))
-        #expect(failed.model.kind == .notice(.transcriptionFailed))
+        #expect(failed.model.kind == .notice(NoticeCatalog.d11()))
         #expect(!failed.model.showStreak)
     }
 
@@ -138,7 +138,7 @@ import Testing
         #expect(OnboardingLiveMark.accessibilityValue(listening, verdict: .tooLoud) == "Listening, too loud")
         #expect(OnboardingLiveMark.accessibilityValue(.writing(labeled: false), verdict: .good) == "Writing")
         #expect(OnboardingLiveMark.accessibilityValue(.ready(labeled: false), verdict: nil) == "Done")
-        #expect(OnboardingLiveMark.accessibilityValue(.notice(.transcriptionFailed), verdict: nil) == nil)
+        #expect(OnboardingLiveMark.accessibilityValue(.notice(NoticeCatalog.d11()), verdict: nil) == nil)
         #expect(OnboardingLiveMark.accessibilityValue(.hidden, verdict: nil) == nil)
     }
 }
