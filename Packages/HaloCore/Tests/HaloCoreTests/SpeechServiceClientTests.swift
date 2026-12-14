@@ -308,4 +308,38 @@ extension SpeechServiceClient {
         #expect(record.chunkFirstSamples == [0.75])
         withExtendedLifetime(delegate) {}
     }
+
+    /// #175: the interrupted service's `.started` reply was read under the old count, then the interruption's hop ran
+    /// on the actor before `beginSession` resumed to record the session, so the hop found nothing to mark. The
+    /// session is marked lost when it is recorded under a count lower than the current one.
+    @Test func aSessionRecordedAfterItsInterruptionHopIsLost() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let lost = UUID()
+        let later = UUID()
+
+        // The reply is read under the current count (no interruption yet).
+        let acceptedUnder = 0
+        // The service dies: the handler counts the interruption and its hop reaches the actor first.
+        await client.interrupt()
+        // Then `beginSession` resumes and records the session.
+        await client.sessionAccepted(lost, under: acceptedUnder)
+
+        await client.appendAudio(sessionID: lost, samples: [0.5])
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: lost)
+        }
+
+        // A session the relaunched service accepts is served as usual.
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: later, language: .en))
+        await client.appendAudio(sessionID: later, samples: [0.25])
+        #expect(try await client.finishSession(sessionID: later) == RecordingSpeechResponder.transcript)
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.finishes == [later.uuidString])
+        #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
 }
