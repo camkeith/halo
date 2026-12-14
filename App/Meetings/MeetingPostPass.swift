@@ -196,7 +196,6 @@ import Observation
     /// Timeline samples `start..<end` are the recording's samples from `skip` on.
     private struct Piece {
         let recordingID: String
-        let frames: Int
         let start: Int
         let end: Int
         let skip: Int
@@ -208,7 +207,7 @@ import Observation
         let samples: [Float]
     }
 
-    static let blockFrames = 30
+    private static let blockFrames = 30
     private static let samplesPerFrame = 16_000
 
     /// The end of this track's last recording on the meeting timeline, in samples.
@@ -240,8 +239,8 @@ import Observation
             if count > begin - start {
                 track.append(
                     Piece(
-                        recordingID: recording.id, frames: recording.frameCount, start: begin,
-                        end: begin + count - (begin - start), skip: begin - start))
+                        recordingID: recording.id, start: begin, end: begin + count - (begin - start),
+                        skip: begin - start))
             }
             pieces[recording.track] = track
         }
