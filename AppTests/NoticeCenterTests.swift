@@ -396,13 +396,14 @@ import Testing
         let rig = NotchRig(clock: { 10 })
         let toast = FakeToast()
         rig.notices.toast = toast
-        var allowed = false
+        @MainActor final class Gate { var allowed = false }
+        let gate = Gate()
         var opened = 0
         rig.notices.postToast(
             .init(
                 key: "ask.answer.thread", title: "Answer ready",
                 primary: .init("Open") {
-                    guard allowed else { return false }
+                    guard gate.allowed else { return false }
                     opened += 1
                     return true
                 }))
@@ -410,7 +411,7 @@ import Testing
         rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         #expect(opened == 0)
         #expect(toast.shown == shown)
-        allowed = true
+        gate.allowed = true
         rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         rig.notices.actOnCard(shown.notice, presentationID: shown.presentationID, surface: shown.surface)
         #expect(opened == 1)
