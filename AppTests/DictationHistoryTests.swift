@@ -15,12 +15,14 @@ import Testing
     final class StoreDouble: DictationHistoryStore {
         let store: LocalStore
         let failAppend: Bool
+        let failFinish: StoreError?
         let gate: Gate?
         let calls = Mutex<[String]>([])
 
-        init(_ store: LocalStore, failAppend: Bool = false, gate: Gate? = nil) {
+        init(_ store: LocalStore, failAppend: Bool = false, failFinish: StoreError? = nil, gate: Gate? = nil) {
             self.store = store
             self.failAppend = failAppend
+            self.failFinish = failFinish
             self.gate = gate
         }
 
@@ -47,6 +49,7 @@ import Testing
 
         func finishDictationJournal(id: UUID, text: DictationTextFields) async throws {
             await enter("finish")
+            if let failFinish { throw failFinish }
             try await store.finishDictationJournal(id: id, text: text)
         }
 
@@ -345,6 +348,37 @@ import Testing
         }
         // One change per kept session, when it settles.
         #expect(seen == [.changed(id: Self.key(kept)), .removed(id: Self.key(dropped))])
+    }
+
+    /// QA RES-2: when the words cannot be written, the app hears it, so the bar can say the dictation was not saved,
+    /// and whether the store said the disk is full.
+    @Test(arguments: [StoreError.fileSystem, .diskFull])
+    func aFailedFinishIsReportedAsNotSaved(_ failure: StoreError) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        await history.attach(StoreDouble(fixture.store, failFinish: failure))
+        let changes = await history.changes()
+        let id = UUID()
+        Self.session(
+            history.sink, id: id, words: "not kept", outcome: .failed(.copiedInstead(.noTextField, appName: nil)),
+            samples: historySamples(1_600))
+        await history.flush()
+        await history.post(.reloaded)
+        var seen: [DictationHistoryChange] = []
+        for await change in changes {
+            if change == .reloaded { break }
+            seen.append(change)
+        }
+        #expect(seen.first == .notSaved(id: Self.key(id), diskFull: failure == .diskFull))
+    }
+
+    /// QA RES-2: a full disk is logged as `diskFull`: the store throws `StoreError.diskFull` for a journal file
+    /// write that failed with `ENOSPC` (HaloData's `DiskFullErrorTests`).
+    @Test func aFullDiskIsLoggedAsDiskFull() {
+        #expect(DictationHistory.reason(StoreError.diskFull) == "diskFull")
+        #expect(DictationHistory.reason(StoreError.fileSystem) == "fileSystem")
+        #expect(DictationHistory.reason(CocoaError(.fileReadNoPermission)) == "other")
     }
 
     /// D12: a marker word carried through every history path never reaches the unified log, and every history and

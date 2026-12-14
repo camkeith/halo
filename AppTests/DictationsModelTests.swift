@@ -105,6 +105,32 @@ import Testing
         }
     }
 
+    /// QA RES-1, RES-3: with the library closed, Dictations offers the library's Try Again (never a dead end) and
+    /// names a full disk.
+    @Test func aClosedLibraryOffersTryAgain() async throws {
+        final class Calls {
+            var tryAgain = 0
+            var outOfSpace = false
+        }
+        let calls = Calls()
+        let model = DictationsModel(
+            retry: DictationRetry(speech: ScriptedSpeech([]).transcriber, status: { Self.status }),
+            player: DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()), history: nil,
+            pasteboard: PasteboardWriter(pasteboard: pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
+            settings: temporaryHistorySettings(),
+            environment: DictationsModel.Environment(
+                tryAgain: { calls.tryAgain += 1 }, libraryOutOfSpace: { calls.outOfSpace }, clock: { Self.clock }),
+            cleanup: nil)
+        await model.attach(nil)
+        #expect(model.state(voiceOverRunning: false).emptyKind == .libraryLocked)
+        #expect(model.state(voiceOverRunning: false).emptyKind.action == .tryAgain)
+        model.actions.tryAgain()
+        #expect(calls.tryAgain == 1)
+
+        calls.outOfSpace = true
+        #expect(model.state(voiceOverRunning: false).emptyKind == .libraryOutOfSpace)
+    }
+
     /// An interrupted-style dictation with one second of audio and no text yet.
     func untranscribed(_ store: LocalStore, at createdAt: Date = Self.now) async throws -> String {
         let id = UUID()

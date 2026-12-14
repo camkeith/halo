@@ -88,7 +88,7 @@ A section whose root the App supplies (an owned section, such as Dictations with
 
 #### Scenario: Store error on an owned section
 - **WHEN** the store open fails and the owned Dictations section is selected
-- **THEN** the window shows add-dictation-history's locked state ("The library is locked." with Open Diagnostics), not the library's copy
+- **THEN** the window shows add-dictation-history's locked state ("Couldn't open your library" with Try Again, which opens the store as Home's Try Again does; "Your Mac is out of space" when its disk is nearly full), not the library's copy
 
 #### Scenario: Owned Dictations empty
 - **WHEN** Dictations is owned by add-dictation-history, the dictation key is Right Option and there are no dictations

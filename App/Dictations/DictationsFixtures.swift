@@ -12,7 +12,8 @@
     /// query is active. The text is invented sample prose, never user data.
     @MainActor enum DictationsFixtures {
         enum Sample {
-            case empty, historyOff, historyOffRecovered, locked, loading, list, detail, detailCleaned, playing
+            case empty, historyOff, historyOffRecovered, locked, outOfSpace, loading, list, detail, detailCleaned
+            case playing
             case recovered, untranscribed, audioExpired, audioUnreadable, retrying, retryFailed, searchResults
             case noMatches
             /// Personalization (add-personalization D19).
@@ -82,6 +83,9 @@
             switch sample {
             case .loading: window.load = .loading
             case .locked: window.load = .unavailable
+            case .outOfSpace:
+                window.load = .unavailable
+                window.outOfSpace = true
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
                 .learned, .corrected, .playerIdle, .playerLoading, .playerPaused, .playerShort, .playerLong,
@@ -112,7 +116,7 @@
         /// recovered one while history is off.
         static func listed(_ sample: Sample) -> [DictationDetailInput] {
             switch sample {
-            case .empty, .historyOff, .locked, .loading: []
+            case .empty, .historyOff, .locked, .outOfSpace, .loading: []
             case .historyOffRecovered: [recoveredItem]
             case .replacements, .changes, .replacementPopover, .correct: [personalized] + items
             case .clipboardMissing: [clipboardItem] + items
@@ -159,6 +163,7 @@
             case .historyOffRecovered:
                 build(rows: [row(recoveredItem)], selection: recoveredItem.id, availability: .historyOff)
             case .locked: build(rows: [], selection: nil, availability: .libraryLocked)
+            case .outOfSpace: build(rows: [], selection: nil, availability: .libraryOutOfSpace)
             case .loading: build(rows: [], selection: nil, availability: .loading)
             case .list, .searchResults, .noMatches: build(selection: notes.id)
             case .detail: build(selection: mail.id)

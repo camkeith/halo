@@ -9,8 +9,16 @@
     @MainActor enum IslandFixtures {
         static func window(_ notice: FloatingBarNotice) -> NSWindow {
             // The island's mapping of a learning or Teach Halo notice (`IslandHost.currentNotice`).
-            let body = IslandBodyView(
-                content: .notice(.noField, notice.message, notice.actionTitle ?? "OK"))
+            window(content: .notice(.noField, notice.message, notice.actionTitle ?? "OK"))
+        }
+
+        /// A dictation held for Paste Last, as `IslandHost.currentNotice` maps `IslandFault.held`.
+        static func window(_ hold: IslandHold) -> NSWindow {
+            window(content: .notice(.couldNotType, hold.title, hold.offersPaste ? "Paste" : "OK"))
+        }
+
+        private static func window(content: IslandBodyView.Content) -> NSWindow {
+            let body = IslandBodyView(content: content)
             let size = CGSize(width: BodyWidth.noticeFloor, height: BodyWidth.noticeHeight)
             let radius = HaloTokens.Island.bodyRadiusOpen
             let host = NSHostingView(
