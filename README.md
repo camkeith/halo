@@ -252,6 +252,8 @@ Maintainers rebuild the bundled language model catalog with `make catalog`. It b
 TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test
 ```
 
+With another app in full screen, the window capture and VoiceOver tree checks report a known issue instead of failing, because macOS shows Halo's test windows only on the active Space.
+
 The Debug file-transcription harness accepts `-HaloTranscribeInsert YES` with `-HaloTranscribeInsertBundle <expected bundle id>` to exercise insertion into a dedicated test document. The package harness runs as `swift run --package-path Packages/HaloPlatform insbench <command>`. Use `layouts` to inspect paste-key mappings or `fixture` to create a disposable target for insertion tests. `capture --hub` and `capture --paired` time the shared microphone input on a real input device (a few seconds of microphone from your terminal, codes and timings only), and `capture --verdict-real-app <hub.log> <legacy.log>` turns the app's logs from launches with and without `-HaloLegacyCapture YES` into the real-app verdict. The paired dictation check on a synthetic input runs only when asked, never in CI:
 
 ```sh
