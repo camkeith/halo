@@ -34,6 +34,8 @@ struct SettingsInputs: Equatable {
     var showHaloIn = "automatic"
     var showLatency = true
     var showLastDictation = true
+    /// The Mac can show the notch island (`IslandLiveLink.islandAvailable()`); fixtures keep the section.
+    var notchAvailable = true
     // The notch (improve-notch-island D20).
     var openNotch: NotchOpenOn = .hover
     var trackpadFeedback = true
@@ -68,8 +70,9 @@ struct SettingsInputs: Equatable {
         inactiveSeconds: TimeInterval = 0, speech: SpeechServiceStatus? = nil, ultraDownloading: Bool = false,
         level: Double = MicrophoneCapture.floor, cleanup: CleanupSettings? = nil, apps: AppLookup = .live,
         cleanupModel: ModelReadiness? = nil, lowPower: Bool = false, historyOn: Bool = true,
-        shortcuts: ShortcutLookup = .fixed()
+        shortcuts: ShortcutLookup = .fixed(), notchAvailable: Bool = true
     ) {
+        self.notchAvailable = notchAvailable
         self.report = report
         self.environment = environment
         self.listener = listener
@@ -163,6 +166,7 @@ struct SettingsInputs: Equatable {
             showHaloIn: DictationSettingsViewState.HaloIn(rawValue: inputs.showHaloIn) ?? .automatic,
             showLatency: inputs.showLatency,
             showLastDictation: inputs.showLastDictation,
+            notchAvailable: inputs.notchAvailable,
             openNotch: DictationSettingsViewState.OpenNotch(rawValue: inputs.openNotch.rawValue) ?? .hover,
             trackpadFeedback: inputs.trackpadFeedback,
             showRecentDictations: inputs.showRecentDictations,

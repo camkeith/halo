@@ -33,6 +33,12 @@ public struct SurfaceSelector: Sendable, Equatable {
         self.longRunningCaptureActive = longRunningCaptureActive
     }
 
+    /// Whether this Mac can show the island at all, for Settings' Notch rows: a notched built-in screen that allows
+    /// it (`builtInMetrics`, nil when there is none or it mirrors), on a Mac that draws no system island.
+    public static func islandAvailable(modelIdentifier: String, builtInMetrics: NotchMetrics?) -> Bool {
+        !systemIslandModels.contains(modelIdentifier) && builtInMetrics?.allowsIsland == true
+    }
+
     /// Picks the surface. `pointerMetrics` is the notched built-in screen holding the pointer (nil when the
     /// pointer is on an external display, or the screen has no auxiliary areas, as when mirroring);
     /// `builtInMetrics` is the notched built-in screen wherever the pointer is.

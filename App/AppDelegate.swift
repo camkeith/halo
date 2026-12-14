@@ -185,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task {
             await coordinator.refresh()
             llm.start()
-            producers.resumeSavedChecklist(downloadChoice.installOrder)
+            producers.resumeSavedChecklist(downloadChoice.firstRunOrder)
             #if DEBUG
                 await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
             #endif
@@ -741,7 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // The open onboarding model also clears a removed model that is checked and arms its engine poll.
                     // After Open Halo only the installs object remains.
                     if let onboardingModel {
-                        onboardingModel.downloadModels()
+                        onboardingModel.downloadModels(downloadChoice.installOrder)
                         return
                     }
                     let ids = downloadChoice.installOrder
@@ -758,6 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     onboardingInstalls?.download([id], resumesChecklist: false)
                 },
+                removeModels: { [weak self] ids in self?.onboardingInstalls?.remove(ids) },
                 downloadChoice: downloadChoice,
                 coordinator: coordinator,
                 languageModels: languageModels,
@@ -866,7 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let attention = needsAttention(
             report: healthMonitor.report, readiness: resourceCoordinator?.readiness ?? [:],
             skipped: progress.skipped, downloadConsent: progress.downloadConsent,
-            selectedModelIDs: downloadChoice.installOrder)
+            selectedModelIDs: downloadChoice.attentionOrder)
         statusItemController?.update(attention: attention, onboardingComplete: progress.completed)
         updateDictationStatus()
     }
@@ -893,7 +894,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchTools = tools
         let notices = makeNotices(wiring)
         self.notices = notices
-        let bar = FloatingBarController(dictation: controller, notices: notices)
+        let bar = FloatingBarController(
+            dictation: controller, notices: notices,
+            pauseShortcut: { IslandLiveLink.chord(DictationShortcuts.live.lookup.menuKey(.pauseDictation)) })
         floatingBar = bar
         notices.bar = bar
         notices.toast = notificationToasts
@@ -1108,7 +1111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             progress.completed
             && needsAttention(
                 report: report, readiness: readiness, skipped: progress.skipped,
-                downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.installOrder)
+                downloadConsent: progress.downloadConsent, selectedModelIDs: downloadChoice.attentionOrder)
         notices.health(
             NoticeMapping.Health(report: report, listener: dictation.controller.listener, skipped: progress.skipped),
             needsAttention: attention)
@@ -1187,6 +1190,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the engine line may still change: no engine serves the language yet, or an engine is loading.
+    static func speechStatusNeedsRefresh(_ status: SpeechServiceStatus, language: DictationLanguage) -> Bool {
+        status.engine(for: language) == nil || status.engines.values.contains(.loading)
+    }
+
     static func isReady(_ readiness: ModelReadiness?) -> Bool {
         if case .ready = readiness { true } else { false }
     }
@@ -1197,11 +1205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isReady && wasReady == false
     }
 
-    /// When the launch status has no engine for the dictation language (a model still loading), asks the service
-    /// again as the menu opens, so the engine line catches up. Nothing is asked before the launch `prepare` answered.
+    /// When the launch status has no engine for the dictation language, or an engine is still loading (Apple Speech
+    /// serves while Parakeet loads), asks the service again as the menu opens, so the engine line catches up. Nothing
+    /// is asked before the launch `prepare` answered.
     private func refreshSpeechStatusIfNotReady() {
         guard let speechClient, let dictation, let speechStatus,
-            speechStatus.engine(for: dictation.settings.language) == nil
+            Self.speechStatusNeedsRefresh(speechStatus, language: dictation.settings.language)
         else { return }
         Task {
             guard let status = try? await speechClient.prepare() else { return }

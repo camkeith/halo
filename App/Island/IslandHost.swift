@@ -300,7 +300,7 @@ struct NotchEnvironment: Equatable {
         readyTask?.cancel()
         let step = machine.handle(.hotkey(modelCold: modelCold, microphoneReady: microphoneReady, appName: appName))
         if let notice = step.notice { deps.notices.post(notice, redraw: false, surface: selectedNoticeSurface) }
-        if step.capture == .warming || step.capture == .listening {
+        if machine.tracked == .warming || machine.tracked == .listening {
             stepWing(.listening(labeled: false))
             armFocus()
             startElapsed(at: now)
@@ -404,7 +404,7 @@ struct NotchEnvironment: Equatable {
     private func syncConditions() {
         let env = environment
         var conditions = queue.conditions
-        conditions.dictationActive = Self.active(snapshot.state) || machine.capture == .warming
+        conditions.dictationActive = Self.active(snapshot.state) || machine.tracked == .warming
         conditions.locked = snapshot.locked
         conditions.presenting = env.presenting
         conditions.hidden = env.hiddenByUser
@@ -419,12 +419,14 @@ struct NotchEnvironment: Equatable {
 
     // MARK: Dictation
 
+    /// Edges are judged on `machine.tracked`, so a dictation that moves while Hide Halo is on moves the kept capture
+    /// too, and Show Halo never brings back one that ended (the machine draws nothing while hidden).
     private func drive(from old: DictationState, to state: DictationState) {
         let name = snapshot.focus?.appName ?? machine.appName
         switch state {
         case .idle:
             stopElapsed()
-            switch machine.capture {
+            switch machine.tracked {
             case .warming, .listening, .paused:
                 machine.handle(.cancel)
                 stepWing(.idle)
@@ -435,13 +437,13 @@ struct NotchEnvironment: Equatable {
                 break
             }
         case .listening:
-            if machine.capture == .paused {
+            if machine.tracked == .paused {
                 machine.handle(.resume)
                 machine.handle(.tick(elapsed: elapsedBeforeSegment))
-            } else if machine.capture == .warming {
+            } else if machine.tracked == .warming {
                 // Capture has started. Keep the destination read pending (or already resolved).
                 machine.handle(.modelReady)
-            } else if machine.capture != .listening {
+            } else if machine.tracked != .listening {
                 // A start the hotkey path did not paint (a menu start before `beforeCapturePaint`).
                 machine.handle(.hotkey(modelCold: false, microphoneReady: true, appName: name))
                 armFocus()
@@ -451,13 +453,13 @@ struct NotchEnvironment: Equatable {
             if elapsedStartedAt == nil { armElapsed(at: deps.clock()) }
         case .paused:
             machine.handle(.silenceCleared)
-            if machine.capture == .listening || machine.capture == .warming {
+            if machine.tracked == .listening || machine.tracked == .warming {
                 machine.handle(.pause)
             }
             stopElapsed(freeze: true)
             stepWing(.paused)
         case .finalizing:
-            if machine.capture == .listening || machine.capture == .paused || machine.capture == .warming {
+            if machine.tracked == .listening || machine.tracked == .paused || machine.tracked == .warming {
                 machine.handle(.release(over150ms: true))
             }
             stopElapsed(freeze: true)
@@ -465,8 +467,13 @@ struct NotchEnvironment: Equatable {
             scheduleWritingStreak()
         case .inserted(_, let app):
             stopElapsed()
-            guard machine.capture != .rest, machine.capture != .ready else { return }
+            guard machine.tracked != .rest, machine.tracked != .ready else { return }
             machine.handle(.pasteDispatched(appName: app))
+            if machine.capture == .hidden {
+                // Hidden: no Ready flourish to play, and the kept capture is already at rest.
+                stepWing(.idle)
+                return
+            }
             stepWing(.inserted)
             beginReadyHold()
         case .failed:
@@ -488,7 +495,7 @@ struct NotchEnvironment: Equatable {
             try? await Task.sleep(for: .milliseconds(150))
             guard let self, !Task.isCancelled else { return }
             self.writingTask = nil
-            guard self.machine.capture == .writing else { return }
+            guard self.machine.tracked == .writing else { return }
             self.stepWing(.finalizing)
             self.render()
         }
@@ -502,7 +509,8 @@ struct NotchEnvironment: Equatable {
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled else { return }
             self.readyTask = nil
-            guard self.machine.capture == .ready else { return }
+            // A hide during the hold still lands the kept capture, so Show Halo does not bring Ready back.
+            guard self.machine.tracked == .ready else { return }
             self.machine.handle(.holdFinished)
             self.stepWing(.idle)
             // T1 unfolds from the landing wings, once ever (D16).
@@ -523,7 +531,7 @@ struct NotchEnvironment: Equatable {
     }
 
     func focusReadDeadlineReached() {
-        guard machine.capture == .listening || machine.capture == .warming, machine.destination == .pending else {
+        guard machine.tracked == .listening || machine.tracked == .warming, machine.destination == .pending else {
             return
         }
         machine.handle(.focusTimedOut)
@@ -531,7 +539,7 @@ struct NotchEnvironment: Equatable {
     }
 
     private func resolveFocus() {
-        guard machine.capture == .listening || machine.capture == .warming, machine.destination == .pending,
+        guard machine.tracked == .listening || machine.tracked == .warming, machine.destination == .pending,
             let focus = snapshot.focus
         else { return }
         focusTask?.cancel()
@@ -551,7 +559,7 @@ struct NotchEnvironment: Equatable {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
-                guard self.machine.capture == .listening || self.machine.capture == .warming else { return }
+                guard self.machine.tracked == .listening || self.machine.tracked == .warming else { return }
                 self.captureElapsedTick()
             }
         }

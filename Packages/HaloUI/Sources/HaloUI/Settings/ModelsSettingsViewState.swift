@@ -46,6 +46,8 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         public var checked: Bool
         /// Role and size for a checkbox row.
         public var checkDetail: String
+        /// What a checkbox row adds under its name: a failed or paused download, or a disk that is too full.
+        public var checkNote: String?
 
         public var inUseText: String { "In use" }
     }
@@ -54,7 +56,12 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         public var id: String
         public var name: String
         public var size: String
+        /// Set when the item is a stopped download whose kept bytes Discard deletes; the confirmation's message.
+        public var discardMessage: String?
     }
+
+    public static let discardTitle = "Discard"
+    public static let discardQuestion = "Discard this download?"
 
     public var macLine: String
     public var speechChoice: SpeechChoice
@@ -67,13 +74,17 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
     public var appleLine: String
     public var speechRows: [Row]
     public var cleanupRows: [Row]
-    public var storageLine: String
+    /// Bytes the speech and cleanup models keep on this Mac, installed or staged.
+    public var storedBytes: Int64
+    public var freeBytes: Int64
     public var storageItems: [StorageItem]
     /// "Recommended for this Mac." while the not-yet-downloaded checks match the tier. Nil after a change.
     public var recommendationLine: String?
     /// The one button under the list. Nil when every model is already installed.
     public var downloadTitle: String?
+    /// False while Offline, with nothing checked, or when the checked models do not fit the free disk.
     public var downloadEnabled: Bool
+    /// Why the button cannot download: Offline, or the disk the checked models need.
     public var downloadNotice: String?
 
     public static let speechTitle = "Speech"
@@ -85,8 +96,8 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
 
     public init(
         macLine: String, speechChoice: SpeechChoice, speechLine: String, appleLine: String, speechRows: [Row],
-        cleanupRows: [Row], storageLine: String, storageItems: [StorageItem], recommendationLine: String?,
-        downloadTitle: String?, downloadEnabled: Bool, downloadNotice: String? = nil
+        cleanupRows: [Row], storedBytes: Int64, freeBytes: Int64, storageItems: [StorageItem],
+        recommendationLine: String?, downloadTitle: String?, downloadEnabled: Bool, downloadNotice: String? = nil
     ) {
         self.macLine = macLine
         self.speechChoice = speechChoice
@@ -94,12 +105,24 @@ public struct ModelsSettingsViewState: Sendable, Equatable {
         self.appleLine = appleLine
         self.speechRows = speechRows
         self.cleanupRows = cleanupRows
-        self.storageLine = storageLine
+        self.storedBytes = storedBytes
+        self.freeBytes = freeBytes
         self.storageItems = storageItems
         self.recommendationLine = recommendationLine
         self.downloadTitle = downloadTitle
         self.downloadEnabled = downloadEnabled
         self.downloadNotice = downloadNotice
+    }
+
+    /// The speech and cleanup models' storage line alone.
+    public var storageLine: String { storage(adding: nil).line }
+
+    /// The Storage section: every model Halo keeps on this Mac, the language models after the speech and cleanup
+    /// models, and one line with their total and the free disk.
+    public func storage(adding language: LanguageModelsViewState?) -> (line: String, items: [StorageItem]) {
+        let stored = storedBytes + (language?.storedBytes ?? 0)
+        let line = "Models on this Mac: \(ByteWords.gigabytes(stored)). \(ByteWords.gigabytes(freeBytes)) free."
+        return (line, storageItems + (language?.storageItems ?? []))
     }
 }
 
@@ -197,7 +220,12 @@ extension ModelsSettingsViewState {
         let checkedIDs = Set(chosen.map(\.id))
         let recommendedIDs = Set(
             input.models.filter { model in model.recommended && boxes.contains { $0.id == model.id } }.map(\.id))
-        let matches = checkedIDs == recommendedIDs && (!boxes.isEmpty || input.models.contains(where: \.recommended))
+        // The line speaks for the checklist, so it needs a recommended row to stand over.
+        let matches = !recommendedIDs.isEmpty && checkedIDs == recommendedIDs
+        let needed = chosen.reduce(Int64(0)) { total, row in
+            total + (input.models.first { $0.id == row.id }.map(remainingBytes) ?? 0)
+        }
+        let fits = needed <= input.freeBytes
         return ModelsSettingsViewState(
             macLine: "\(input.chip) · \(ByteWords.memory(input.memoryBytes)) memory · "
                 + "\(ByteWords.gigabytes(input.freeBytes)) free",
@@ -206,16 +234,29 @@ extension ModelsSettingsViewState {
             appleLine: appleLine(input.appleLanguageNames),
             speechRows: rows.filter { kind($0.id, in: input) == .speech },
             cleanupRows: rows.filter { kind($0.id, in: input) == .cleanup },
-            storageLine: "Models on this Mac: \(ByteWords.gigabytes(stored)). "
-                + "\(ByteWords.gigabytes(input.freeBytes)) free.",
+            storedBytes: stored,
+            freeBytes: input.freeBytes,
             storageItems: input.models.map { item($0) },
             recommendationLine: matches
                 ? (input.memoryKnown ? ModelDownloadCopy.recommendationLine : ModelDownloadCopy.unavailableLine) : nil,
             downloadTitle: boxes.isEmpty
                 ? nil : ModelDownloadCopy.title(count: chosen.count, bytes: chosenBytes(chosen, in: input)),
-            downloadEnabled: !input.modelDownloadsOffline && !chosen.isEmpty,
-            downloadNotice: input.modelDownloadsOffline && !boxes.isEmpty ? ModelDownloadCopy.offlineLine : nil
+            downloadEnabled: !input.modelDownloadsOffline && !chosen.isEmpty && fits,
+            downloadNotice: boxes.isEmpty
+                ? nil
+                : input.modelDownloadsOffline
+                    ? ModelDownloadCopy.offlineLine : fits ? nil : needsDisk(needed, free: input.freeBytes)
         )
+    }
+
+    /// The bytes a download of `model` still has to fetch.
+    private static func remainingBytes(_ model: ModelsSettingsInput.Model) -> Int64 {
+        if case .partial(let staged) = model.phase { return max(model.bytes - staged, 0) }
+        return model.bytes
+    }
+
+    private static func needsDisk(_ bytes: Int64, free: Int64) -> String {
+        "Needs \(ByteWords.gigabytes(bytes)) of disk; \(ByteWords.gigabytes(free)) free."
     }
 
     private static func chosenBytes(_ rows: [Row], in input: ModelsSettingsInput) -> Int64 {
@@ -269,9 +310,11 @@ extension ModelsSettingsViewState {
         let running = isRunning(model.phase)
         let checkbox = showsCheckbox(model.phase)
         let downloadTitle = checkbox ? nil : downloadTitle(model.phase)
+        // A model Halo cannot do without has no Remove or Discard button at all, only the sentence that says why.
         let removeTitle: String? =
             switch model.phase {
-            case .partial: "Discard"
+            case _ where model.requiredReason != nil: nil
+            case .partial: discardTitle
             case .ready, .failed: "Remove"
             case .missing, .downloading, .verifying: nil
             }
@@ -296,23 +339,37 @@ extension ModelsSettingsViewState {
             confirmDownload: downloadTitle == "Re-download" ? confirmDownload(model) : nil,
             showsCheckbox: showsCheckbox(model.phase),
             checked: model.checked,
-            checkDetail: "\(model.role) · \(ModelDownloadCopy.size(model.bytes))"
+            checkDetail: "\(model.role) · \(ModelDownloadCopy.size(model.bytes))",
+            checkNote: checkbox ? checkNote(model, freeBytes: freeBytes) : nil
         )
     }
 
+    /// A paused or failed download states what happened, and a model the disk cannot hold says how much it needs.
+    private static func checkNote(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> String? {
+        let lines = [
+            model.phase == .missing ? nil : status(model),
+            diskShortfall(model, freeBytes: freeBytes),
+        ].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
     private static func fit(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> String {
+        if let shortfall = diskShortfall(model, freeBytes: freeBytes) { return shortfall }
+        switch model.kind {
+        case .speech: return "Fits this Mac. It runs on this Mac's processors."
+        case .cleanup: return "Fits this Mac. Cleans up English dictation."
+        }
+    }
+
+    private static func diskShortfall(_ model: ModelsSettingsInput.Model, freeBytes: Int64) -> String? {
         switch model.phase {
         case .missing where freeBytes < model.bytes:
-            return "Needs \(ByteWords.gigabytes(model.bytes)) of disk; \(ByteWords.gigabytes(freeBytes)) free."
+            return needsDisk(model.bytes, free: freeBytes)
         case .partial(let staged) where freeBytes < model.bytes - staged:
             let rest = model.bytes - staged
             return "Needs \(ByteWords.gigabytes(rest)) more disk; \(ByteWords.gigabytes(freeBytes)) free."
         default:
-            break
-        }
-        switch model.kind {
-        case .speech: return "Fits this Mac. It runs on this Mac's processors."
-        case .cleanup: return "Fits this Mac. Cleans up English dictation."
+            return nil
         }
     }
 

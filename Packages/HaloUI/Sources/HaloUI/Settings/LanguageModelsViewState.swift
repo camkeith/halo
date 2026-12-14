@@ -99,13 +99,15 @@ public struct LanguageModelsInput: Sendable, Equatable {
         /// Memory it needs at the notes context by the refitted fit formula (D5), nil when the catalog does not
         /// describe it.
         public var memoryBytes: Int64?
+        /// Bytes a stopped download keeps in staging while the model reads as not downloaded (after Cancel).
+        public var stagedBytes: Int64
 
         public init(
             id: String, name: String, bytes: Int64, revision: String, hallmark: String, phase: Phase,
             main: Bool = false, resident: Bool = false, quickCheck: QuickCheck = .notRun, activity: Activity = .none,
             speed: Speed? = nil, unavailableReason: String? = nil, loadSeconds: Double? = nil,
             quickCheckSeconds: Double? = nil, lab: Lab? = nil, nextMainName: String? = nil, refusal: String? = nil,
-            memoryBytes: Int64? = nil
+            memoryBytes: Int64? = nil, stagedBytes: Int64 = 0
         ) {
             self.id = id
             self.name = name
@@ -125,6 +127,7 @@ public struct LanguageModelsInput: Sendable, Equatable {
             self.nextMainName = nextMainName
             self.refusal = refusal
             self.memoryBytes = memoryBytes
+            self.stagedBytes = stagedBytes
         }
     }
 
@@ -204,6 +207,8 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     /// A button in a row's inline slots, in order.
     public enum Action: String, Sendable, Equatable, CaseIterable {
         case download, resume, redownload, pause, cancel, verify, showInFinder, remove, useAsMain, cancelSwitch
+        /// Deletes a stopped download's kept bytes; offered by the Storage row, never by the model's own row.
+        case discard
 
         public var title: String {
             switch self {
@@ -215,6 +220,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             case .verify: "Verify Now"
             case .showInFinder: "Show in Finder"
             case .remove: "Remove..."
+            case .discard: "Discard"
             case .useAsMain: "Use as Main Model..."
             }
         }
@@ -308,6 +314,10 @@ public struct LanguageModelsViewState: Sendable, Equatable {
     public var best: BestBlock?
     /// Every catalog entry for the See All sheet, with the same evidence and Download.
     public var catalogRows: [BestRow]
+    /// The language models on this Mac for the Storage section, installed or kept from a stopped download.
+    public var storageItems: [ModelsSettingsViewState.StorageItem]
+    /// The bytes those items hold.
+    public var storedBytes: Int64
 
     public static let sectionTitle = "Language models"
     public static let caption = "Language models run on this Mac. No feature in this version of Halo sends them text."
@@ -344,7 +354,35 @@ public struct LanguageModelsViewState: Sendable, Equatable {
             pickRow: pickRow,
             showsLeavesMac: downloads,
             best: pickRow == nil ? best(input, byID: byID) : nil,
-            catalogRows: catalogOrder(input).map { bestRow($0, input: input) }
+            catalogRows: catalogOrder(input).map { bestRow($0, input: input) },
+            storageItems: input.models.compactMap { storage($0)?.item },
+            storedBytes: input.models.reduce(0) { $0 + (storage($1)?.bytes ?? 0) }
+        )
+    }
+
+    // MARK: Storage
+
+    /// A model's bytes on this Mac and its Storage row; nil when it holds none. Kept bytes of a download that is
+    /// not running can be discarded there (D12: Cancel keeps staged bytes, Discard is the Storage row's).
+    private static func storage(
+        _ model: LanguageModelsInput.Model
+    ) -> (bytes: Int64, item: ModelsSettingsViewState.StorageItem)? {
+        let kept: Int64
+        switch model.phase {
+        case .ready, .verifying, .integrityFailed:
+            return (model.bytes, .init(id: model.id, name: model.name, size: gigabytes(model.bytes)))
+        case .downloading(let completed, _):
+            guard completed > 0 else { return nil }
+            return (completed, .init(id: model.id, name: model.name, size: "\(gigabytes(completed)) downloading"))
+        case .paused(let completed, _): kept = completed
+        case .downloadFailed(_, let staged, _): kept = staged
+        case .missing, .needsDisk, .queued: kept = model.stagedBytes
+        }
+        guard kept > 0 else { return nil }
+        let message = "Halo deletes the \(gigabytes(kept)) of \(model.name) it kept from the download."
+        return (
+            kept,
+            .init(id: model.id, name: model.name, size: "\(gigabytes(kept)) kept", discardMessage: message)
         )
     }
 
@@ -721,7 +759,7 @@ public struct LanguageModelsViewState: Sendable, Equatable {
         switch failure {
         case .offline: ModelDownloadCopy.offlineLine
         case .network: "Couldn't reach Hugging Face."
-        case .checksum: "A file didn't match its SHA-256, so Halo deleted it."
+        case .checksum: "A file didn't match its SHA-256. Resume downloads it again."
         case .diskFull: "The disk filled up."
         }
     }
