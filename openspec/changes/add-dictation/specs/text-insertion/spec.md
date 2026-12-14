@@ -136,11 +136,18 @@ Halo SHALL type Unicode characters only when no Command-V key exists, in chunks 
 - **THEN** the route is paste
 
 ### Requirement: AX threading
-Halo SHALL set a 0.25 s AX messaging timeout on the system-wide element once, run every AX call on one dedicated queue, and SHALL NOT block the main thread on AX or on the target while its pasteboard promise may be served. Halo SHALL read the focused element from the target app's element, never from the system-wide `AXFocusedApplication`.
+Halo SHALL set a 0.25 s AX messaging timeout on the system-wide element once, run every AX call on another app's elements on one dedicated queue, and SHALL NOT block the main thread on AX or on the target while its pasteboard promise may be served. Halo SHALL read the focused element from the target app's element, never from the system-wide `AXFocusedApplication`.
 
 #### Scenario: Slow app
 - **WHEN** the target app does not answer an AX call
 - **THEN** the call returns within 0.25 s with an error and the main thread keeps serving events
+
+### Requirement: AX calls on Halo's own elements
+Halo SHALL run every AX call on its own process's elements on the main thread and SHALL NOT make one from the AX queue or any other background thread, because macOS answers such a call in process on the calling thread.
+
+#### Scenario: Teach Halo while Halo is frontmost
+- **WHEN** the user presses the Teach Halo shortcut with a word selected in one of Halo's own text fields
+- **THEN** the focus read and the selection read run on the main thread and none runs on the AX queue
 
 ### Requirement: Chromium and Electron accessibility
 When a Chromium or Electron app becomes active and typing is allowed for it, Halo SHALL read its `AXRole` once. Halo SHALL NOT set `AXManualAccessibility` or `AXEnhancedUserInterface`.
