@@ -83,6 +83,19 @@ import Testing
         #expect(controller.sheet.dictation.first { $0.id == "pasteLastTranscript" }?.notSet == true)
     }
 
+    /// Reset Settings puts recorded chords back with no recorder's `onChange` and, when every setting was already at
+    /// its default, no observed settings change, so the app refreshes an open Keyboard Shortcuts window itself.
+    @Test func resetSettingsRefreshesTheOpenWindow() {
+        let world = World()
+        let controller = world.controller()
+        let delegate = AppDelegate(networkDefaults: LibraryTestStore.defaults())
+        delegate.shortcutSheetController = controller
+        #expect(Self.row(controller.sheet, "pasteLastTranscript") == [["control", "command", "V"]])
+        world.menuKeys[.pasteLastTranscript] = MenuKeyEquivalent(keyEquivalent: "p", modifierMask: [.option, .command])
+        delegate.settingsDidReset(history: HistorySettingsModel(settings: temporaryHistorySettings()))
+        #expect(Self.row(controller.sheet, "pasteLastTranscript") == [["option", "command", "P"]])
+    }
+
     @Test func changedSettingRefreshesTheSheet() async throws {
         let world = World()
         let controller = world.controller()

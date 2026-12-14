@@ -997,7 +997,7 @@ public struct DictationsViewState: Equatable, Sendable {
         return date.formatted(style)
     }
 
-    /// The library's time ("14:02", "02:02 PM"), so the Dictations list, Home and the detail agree
+    /// The library's time ("14:02", "2:02 PM"), so the Dictations list, Home and the detail agree
     /// (`LibraryFormat.time`).
     static func time(_ date: Date, clock: DictationsClock) -> String {
         LibraryFormat.time(date, calendar: clock.calendar)
