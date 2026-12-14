@@ -17,14 +17,22 @@
             case noMatches
             /// Personalization (add-personalization D19).
             case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
+            /// The transcript player (add-transcript-player D17).
+            case playerIdle, playerLoading, playerPaused, playerShort, playerLong, playerTriple, playerSpeed
+            case playerChapters
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations.
         static func window(_ sample: Sample, mode: LibraryViewMode = .timeline) -> NSWindow {
             var state = windowState(sample)
             state.modes[.dictations] = mode
-            let window = LibraryFixtures.window(state, ownerView: LibraryOwnerViews.fixed(Self.state(sample)))
+            var actions = DictationsActions()
+            let source = PlayerFixtureSource.source(for: sample)
+            actions.playbackSource = { source }
+            let window = LibraryFixtures.window(
+                state, ownerView: LibraryOwnerViews.fixed(Self.state(sample), actions: actions))
             switch sample {
+            case .playerSpeed: openDetail(window) { $0.playerView.speedChip.openPopover() }
             case .changes: openDetail(window) { $0.changesExpanded = true }
             case .replacementPopover: openDetail(window) { $0.showReplacement(ordinal: 1) }
             case .clipboardMissing: openDetail(window) { $0.showReplacement(ordinal: 1) }
@@ -71,7 +79,8 @@
             case .locked: window.load = .unavailable
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
-                .learned, .corrected:
+                .learned, .corrected, .playerIdle, .playerLoading, .playerPaused, .playerShort, .playerLong,
+                .playerTriple, .playerSpeed, .playerChapters:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
             case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
             }
@@ -156,11 +165,37 @@
                     input.retryEngines = [option(.ultra), option(.appleSpeech)]
                     input.isPlaying = true
                     input.playbackPosition = 14.2
+                    input.player = player(mail, isPlaying: true, engaged: true)
+                }
+            case .playerIdle: build(selection: mail.id) { $0.player = player(mail) }
+            case .playerLoading:
+                build(selection: mail.id) { input in
+                    input.player = TranscriptPlayerState(id: mail.id, availability: .loading, duration: 38)
+                }
+            case .playerPaused, .playerSpeed:
+                build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 3) }
+            case .playerShort: build(selection: messages.id) { $0.player = player(messages, engaged: true) }
+            case .playerLong: build(selection: notes.id) { $0.player = player(notes, engaged: true, duration: 2_700) }
+            case .playerTriple:
+                build(selection: mail.id) { $0.player = player(mail, isPlaying: true, engaged: true, notch: 7) }
+            case .playerChapters:
+                build(selection: mail.id) { input in
+                    var state = player(mail, engaged: true)
+                    state.segments = [
+                        PlayerSegment(start: 0, end: 11, title: "The new layout"),
+                        PlayerSegment(start: 11, end: 27, title: "Two small fixes before shipping"),
+                        PlayerSegment(start: 27, end: 38, title: "Numbers on Monday"),
+                    ]
+                    state.marks = [PlayerMark(time: 24, kind: .actionItem), PlayerMark(time: 34, kind: .decision)]
+                    input.player = state
                 }
             case .recovered: build(selection: recoveredItem.id)
             case .untranscribed: build(selection: untranscribed.id)
             case .audioExpired:
-                build(selection: messages.id) { $0.audio = .deletedAfter("24 hours") }
+                build(selection: messages.id) { input in
+                    input.audio = .deletedAfter("24 hours")
+                    input.audioRemovedOn = date(day: 3, hour: 17, minute: 30)
+                }
             case .audioUnreadable:
                 build(selection: untranscribed.id) { $0.audio = .unreadable }
             case .retrying:
@@ -205,6 +240,16 @@
                 outcome: item.outcome, recovered: item.recovered, fineness: item.fineness,
                 canPlay: item.audio == .available, retryEngines: item.retryEngines,
                 aiEditUndone: differs ? item.aiEditUndone : nil, transcribing: item.transcription == .running)
+        }
+
+        /// A ready player for `item`, timed, at the fixture source's position.
+        private static func player(
+            _ item: DictationDetailInput, isPlaying: Bool = false, engaged: Bool = false, notch: Int = 2,
+            duration: Double? = nil
+        ) -> TranscriptPlayerState {
+            TranscriptPlayerState(
+                id: item.id, duration: duration ?? Double(item.audioMilliseconds ?? 0) / 1000, isPlaying: isPlaying,
+                isEngaged: engaged, speedNotch: notch, timed: true)
         }
 
         // MARK: Items
@@ -360,6 +405,89 @@
                 "Siobhan Gallagher wants the pgvector numbers before Friday; Okonkwo agreed. "
                 + "https://calendly.com/halo-demo/30-minutes"
             return input
+        }
+    }
+
+    /// A playback source with a synthetic envelope and timeline for the player snapshots (no audio files).
+    @MainActor final class PlayerFixtureSource: TranscriptPlaybackSource {
+        let envelope: WaveformEnvelope
+        let timeline: WordTimeline?
+        let duration: Double
+        var playbackPosition: Double
+
+        init(text: String, duration: Double, position: Double, timed: Bool = true) {
+            self.duration = duration
+            playbackPosition = position
+            envelope = Self.speechEnvelope(seconds: duration)
+            let tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
+            let step = max(duration * 1000 / Double(max(tokens.count, 1)), 1)
+            let words = tokens.enumerated().map { index, token in
+                TranscriptWord(
+                    text: token, startMilliseconds: Int(Double(index) * step),
+                    endMilliseconds: Int(Double(index + 1) * step * 0.85))
+            }
+            timeline = timed ? WordTimeline(shownText: text, words: words, language: .en) : nil
+        }
+
+        /// Syllable bursts under a slow phrase contour with pauses, deterministic.
+        static func speechEnvelope(seconds: Double) -> WaveformEnvelope {
+            let count = Int(seconds * Double(WaveformEnvelope.peaksPerSecond))
+            var peaks = [Float](repeating: 0, count: count)
+            var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+            for index in 0..<count {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                let noise = Double(seed >> 40) / Double(1 << 24)
+                let t = Double(index) / Double(WaveformEnvelope.peaksPerSecond)
+                let phrase = max(0, sin(t * 0.9) * 0.5 + 0.55)
+                let syllable = pow(abs(sin(t * 9.5)), 2)
+                let pause = sin(t * 0.37) > 0.92 ? 0.05 : 1
+                peaks[index] = Float(min(1, (0.08 + phrase * syllable * 0.8 + noise * 0.08) * pause))
+            }
+            return WaveformEnvelope(peaks: peaks)
+        }
+
+        func waveformLevels(columns: Int) -> [Double] {
+            envelope.columns(width: Double(columns), pointsPerColumn: 1).map { WaveformEnvelope.level($0) }
+        }
+
+        func rulerTicks(width: Double) -> [PlayerTick] {
+            TimeRuler.ticks(duration: duration, width: width).map {
+                PlayerTick(x: $0.x, isMajor: $0.isMajor, label: $0.label)
+            }
+        }
+
+        func spokenWords(near seconds: Double) -> [String] {
+            timeline?.words(near: Int(seconds * 1000)) ?? []
+        }
+
+        func readingHighlight(at seconds: Double) -> ReadingHighlight? {
+            guard let timeline, timeline.isUsable else { return nil }
+            let milliseconds = Int(seconds * 1000)
+            let current = timeline.current(at: milliseconds)
+            return ReadingHighlight(
+                playedUpperBound: timeline.playedUpperBound(at: milliseconds),
+                current: current.map { timeline.entries[$0].range }, currentMilliseconds: 300)
+        }
+
+        func wordStart(at location: Int) -> Double? { nil }
+
+        private static var sources: [String: PlayerFixtureSource] = [:]
+
+        /// The source for a sample, kept for the run (the view holds it weakly).
+        static func source(for sample: DictationsFixtures.Sample) -> PlayerFixtureSource? {
+            guard let detail = DictationsFixtures.state(sample).detail, let player = detail.player else { return nil }
+            let key = "\(sample)"
+            if let source = sources[key] { return source }
+            let position: Double =
+                switch sample {
+                case .playerIdle, .playerLoading: 0
+                case .playerShort: 1.6
+                case .playerLong: 1_210
+                default: 14.2
+                }
+            let source = PlayerFixtureSource(text: detail.shownText, duration: player.duration, position: position)
+            sources[key] = source
+            return source
         }
     }
 
