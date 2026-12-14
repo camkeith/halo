@@ -188,7 +188,9 @@ import Testing
         try await store.open()
 
         var pool = await store.pool
-        weak var closingPool = pool
+        // Assigned, not initialized: Xcode 27 wants `weak let` for the latter, which Xcode 26 does not accept.
+        weak var closingPool: DatabasePool?
+        closingPool = pool
         var statement: Statement? = try makeUnfinishedStatement(try #require(pool))
         await store.close()
         #expect(await store.pool == nil)

@@ -262,7 +262,6 @@ import Testing
         defer { host.close() }
         #expect(host.model.state.selection.isEmpty)
         host.window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
         host.window.makeFirstResponder(host.table)
         host.post(keyCode: 125, character: NSDownArrowFunctionKey)
         try await waitUntil { !host.model.state.selection.isEmpty }
@@ -278,7 +277,6 @@ import Testing
         let previous = try #require(rows.dropLast().last)
         try #require(host.model.state.selection.isEmpty)
         host.window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
         try #require(host.window.makeFirstResponder(host.table))
 
         host.post(keyCode: 125, character: NSDownArrowFunctionKey)

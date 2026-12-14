@@ -192,6 +192,8 @@ targets:
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Halo.app/Contents/MacOS/Halo
         BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
+        # XCTest creates it on the main thread when it loads the bundle, before the first test (fix-key-window-tests D1).
+        INFOPLIST_KEY_NSPrincipalClass: HaloTestHostFocus
         PRODUCT_BUNDLE_IDENTIFIER: $(HALO_BUNDLE_ID).tests
         SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 
