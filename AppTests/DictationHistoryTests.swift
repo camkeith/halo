@@ -241,7 +241,7 @@ import Testing
     @Test func aTranscribedSecureFieldSessionIsShredded() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let changes = await history.changes()
         let marker = "zirconquill\(UInt32.random(in: 100_000...999_999))"
@@ -284,7 +284,7 @@ import Testing
     @Test func aSecureFieldAtReleaseLeavesNoRowOrFrame() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let sink = history.sink
@@ -309,7 +309,7 @@ import Testing
     @Test func aSecureFieldAtKeyDownLeavesNothing() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         await history.attach(fixture.store)
         let id = UUID()
         let sink = history.sink
