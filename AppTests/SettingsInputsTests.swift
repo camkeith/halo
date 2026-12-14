@@ -945,10 +945,14 @@ import Testing
         let choice = DownloadChoice(
             progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.checks.\(UUID())")!),
             memoryBytes: 16 * HardwareModelTiers.gibibyte)
-        func line(_ selfTests: ModelSelfTests?, _ change: (DictationSettings) -> Void = { _ in }) -> String {
+        func line(
+            _ selfTests: ModelSelfTests?, status: SpeechServiceStatus? = nil,
+            _ change: (DictationSettings) -> Void = { _ in }
+        ) -> String {
             ModelsPaneBuilder.state(
-                settings: SettingsFixtures.settings(change), speech: speech, coordinator: nil, selfTests: selfTests,
-                locale: Self.locale, chip: "Apple M4 Max", memoryBytes: 0, freeBytes: 0, choice: choice
+                settings: SettingsFixtures.settings(change), speech: status ?? speech, coordinator: nil,
+                selfTests: selfTests, locale: Self.locale, chip: "Apple M4 Max", memoryBytes: 0, freeBytes: 0,
+                choice: choice
             ).speechLine
         }
         #expect(
@@ -960,6 +964,26 @@ import Testing
             ModelRegistry.parakeetV2.id: .passed(milliseconds: 90, engine: .parakeetV2),
         ])
         #expect(line(passed) == "Automatic. English uses Parakeet Ultra.")
+
+        // Ultra failed to load, so the service's table already skips it: the line still says why.
+        let unloaded = SpeechServiceStatus(
+            engines: [.ultra: .failed(description: "load"), .parakeetV2: .ready], appleLanguages: [.en, .de],
+            cleanup: .ready)
+        let v2 = ModelRegistry.parakeetV2.id
+        let (loadFailed, _) = Self.checks([
+            ModelRegistry.parakeetUltra.id: .failed(.loadFailed), v2: .passed(milliseconds: 90, engine: .parakeetV2),
+        ])
+        #expect(
+            line(loadFailed, status: unloaded)
+                == "Automatic. English uses Parakeet TDT v2 because Parakeet Ultra didn't pass its check.")
+        // Parakeet TDT v2 never served German, so its failure is not why German uses Apple Speech.
+        let (v2Failed, _) = Self.checks([
+            v2: .failed(.loadFailed),
+            ModelSelfTestStore.appleSpeechID: .passed(milliseconds: 90, engine: .appleSpeech),
+        ])
+        #expect(
+            line(v2Failed, status: SpeechServiceStatus(engines: [:], appleLanguages: [.en, .de])) { $0.language = .de }
+                == "Automatic. German uses Apple Speech.")
     }
 
     // MARK: Inactive time

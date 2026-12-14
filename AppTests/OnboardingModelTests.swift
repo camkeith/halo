@@ -1557,6 +1557,48 @@ import Testing
         harness.model.actions.cancelRecording()
     }
 
+    /// Parakeet Ultra's load fails every time, so the service's table already skips it: Try it still takes the passed
+    /// Parakeet v2, and the plate and Complete name it.
+    @Test("try it uses a passed v2 when ultra failed to load") func tryItUsesV2AfterAnUltraLoadFailure() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .failed(description: "load"), .parakeetV2: .ready], appleLanguages: [])
+            })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true })
+        #expect(harness.selfTests.checks[Self.ultraID] == .failed(.loadFailed))
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Parakeet TDT v2" })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .parakeetV2)
+        harness.model.actions.cancelRecording()
+    }
+
+    /// The same load failure with only Apple Speech to fall back to: once its check passes, Try it records with it.
+    @Test("try it uses a passed Apple Speech when ultra failed to load")
+    func tryItUsesAppleSpeechAfterAnUltraLoadFailure() async {
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(engines: [.ultra: .failed(description: "load")], appleLanguages: [.en])
+            })
+        defer { harness.cleanUp() }
+        let failed = TryPhase.waitingForModel(.engineFailed(engine: "Parakeet Ultra", failure: .couldNotStart))
+        #expect(await eventually { harness.model.state.tryPhase == failed })
+        #expect(harness.model.state.primaryTitle == "Use Apple Speech")
+        harness.model.actions.perform(.useFallback, asPrimary: true, modelID: harness.model.state.tryFallback?.id)
+        #expect(await eventually { harness.selfTests.checks[ModelSelfTestStore.appleSpeechID]?.isPassed == true })
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Apple Speech" })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
+        harness.model.actions.cancelRecording()
+    }
+
     /// A relaunch into Try it with the check stored as passed: the first status read finds Parakeet Ultra still
     /// loading, and Try it becomes ready once a later read finds it ready, without leaving the step.
     @Test("try it sees the engine finish loading after a relaunch") func tryItSeesTheEngineAfterARelaunch() async {

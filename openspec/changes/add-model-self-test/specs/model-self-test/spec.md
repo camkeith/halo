@@ -174,11 +174,19 @@ Settings › Models SHALL show, for each installed model, "Ready" with the measu
 - **THEN** its row reads "Ready" followed by `0.19 s on this Mac`
 
 ### Requirement: A failed speech engine is routed around
-With the dictation engine choice on Automatic, when the engine the routing table picks for English has a failed latest check, dictation and Try it SHALL pass the first later engine in routing order (Parakeet TDT v2, then Apple Speech) whose latest check passed as the preferred engine, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
+With the engine choice on Automatic, when the engine the routing table uses for English, or one before it in routing order, failed its latest check, dictation and Try it SHALL prefer the first later engine (Parakeet TDT v2, then Apple Speech) whose latest check passed, without writing any setting, and the failed row SHALL say which engine dictation uses. When the failed engine later passes, Automatic SHALL route to it again.
 
 #### Scenario: Ultra failed and v2 passed
 - **WHEN** Ultra's check failed, v2's check passed, the engine choice is Automatic, and the user dictates in English
 - **THEN** the dictation session's preferred engine is Parakeet TDT v2 and Ultra's row reads "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Parakeet TDT v2" with v2's time, the engine name never split across lines
+
+#### Scenario: Ultra failed to load and a later engine passed
+- **WHEN** Ultra's load failed (or outlasted the wait), so the service's routing table already skips it, and Parakeet TDT v2 or Apple Speech passed its check
+- **THEN** the preferred engine is the one that passed, Try it is ready with it, Ultra's row and Complete name it, and the Settings engine line says Automatic uses it because Parakeet Ultra didn't pass its check
+
+#### Scenario: A later engine failed
+- **WHEN** Ultra's check passed and Ultra is ready, v2's check failed, and Apple Speech's check passed
+- **THEN** the next dictation's preferred engine is nil and Automatic stays on Ultra
 
 #### Scenario: Ultra passes later
 - **WHEN** Ultra's Check Again passes after the route-around

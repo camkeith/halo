@@ -288,15 +288,20 @@ struct SelfTestService: Sendable {
 
     // MARK: Routing (D9)
 
-    /// The engine dictation and Try it pass as preferred: the pin when the user chose one; else, when the engine
-    /// the routing table picks for English failed its check, the first later engine whose check passed; else nil.
-    func preferredEngine(pin: SpeechEngineID?) -> SpeechEngineID? {
-        if let pin { return pin }
-        let routed = speechStatus?.engine(for: .en) ?? .ultra
-        guard checks[Self.modelID(for: routed)]?.isFailed == true,
-            let index = Self.speechOrder.firstIndex(of: routed)
+    /// The engine dictation and Try it pass as preferred: the pin when the user chose one; else the engine
+    /// Automatic routes around a failed check to; else nil.
+    func preferredEngine(pin: SpeechEngineID?) -> SpeechEngineID? { pin ?? routeAround?.engine }
+
+    /// Automatic's way around a failed check: the first engine that failed, up to the one the routing table uses for
+    /// English now, and the first later engine whose check passed. The table already skips an engine whose load
+    /// failed or still runs, so the failure is read from the checks, not from the table's answer alone.
+    var routeAround: (failed: SpeechEngineID, engine: SpeechEngineID)? {
+        let order = Self.speechOrder
+        guard let used = order.firstIndex(of: speechStatus?.engine(for: .en) ?? .ultra),
+            let failed = order[...used].firstIndex(where: { checks[Self.modelID(for: $0)]?.isFailed == true }),
+            let engine = order[(failed + 1)...].first(where: { checks[Self.modelID(for: $0)]?.isPassed == true })
         else { return nil }
-        return Self.speechOrder[(index + 1)...].first { checks[Self.modelID(for: $0)]?.isPassed == true }
+        return (order[failed], engine)
     }
 
     /// The fallback engine offered for a failed speech model when no later engine passed: Parakeet v2 when it is

@@ -869,6 +869,67 @@ import Testing
         #expect(harness.model.preferredEngine(pin: nil) == nil)
     }
 
+    /// The service's own table already skips an engine whose load failed, so the route comes from the checks.
+    @Test("route-around uses a passed v2 when ultra failed to load") func routeAroundAfterLoadFailureUsesV2() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.engines[.ultra] = .failed(description: "load") }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.v2) == Self.passed(71, .parakeetV2) })
+        #expect(harness.phase(Self.ultra) == .failed(.loadFailed))
+        #expect(model.speechStatus?.engine(for: .en) == .parakeetV2)
+        #expect(model.preferredEngine(pin: nil) == .parakeetV2)
+        #expect(model.route(for: Self.ultra, pin: nil) == .routed(engine: .parakeetV2, seconds: 0.071))
+    }
+
+    @Test("route-around uses a passed Apple Speech when ultra failed to load")
+    func routeAroundAfterLoadFailureUsesAppleSpeech() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.status = SpeechServiceStatus(engines: [.ultra: .failed(description: "load")], appleLanguages: [.en])
+        }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadFailed) })
+        #expect(model.preferredEngine(pin: nil) == nil)
+        model.useFallback(for: Self.ultra)
+        #expect(await eventually { harness.phase(Self.apple) == Self.passed(71, .appleSpeech) })
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        #expect(model.route(for: Self.ultra, pin: nil) == .routed(engine: .appleSpeech, seconds: 0.071))
+    }
+
+    /// The load outlasted the wait, so the service still reads Ultra as loading.
+    @Test("route-around uses a passed v2 when ultra's load timed out") func routeAroundAfterLoadTimeout() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.engines[.ultra] = .loading }
+        let model = harness.start()
+        #expect(await eventually { harness.phase(Self.v2)?.isPassed == true && harness.clock.sleepers > 0 })
+        #expect(model.preferredEngine(pin: nil) == nil)
+        harness.clock.advance(by: .seconds(180))
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadTimedOut) })
+        #expect(model.speechStatus?.engines[.ultra] == .loading)
+        #expect(model.preferredEngine(pin: nil) == .parakeetV2)
+    }
+
+    /// A later engine's failure never moves dictation off a healthy Parakeet Ultra.
+    @Test("a failed v2 does not route around a healthy ultra") func failedV2KeepsUltra() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update {
+            $0.transcripts[.parakeetV2] = "nothing like the expected words"
+            $0.status.appleLanguages = [.en]
+        }
+        let model = harness.start()
+        #expect(
+            await eventually {
+                harness.phase(Self.ultra)?.isPassed == true && harness.phase(Self.v2)?.isFailed == true
+            })
+        model.useFallback(for: Self.v2)
+        #expect(await eventually { harness.phase(Self.apple)?.isPassed == true })
+        #expect(model.preferredEngine(pin: nil) == nil)
+    }
+
     @Test("pinned engine is honored after a failure") func pinnedEngineHonored() async {
         let harness = await ultraFailedV2Passed()
         defer { harness.cleanUp() }

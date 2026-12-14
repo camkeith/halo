@@ -65,10 +65,11 @@ enum ModelsPaneBuilder {
         let preferred = selfTests?.preferredEngine(pin: pin) ?? pin
         let routed = speech?.engine(for: settings.language, preferred: preferred)
         var around: String?
-        if pin == nil, let preferred, routed == preferred,
-            let skipped = speech?.engine(for: settings.language, preferred: nil), skipped != preferred
+        if pin == nil, let route = selfTests?.routeAround, routed == route.engine,
+            SpeechServiceStatus.canServe(
+                route.failed, language: settings.language, ultra: .ready, v2: .ready, appleLanguages: [])
         {
-            around = skipped.displayName
+            around = route.failed.displayName
         }
         let names = (speech?.appleLanguages ?? []).map { languageName($0, locale: locale) }.sorted()
         let input = ModelsSettingsInput(
