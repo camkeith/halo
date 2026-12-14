@@ -34,6 +34,11 @@ final class LibraryWindowModel {
         var openSettings: @MainActor (String?) -> Void = { _ in }
         var showDiagnostics: @MainActor () -> Void = {}
         var copyLastTranscript: @MainActor () -> Void = {}
+        /// The palette's Ask rows (add-ask D16).
+        var newAskChat: @MainActor () -> Void = {}
+        var quickAsk: @MainActor () -> Void = {}
+        var stopAllAskReplies: @MainActor () -> Void = {}
+        var askHalo: @MainActor (String) -> Void = { _ in }
         /// Showing Dictations by any path, the sidebar included (add-dictation-history D4: the one rule that clears
         /// the recovered flag).
         var dictationsShown: @MainActor () -> Void = {}
@@ -515,6 +520,10 @@ final class LibraryWindowModel {
                 case .openSettings: host.openSettings(nil)
                 case .diagnostics: host.showDiagnostics()
                 case .copyLastTranscript: host.copyLastTranscript()
+                case .newChat: host.newAskChat()
+                case .quickAsk: host.quickAsk()
+                case .stopAllReplies: host.stopAllAskReplies()
+                case .ask(let text): host.askHalo(text)
                 }
             },
             moveToTrash: { [weak self] ids in self?.moveToTrash(ids) },

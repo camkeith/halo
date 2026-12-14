@@ -99,6 +99,25 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     /// The recovered notice's count and the dictation its Open selects (D4).
     private var recovered: (count: Int, id: String)?
     private weak var askNotices: AskNotices?
+    /// The dial's Quick Ask control (add-ask D22): summons the panel; the chord shows only while registered.
+    private var quickAsk: QuickAskDial?
+
+    struct QuickAskDial {
+        var summon: @MainActor () -> Void
+        var chord: @MainActor () -> String?
+    }
+
+    /// Ask's working ring (add-ask D22): chats writing or waiting, and since when any were.
+    private var askActivity: [String: AskRunner.Activity] = [:]
+    private var askBusySince: Date?
+    private var ringTask: Task<Void, Never>?
+    private var ringPanel: IslandPanel?
+    private var ringHost: NSHostingView<AnyView>?
+    /// Opens Ask's chat list in the main window; the ring's click.
+    var openChats: (() -> Void)?
+    /// Whether the ring is drawn now (tests and the parity check read it).
+    private(set) var showsAskRing = false
+    static let askRingDelay: TimeInterval = 30
     private var shownAskNoticeID: UUID?
     /// The learning or Teach Halo notice on the island, and one asked for during a dictation, shown when the island
     /// is back at rest (add-personalization D17).
@@ -181,10 +200,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
     }
 
     /// Builds the three panels. Nothing is ordered front until the island is the surface and there is something to draw.
-    func start(askNotices: AskNotices? = nil) {
+    func start(askNotices: AskNotices? = nil, quickAsk: QuickAskDial? = nil) {
         guard !started else { return }
         started = true
         self.askNotices = askNotices
+        self.quickAsk = quickAsk
         let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 200, height: 40)
         canvas = makePanel(frame)
         sensor = makePanel(frame)
@@ -356,6 +376,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func hidePanels() {
         for panel in [canvas, sensor, body] { panel?.orderOut(nil) }
+        hideAskRing()
         removeMonitors()
         meterLink.pause()
         bodyVisible = false
@@ -503,6 +524,82 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         if bodyVisible { body?.orderFrontRegardless() } else { body?.orderOut(nil) }
         syncMonitors()
         if machine.capture == .listening || machine.capture == .warming { syncMeterLink() }
+        layoutAskRing(geometry, on: screen, reveal: reveal)
+    }
+
+    /// The runner's activity. The ring's 30 s clock starts when the first chat starts work and stops when none is left.
+    func setAskActivity(_ activity: [String: AskRunner.Activity], now: Date = Date()) {
+        askActivity = activity
+        ringTask?.cancel()
+        ringTask = nil
+        if activity.isEmpty {
+            askBusySince = nil
+        } else {
+            let since = askBusySince ?? now
+            askBusySince = since
+            let wait = since.addingTimeInterval(Self.askRingDelay).timeIntervalSince(now)
+            if wait > 0 {
+                ringTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(wait))
+                    guard !Task.isCancelled else { return }
+                    self?.refresh()
+                }
+            }
+        }
+        refresh()
+    }
+
+    /// The ring shows at rest only (closed island, no dictation, no notice) after 30 s of Ask work (D22).
+    static func showsAskRing(
+        busySince: Date?, now: Date, capture: IslandCapture, reveal: IslandReveal, dictationIdle: Bool
+    ) -> Bool {
+        guard let busySince, now.timeIntervalSince(busySince) >= askRingDelay else { return false }
+        return capture == .rest && reveal == .closed && dictationIdle
+    }
+
+    private func layoutAskRing(_ geometry: NotchGeometry, on screen: NSScreen, reveal: IslandReveal) {
+        guard
+            Self.showsAskRing(
+                busySince: askBusySince, now: Date(), capture: machine.capture, reveal: reveal,
+                dictationIdle: dictation.state == .idle)
+        else {
+            hideAskRing()
+            return
+        }
+        let writing = askActivity.values.contains { if case .writing = $0 { true } else { false } }
+        let ring = AskWorkingRing(
+            count: askActivity.count, writing: writing, reduceMotion: machine.reduceMotion,
+            onOpen: { [weak self] in self?.openChats?() })
+        let view = AnyView(
+            ring.padding(.horizontal, HaloTokens.Spacing.sm)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    UnevenRoundedRectangle(bottomTrailingRadius: HaloTokens.Radius.md)
+                        .fill(HaloTokens.Color.islandHull.color)))
+        if ringPanel == nil {
+            let panel = makePanel(.zero)
+            let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: .darkAqua)
+            panel.contentView = host
+            ringPanel = panel
+            ringHost = host
+        } else {
+            ringHost?.rootView = view
+        }
+        ringHost?.appearance = NSAppearance(
+            named: increaseContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+        let width = (ringHost?.fittingSize.width ?? 40).rounded(.up)
+        let height = geometry.h
+        ringPanel?.setFrame(
+            NSRect(x: geometry.housing.maxX, y: screen.frame.maxY - height, width: width, height: height),
+            display: false)
+        ringPanel?.orderFrontRegardless()
+        showsAskRing = true
+    }
+
+    private func hideAskRing() {
+        ringPanel?.orderOut(nil)
+        showsAskRing = false
     }
 
     private func canvasRect(screen: NSScreen) -> NSRect {
@@ -610,7 +707,8 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
             hasLastDictation: dictation.lastTranscript != nil, increaseContrast: increaseContrast,
             chord: Self.chord(settings.key), stateLabel: machine.accessibilityValue,
             accessibilityValue: machine.accessibilityValue, lastText: dictation.lastTranscript?.text ?? "",
-            hallmark: hallmarkText(), paused: machine.capture == .paused)
+            hallmark: hallmarkText(), paused: machine.capture == .paused, quickAskAvailable: quickAsk != nil,
+            quickAskChord: quickAsk?.chord())
     }
 
     private func hallmarkText() -> String {
@@ -932,6 +1030,7 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case "repaste": dictation.pasteLast()
         case "copy": dictation.copyLast()
         case "record": break
+        case "ask": quickAsk?.summon()
         case "mode": settings.keyBehavior = settings.keyBehavior == .hold ? .tap : .hold
         case "hide": dictation.setHideState(.hiddenUntilNextLaunch)
         case "pause": dictation.togglePause()

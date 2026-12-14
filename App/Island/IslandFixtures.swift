@@ -20,6 +20,44 @@
                     .background(
                         UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
                             .fill(HaloTokens.Color.islandHull.color)))
+            return window(host: host, size: size)
+        }
+
+        /// Ask's working ring on the closed island's trailing side (add-ask D22): the notch housing and the ring wing.
+        static func askRingWindow(count: Int, writing: Bool) -> NSWindow {
+            let housing = CGSize(width: 180, height: 32)
+            let ring = AskWorkingRing(count: count, writing: writing, reduceMotion: true)
+            let row = HStack(spacing: 0) {
+                Rectangle().fill(HaloTokens.Color.islandHull.color)
+                    .frame(width: housing.width, height: housing.height)
+                ring.padding(.horizontal, HaloTokens.Spacing.sm)
+                    .frame(height: housing.height)
+                    .background(
+                        UnevenRoundedRectangle(bottomTrailingRadius: HaloTokens.Radius.md)
+                            .fill(HaloTokens.Color.islandHull.color))
+            }
+            let size = CGSize(width: housing.width + 48, height: housing.height)
+            return window(host: NSHostingView(rootView: row.frame(width: size.width, height: size.height)), size: size)
+        }
+
+        /// The open dial at rest with Quick Ask's control and its chord.
+        static func dialWindow(quickAskChord: String?) -> NSWindow {
+            let model = DialModel(
+                lastText: "Ship the Ask build on Friday.", quickAskAvailable: true, quickAskChord: quickAskChord)
+            let body = IslandBodyView(content: .dial(model))
+            let size = CGSize(width: 420, height: 120)
+            let radius = HaloTokens.Island.bodyRadiusOpen
+            let host = NSHostingView(
+                rootView:
+                    body
+                    .frame(width: size.width, height: size.height)
+                    .background(
+                        UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+                            .fill(HaloTokens.Color.islandHull.color)))
+            return window(host: host, size: size)
+        }
+
+        private static func window(host: NSView, size: CGSize) -> NSWindow {
             host.appearance = NSAppearance(named: .darkAqua)
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: size.width + 80, height: size.height + 80),

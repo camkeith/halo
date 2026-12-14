@@ -24,6 +24,7 @@
             switch name {
             case "spin": SpinLoad()
             case "idle": IdleLoad(name: "control")
+            case LLMConditionLoad.askTwoStreams: LLMConditionLoad(condition: LLMConditionLoad.askTwoStreams)
             default: nil
             }
         }

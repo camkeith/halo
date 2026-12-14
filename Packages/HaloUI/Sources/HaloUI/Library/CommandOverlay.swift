@@ -11,10 +11,16 @@ public struct PaletteContext: Equatable, Sendable {
     public var copyLastTranscriptHint: String?
     /// True while the dictation controller holds a last transcript.
     public var hasLastTranscript: Bool
+    /// True while some Ask chat writes or waits, so Stop All can act (add-ask D16).
+    public var askWorking: Bool
+    /// The registered Quick Ask chord as text, or nil while it is not registered.
+    public var quickAskHint: String?
 
     public init(
         registry: LibrarySectionRegistry, section: LibrarySection, mode: LibraryViewMode,
-        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false, copyLastTranscriptHint: String? = nil
+        availableModes: [LibraryViewMode]? = nil, hasLastTranscript: Bool = false,
+        copyLastTranscriptHint: String? = nil,
+        askWorking: Bool = false, quickAskHint: String? = nil
     ) {
         self.registry = registry
         self.section = section
@@ -22,6 +28,8 @@ public struct PaletteContext: Equatable, Sendable {
         self.availableModes = availableModes ?? LibraryViewMode.modes(for: section)
         self.hasLastTranscript = hasLastTranscript
         self.copyLastTranscriptHint = copyLastTranscriptHint
+        self.askWorking = askWorking
+        self.quickAskHint = quickAskHint
     }
 }
 
@@ -40,6 +48,9 @@ public enum PaletteCommand: Hashable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    case newChat
+    case quickAsk
+    case stopAllReplies
 
     public var title: String {
         switch self {
@@ -54,6 +65,9 @@ public enum PaletteCommand: Hashable, Sendable {
         case .openSettings: "Open Settings"
         case .diagnostics: "Halo Diagnostics"
         case .copyLastTranscript: "Copy Last Transcript"
+        case .newChat: "New Chat"
+        case .quickAsk: "Quick Ask"
+        case .stopAllReplies: "Stop All"
         }
     }
 
@@ -66,7 +80,9 @@ public enum PaletteCommand: Hashable, Sendable {
         case .searchLibrary: LibraryShortcuts.searchLibrary.display
         case .openSettings: LibraryShortcuts.settings.display
         case .copyLastTranscript: context.copyLastTranscriptHint
-        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .diagnostics: nil
+        case .newChat: LibraryShortcuts.newAskChat.display
+        case .quickAsk: context.quickAskHint
+        case .showTrash, .newFolder, .previousPeriod, .nextPeriod, .today, .diagnostics, .stopAllReplies: nil
         }
     }
 
@@ -84,6 +100,10 @@ public enum PaletteCommand: Hashable, Sendable {
         }
         commands += [.openSettings, .diagnostics]
         if context.hasLastTranscript { commands.append(.copyLastTranscript) }
+        if registry.shipped.contains(.ask) {
+            commands += [.newChat, .quickAsk]
+            if context.askWorking { commands.append(.stopAllReplies) }
+        }
         return commands
     }
 }
@@ -97,6 +117,8 @@ public struct OverlayRow: Equatable, Sendable, Identifiable {
         case tag(String)
         /// Runs the full search with this text (the toolbar field gets it).
         case search(String)
+        /// Opens Ask with this text in the composer (add-ask D16), the palette's last row.
+        case ask(String)
     }
 
     public let target: Target
@@ -245,6 +267,12 @@ public struct CommandOverlayState: Sendable {
         }
         if mode == .palette && !query.isEmpty {
             rows.append(OverlayRow(target: .search(query), title: "Search for '\(query)'", secondary: nil, hint: nil))
+            if context.registry.shipped.contains(.ask) {
+                rows.append(
+                    OverlayRow(
+                        target: .ask(query), title: "Ask Halo \u{201C}\(query)\u{201D}", secondary: nil,
+                        hint: nil))
+            }
         }
         self.rows = rows
     }

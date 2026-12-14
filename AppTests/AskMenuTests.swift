@@ -22,8 +22,8 @@ import Testing
         let service = HeldReply(release: release)
         let app = AppDelegate()
         app.configureLibrary(
-            arguments: ["Halo", "-HaloQuickAskPreview"], service: service, tier: .essentials,
-            defaults: LibraryTestStore.defaults(), makeStore: { _ in fixture.store })
+            service: service, tier: .essentials,
+            defaults: LibraryTestStore.defaults(), makeStore: { fixture.store })
         await app.openStore()
         let runner = try #require(app.libraryModel.askRunner)
         let menu = withAppMenusKept { MainMenu.make(registry: app.libraryModel.state.registry) }
@@ -69,6 +69,37 @@ import Testing
         #expect(await service.requests == 1)
         #expect(app.libraryModel.state.destination == .section(.home))
         await reopened.close()
+    }
+
+    /// The palette's last row puts the words in a new chat's composer and focuses it; nothing is sent (add-ask D16).
+    @Test func paletteAskHaloRowFillsTheComposerWithoutSending() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let library = LibraryWindowModel(
+            store: fixture.store, registry: .shipping, defaults: LibraryTestStore.defaults())
+        await library.storeOpened()
+        library.state.select(.section(.dictations))
+        let session = AskSession(
+            store: fixture.store, runner: AskRunner(store: fixture.store, service: NoGeneration(), tier: .essentials))
+        let controller = MainWindowController(model: library, ask: session)
+        let window = controller.window
+        window.setFrameAutosaveName("")
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        var asked: [String] = []
+        library.host.askHalo = { asked.append($0) }
+        library.state.overlay = .palette
+        let command = library.state.run(.ask("What did I promise Dev?"))
+        #expect(command == .ask("What did I promise Dev?"))
+        library.makeActions().command(try #require(command))
+        #expect(asked == ["What did I promise Dev?"])
+
+        controller.askHalo("What did I promise Dev?")
+        #expect(library.state.destination == .section(.ask))
+        #expect(session.draft == "What did I promise Dev?")
+        try await waitForFocus(in: content) { window.firstResponder is AskComposerTextView }
+        #expect((window.firstResponder as? AskComposerTextView)?.string == "What did I promise Dev?")
+        #expect(try await fixture.store.recentConversations(limit: 10).isEmpty)
     }
 
     private func waitUntil(

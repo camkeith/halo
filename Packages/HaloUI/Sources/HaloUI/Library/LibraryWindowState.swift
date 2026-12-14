@@ -145,6 +145,11 @@ public enum LibraryAppCommand: Equatable, Sendable {
     case openSettings
     case diagnostics
     case copyLastTranscript
+    case newChat
+    case quickAsk
+    case stopAllReplies
+    /// Open Ask with these words in the composer.
+    case ask(String)
 }
 
 /// Everything the main window draws, as one value (design.md D1). The App's model owns it and passes a binding;
@@ -186,6 +191,8 @@ public struct LibraryWindowState: Equatable, Sendable {
     public var copied: Set<String>
     public var hasLastTranscript: Bool
     public var copyLastTranscriptHint: String?
+    /// The registered Quick Ask chord, for the palette's Quick Ask row (nil while not registered).
+    public var quickAskHint: String?
     public var sheet: LibrarySheet?
     public var alert: LibraryAlert?
     public var calendar: Calendar
@@ -585,7 +592,7 @@ public struct LibraryWindowState: Equatable, Sendable {
         PaletteContext(
             registry: registry, section: section, mode: mode, availableModes: availableModes,
             hasLastTranscript: hasLastTranscript,
-            copyLastTranscriptHint: copyLastTranscriptHint)
+            copyLastTranscriptHint: copyLastTranscriptHint, askWorking: askWorkingCount > 0, quickAskHint: quickAskHint)
     }
 
     /// Runs an overlay row's target. Window changes apply here; the App's part is returned. An item target pushes
@@ -606,6 +613,9 @@ public struct LibraryWindowState: Equatable, Sendable {
             case .openSettings: return .openSettings
             case .diagnostics: return .diagnostics
             case .copyLastTranscript: return .copyLastTranscript
+            case .newChat: return .newChat
+            case .quickAsk: return .quickAsk
+            case .stopAllReplies: return .stopAllReplies
             }
         case .item(let kind, let id):
             open(.item(kind, id))
@@ -616,6 +626,8 @@ public struct LibraryWindowState: Equatable, Sendable {
         case .search(let text):
             path = []
             lens.query = text
+        case .ask(let text):
+            return .ask(text)
         }
         return nil
     }

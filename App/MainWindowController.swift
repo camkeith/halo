@@ -98,6 +98,17 @@ final class MainWindowController: NSObject, NSWindowDelegate, NSMenuItemValidati
         ask != nil && model.state.registry.shipped.contains(.ask)
     }
 
+    /// The palette's last row, "Ask Halo "{query}"" (add-ask D16): a new chat on the landing with the words in the
+    /// composer and the field focused; Return sends them, so nothing is asked without the owner seeing it.
+    func askHalo(_ text: String) {
+        guard canAskAboutThis, let ask else { return }
+        if canNewAskChat { AskOwnerView.startNewChat(session: ask, library: model) }
+        model.state.select(.section(.ask))
+        model.state.lens.query = ""
+        ask.updateDraft(text)
+        ask.requestComposerFocus()
+    }
+
     @objc func newAskChat(_ sender: Any?) {
         guard canNewAskChat, let ask else { return }
         AskOwnerView.startNewChat(session: ask, library: model)
