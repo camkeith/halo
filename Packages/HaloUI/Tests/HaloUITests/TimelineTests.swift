@@ -68,10 +68,10 @@ import protocol SwiftUI.View
         #expect(days.map(\.header) == ["Today", "Yesterday", "Tuesday"])
         #expect(days.map(\.date) == ["Fri, Dec 4", "Thu, Dec 3", "Tue, Dec 1"])
         #expect(days[0].rows.map(\.title) == ["Send the pricing deck"])
-        #expect(days[0].rows[0].time == "06:30 AM")
+        #expect(days[0].rows[0].time == "6:30 AM")
         // One kind is visible, so no row repeats "Dictation"; a dictation with no facts has no second line.
         #expect(days[0].rows[0].detail == "")
-        #expect(days[0].rows[0].accessibilityLabel == "06:30 AM, Send the pricing deck, dictation")
+        #expect(days[0].rows[0].accessibilityLabel == "6:30 AM, Send the pricing deck, dictation")
     }
 
     /// A dictation row carries the facts the Dictations list shows; the kind leads only when kinds are mixed.
@@ -191,7 +191,7 @@ import protocol SwiftUI.View
         #expect(today.showsClear)
         let rows = state(.home, snapshot).list(lens: today, kinds: [.dictation], sort: ListSort(), calendar: losAngeles)
         #expect(rows.map(\.title) == ["Today one"])
-        #expect(rows[0].created == "12/04/2026 06:30 AM")
+        #expect(rows[0].created == "12/04/2026 6:30 AM")
         #expect(rows[0].kindTitle == "Dictation")
     }
 
@@ -286,10 +286,22 @@ import protocol SwiftUI.View
         let instant = LibraryTestSupport.local(us, 2026, 12, 4, 15, 42)
         let morning = LibraryTestSupport.local(us, 2026, 12, 4, 6, 41)
         let lastYear = LibraryTestSupport.local(us, 2025, 11, 27, 9, 0)
-        #expect(LibraryFormat.time(instant, calendar: us) == "03:42 PM")
-        #expect(LibraryFormat.time(morning, calendar: us) == "06:41 AM")
+        // The locale's own `jmm` pattern: a 12-hour hour is never padded; en_GB's 24-hour clock pads as it writes it.
+        #expect(LibraryFormat.time(instant, calendar: us) == "3:42 PM")
+        #expect(LibraryFormat.time(morning, calendar: us) == "6:41 AM")
         #expect(LibraryFormat.time(instant, calendar: gb) == "15:42")
         #expect(LibraryFormat.time(morning, calendar: gb) == "06:41")
+        // The Mac's 24-hour switch rides on the locale's hour cycle, either way round.
+        var us24 = Locale.Components(identifier: "en_US")
+        us24.hourCycle = .zeroToTwentyThree
+        var gb12 = Locale.Components(identifier: "en_GB")
+        gb12.hourCycle = .oneToTwelve
+        var usOn24 = us
+        usOn24.locale = Locale(components: us24)
+        var gbOn12 = gb
+        gbOn12.locale = Locale(components: gb12)
+        #expect(LibraryFormat.time(instant, calendar: usOn24) == "15:42")
+        #expect(LibraryFormat.time(morning, calendar: gbOn12) == "6:41 am")
         #expect(LibraryFormat.numericDate(instant, calendar: gb) == "04/12/2026")
         #expect(LibraryFormat.rowDate(instant, calendar: us, now: instant) == "Dec 4")
         #expect(LibraryFormat.rowDate(instant, calendar: gb, now: instant) == "4 Dec")

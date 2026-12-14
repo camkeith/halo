@@ -75,15 +75,13 @@ public struct DiagnosticsViewState: Sendable, Equatable {
 
     public static let sectionTitles = ["Permissions", "Keyboard", "Models and speech", "System"]
 
-    /// "Checked at 14:02:31", 24-hour, in the Mac's time zone.
-    public var checkedAtText: String {
-        let style = Date.VerbatimFormatStyle(
-            format:
-                "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
-            timeZone: .current,
-            calendar: Calendar(identifier: .gregorian)
-        )
-        return "Checked at \(checkedAt.formatted(style))"
+    /// "Checked at 2:02:31 PM" on a 12-hour Mac, "Checked at 14:02:31" on a 24-hour one: the Mac's hour cycle,
+    /// locale and time zone (template `jmmss`).
+    public var checkedAtText: String { checkedAtText(calendar: .autoupdatingCurrent) }
+
+    /// `checkedAtText` in `calendar`'s locale and time zone, so tests pin both.
+    public func checkedAtText(calendar: Calendar) -> String {
+        "Checked at " + LibraryFormat.clockTime(checkedAt, template: "jmmss", calendar: calendar)
     }
 
     public var copyReportTitle: String { "Copy Report" }
