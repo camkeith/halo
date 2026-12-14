@@ -41,6 +41,10 @@ Halo SHALL discard, through the library's existing discard path, every dictation
 - **WHEN** a dictation was inserted with the words "first note", the next dictation starts in an ordinary field, the focus moves to a password field, the user releases Fn and presses Esc while the words are still being transcribed
 - **THEN** the release target is still read, the session is refused as `notInserted(.secureField)` and discarded, no cleanup request is sent, the last outcome, the published settle and the notice say `notInserted(.secureField)` after the cancelled settle the Esc published, and the last transcript is still "first note" and is not marked cancelled
 
+#### Scenario: Esc while still listening
+- **WHEN** a dictation was inserted with the words "first note", a hands-free dictation starts in an ordinary field, the focus moves to a password field, and the user presses Esc before stopping it
+- **THEN** the focus is read at the Esc, history receives `discarded` for that session before the transcription ends and never `transcribed` or `untranscribed`, no cleanup request is sent, the last outcome and the notice say `notInserted(.secureField)` after the cancelled settle the Esc published, and the last transcript is still "first note" and is not marked cancelled
+
 #### Scenario: Transcription fails for a password field
 - **WHEN** a dictation starts in a password field, the key-down field read returns only after release (or after Esc), and transcription then fails
 - **THEN** history receives `discarded` and never `untranscribed`, so no audio is kept to transcribe later
@@ -145,6 +149,10 @@ Where an earlier change's requirement keeps or hands on the words of a dictation
 - **WHEN** a dictation's target at release is a password field
 - **THEN** history receives no transcribed text for it, only the discard, and no row with outcome `held` is written
 
+#### Scenario: Two settles for one session
+- **WHEN** Esc settles a dictation as cancelled and Halo then refuses it at a password field
+- **THEN** subscribers to `signals()` receive `settled` with `cancelled` and then `settled` with `notInserted(.secureField)` for the same session id; every other session gets exactly one `settled`
+
 #### Scenario: The notch dial after a refusal
 - **WHEN** a dictation was inserted with the words "first note", the next dictation is refused at a password field, and the user opens the notch dial
 - **THEN** the dial shows "first note" with its own time, Paste and Copy, and nothing of the refused dictation; with no earlier dictation it shows no words, no Paste and no Copy, and its meta row says "Not typed into a password field, not kept" for 120 s
@@ -152,3 +160,10 @@ Where an earlier change's requirement keeps or hands on the words of a dictation
 #### Scenario: Focus moves into a password field during cleanup
 - **WHEN** a toggle dictation started in Notes and the focus is in a password field when the target is read again after the model request
 - **THEN** the outcome is `notInserted(.secureField)`, not the focus-change outcome
+
+### Requirement: The context read never takes a whole selection
+The one context read at key-down SHALL read at most 1,500 UTF-16 units before and 500 after the caret for names and learning anchors, and at most 4,000 before and 4,000 after it for learning from the same field. When text is selected, both limits SHALL count from the start of the selection.
+
+#### Scenario: A whole document is selected
+- **WHEN** a dictation starts over a selection of 100,000 characters with Use names on screen and Learn from my corrections on
+- **THEN** the read asks for at most 500 and 4,000 units from the selection's start, never for the whole selection

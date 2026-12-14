@@ -117,3 +117,12 @@ Root for this section: `/Users/cameronkeith/.paradev/projects/halo-worktrees/w1-
 - [ ] 10.5 (owner acceptance) Optional real-app check: dictate into a real password field, both with the field focused at key-down and with focus moved into it before release; confirm nothing is typed, no Dictations row appears, Paste Last pastes the previous dictation, and the notice says "and not kept".
 - [x] 10.6 Render `floating-bar-secure-field` and `notch-notice-d9` (`make snapshots ONLY=floating-bar-secure-field,notch-notice-d9` through `halo-slot.sh gui`) and review all four PNGs: the whole sentence, no action, no gold.
   2026-12-14: rendered on 07c74ff9 (`snapshot done`, the bar `key=true`, the notch `key=panel`). The bar shows the mark with the info badge and the sentence on two lines; the notch shows it on one line with only Close. Light and dark both read whole, with no gold. The full registry was not run again.
+
+## 11. Independent review fixes (2026-12-14)
+
+- [x] 11.1 Merge `origin/develop` (26ea7d90, #182), with no conflict. Verify: `git merge-base --is-ancestor origin/develop HEAD` exits 0.
+- [x] 11.2 Esc while listening (D15): `passwordFieldCheck` shared by `finish` and `cancelKeepingTranscript`; the refusal is published after the cancelled settle. Add `anEscWhileListeningAtAPasswordFieldKeepsNothing` (a transcription that succeeds and one that fails). Verify: `swift test --package-path Packages/HaloPlatform --filter DictationControllerTests` passes; with the old sources the test fails with the secret words in the last transcript.
+- [x] 11.3 Name the two-settle exception in `signals()`, `DictationSignal`, `DictationGuard`, `Packages/HaloPlatform/CLAUDE.md`, design Supersedes 6 and the spec.
+- [x] 11.4 Record the paused session case as accepted (R7).
+- [x] 11.5 Issue #196 (D16): the context read's limits count from the selection's start. Add `aLongSelectionIsReadToTheSameLimits`. Verify: `swift test --package-path Packages/HaloPlatform --filter ContextReadWalkerTests` passes; with the old sources the test fails, reading 100,000 units.
+  2026-12-14: 11.2 and 11.5 run with `DictationMachineTests` and `DictationHistorySinkTests`: 155 tests pass.

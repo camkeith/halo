@@ -148,6 +148,20 @@ This replaces D5's island parts and D11's island entry, whose code (`NoticeKind`
 - **Snapshots.** `floating-bar-secure-field` stays; `island-notice-secure-field` becomes `notch-notice-d9`.
 - The synthesis row is 22b, because `improve-notch-island` took 22a.
 
+### D15. An Esc while listening reads the focus too (review of 2026-12-14)
+
+`cancelKeepingTranscript` tested only the key-down read. A dictation that started in an ordinary field, moved into a password field and ended with Esc before release or stop was cleaned, kept in history and offered by Paste Last, while the same Esc a moment after release was refused. `passwordFieldCheck` is now the one check (the D7 task, moved out of `finish`): it awaits the key-down read, reads the focus and discards the journal at once when either is a password field. `cancelKeepingTranscript` starts it at the Esc, unless the session is already delivering, whose own check covers it.
+
+When it finds a password field, the refusal is published after the Esc's `cancelled` settle, as D1 does for a late Esc: `lastOutcome`, the signal, the state and the notice become `notInserted(.secureField)`. Without that the notch dial would read the `cancelled` outcome against the previous dictation and call it deleted, and the user would not learn why Paste Last has nothing new. The done line was already logged at the Esc, with `outcome=cancelled`; no second line is logged. The speech session still finishes in the background and its words are dropped (D7). The focus is read once, at the Esc: where it goes afterwards says nothing about words already spoken.
+
+Two settles for one session is an exception to add-dictation D10. `DictationGuard` ignores a settle for a session that is not open, and the notch link and the Any app step show the latest outcome, so the second replaces the first. The contract comments (`signals()`, `DictationSignal`, `DictationGuard`, `Packages/HaloPlatform/CLAUDE.md`) now name it. `DictationMachine` itself still settles each session once.
+
+### D16. The selection follows the context read's limits (issue #196)
+
+`ContextReadWalker` read from `selection.lowerBound - before` to `selection.upperBound + after`, so a selected document was read whole, against the Privacy Policy's "up to about 2,000 characters around your cursor". Both limits now count from the selection's start: at most 1,500 units before it and 500 after it for `around`, 4,000 and 4,000 for `fieldRegion`. With no selection nothing changes. Text after a selection is read only while it fits the second limit.
+
+Alternative rejected: skipping the middle of a long selection with two range reads. It costs a second AX message in a 60 ms budget for text the dictation is about to replace.
+
 ## Conflicts resolved
 
 - **C1.** Synthesis 2.8 item 9 says text that was not typed stays in History and is pasteable. Resolution: the lead's 2026-12-07 security fix wins for secure-field refusals only; every other `notInserted` reason keeps the item 9 behaviour.
@@ -165,6 +179,7 @@ The synthesis is the source of truth (CLAUDE.md section 1), so `tasks.md` 6.0 am
 4. add-dictation-cleanup, `dictation-cleanup`, scenario "Focus moves during cleanup": a toggle or hands-free dictation follows the focus-change rule. Exception: when the target read again after the model request is a password field, it is refused as `secureField` (D1).
 
 5. improve-notch-island, `notch-presentation`, "Words that must not show", scenario "Password field": the short dial with no words and no Paste after a refusal. It applies only when no earlier dictation exists; otherwise the dial keeps the previous dictation (D4, D14).
+6. add-dictation, `dictation-session`, the `signals()` requirement: exactly one `settled` per session. Exception: a dictation cancelled with Esc and then refused at a password field settles as `cancelled` and then as `notInserted(.secureField)` (D1, D15).
 
 ## Dependency pins
 
@@ -184,9 +199,10 @@ None added, changed or removed. This change uses only code already in the reposi
 
 - **R1. The cleanup model sees the words when the field turns secure during a model request.** Only on the `fresh` re-read path. Mitigation: the request is in-memory in `HaloSpeech.xpc` and never logged or stored (add-dictation-cleanup D12); after the refusal nothing is kept. Stated in design and docs, not hidden.
 - **R2. A crash or Quit between key release and the discard's commit.** The window is one AX read at release (at most the system-wide 0.25 s timeout, after a key-down read still in flight) plus one store transaction. Before the second code review the check ran only in `deliver`, so the window lasted until any earlier delivery and this session's transcription had finished; the release-time `releaseCheck` (D7) closes that. A field that turns secure only after release is refused later by `deliver`'s own reads, so for that case the window still lasts until transcription ends. The app has no termination handler, so a normal Quit in the window counts as a crash here. The `recording` row survives and recovery keeps it. Mitigation: D7 analysis (the key-down case is covered by the one-second frame rule); documented in the Privacy Policy. A durable mark would not shrink it.
-- **R3. A field that turns secure after the last target read** (no re-read before the paste). Unchanged insertion behaviour; out of scope (D1 alternative). A held or cancelled session is read once at release for the check and kept when that read is ordinary; a field that turns secure after it is not seen.
+- **R3. A field that turns secure after the last target read** (no re-read before the paste). Unchanged insertion behaviour; out of scope (D1 alternative). A held or cancelled session is read once at release (or at the Esc) for the check and kept when that read is ordinary; a field that turns secure after it is not seen.
 - **R4. Hands-free behaviour change (D2)** may surprise a user who moved focus to a password field on purpose and expected Paste Last. Mitigation: the notice says the words were not kept, so the user knows to dictate again.
 - **R6. A password field Halo cannot read.** Under typing not granted, or Chosen apps only with an app that is not chosen, `InsertionTarget.capture(readFocus: false)` returns an unreadable focus, so `isSecure` is false and no D1 check can fire; `InsertionPlanner` routes such a dictation to the clipboard (`typingOff`, `appNotAllowed`), and it is kept in Dictations and for Paste Last like any other copied dictation. Secure Event Input (`IsSecureEventInputEnabled`) needs no AX trust but is system-wide and is held by apps for reasons other than a focused password field (a terminal's Secure Keyboard Entry, for example), so it would refuse ordinary dictations; it stays out of scope with the insertion-layer refusal (proposal). Mitigation: the Privacy Policy, README.md and the synthesis promise the refusal only where Halo can see the field and say what happens otherwise (second code review, 2026-12-07).
+- **R7. A paused dictation is judged by the focus when it ends (accepted).** A paused session that is held (the 30 minute expiry, or the Mac going to sleep) or cancelled with Esc while a password field has focus is refused and discarded, although its words were all spoken before the pause, perhaps into an ordinary field. D2's confirmed rule covers it: a password field at the end wins, and the private side is the default when Halo cannot tell. Judging it by the focus at the pause would need one more read at each pause and an exception in all of `deliver`'s checks. The notice says the words were not kept. Whether the lock screen's own password field can be read as the focus when a pause expires was not tested.
 - **R5. The island notice is wider than the others.** Mitigation: measured need with a lower-bound test, the live body sized by `BodyWidth.noticeBody` (D5), and a snapshot rendered through the same function.
 
 ## Open questions
@@ -231,3 +247,10 @@ Second code review (2026-12-07), fixed on this branch:
 - Push-to-talk's second model request had no password field check after it: one more target read after it (D1 "Second model request").
 - D2's gate: still open. Recording the lead's decision is the lead's step; nothing on this branch records a confirmation.
 - Nits fixed: a secure key-down read during a hands-free pause now ends the session (`DictationMachine` no longer ignores it while paused; test `secureFieldWhilePausedCancels`); the island notice's long-title fallback uses `BodyWidth.noticeBody(kind:)`, never less than the kind's need; tasks.md's extra blank line; the CLAUDE.md status line on where the post-model re-read sits; D12 and task 5.1 now quote the shipped sentence; task 1.1's call-site count noted.
+
+Independent review (2026-12-14), each finding checked against the code:
+
+- Esc while listening kept a password field's words: confirmed (the new test fails on the old code) and fixed (D15).
+- Two settled signals where the contract says one: confirmed; the contract statements and the Supersedes list name the exception (D15).
+- A held, paused session is judged by the focus when it ends: confirmed; recorded as accepted under D2's confirmed rule (R7).
+- Issue #196, no cap on selected text in the context read: confirmed and fixed (D16).
