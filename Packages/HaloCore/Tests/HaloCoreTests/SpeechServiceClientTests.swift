@@ -324,11 +324,13 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         // A later round trip on the replacement is delivered after its one-way restart messages.
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         let events = responder.record.withLock { $0.events }
-        // An interruption that arrives first may also restart the loads on the old connection; duplicates are
-        // harmless, but the replacement must restart them before the next call.
+        // XPC's own interruption of the old connection can also restart the loads there, and those duplicates can
+        // arrive at any point. The replacement's restart must arrive before the call made on it.
         let afterExit = try #require(events.lastIndex(of: "finish")).advanced(by: 1)
-        #expect(Array(events[afterExit...].suffix(3)) == ["prepare", "boost:true", "begin"])
-        #expect(events.count - afterExit >= 3)
+        let nextCall = try #require(events.lastIndex(of: "begin"))
+        #expect(nextCall > afterExit)
+        let beforeNextCall = events[afterExit..<nextCall]
+        #expect(beforeNextCall.contains("prepare") && beforeNextCall.contains("boost:true"))
         withExtendedLifetime(delegate) {}
     }
 }
