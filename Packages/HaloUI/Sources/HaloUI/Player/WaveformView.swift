@@ -352,7 +352,8 @@ import QuartzCore
         hideHover()
     }
 
-    func showHover(at point: CGPoint) {
+    /// The hover line and read-out at `point` (the pointer's position; public for the Debug snapshot fixtures).
+    public func showHover(at point: CGPoint) {
         let hovered = segment(at: point)
         if hovered != hoveredSegment {
             hoveredSegment = hovered

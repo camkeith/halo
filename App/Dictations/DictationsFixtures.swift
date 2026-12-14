@@ -20,7 +20,7 @@
             case replacements, changes, replacementPopover, clipboardMissing, correct, learned, corrected
             /// The transcript player (add-transcript-player D17).
             case playerIdle, playerLoading, playerPaused, playerShort, playerLong, playerTriple, playerSpeed
-            case playerChapters, playerSticky
+            case playerChapters, playerSticky, playerUntimed, playerContrast, playerHover, playerJump
         }
 
         /// The window around `sample`; List draws the library's table of the same dictations.
@@ -30,10 +30,29 @@
             var actions = DictationsActions()
             let source = PlayerFixtureSource.source(for: sample)
             actions.playbackSource = { source }
+            // Each window is captured before the next is made, so the override holds for this sample only.
+            PlayerMotion.contrastOverride = sample == .playerContrast ? true : nil
             let window = LibraryFixtures.window(
                 state, ownerView: LibraryOwnerViews.fixed(Self.state(sample), actions: actions))
             switch sample {
-            case .playerSpeed: openDetail(window) { $0.playerView.speedChip.openPopover() }
+            case .playerSpeed, .playerContrast: openDetail(window) { $0.playerView.speedChip.openPopover() }
+            case .playerHover:
+                openDetail(window) { detail in
+                    // Over the second chapter, so the read-out shows its title and range.
+                    let waveform = detail.playerView.waveform
+                    waveform.showHover(at: CGPoint(x: waveform.bounds.width * 0.48, y: waveform.bounds.midY))
+                }
+            case .playerJump:
+                openDetail(window) { detail in
+                    // A user scroll while playing turns following off and shows Jump to Playing (D12).
+                    guard
+                        let scroll = CGEvent(
+                            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 400, wheel2: 0,
+                            wheel3: 0),
+                        let event = NSEvent(cgEvent: scroll)
+                    else { return }
+                    detail.scrollWheel(with: event)
+                }
             case .playerSticky:
                 openDetail(window) { detail in
                     detail.contentView.scroll(to: NSPoint(x: 0, y: 260))
@@ -89,7 +108,8 @@
             case .detail, .detailCleaned, .playing, .recovered, .untranscribed, .audioExpired, .audioUnreadable,
                 .retrying, .retryFailed, .replacements, .changes, .replacementPopover, .clipboardMissing, .correct,
                 .learned, .corrected, .playerIdle, .playerLoading, .playerPaused, .playerShort, .playerLong,
-                .playerTriple, .playerSpeed, .playerChapters, .playerSticky:
+                .playerTriple, .playerSpeed, .playerChapters, .playerSticky, .playerUntimed, .playerContrast,
+                .playerHover, .playerJump:
                 if let id = state.detail?.id { window.path = [.item(.dictation, id)] }
             case .empty, .historyOff, .historyOffRecovered, .list, .searchResults, .noMatches: break
             }
@@ -189,7 +209,7 @@
                 build(selection: notes.id) { $0.player = player(notes, engaged: true, duration: 2_700) }
             case .playerTriple:
                 build(selection: mail.id) { $0.player = player(mail, isPlaying: true, engaged: true, notch: 7) }
-            case .playerChapters:
+            case .playerChapters, .playerHover:
                 build(selection: mail.id) { input in
                     var state = player(mail, engaged: true)
                     state.segments = [
@@ -199,6 +219,18 @@
                     ]
                     state.marks = [PlayerMark(time: 24, kind: .actionItem), PlayerMark(time: 34, kind: .decision)]
                     input.player = state
+                }
+            case .playerUntimed:
+                build(selection: mail.id) { input in
+                    var state = player(mail)
+                    state.timed = false
+                    input.player = state
+                }
+            case .playerContrast:
+                build(selection: mail.id) { $0.player = player(mail, engaged: true, notch: 5) }
+            case .playerJump:
+                build(selection: notes.id) {
+                    $0.player = player(notes, isPlaying: true, engaged: true, duration: 2_700)
                 }
             case .recovered: build(selection: recoveredItem.id)
             case .untranscribed: build(selection: untranscribed.id)
@@ -491,9 +523,9 @@
             if let source = sources[key] { return source }
             let position: Double =
                 switch sample {
-                case .playerIdle, .playerLoading: 0
+                case .playerIdle, .playerLoading, .playerUntimed: 0
                 case .playerShort: 1.6
-                case .playerLong, .playerSticky: 1_210
+                case .playerLong, .playerSticky, .playerJump: 1_210
                 default: 14.2
                 }
             let source = PlayerFixtureSource(text: detail.shownText, duration: player.duration, position: position)
