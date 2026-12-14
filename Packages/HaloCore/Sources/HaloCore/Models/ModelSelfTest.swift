@@ -67,6 +67,10 @@ public enum ModelSelfTestFailure: String, Codable, Sendable, Equatable, CaseIter
     case sessionFailed
     case cleanupFailed
     case connection
+
+    /// Whether the failure says something lasting about the model. A lost connection or a load that outlasted the wait
+    /// does not (D6): it is not stored, and the next launch checks again.
+    public var isLasting: Bool { self != .connection && self != .loadTimedOut }
 }
 
 /// One model's stored self-test result: codes and numbers only, never a transcript, output or audio.

@@ -192,6 +192,25 @@ With the engine choice on Automatic, when the engine the routing table uses for 
 - **WHEN** Ultra's Check Again passes after the route-around
 - **THEN** the next dictation's preferred engine is nil (Automatic routes to Ultra) and the engine choice setting was never changed
 
+### Requirement: Other languages route around Ultra to Apple Speech
+When Ultra's latest check failed and the dictation language is one Ultra serves other than English, dictation and Try it SHALL prefer Apple Speech, unchecked, if it has that language and has not failed its own check. The failed row and the Settings engine line SHALL then name Apple Speech. After `loadTimedOut` or `connection` this SHALL hold only while the service's routing table does not answer Ultra.
+
+#### Scenario: German with Ultra failed to load
+- **WHEN** the dictation language is German, Ultra's load failed, and Apple Speech has German but no English
+- **THEN** Try it is ready, records with Apple Speech as the preferred engine, and Ultra's row reads "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Apple Speech" with no time
+
+#### Scenario: German with a passed v2
+- **WHEN** the dictation language is German, Ultra's check failed, Parakeet TDT v2 passed, and Apple Speech has German
+- **THEN** the preferred engine is Apple Speech and no text says dictation uses Parakeet TDT v2
+
+#### Scenario: A slow load ends
+- **WHEN** the dictation language is German, Ultra's load outlasted the wait, and a later status read reports Ultra ready
+- **THEN** the next dictation's preferred engine is nil (Automatic routes to Ultra)
+
+#### Scenario: Only Ultra serves the language
+- **WHEN** the dictation language is Polish, Ultra's check failed, and Apple Speech does not have Polish
+- **THEN** Try it shows Ultra's failed state with Check Again and no fallback button
+
 ### Requirement: A pinned engine is honored
 An engine the user chose in Settings › Models SHALL be used even when its check failed, and its row SHALL say that dictation still uses it because it is chosen in Settings.
 
@@ -200,7 +219,7 @@ An engine the user chose in Settings › Models SHALL be used even when its chec
 - **THEN** the dictation session's preferred engine is Parakeet Ultra and the row says dictation still uses it
 
 ### Requirement: Speech fallback button
-When a speech model's check failed and no later engine has passed, Halo SHALL offer "Use Parakeet TDT v2" if v2 is installed and not yet checked, else "Use Apple Speech" if Apple's English is installed and has not failed, else no fallback. Choosing it SHALL check that engine first; on a pass the route-around SHALL use it.
+When the dictation language is English, a speech model's check failed and no later engine has passed, Halo SHALL offer "Use Parakeet TDT v2" if v2 is installed and not yet checked, else "Use Apple Speech" if Apple's English is installed and has not failed, else no fallback. Choosing it SHALL check that engine first; on a pass the route-around SHALL use it.
 
 #### Scenario: Fallback to Apple Speech
 - **WHEN** Ultra failed, v2 is installed and failed, Apple has English, and the user presses "Use Apple Speech"
@@ -236,11 +255,15 @@ Try it SHALL route to the pin or the route-around engine when set, else to Parak
 - **THEN** Try it waits, and becomes ready once a later read reports Ultra ready, without leaving the step
 
 ### Requirement: A failed cleanup check keeps dictation on the rules
-While S1-mini's latest check is failed, the app's `DictationCleaner` SHALL answer `modelNotReady` without an XPC call, so dictation, Try it and history's Retry use the rules.
+While S1-mini's latest check ended in a lasting failure (one that is stored: not `connection` or `loadTimedOut`), the app's `DictationCleaner` SHALL answer `modelNotReady` without an XPC call, so dictation, Try it and history's Retry use the rules.
 
 #### Scenario: Dictation after a failed cleanup check
 - **WHEN** S1-mini's check failed and the user dictates 12 English words with cleanup on
 - **THEN** no cleanup request reaches the service and the dictation's cleanup reason is `modelNotReady`
+
+#### Scenario: A failure that says nothing lasting
+- **WHEN** the speech service stopped during S1-mini's check, or its load outlasted the 180 s wait
+- **THEN** cleanup requests still reach the service, so dictation is cleaned by S1-mini as soon as the service has it ready
 
 ### Requirement: Attention after onboarding
 After onboarding is complete, a check of a selected model that ends in a stored failure SHALL show one in-app toast with a Settings action that opens Settings › Models; Halo SHALL NOT notify through a status menu row. The failed check SHALL also keep the status item's "Halo Needs Attention" item as the lasting state.

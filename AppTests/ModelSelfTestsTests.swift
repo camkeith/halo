@@ -203,6 +203,7 @@ import Testing
         let suiteName = "ModelSelfTestsTests.\(UUID().uuidString)"
         let defaults: UserDefaults
         var pin: SpeechEngineID?
+        var language = DictationLanguage.en
         /// 4.375 s at 16 kHz: five appends.
         var sample: Result<[Float], SelfTestSampleError> = .success([Float](repeating: 0.1, count: 70_000))
         private(set) var model: ModelSelfTests!
@@ -228,7 +229,7 @@ import Testing
             let model = ModelSelfTests(
                 installs: installs, service: service.service, store: makeStore(osBuild: osBuild),
                 quiet: quietGate ?? quiet.gate,
-                tryIt: tryIt.gate, speechPin: { [unowned self] in pin },
+                tryIt: tryIt.gate, speechPin: { [unowned self] in pin }, language: { [unowned self] in language },
                 makeSample: { [unowned self] in try sample.get() }, clock: clock)
             model.onFailure = { [unowned self] in reportedFailures.append($0) }
             self.model = model
@@ -348,7 +349,7 @@ import Testing
                 prepare: { throw CancellationError() }, status: failing.status, begin: failing.begin,
                 append: failing.append, finish: failing.finish, cancel: failing.cancel, cleanup: failing.cleanup),
             store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
-            makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
+            language: { .en }, makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
         model.start()
         #expect(await eventually { model.checks[Self.ultra] == .failed(.connection) })
         #expect(harness.makeStore().records[Self.ultra] == nil)
@@ -369,7 +370,7 @@ import Testing
                 finish: { _ in throw SpeechServiceError.sessionNotFound }, cancel: failing.cancel,
                 cleanup: failing.cleanup),
             store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
-            makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
+            language: { .en }, makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
         var failures: [String] = []
         model.onFailure = { failures.append($0) }
         model.start()
@@ -821,6 +822,35 @@ import Testing
         #expect(!model.cleanupModelAllowed())
     }
 
+    /// The load outlasted the wait, which says nothing lasting about S1-mini: the model may answer once it is in.
+    @Test("a cleanup load that timed out keeps the gate open") func cleanupLoadTimeoutKeepsTheGate() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update { $0.status.cleanup = .loading }
+        let model = harness.start()
+        #expect(await eventually { harness.clock.sleepers > 0 })
+        harness.clock.advance(by: .seconds(180))
+        #expect(await eventually { harness.phase(Self.s1) == .failed(.loadTimedOut) })
+        #expect(model.cleanupModelAllowed())
+    }
+
+    /// The service stopped during the check: the next dictation reaches the model in the restarted service.
+    @Test("a lost connection keeps the cleanup gate open") func cleanupConnectionLossKeepsTheGate() async {
+        let harness = Harness(readiness: [Self.s1: Self.installed])
+        defer { harness.cleanUp() }
+        let failing = harness.service.service
+        let model = ModelSelfTests(
+            installs: harness.installs,
+            service: SelfTestService(
+                prepare: failing.prepare, status: failing.status, begin: failing.begin, append: failing.append,
+                finish: failing.finish, cancel: failing.cancel, cleanup: { _ in throw CancellationError() }),
+            store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
+            language: { .en }, makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
+        model.start()
+        #expect(await eventually { model.checks[Self.s1] == .failed(.connection) })
+        #expect(model.cleanupModelAllowed())
+    }
+
     @Test("check again after a cleanup failure reaches the model") func checkAgainReachesTheModel() async {
         let harness = Harness(readiness: [Self.s1: Self.installed])
         defer { harness.cleanUp() }
@@ -927,6 +957,61 @@ import Testing
             })
         model.useFallback(for: Self.v2)
         #expect(await eventually { harness.phase(Self.apple)?.isPassed == true })
+        #expect(model.preferredEngine(pin: nil) == nil)
+    }
+
+    /// Parakeet TDT v2 and the Apple Speech check speak English only, so another language routes to Apple Speech when
+    /// it has that language, and the row says so instead of naming v2.
+    @Test("another language routes to Apple Speech when ultra failed", arguments: [true, false])
+    func anotherLanguageRoutesToAppleSpeech(loadFailed: Bool) async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.service.update {
+            if loadFailed {
+                $0.status.engines[.ultra] = .failed(description: "load")
+            } else {
+                $0.transcripts[.ultra] = "nothing like the expected words"
+            }
+            $0.status.appleLanguages = [.en, .de]
+        }
+        let model = harness.start()
+        #expect(
+            await eventually {
+                harness.phase(Self.ultra)?.isFailed == true && harness.phase(Self.v2)?.isPassed == true
+            })
+        #expect(model.preferredEngine(pin: nil) == .parakeetV2)
+        harness.language = .de
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        #expect(model.preferredEngine(pin: .parakeetV2) == .appleSpeech)
+        #expect(model.preferredEngine(pin: .ultra) == .ultra)
+        #expect(model.route(for: Self.ultra, pin: nil) == .routed(engine: .appleSpeech, seconds: nil))
+        // Polish only Parakeet Ultra serves here: no route, and no fallback button that could not help.
+        harness.language = .pl
+        #expect(model.preferredEngine(pin: nil) == nil)
+        #expect(model.route(for: Self.ultra, pin: nil) == .none)
+        #expect(model.fallback(for: Self.ultra) == nil)
+        // Ultra never served Japanese, so its failure is not why Japanese uses Apple Speech.
+        harness.service.update { $0.status.appleLanguages = [.ja] }
+        await model.readStatus()
+        harness.language = .ja
+        #expect(model.preferredEngine(pin: nil) == nil)
+    }
+
+    /// A load that outlasted the wait says nothing lasting: another language uses Apple Speech only until Ultra is in.
+    @Test("another language returns to ultra once a slow load ends") func anotherLanguageAfterASlowLoad() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.language = .de
+        harness.service.update {
+            $0.status = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.de])
+        }
+        let model = harness.start()
+        #expect(await eventually { harness.clock.sleepers > 0 })
+        harness.clock.advance(by: .seconds(180))
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadTimedOut) })
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        harness.service.update { $0.status.engines[.ultra] = .ready }
+        await model.readStatus()
         #expect(model.preferredEngine(pin: nil) == nil)
     }
 

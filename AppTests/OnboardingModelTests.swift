@@ -417,7 +417,7 @@ import Testing
             selfTests = ModelSelfTests(
                 installs: installer, service: Self.selfTestService(prepare: prepare, transcript: transcript),
                 store: store, quiet: .alwaysOpen(),
-                speechPin: { pinSettings.speechPin }, makeSample: makeSample,
+                speechPin: { pinSettings.speechPin }, language: { pinSettings.language }, makeSample: makeSample,
                 clock: testClock.map { $0 as any Clock<Duration> } ?? ContinuousClock())
             model = OnboardingModel(
                 progress: progress, monitor: monitor, effects: recorder.effects, guide: recorder.guide,
@@ -1597,6 +1597,39 @@ import Testing
         #expect(await eventually { harness.speech.requests.count == 1 })
         #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
         harness.model.actions.cancelRecording()
+    }
+
+    /// A German Mac whose Parakeet Ultra fails to load, with no English in Apple Speech or with a passed Parakeet TDT
+    /// v2 that cannot take German: dictation goes through Apple Speech, so Try it records with it at once.
+    @Test("try it in German uses Apple Speech when ultra failed to load", arguments: [false, true])
+    func tryItInGermanAfterAnUltraLoadFailure(withV2: Bool) async {
+        let harness = Harness(
+            step: .tryIt,
+            readiness: withV2
+                ? [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel]
+                : [Self.ultraID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .failed(description: "load"), .parakeetV2: withV2 ? .ready : .notInstalled],
+                    appleLanguages: withV2 ? [.en, .de] : [.de])
+            },
+            configureDictation: { _, settings in settings.language = .de })
+        defer { harness.cleanUp() }
+        #expect(await eventually { harness.selfTests.checks[Self.ultraID] == .failed(.loadFailed) })
+        if withV2 { #expect(await eventually { harness.selfTests.checks[Self.v2ID]?.isPassed == true }) }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+        harness.model.actions.toggleRecording()
+        #expect(await eventually { harness.speech.requests.count == 1 })
+        #expect(harness.speech.requests.first?.language == .de)
+        #expect(harness.speech.requests.first?.preferredEngine == .appleSpeech)
+        harness.model.actions.cancelRecording()
+        let row = harness.model.state.ledger.first { $0.id == Self.ultraID }
+        guard case .checkFailed(let message, nil, nil)? = row?.phase else {
+            Issue.record("Ultra's row is not a failed check: \(String(describing: row?.phase))")
+            return
+        }
+        #expect(message == "Parakeet Ultra didn't pass its check on this Mac, so dictation uses Apple\u{00A0}Speech")
+        #expect(harness.model.state.completion.contains { $0.value == "Uses Apple Speech" })
     }
 
     /// A relaunch into Try it with the check stored as passed: the first status read finds Parakeet Ultra still

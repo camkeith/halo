@@ -187,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             installs: coordinator, service: .live(speech), store: ModelSelfTestStore(defaults: .standard),
             quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
             speechPin: { [settings = wiring.settings] in settings.speechPin },
-            cleanupGate: cleanupGate)
+            language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
         selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
         selfTests.onStatus = { [weak self] status in self?.recordSpeechStatus(status) }
         self.selfTests = selfTests

@@ -39,7 +39,7 @@
             let speech = SpeechServiceClient.embedded()
             let checks = ModelSelfTests(
                 installs: coordinator, service: .live(speech), store: .inMemory(), quiet: .alwaysOpen(),
-                speechPin: { nil })
+                speechPin: { nil }, language: { .en })
             checks.start()
             // Lines are written as checks finish, so their order is the D6 run order.
             var pending = installed
