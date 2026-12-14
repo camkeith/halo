@@ -60,6 +60,8 @@ extension ResourceCoordinator: SelfTestInstalls {}
 /// The speech service as a check uses it (D2, D4, D5): `finish` ends a `.selfTest` session, and `cleanup` is the
 /// client's call itself, never the app's gated `DictationCleaner` (D10), so Check Again can reach the model.
 struct SelfTestService: Sendable {
+    /// Holds every answer of `prepare` and `status`, and every other status the app reads.
+    var latest: LatestSpeechStatus
     var prepare: @Sendable () async throws -> SpeechServiceStatus
     var status: @Sendable () async throws -> SpeechServiceStatus
     var begin: @Sendable (SpeechSessionRequest) async throws -> SpeechEngineID
@@ -70,6 +72,7 @@ struct SelfTestService: Sendable {
 
     static func live(_ client: SpeechServiceClient) -> SelfTestService {
         SelfTestService(
+            latest: client.latest,
             prepare: { try await client.prepare() },
             status: { try await client.status() },
             begin: { try await client.beginSession($0) },
@@ -87,12 +90,12 @@ struct SelfTestService: Sendable {
 @MainActor @Observable final class ModelSelfTests {
     /// The latest check of each model, keyed by model id (and `apple-speech-en` for the Apple Speech fallback).
     private(set) var checks: [String: ModelCheckPhase] = [:]
-    /// The speech service's latest status from a `prepare()` or the poll; nil until one answers.
-    private(set) var speechStatus: SpeechServiceStatus? {
-        didSet { if let speechStatus { onStatus(speechStatus) } }
-    }
-    /// Called with every status the checks read, so the notch and the menu know when an engine is ready.
-    @ObservationIgnored var onStatus: @MainActor (SpeechServiceStatus) -> Void = { _ in }
+    /// The speech service's latest status, whoever read it (`LatestSpeechStatus`, D9); nil until it answers.
+    var speechStatus: SpeechServiceStatus? { service.latest.value }
+    /// Each model's latest finished result that still counts, keyed like `checks`. The stored ones count from launch,
+    /// before `start()`, and a failed model's stands while Check Again runs, so dictation never goes back to a failed
+    /// engine in between (D9).
+    private var results: [String: ModelSelfTestRecord.Outcome]
     /// How long each model's latest engine wait took, in milliseconds (the `selfTest load` figure; the probe, D13).
     @ObservationIgnored private(set) var loadMilliseconds: [String: Int] = [:]
 
@@ -222,6 +225,7 @@ struct SelfTestService: Sendable {
         self.loadTimeout = loadTimeout
         self.finishCeiling = finishCeiling
         self.slowRetryDelay = slowRetryDelay
+        results = store.records.filter { $0.value.stamp == store.currentStamp(for: $0.key) }.mapValues(\.outcome)
         allowed = cleanupGate
         cleanupModelAllowed = { cleanupGate.withLock { $0 } }
     }
@@ -260,15 +264,14 @@ struct SelfTestService: Sendable {
         enqueue(id, reason: .retry)
     }
 
-    /// One status read, for Try it's languages and engines (D1); it starts no load. The poll also publishes it.
+    /// One status read, for Try it's languages and engines (D1); it starts no load.
     func refreshStatus() {
         Task { [weak self] in await self?.readStatus() }
     }
 
-    /// One status read that publishes the answer; onboarding awaits it while Try it waits for an engine to load.
+    /// The same read, which onboarding awaits while Try it waits for an engine to load.
     func readStatus() async {
-        guard let answer = try? await service.status() else { return }
-        speechStatus = answer
+        _ = try? await service.status()
     }
 
     /// The fallback button for a failed speech model: checks the offered engine first (D9).
@@ -284,7 +287,7 @@ struct SelfTestService: Sendable {
     /// dictation now goes through another engine and may take longer (D16, magic audit T23). Read on demand by the
     /// bar and the island while a dictation is Writing.
     func gettingReadyAfterUpdate(pin: SpeechEngineID?) -> Bool {
-        // With no pin or route-around, dictation's usual engine is Parakeet Ultra when it is installed, else v2.
+        // With no chosen engine or way around, dictation's usual engine is Parakeet Ultra when it is installed, else v2.
         let usual: SpeechEngineID =
             if case .ready? = installs.readiness[ModelRegistry.parakeetUltra.id] { .ultra } else { .parakeetV2 }
         let id = Self.modelID(for: preferredEngine(pin: pin) ?? usual)
@@ -293,63 +296,33 @@ struct SelfTestService: Sendable {
 
     // MARK: Routing (D9)
 
-    /// The engine dictation and Try it pass as preferred: the pin when the user chose one; else the engine
-    /// Automatic routes around a failed check to; else nil. Parakeet v2 takes only English, so in another language a
-    /// pin on it counts as Automatic, as in the service's routing table.
-    func preferredEngine(pin: SpeechEngineID?) -> SpeechEngineID? {
-        if let pin, pin != .parakeetV2 || language() == .en { return pin }
-        return routeAround?.engine
+    /// The engine dictation uses: `SpeechRoute`'s answer for the dictation language, the user's `pin`, the service's
+    /// latest status and the checks.
+    func speechRoute(pin: SpeechEngineID?) -> SpeechRoute {
+        SpeechRoute(language: language(), choice: pin, status: speechStatus, checks: speechChecks)
     }
 
-    /// Automatic's way around a failed check: the first engine that failed, up to the one the routing table uses for
-    /// English now, and the first later engine whose check passed. The table already skips an engine whose load
-    /// failed or still runs, so the failure is read from the checks, not from the table's answer alone. The checks
-    /// speak English; another language has its own route.
-    var routeAround: (failed: SpeechEngineID, engine: SpeechEngineID)? {
-        let language = language()
-        guard language == .en else { return routeAround(in: language) }
-        let order = Self.speechOrder
-        guard let used = order.firstIndex(of: speechStatus?.engine(for: .en) ?? .ultra),
-            let failed = order[...used].firstIndex(where: { checks[Self.modelID(for: $0)]?.isFailed == true }),
-            let engine = order[(failed + 1)...].first(where: { checks[Self.modelID(for: $0)]?.isPassed == true })
-        else { return nil }
-        return (order[failed], engine)
-    }
+    /// The engine dictation and Try it pass as preferred.
+    func preferredEngine(pin: SpeechEngineID?) -> SpeechEngineID? { speechRoute(pin: pin).preferred }
 
-    /// Outside English only Apple Speech comes after Parakeet Ultra, and no check covers it there, so it serves
-    /// unchecked when it has the language and did not fail its English check. After a failure that says nothing lasting
-    /// (a slow load, a lost connection), only while the routing table itself skips Ultra.
-    private func routeAround(in language: DictationLanguage) -> (failed: SpeechEngineID, engine: SpeechEngineID)? {
-        guard language.isUltraLanguage, let status = speechStatus, status.appleLanguages.contains(language),
-            case .failed(let failure)? = checks[Self.modelID(for: .ultra)],
-            checks[ModelSelfTestStore.appleSpeechID]?.isFailed != true,
-            failure.isLasting || status.engine(for: language) != .ultra
-        else { return nil }
-        return (.ultra, .appleSpeech)
-    }
-
-    /// The fallback engine offered for a failed speech model when no later engine passed: Parakeet v2 when it is
-    /// installed and its check has not finished, else Apple Speech when its English is installed and has not failed.
-    /// Only for English, which is all those checks can prove; another language needs no button (`routeAround`).
-    func fallback(for id: String) -> SpeechEngineID? {
-        guard language() == .en, checks[id]?.isFailed == true, case .speech(let failed)? = Self.subject(for: id),
-            let index = Self.speechOrder.firstIndex(of: failed)
-        else { return nil }
-        let later = Self.speechOrder[(index + 1)...]
-        if later.contains(where: { checks[Self.modelID(for: $0)]?.isPassed == true }) { return nil }
-        let v2 = ModelRegistry.parakeetV2.id
-        if later.contains(.parakeetV2), case .ready? = installs.readiness[v2] {
-            switch checks[v2] {
-            case nil, .queued?, .checking?: return .parakeetV2
-            default: break
+    /// Each engine's latest finished check, else `waiting` for a model on this Mac that has none.
+    var speechChecks: [SpeechEngineID: SpeechEngineCheck] {
+        var answer: [SpeechEngineID: SpeechEngineCheck] = [:]
+        for engine in SpeechEngineID.allCases {
+            let id = Self.modelID(for: engine)
+            switch results[id] {
+            case .passed?: answer[engine] = .passed
+            case .failed(let failure)?: answer[engine] = .failed(failure)
+            case nil: if checks[id] != nil { answer[engine] = .waiting }
             }
         }
-        if later.contains(.appleSpeech), speechStatus?.appleLanguages.contains(.en) == true,
-            checks[ModelSelfTestStore.appleSpeechID]?.isFailed != true
-        {
-            return .appleSpeech
-        }
-        return nil
+        return answer
+    }
+
+    /// The engine the fallback button offers on a failed speech model's row (`SpeechRoute.offer`).
+    func fallback(for id: String) -> SpeechEngineID? {
+        guard checks[id]?.isFailed == true, case .speech(let failed)? = Self.subject(for: id) else { return nil }
+        return SpeechRoute.offer(for: failed, language: language(), status: speechStatus, checks: speechChecks)
     }
 
     /// What a failed speech model's row says about the way around it (D8, D9); `.none` for a model that did not
@@ -358,8 +331,12 @@ struct SelfTestService: Sendable {
         guard checks[id]?.isFailed == true, case .speech(let failed)? = Self.subject(for: id),
             let index = Self.speechOrder.firstIndex(of: failed)
         else { return .none }
-        if pin == failed { return .pinned }
-        if pin == nil, let routed = preferredEngine(pin: nil), routed != failed {
+        let route = speechRoute(pin: pin)
+        if route.preferred == failed { return .pinned }
+        // Named only once dictation really uses it, not while it still loads.
+        if route.around != nil, let routed = route.preferred, routed != failed,
+            speechStatus == nil || route.engine == routed
+        {
             var seconds: Double?
             if case .passed(let milliseconds?, _)? = checks[Self.modelID(for: routed)] {
                 seconds = Double(milliseconds) / 1000
@@ -451,7 +428,10 @@ struct SelfTestService: Sendable {
         slowAttempts[id] = nil
         if priority == id { priority = nil }
         if checks[id] != nil { setPhase(nil, for: id) }
-        if deleteRecord { store.remove(id) }
+        if deleteRecord {
+            results[id] = nil
+            store.remove(id)
+        }
     }
 
     /// Some model waits for its check or is in it, so only the checks may ask the service to load (D2 step 2).
@@ -489,12 +469,11 @@ struct SelfTestService: Sendable {
     /// status poll read this check's engine, so a failed load from before Check Again is never read.
     private func prepared(_ id: String, token: UUID, status: SpeechServiceStatus?) {
         guard var wait = loading[id], wait.token == token else { return }
-        guard let status else {
+        guard status != nil else {
             loading[id] = nil
             finish(id, .failed(.connection), persist: false)
             return
         }
-        speechStatus = status
         wait.prepared = true
         loading[id] = wait
         guard poll == nil else { return }
@@ -510,7 +489,6 @@ struct SelfTestService: Sendable {
     private func pollOnce() async -> Bool {
         let status = try? await service.status()
         guard !Task.isCancelled else { return false }
-        if let status { speechStatus = status }
         for (id, wait) in loading where wait.prepared {
             let state = status.map { Self.engineState(id, in: $0) }
             let ms = Self.milliseconds(wait.elapsed())
@@ -609,7 +587,8 @@ struct SelfTestService: Sendable {
 
     private func nextRunnable() -> String? {
         if let priority, runnable.contains(priority) { return priority }
-        let engine = speechPin() ?? preferredEngine(pin: nil) ?? speechStatus?.engine(for: .en) ?? .ultra
+        let route = speechRoute(pin: speechPin())
+        let engine = route.preferred ?? route.engine ?? .ultra
         if runnable.contains(Self.modelID(for: engine)) { return Self.modelID(for: engine) }
         return Self.order.first { runnable.contains($0) }
     }
@@ -813,6 +792,7 @@ struct SelfTestService: Sendable {
         _ id: String, _ outcome: ModelSelfTestRecord.Outcome, detail: String? = nil, persist: Bool = true
     ) {
         slowAttempts[id] = nil
+        results[id] = outcome
         if persist {
             store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
         } else {

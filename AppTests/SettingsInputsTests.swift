@@ -890,9 +890,10 @@ import Testing
             installs.readiness[id] = .ready(URL(filePath: "/nonexistent"))
             store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
         }
+        let latest = LatestSpeechStatus()
         let service = SelfTestService(
-            prepare: { throw SpeechServiceError.sessionNotFound },
-            status: {
+            latest: latest, prepare: { throw SpeechServiceError.sessionNotFound },
+            status: latest.noting {
                 guard let status else { throw SpeechServiceError.sessionNotFound }
                 return status
             },

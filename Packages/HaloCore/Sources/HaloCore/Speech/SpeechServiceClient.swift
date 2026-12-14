@@ -7,6 +7,9 @@ public actor SpeechServiceClient {
     /// Begins a latency interval and returns the closure that ends it; tests inject a recorder.
     typealias LatencyInterval = @Sendable (StaticString) -> @Sendable () -> Void
 
+    /// The latest status any call of this client read (add-model-self-test D9).
+    public nonisolated let latest = LatestSpeechStatus()
+
     private let endpoint: NSXPCListenerEndpoint?
     private let latencyInterval: LatencyInterval
     private var connection: NSXPCConnection?
@@ -52,21 +55,27 @@ public actor SpeechServiceClient {
 
     /// Starts the service's model loads if needed and returns its status at once.
     public func prepare() async throws -> SpeechServiceStatus {
-        try await request { service, reply in service.prepare(withReply: reply) }
+        await noted(try await request { service, reply in service.prepare(withReply: reply) })
     }
 
     /// The service's status as it is: starts no load, so a model that is not installed or failed reads as such.
     public func status() async throws -> SpeechServiceStatus {
-        try await request { service, reply in service.status(withReply: reply) }
+        await noted(try await request { service, reply in service.status(withReply: reply) })
+    }
+
+    private func noted(_ status: SpeechServiceStatus) async -> SpeechServiceStatus {
+        await latest.note(status)
+        return status
     }
 
     /// Follows the loads already running: from `status`, reads `status()` every `interval` while a speech engine is
-    /// loading and hands each read to `note`. It never calls `prepare`, which marks every model that is not installed
-    /// or failed loading again: polling that would never end on a Mac without Parakeet v2, and would restart a failed
-    /// load every interval (QA DIAG-5). Ends when nothing loads, a read fails or the task is cancelled.
+    /// loading and hands each read to `note`; like every read it also reaches `latest`. It never calls `prepare`, which
+    /// marks every model that is not installed or failed loading again: polling that would never end on a Mac without
+    /// Parakeet v2, and would restart a failed load every interval (QA DIAG-5). Ends when nothing loads, a read fails or
+    /// the task is cancelled.
     public func followLoads(
         from status: SpeechServiceStatus, interval: Duration = .seconds(1),
-        note: @Sendable (SpeechServiceStatus) async -> Void
+        note: @Sendable (SpeechServiceStatus) async -> Void = { _ in }
     ) async {
         var status = status
         while status.isLoading {
@@ -192,7 +201,11 @@ public actor SpeechServiceClient {
         for id in lost { openSessions[id] = nil }
         lostSessions.formUnion(lost)
         let service = proxy()
-        service?.prepare { _ in }
+        // The relaunched service has nothing loaded yet, which every reader of the old one's status must hear.
+        service?.prepare { @Sendable [latest] data in
+            guard let status = try? SpeechServiceStatus(jsonData: data) else { return }
+            Task { await latest.note(status) }
+        }
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
     }
 

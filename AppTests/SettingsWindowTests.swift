@@ -43,6 +43,7 @@ import Testing
             dictationRunning: { world.running },
             inactiveSeconds: { 0 },
             environment: { SettingsFixtures.environment },
+            speech: { SettingsFixtures.readySpeech },
             fetchSpeech: { SettingsFixtures.readySpeech },
             readSpeech: { SettingsFixtures.readySpeech },
             ultraDownloading: { false },

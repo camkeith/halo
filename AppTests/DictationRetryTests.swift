@@ -116,12 +116,15 @@ import Testing
     @Test func aSettledStatusIsAskedForOnce() async {
         let asked = Mutex(0)
         let loading = Mutex(true)
+        let latest = LatestSpeechStatus()
         let retry = DictationRetry(
-            speech: FakeSpeech().transcriber,
+            speech: FakeSpeech().transcriber, latest: latest,
             status: {
                 asked.withLock { $0 += 1 }
-                return SpeechServiceStatus(
+                let status = SpeechServiceStatus(
                     engines: [.ultra: loading.withLock { $0 } ? .loading : .ready], appleLanguages: [.en])
+                await latest.note(status)
+                return status
             })
         _ = await retry.retryOptions(language: .en, current: .ultra)
         _ = await retry.retryOptions(language: .en, current: .ultra)
@@ -133,8 +136,8 @@ import Testing
         #expect(await retry.automaticEngine(for: .en) == .ultra)
         #expect(asked.withLock { $0 } == 3)
         #expect(!(await retry.engineMayArrive()))
-        // The app's own answer replaces the cache without asking.
-        await retry.noteStatus(SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: []))
+        // A status another reader asked for replaces it without asking.
+        await latest.note(SpeechServiceStatus(engines: [.ultra: .notInstalled], appleLanguages: []))
         #expect(await retry.automaticEngine(for: .en) == nil)
         #expect(asked.withLock { $0 } == 3)
     }

@@ -61,16 +61,11 @@ enum ModelsPaneBuilder {
         choice: DownloadChoice, modelDownloadsOffline: Bool = false
     ) -> ModelsSettingsViewState {
         let pin = settings.speechPin
-        // Automatic routes around a speech model that failed its check (add-model-self-test D9).
-        let preferred = selfTests?.preferredEngine(pin: pin) ?? pin
-        let routed = speech?.engine(for: settings.language, preferred: preferred)
-        var around: String?
-        if pin == nil, let route = selfTests?.routeAround, routed == route.engine,
-            SpeechServiceStatus.canServe(
-                route.failed, language: settings.language, ultra: .ready, v2: .ready, appleLanguages: [])
-        {
-            around = route.failed.displayName
-        }
+        // The engine dictation uses, around a speech model that failed its check (add-model-self-test D9).
+        let route = SpeechRoute(
+            language: settings.language, choice: pin, status: speech, checks: selfTests?.speechChecks ?? [:])
+        let routed = route.engine
+        let around = pin == nil && routed == route.preferred ? route.around?.displayName : nil
         let names = (speech?.appleLanguages ?? []).map { languageName($0, locale: locale) }.sorted()
         let input = ModelsSettingsInput(
             chip: chip,

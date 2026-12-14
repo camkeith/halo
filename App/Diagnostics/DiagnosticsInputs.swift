@@ -45,10 +45,13 @@ enum DiagnosticsFix: Equatable {
 struct DiagnosticsInputs: Equatable {
     var report: HealthReport
     var readiness: [ModelSpec.ID: ModelReadiness]
-    /// The latest `prepare()` reply; nil until the service answers, or when it failed to.
+    /// The service's latest status; nil until it answers, or when it failed to.
     var speech: SpeechServiceStatus?
-    /// Whether a `prepare()` call has finished, answered or not.
+    /// Whether the service answered or failed to.
     var speechAnswered = false
+    /// The engine dictation uses (add-model-self-test D9); nil with no model checks, when the table's English answer
+    /// stands in.
+    var route: SpeechRoute?
     /// Panes Halo opened whose check still read off after Halo came back (D5 "Known caches"): typing and
     /// hotkey only, offered Quit and Reopen.
     var stale: Set<SystemSettingsPane> = []
@@ -267,6 +270,13 @@ struct DiagnosticsInputs: Equatable {
             return Row(id: "speech", name: name, status: .problem, words: "The speech service didn't answer.")
         }
         let ultra = speech.engines[.ultra] ?? .notInstalled
+        let serving = if let route { route.engine } else { speech.engine(for: .en) }
+        if ultra == .ready, route?.around == .ultra, let serving, serving != .ultra {
+            return Row(
+                id: "speech", name: name, status: .attention,
+                words: "Parakeet Ultra didn't pass its check on this Mac.",
+                consequence: "Dictation uses \(serving.displayName) until it does.")
+        }
         if ultra == .ready {
             return Row(id: "speech", name: name, status: .ready, words: SpeechEngineID.ultra.displayName)
         }
@@ -276,7 +286,7 @@ struct DiagnosticsInputs: Equatable {
             case .failed: "Parakeet Ultra couldn't start."
             case .notInstalled, .ready: "Parakeet Ultra isn't installed"
             }
-        guard let fallback = speech.engine(for: .en) else {
+        guard let fallback = serving else {
             return Row(id: "speech", name: name, status: ultra == .loading ? .pending : .problem, words: words)
         }
         return Row(

@@ -16,15 +16,19 @@ actor DictationRetry {
     static let chunkSamples = SpeechAudioFormat.sampleRate
 
     private let speech: DictationTranscriber
+    /// The service's latest status, whoever read it (add-model-self-test D9).
+    private let latest: LatestSpeechStatus
+    /// Asks the service, which updates `latest`; only while there is no answer yet or a model is still loading.
     private let status: @Sendable () async -> SpeechServiceStatus?
-    /// The last status. Asking the service (`prepare()`) restarts every missing or failed model load, so it is asked
-    /// only while there is no answer yet or a model is still loading; `noteStatus` takes the app's own answers.
-    private var cached: SpeechServiceStatus?
     /// The pass in flight; the next one awaits it.
     private var tail: Task<Void, Never>?
 
-    init(speech: DictationTranscriber, status: @escaping @Sendable () async -> SpeechServiceStatus?) {
+    init(
+        speech: DictationTranscriber, latest: LatestSpeechStatus,
+        status: @escaping @Sendable () async -> SpeechServiceStatus?
+    ) {
         self.speech = speech
+        self.latest = latest
         self.status = status
     }
 
@@ -37,7 +41,10 @@ actor DictationRetry {
                 append: { await client.appendAudio(sessionID: $0, samples: $1) },
                 finish: { try await client.finishSession(sessionID: $0, kind: .history) },
                 cancel: { await client.cancelSession(sessionID: $0) }),
-            status: { try? await client.prepare() })
+            latest: client.latest,
+            // `prepare()` starts the first load. It would also restart every missing or failed one, so a load that
+            // already runs is only read.
+            status: { try? await (client.latest.value == nil ? client.prepare() : client.status()) })
     }
 
     /// The engines other than `current` that can serve `language` now, in `SpeechEngineID` order. Empty when the
@@ -58,23 +65,14 @@ actor DictationRetry {
     }
 
     /// False once the service answered and no model is loading: an engine missing now will not arrive by waiting.
-    func engineMayArrive() -> Bool {
-        cached.map(Self.isLoading) ?? true
-    }
-
-    /// A status the app read from the service for itself (launch, the status item), so no extra `prepare()` runs.
-    func noteStatus(_ status: SpeechServiceStatus) {
-        cached = status
+    func engineMayArrive() async -> Bool {
+        await latest.value?.isLoading ?? true
     }
 
     private func currentStatus() async -> SpeechServiceStatus? {
-        if let cached, !Self.isLoading(cached) { return cached }
-        if let fresh = await status() { cached = fresh }
-        return cached
-    }
-
-    private static func isLoading(_ status: SpeechServiceStatus) -> Bool {
-        status.engines.values.contains(.loading)
+        let known = await latest.value
+        if let known, !known.isLoading { return known }
+        return await status() ?? known
     }
 
     /// Transcribes `samples` in `language` with `engine` (nil is Automatic), after any pass already running.

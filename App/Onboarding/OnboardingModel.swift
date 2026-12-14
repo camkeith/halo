@@ -334,8 +334,12 @@ extension CaptureClient: OnboardingMicrophoneCapture {}
                 readiness: installer.readiness[id], consent: consented(id), engine: engine.displayName, check: check)
             checked = check?.isPassed == true
         }
+        // While that engine loads, the service may still hand a session to an engine that failed its check.
+        let now = selfTests.speechRoute(pin: dictation.settings.speechPin).engine
+        let nowFailed = if let now, case .failed? = selfTests.speechChecks[now] { true } else { false }
         return TryItConditions(
-            microphone: monitor.report.microphone, status: selfTests.speechStatus, wait: wait, engineChecked: checked)
+            microphone: monitor.report.microphone, status: selfTests.speechStatus, wait: wait,
+            engineChecked: checked && !nowFailed)
     }
 
     var state: OnboardingViewState { Self.makeState(inputs) }

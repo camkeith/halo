@@ -111,6 +111,29 @@ import Testing
         DiagnosticsInputs.makeState(inputs).sections.flatMap(\.rows).first { $0.id == id }
     }
 
+    /// The speech row names the engine dictation really uses (add-model-self-test D9).
+    @Test func speechRowFollowsTheRoute() {
+        var inputs = Self.inputs
+        func row(_ engines: [SpeechEngineID: SpeechEngineState], _ checks: [SpeechEngineID: SpeechEngineCheck])
+            -> DiagnosticsViewState.Row?
+        {
+            let status = SpeechServiceStatus(engines: engines, appleLanguages: [.en])
+            inputs.speech = status
+            inputs.route = SpeechRoute(language: .en, choice: nil, status: status, checks: checks)
+            return Self.row("speech", inputs)
+        }
+        let ready: [SpeechEngineID: SpeechEngineState] = [.ultra: .ready, .parakeetV2: .ready]
+        #expect(row(ready, [.ultra: .passed, .parakeetV2: .passed])?.status == .ready)
+        let failed = row(ready, [.ultra: .failed(.transcriptMismatch), .parakeetV2: .passed])
+        #expect(failed?.status == .attention)
+        #expect(failed?.words == "Parakeet Ultra didn't pass its check on this Mac.")
+        #expect(failed?.consequence == "Dictation uses Parakeet TDT v2 until it does.")
+        let loading = row(
+            [.ultra: .loading, .parakeetV2: .ready],
+            [.ultra: .passed, .parakeetV2: .failed(.transcriptMismatch), .appleSpeech: .passed])
+        #expect(loading?.consequence == "Dictation uses Apple Speech until Parakeet Ultra is ready.")
+    }
+
     /// Secure Input names its holder and the configured key, and never says typing is paused (add-dictation D13).
     @Test func secureInputNamesTheHolderAndTheKey() {
         var inputs = Self.inputs

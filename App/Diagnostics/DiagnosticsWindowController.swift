@@ -39,6 +39,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private let monitor: HealthMonitor
     private let coordinator: ResourceCoordinator?
     private let speech: SpeechServiceClient?
+    private let selfTests: ModelSelfTests?
     private var window: NSWindow?
     private var guide: SettingsGuidePanel?
     private var liveToken: HealthMonitor.LiveToken?
@@ -54,12 +55,15 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
     init(
         monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: SpeechServiceClient?,
-        dictation: DictationWiring?
+        selfTests: ModelSelfTests? = nil, dictation: DictationWiring?
     ) {
+        self.selfTests = selfTests
         self.monitor = monitor
         self.coordinator = coordinator
         self.speech = speech
-        live = DiagnosticsLive(monitor: monitor, coordinator: coordinator, dictation: dictation)
+        live = DiagnosticsLive(
+            monitor: monitor, coordinator: coordinator, speech: speech?.latest, selfTests: selfTests,
+            dictation: dictation)
         super.init()
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -106,22 +110,19 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// Asks the speech service for its status now (`prepare`, which starts any load not yet running), then reads it
-    /// once a second while an engine is loading.
+    /// Asks the speech service for its status now (`prepare`, which starts any load not yet running, unless a model
+    /// check waits for one), then reads it once a second while an engine is loading. The window shows the shared
+    /// latest status (add-model-self-test D9).
     private func refreshSpeech() {
         guard let speech, speechTask == nil else { return }
         speechTask = Task { [weak self] in
-            let status = try? await speech.prepare()
+            let checking = self?.selfTests?.isChecking ?? false
+            let status = await AppDelegate.refreshSpeechStatus(speech, checking: checking)
             guard let self, !Task.isCancelled else { return }
-            live.speech = status
-            live.speechAnswered = true
+            live.speechFailed = status == nil
             // Follows the loads with `status()`: `prepare` would mark a missing Parakeet v2 or a failed model loading
             // again on every call, so the window would ask every second while open and restart a failed load.
-            if let status {
-                await speech.followLoads(from: status) { @MainActor [weak self] next in
-                    self?.live.speech = next
-                }
-            }
+            if let status { await speech.followLoads(from: status) }
             // A closed window cancelled this task and cleared it; a reopened one may already run the next.
             if !Task.isCancelled { speechTask = nil }
         }
@@ -216,18 +217,25 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
 
 /// What the live window reads; the health report and readiness come from their own observable owners.
 @Observable final class DiagnosticsLive {
-    var speech: SpeechServiceStatus?
-    var speechAnswered = false
+    /// The window's own ask got no answer, so an earlier status says nothing about now.
+    var speechFailed = false
     var stale: Set<SystemSettingsPane> = []
     var copied = false
 
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let coordinator: ResourceCoordinator?
+    @ObservationIgnored private let speech: LatestSpeechStatus?
+    @ObservationIgnored private let selfTests: ModelSelfTests?
     @ObservationIgnored private let dictation: DictationWiring?
 
-    init(monitor: HealthMonitor, coordinator: ResourceCoordinator?, dictation: DictationWiring?) {
+    init(
+        monitor: HealthMonitor, coordinator: ResourceCoordinator?, speech: LatestSpeechStatus?,
+        selfTests: ModelSelfTests?, dictation: DictationWiring?
+    ) {
         self.monitor = monitor
         self.coordinator = coordinator
+        self.speech = speech
+        self.selfTests = selfTests
         self.dictation = dictation
     }
 
@@ -238,9 +246,12 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
             } else {
                 .fn
             }
+        let latest = speechFailed ? nil : speech?.value
         return DiagnosticsInputs(
-            report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
-            speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
+            report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: latest,
+            speechAnswered: speechFailed || latest != nil,
+            route: selfTests?.speechRoute(pin: dictation?.settings.speechPin), stale: stale,
+            checkedAt: monitor.checkedAt,
             key: key, listener: dictation?.controller.listener ?? .off,
             menuBarIconHidden: StatusItemPlacement.current.hidden, copied: copied)
     }

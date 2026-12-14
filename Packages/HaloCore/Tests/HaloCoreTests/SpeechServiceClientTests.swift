@@ -455,6 +455,8 @@ extension SpeechServiceClient {
 
         let launch = try await client.prepare()
         #expect(launch.engines == [.ultra: .loading, .parakeetV2: .loading])
+        // Every answer reaches the one latest status before its caller gets it (add-model-self-test D9).
+        #expect(await client.latest.value == launch)
         let noted = OSAllocatedUnfairLock<[SpeechServiceStatus]>(initialState: [])
         await client.followLoads(from: launch, interval: .milliseconds(5)) { status in
             noted.withLock { $0.append(status) }
@@ -462,11 +464,29 @@ extension SpeechServiceClient {
 
         let statuses = noted.withLock { $0 }
         #expect(statuses.last?.engines == [.ultra: .ready, .parakeetV2: .notInstalled])
+        #expect(await client.latest.value == statuses.last)
         #expect(statuses.dropLast().allSatisfy { $0.isLoading })
         #expect(statuses.count == 3)
         let counts = responder.state.withLock { ($0.prepares, $0.statuses) }
         #expect(counts.0 == 1)
         #expect(counts.1 == 3)
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// The relaunched service loads its models again, so readers stop trusting the old service's ready engines.
+    @Test func anInterruptionsPrepareReachesTheLatestStatus() async throws {
+        let responder = LoadingSpeechResponder(ultraReads: 0)
+        let delegate = ServiceListenerDelegate(
+            responder: responder, makeInterface: { NSXPCInterface(with: HaloSpeechServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        await client.latest.note(SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: [.en]))
+        await client.interrupt()
+        for _ in 0..<1_000 where await client.latest.value?.isLoading != true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await client.latest.value?.engines == [.ultra: .loading, .parakeetV2: .loading])
         withExtendedLifetime(delegate) {}
     }
 

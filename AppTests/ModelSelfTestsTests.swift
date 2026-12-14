@@ -96,6 +96,8 @@ import Testing
         }
 
         let state = Mutex(State())
+        /// Every answer reaches it, as the client's do.
+        let latest = LatestSpeechStatus()
         let clock: TestClock
         let finishLatency = Duration.milliseconds(71)
 
@@ -123,25 +125,29 @@ import Testing
         }
 
         func prepare() async -> SpeechServiceStatus {
-            state.withLock { state in
+            let answer = state.withLock { state in
                 state.prepares += 1
                 if state.restartsFailedUltra, case .failed? = state.status.engines[.ultra] {
                     state.status.engines[.ultra] = .loading
                 }
                 return state.status
             }
+            await latest.note(answer)
+            return answer
         }
 
         func status() async -> SpeechServiceStatus {
-            state.withLock { state in
+            let answer = state.withLock { state in
                 state.statusReads += 1
                 return state.status
             }
+            await latest.note(answer)
+            return answer
         }
 
         var service: SelfTestService {
             SelfTestService(
-                prepare: { [self] in await prepare() },
+                latest: latest, prepare: { [self] in await prepare() },
                 status: { [self] in await status() },
                 begin: { [self] request in
                     state.withLock { state in
@@ -225,7 +231,23 @@ import Testing
         /// Model ids `onFailure` reported, in order.
         private(set) var reportedFailures: [String] = []
 
+        /// Results an earlier launch stored, by engine.
+        func store(_ outcomes: [SpeechEngineID: ModelSelfTestRecord.Outcome], osBuild: String = "25B78") {
+            let store = makeStore(osBuild: osBuild)
+            for (engine, outcome) in outcomes {
+                let id = ModelSelfTests.modelID(for: engine)
+                store.save(ModelSelfTestRecord(modelID: id, stamp: store.currentStamp(for: id), outcome: outcome))
+            }
+        }
+
         @discardableResult func start(osBuild: String = "25B78", quietGate: QuietGate? = nil) -> ModelSelfTests {
+            let model = make(osBuild: osBuild, quietGate: quietGate)
+            model.start()
+            return model
+        }
+
+        /// The checks as the app creates them, before the launch `refresh()` ends and `start()` runs.
+        func make(osBuild: String = "25B78", quietGate: QuietGate? = nil) -> ModelSelfTests {
             let model = ModelSelfTests(
                 installs: installs, service: service.service, store: makeStore(osBuild: osBuild),
                 quiet: quietGate ?? quiet.gate,
@@ -233,7 +255,6 @@ import Testing
                 makeSample: { [unowned self] in try sample.get() }, clock: clock)
             model.onFailure = { [unowned self] in reportedFailures.append($0) }
             self.model = model
-            model.start()
             return model
         }
 
@@ -346,7 +367,8 @@ import Testing
         let model = ModelSelfTests(
             installs: harness.installs,
             service: SelfTestService(
-                prepare: { throw CancellationError() }, status: failing.status, begin: failing.begin,
+                latest: failing.latest, prepare: { throw CancellationError() }, status: failing.status,
+                begin: failing.begin,
                 append: failing.append, finish: failing.finish, cancel: failing.cancel, cleanup: failing.cleanup),
             store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
             language: { .en }, makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
@@ -366,7 +388,8 @@ import Testing
         let model = ModelSelfTests(
             installs: harness.installs,
             service: SelfTestService(
-                prepare: failing.prepare, status: failing.status, begin: failing.begin, append: failing.append,
+                latest: failing.latest, prepare: failing.prepare, status: failing.status, begin: failing.begin,
+                append: failing.append,
                 finish: { _ in throw SpeechServiceError.sessionNotFound }, cancel: failing.cancel,
                 cleanup: failing.cleanup),
             store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
@@ -474,7 +497,10 @@ import Testing
         let harness = Harness()
         defer { harness.cleanUp() }
         saveRecord(harness, stamp: harness.makeStore(osBuild: "25A00").currentStamp(for: Self.ultra))
-        harness.service.update { $0.status.engines[.ultra] = .loading }
+        harness.service.update {
+            $0.status.engines[.ultra] = .loading
+            $0.status.appleLanguages = [.en]
+        }
         let model = harness.start()
         #expect(model.gettingReadyAfterUpdate(pin: nil))
         try #require(await eventually { harness.clock.sleepers > 0 })
@@ -842,7 +868,8 @@ import Testing
         let model = ModelSelfTests(
             installs: harness.installs,
             service: SelfTestService(
-                prepare: failing.prepare, status: failing.status, begin: failing.begin, append: failing.append,
+                latest: failing.latest, prepare: failing.prepare, status: failing.status, begin: failing.begin,
+                append: failing.append,
                 finish: failing.finish, cancel: failing.cancel, cleanup: { _ in throw CancellationError() }),
             store: harness.makeStore(), quiet: harness.quiet.gate, tryIt: harness.tryIt.gate, speechPin: { nil },
             language: { .en }, makeSample: { [Float](repeating: 0.1, count: 16_000) }, clock: harness.clock)
@@ -983,7 +1010,8 @@ import Testing
         harness.language = .de
         #expect(model.preferredEngine(pin: nil) == .appleSpeech)
         #expect(model.preferredEngine(pin: .parakeetV2) == .appleSpeech)
-        #expect(model.preferredEngine(pin: .ultra) == .ultra)
+        // A chosen engine is used while it can serve; one that could not load leaves the choice to Automatic.
+        #expect(model.preferredEngine(pin: .ultra) == (loadFailed ? .appleSpeech : .ultra))
         #expect(model.route(for: Self.ultra, pin: nil) == .routed(engine: .appleSpeech, seconds: nil))
         // Polish only Parakeet Ultra serves here: no route, and no fallback button that could not help.
         harness.language = .pl
@@ -1051,5 +1079,125 @@ import Testing
         #expect(model.preferredEngine(pin: nil) == .appleSpeech)
         let stamp = harness.makeStore().records[Self.apple]?.stamp
         #expect(stamp == ModelSelfTestStamp(osBuild: "25B78", appBuild: "", revision: ""))
+    }
+
+    // MARK: One status, every reader (D9)
+
+    private static let mismatch = ModelSelfTestRecord.Outcome.failed(.transcriptMismatch)
+
+    /// What the launch, `followLoads` or Settings reads: an answer no check asked for.
+    private func appReads(
+        _ harness: Harness, _ engines: [SpeechEngineID: SpeechEngineState], _ apple: [DictationLanguage]
+    ) {
+        harness.service.latest.note(SpeechServiceStatus(engines: engines, appleLanguages: apple))
+    }
+
+    /// Every stored result still counts, so this launch runs no check and the checks ask the service nothing.
+    @Test("a relaunch with a stored failure and no check to run still routes around it", arguments: [true, false])
+    func relaunchRoutesAroundAStoredFailure(german: Bool) async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.language = german ? .de : .en
+        harness.store([.ultra: Self.mismatch, .parakeetV2: .passed(milliseconds: 90, engine: .parakeetV2)])
+        let model = harness.start()
+        appReads(harness, [.ultra: .loading, .parakeetV2: .loading], [.en, .de])
+        appReads(harness, [.ultra: .ready, .parakeetV2: .ready], [.en, .de])
+        await settle()
+        let engine: SpeechEngineID = german ? .appleSpeech : .parakeetV2
+        #expect(model.speechRoute(pin: nil).engine == engine)
+        #expect(model.preferredEngine(pin: nil) == engine)
+        #expect(model.route(for: Self.ultra, pin: nil) == .routed(engine: engine, seconds: german ? nil : 0.09))
+        #expect(harness.service.read { $0.prepares + $0.statusReads } == 0)
+        #expect(harness.begins == 0)
+    }
+
+    @Test("a relaunch with only a failed v2 uses the Apple Speech that passed") func relaunchWithOnlyAFailedV2() async {
+        let harness = Harness(readiness: [Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.store([.parakeetV2: Self.mismatch, .appleSpeech: .passed(milliseconds: 80, engine: .appleSpeech)])
+        let model = harness.start()
+        // Before the service answers, and after: Parakeet Ultra is not on this Mac, so it is not "the engine in use".
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        appReads(harness, [.ultra: .notInstalled, .parakeetV2: .ready], [.en])
+        #expect(model.speechRoute(pin: nil).engine == .appleSpeech)
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        #expect(harness.begins == 0)
+    }
+
+    @Test("the fallback button is back after a relaunch") func relaunchKeepsTheFallbackButton() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.store([.ultra: Self.mismatch])
+        let model = harness.start()
+        appReads(harness, [.ultra: .ready], [.en])
+        #expect(model.fallback(for: Self.ultra) == .appleSpeech)
+        #expect(model.route(for: Self.ultra, pin: nil) == .offer(.appleSpeech))
+        // Nothing passed yet, so dictation still has an engine: the failed one.
+        #expect(model.speechRoute(pin: nil).engine == .ultra)
+    }
+
+    @Test("a first dictation before any status follows the stored results, and a later status corrects it")
+    func aStatusAfterTheFirstDictation() async {
+        let harness = Harness(readiness: [:])
+        defer { harness.cleanUp() }
+        harness.store([.ultra: Self.mismatch, .parakeetV2: .passed(milliseconds: 90, engine: .parakeetV2)])
+        // The launch `refresh()` still runs, so the checks have not started.
+        let model = harness.make()
+        #expect(model.speechStatus == nil)
+        #expect(model.preferredEngine(pin: nil) == .parakeetV2)
+        // The service has no working Parakeet TDT v2 after all, and nothing else passed.
+        appReads(harness, [.ultra: .ready, .parakeetV2: .failed(description: "load")], [.en])
+        #expect(model.speechRoute(pin: nil).engine == .ultra)
+        #expect(model.preferredEngine(pin: nil) == nil)
+        appReads(harness, [.ultra: .ready, .parakeetV2: .ready], [.en])
+        #expect(model.speechRoute(pin: nil).engine == .parakeetV2)
+    }
+
+    @Test("a stale failure counts as none until the new check ends") func aStaleFailureDoesNotRoute() async {
+        let harness = Harness(readiness: [:])
+        defer { harness.cleanUp() }
+        harness.store([.ultra: Self.mismatch], osBuild: "25A00")
+        harness.store([.parakeetV2: .passed(milliseconds: 90, engine: .parakeetV2)])
+        let model = harness.make()
+        appReads(harness, [.ultra: .ready, .parakeetV2: .ready], [])
+        #expect(model.speechRoute(pin: nil).engine == .ultra)
+    }
+
+    /// The checks stopped polling at the timeout, so only the app's own read can say Ultra is in.
+    @Test("a status the app reads ends the route around a slow load") func theAppsReadEndsASlowLoad() async {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        harness.language = .de
+        harness.service.update {
+            $0.status = SpeechServiceStatus(engines: [.ultra: .loading], appleLanguages: [.de])
+        }
+        let model = harness.start()
+        #expect(await eventually { harness.clock.sleepers > 0 })
+        harness.clock.advance(by: .seconds(180))
+        #expect(await eventually { harness.phase(Self.ultra) == .failed(.loadTimedOut) })
+        #expect(model.preferredEngine(pin: nil) == .appleSpeech)
+        appReads(harness, [.ultra: .ready], [.de])
+        #expect(model.preferredEngine(pin: nil) == nil)
+        #expect(model.speechRoute(pin: nil).engine == .ultra)
+    }
+
+    @Test("dictation stays on the passed engine while Check Again runs") func checkAgainKeepsTheRoute() async {
+        let harness = await ultraFailedV2Passed()
+        defer { harness.cleanUp() }
+        harness.quiet.set(true)
+        harness.model.checkAgain(Self.ultra)
+        await settle()
+        #expect(harness.phase(Self.ultra)?.isFailed == false)
+        #expect(harness.model.preferredEngine(pin: nil) == .parakeetV2)
+    }
+
+    @Test("a chosen engine that could not load is not said to be in use") func aChosenEngineThatCannotServe() async {
+        let harness = Harness(readiness: [Self.ultra: Self.installed, Self.v2: Self.installed])
+        defer { harness.cleanUp() }
+        harness.store([.ultra: .failed(.loadFailed), .parakeetV2: .passed(milliseconds: 90, engine: .parakeetV2)])
+        let model = harness.start()
+        appReads(harness, [.ultra: .failed(description: "load"), .parakeetV2: .ready], [])
+        #expect(model.speechRoute(pin: .ultra).engine == .parakeetV2)
+        #expect(model.route(for: Self.ultra, pin: .ultra) == .routed(engine: .parakeetV2, seconds: 0.09))
     }
 }

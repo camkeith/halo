@@ -52,12 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The notch shelf's recent dictations (improve-notch-island D15).
     private var recentDictations: RecentDictationsCache?
     private var wakeObserver: NSObjectProtocol?
-    /// The speech service's latest status, for the status item's engine line (add-dictation D11).
-    private var speechStatus: SpeechServiceStatus? {
-        didSet {
-            if speechStatus != oldValue { island?.speechStatusChanged() }
-        }
-    }
+    /// The speech service's latest status, which the client keeps for every reader (add-model-self-test D9).
+    private var speechStatus: SpeechServiceStatus? { speechClient?.latest.value }
+    /// Reads the status once a second while a speech engine loads.
+    private var speechFollow: Task<Void, Never>?
     private var healthMonitor: HealthMonitor?
     private var diagnosticsWindowController: DiagnosticsWindowController?
     private var settingsWindowController: SettingsWindowController?
@@ -189,13 +187,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             speechPin: { [settings = wiring.settings] in settings.speechPin },
             language: { [settings = wiring.settings] in settings.language }, cleanupGate: cleanupGate)
         selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
-        selfTests.onStatus = { [weak self] status in self?.recordSpeechStatus(status) }
         self.selfTests = selfTests
         if let retry {
             makeDictations(wiring: wiring, history: history, retry: retry, player: player)
         }
         attachDictation(wiring)
         observeLibraryInputs()
+        observeSpeechStatus()
         // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
         let signals = wiring.controller.signals()
         Task {
@@ -236,10 +234,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Loads the installed speech models, including one installed just above (add-speech-service D11).
             do {
                 let status = try await speech.prepare()
-                speechStatus = status
-                await retry?.noteStatus(status)
-                updateDictationStatus()
-                Task { await followSpeechLoads(from: status) }
                 let engines = SpeechEngineID.allCases.compactMap { id in
                     status.engines[id].map { "\(id.rawValue)=\(Self.stateName($0))" }
                 }
@@ -778,17 +772,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 inactiveSeconds: { dictation.inactiveSeconds },
                 environment: { InputEnvironment.current() },
+                speech: { speech.latest.value },
                 fetchSpeech: { [weak self] in
-                    let checking = self?.selfTests?.isChecking ?? false
-                    guard let status = await Self.refreshSpeechStatus(speech, checking: checking) else { return nil }
-                    self?.speechStatus = status
-                    return status
+                    await Self.refreshSpeechStatus(speech, checking: self?.selfTests?.isChecking ?? false)
                 },
-                readSpeech: { [weak self] in
-                    guard let status = try? await speech.status() else { return nil }
-                    self?.speechStatus = status
-                    return status
-                },
+                readSpeech: { try? await speech.status() },
                 ultraDownloading: {
                     switch coordinator?.readiness[ultra] {
                     case .downloading, .verifying: true
@@ -880,7 +868,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller =
             diagnosticsWindowController
             ?? DiagnosticsWindowController(
-                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient, dictation: dictation)
+                monitor: healthMonitor, coordinator: resourceCoordinator, speech: speechClient,
+                selfTests: selfTests, dictation: dictation)
         diagnosticsWindowController = controller
         return controller
     }
@@ -1153,20 +1142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NoticeCenter.RetryResult(committed: record, session: session)
     }
 
-    /// Shares the model checks' latest speech reply, onboarding's poll included, with the notch.
-    private func recordSpeechStatus(_ status: SpeechServiceStatus) {
-        speechStatus = status
-    }
-
     /// B5's Try again: asks the speech service to start and load its models again.
     private func restartSpeech() {
         guard let speechClient else { return }
-        Task {
-            guard let status = try? await speechClient.prepare() else { return }
-            speechStatus = status
-            await retry?.noteStatus(status)
-            updateDictationStatus()
-        }
+        Task { _ = try? await speechClient.prepare() }
     }
 
     /// The notice keys a visible Halo window already shows (D16): the model ledger and the library's state.
@@ -1267,7 +1246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItemController?.update(
             dictation: StatusItemController.Dictation(
                 state: controller.state, transcript: controller.lastTranscript,
-                speech: speechStatus, language: dictation.settings.language,
+                engine: selfTests?.speechRoute(pin: dictation.settings.speechPin).engine,
                 recoveredID: recovery?.hasUnseenRecovered == true ? recovery?.newestRecoveredID : nil))
     }
 
@@ -1288,11 +1267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         guard Self.cleanupModelBecameReady(wasReady: wasReady, isReady: ready) else { return }
-        Task {
-            guard let status = try? await speech.prepare() else { return }
-            speechStatus = status
-            updateDictationStatus()
-        }
+        Task { _ = try? await speech.prepare() }
     }
 
     static func isReady(_ readiness: ModelReadiness?) -> Bool {
@@ -1324,27 +1299,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let missing = speechStatus.engine(for: dictation.settings.language) == nil
         Task {
             let checking = !missing || selfTests?.isChecking == true
-            guard let status = await Self.refreshSpeechStatus(speechClient, checking: checking) else { return }
-            await noteSpeechStatus(status)
+            _ = await Self.refreshSpeechStatus(speechClient, checking: checking)
         }
     }
 
-    /// After the launch `prepare`, reads the service's status once a second while a speech engine loads, so the
-    /// status menu's engine line and retry follow Parakeet as it becomes ready (QA DIAG-5). Apple Speech can serve
-    /// the language while Parakeet loads, so a missing engine alone does not cover this. It reads with `status()`,
-    /// never `prepare()`: `prepare` marks a model that is not installed or failed loading again, so the loop would
-    /// never end and would restart a failed load every second.
-    private func followSpeechLoads(from status: SpeechServiceStatus) async {
-        guard let speechClient else { return }
-        await speechClient.followLoads(from: status) { @MainActor [weak self] next in
-            await self?.noteSpeechStatus(next)
+    /// Every new status, whoever read it, reaches the notch here; the status menu follows through `observeDictation`.
+    private func observeSpeechStatus() {
+        withObservationTracking {
+            _ = speechStatus
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeSpeechStatus() }
         }
+        island?.speechStatusChanged()
+        followSpeechLoads()
     }
 
-    private func noteSpeechStatus(_ status: SpeechServiceStatus) async {
-        speechStatus = status
-        await retry?.noteStatus(status)
-        updateDictationStatus()
+    /// While a speech engine loads, reads the service's status once a second, so every reader follows Parakeet as it
+    /// becomes ready (QA DIAG-5). Apple Speech can serve the language while Parakeet loads, so a missing engine alone
+    /// does not cover this. It reads with `status()`, never `prepare()`: `prepare` marks a model that is not installed
+    /// or failed loading again, so the loop would never end and would restart a failed load every second.
+    private func followSpeechLoads() {
+        guard speechFollow == nil, let speechClient, let speechStatus, speechStatus.isLoading else { return }
+        speechFollow = Task { [weak self] in
+            await speechClient.followLoads(from: speechStatus)
+            self?.speechFollow = nil
+        }
     }
 
     /// The status may still change: no engine serves `language` yet, or a speech engine is loading.

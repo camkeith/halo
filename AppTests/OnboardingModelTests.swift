@@ -383,7 +383,7 @@ import Testing
             configureDictation: (FakeDictation, DictationSettings) -> Void = { _, _ in },
             osVersion: OperatingSystemVersion = OperatingSystemVersion(
                 majorVersion: 26, minorVersion: 1, patchVersion: 0),
-            passed: [ModelSpec.ID] = []
+            passed: [ModelSpec.ID] = [], failed: [ModelSpec.ID] = []
         ) {
             configure(system)
             capture.startError = captureError
@@ -406,13 +406,18 @@ import Testing
             let world = world
             let note = PracticeNote(directory: noteFolder) { world.openedNotes.append($0) }
             let pinSettings = self.settings
-            // `passed` are checks stored by an earlier launch on this OS build, so they run nothing now.
+            // `passed` and `failed` are checks stored by an earlier launch on this OS build, so they run nothing now.
             let store = ModelSelfTestStore(defaults: defaults, osBuild: "25B78", appBuild: "1")
             for id in passed {
                 store.save(
                     ModelSelfTestRecord(
                         modelID: id, stamp: store.currentStamp(for: id),
                         outcome: .passed(milliseconds: 70, engine: .ultra)))
+            }
+            for id in failed {
+                store.save(
+                    ModelSelfTestRecord(
+                        modelID: id, stamp: store.currentStamp(for: id), outcome: .failed(.transcriptMismatch)))
             }
             selfTests = ModelSelfTests(
                 installs: installer, service: Self.selfTestService(prepare: prepare, transcript: transcript),
@@ -438,8 +443,9 @@ import Testing
             transcript: @escaping @Sendable (SpeechEngineID) -> String = { _ in ModelSelfTestSample.sentence }
         ) -> SelfTestService {
             let engines = Mutex<[UUID: SpeechEngineID]>([:])
+            let latest = LatestSpeechStatus()
             return SelfTestService(
-                prepare: prepare, status: prepare,
+                latest: latest, prepare: latest.noting(prepare), status: latest.noting(prepare),
                 begin: { request in
                     let engine = request.preferredEngine ?? .ultra
                     engines.withLock { $0[request.sessionID] = engine }
@@ -1650,6 +1656,30 @@ import Testing
                 harness.selfTests.speechStatus != nil
                     && harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet Ultra"))
             })
+        loaded.withLock { $0 = true }
+        #expect(await eventually { harness.model.state.tryPhase == .ready })
+    }
+
+    /// After a relaunch Parakeet v2, which passed, loads after the Parakeet Ultra that failed its check. Until v2 is in,
+    /// the service would hand a session to Ultra, so Try it waits for v2.
+    @Test("try it waits for the passed engine to load") func tryItWaitsForThePassedEngineToLoad() async {
+        let loaded = Mutex(false)
+        let harness = Harness(
+            step: .tryIt, readiness: [Self.ultraID: Self.installedModel, Self.v2ID: Self.installedModel],
+            prepare: {
+                SpeechServiceStatus(
+                    engines: [.ultra: .ready, .parakeetV2: loaded.withLock { $0 } ? .ready : .loading],
+                    appleLanguages: [])
+            },
+            passed: [Self.v2ID], failed: [Self.ultraID])
+        defer { harness.cleanUp() }
+        #expect(
+            await eventually {
+                harness.selfTests.speechStatus != nil
+                    && harness.model.state.tryPhase == .waitingForModel(.loading(engine: "Parakeet TDT v2"))
+            })
+        harness.model.actions.toggleRecording()
+        #expect(harness.speech.requests.isEmpty)
         loaded.withLock { $0 = true }
         #expect(await eventually { harness.model.state.tryPhase == .ready })
     }
