@@ -36,15 +36,18 @@ For a word timing pass the service SHALL use Parakeet Ultra when it can serve th
 - **THEN** the pass uses Apple Speech with audio time ranges
 
 ### Requirement: Parakeet timing path
-A Parakeet timing pass SHALL decode the whole buffer with the batch path (chunked past 15 s, with token durations) on a fresh decoder state and group tokens into words with FluidAudio's word grouping. It SHALL NOT use the sliding window, CTC boosting, cleanup or language detection. Audio under 1 s SHALL be padded with silence to 1 s.
-
-#### Scenario: Long audio keeps real word ends
-- **WHEN** a timing pass runs on 40 s of English speech with Parakeet Ultra ready
-- **THEN** the words come from the chunked batch path, not the sliding window
+A Parakeet timing pass SHALL cut the buffer into windows of at most 15 s that overlap by 1 s and decode each window with the batch path (with token durations) on a fresh decoder state, grouping tokens into words with FluidAudio's word grouping. It SHALL NOT use the chunked long-audio path, the sliding window, CTC boosting, cleanup or language detection. A window under 1 s SHALL be padded with silence to 1 s.
 
 #### Scenario: Very short audio
 - **WHEN** a timing pass runs on 0.6 s of audio
 - **THEN** the audio is padded with silence to 1 s before decoding
+
+### Requirement: Stitching timing windows
+The pass SHALL offset each window's words by the window's start and keep each word from the window that owns its start, where ownership changes at the midpoint of each overlap, so no word appears twice and starts never decrease.
+
+#### Scenario: Long audio in windows
+- **WHEN** a timing pass runs on 40 s of English speech with Parakeet Ultra ready
+- **THEN** it decodes three overlapping windows of at most 15 s with the batch path, and the stitched words are in time order with no word repeated from an overlap
 
 ### Requirement: Apple timing path
 An Apple Speech timing pass SHALL read each word's audio time range, and SHALL shorten any word longer than 1.2 s to its last 1.2 s, because Apple's ranges absorb a preceding pause into the next word.
@@ -54,12 +57,19 @@ An Apple Speech timing pass SHALL read each word's audio time range, and SHALL s
 - **THEN** the word's start is moved to 1.2 s before its end
 
 ### Requirement: Word timing pass priority and logging
-A word timing pass SHALL run as a `historyPass` job. Its only log line SHALL carry the engine id, milliseconds and an outcome code (`history timing engine=<id> ms=<n> ok=1`, or `ok=0 reason=<code>`), and its signpost SHALL be `wordTiming` in category `latency`. No word, text, word count or length SHALL be logged.
+A Parakeet word timing pass SHALL run each window as its own `historyPass` job, so a dictation's final pass waits for at most the one window in flight, whatever the recording's length. Its only log line SHALL carry the engine id, milliseconds and an outcome code (`history timing engine=<id> ms=<n> ok=1`, or `ok=0 reason=<code>`), and its signpost SHALL be `wordTiming` in category `latency`. No word, text, word count or length SHALL be logged.
 
 #### Scenario: A dictation during a timing pass
-- **WHEN** a timing pass is decoding and the user finishes a dictation
-- **THEN** the dictation's final pass is scheduled before any further timing work
+- **WHEN** a timing pass of a 10 minute recording is decoding and the user finishes a dictation
+- **THEN** the dictation's final pass runs after at most the one window in flight, before any further timing window
 
 #### Scenario: Logs carry codes only
 - **WHEN** a timing pass completes with Parakeet Ultra
 - **THEN** the only log line it writes is `history timing engine=ultra ms=<n> ok=1`
+
+### Requirement: Cancelling a timing pass
+A word timing pass SHALL check for cancellation between windows (Parakeet) or as results arrive (Apple Speech). When its session is cancelled (`cancelSession`) or its finishing task is cancelled, the pass SHALL stop before the next window, discard its partial words and reply `sessionNotFound`, and it SHALL log `history timing engine=<id> ms=<n> ok=0 reason=cancelled`.
+
+#### Scenario: The user moves on
+- **WHEN** the app cancels a timing pass of a 10 minute recording while its third window decodes
+- **THEN** no fourth window starts and the reply carries no words

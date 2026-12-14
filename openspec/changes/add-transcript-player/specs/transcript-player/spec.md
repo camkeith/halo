@@ -33,7 +33,40 @@ Speed labels SHALL use the locale's decimal separator and the multiplication sig
 
 #### Scenario: Locale
 - **WHEN** the Mac's region is Germany and the speed is 1.5
-- **THEN** the control reads "1,5×" and VoiceOver reads the value as 1.5 times
+- **THEN** the chip reads "1,5×" and the VoiceOver value is "1,5x"
+
+### Requirement: Speed chip
+The speed SHALL be shown as a compact chip with the exact speed, a bare label with the soft rounded hover fill and no outline. Clicking it SHALL open the speed popover anchored to it with an arrow. `[` and `]` SHALL step one notch without opening the popover. Option-click on the chip SHALL reset the speed to 1× without opening the popover.
+
+#### Scenario: Option-click resets
+- **WHEN** the speed is 2× and the user Option-clicks the chip
+- **THEN** the speed becomes 1× and no popover opens
+
+### Requirement: Notched speed slider
+The speed popover SHALL hold a horizontal slider with eight detents evenly spaced by step index, labels under 0.5×, 1×, 2× and 3× only, and the exact value on the thumb. Dragging SHALL snap the thumb to the nearest notch and apply each speed live while dragging, with pitch kept. Each notch crossing SHALL play one light alignment haptic. Under Reduce Motion the thumb SHALL jump between notches without a glide.
+
+#### Scenario: Snap to a notch
+- **WHEN** the user drags the thumb and releases it between the 1.25× and 1.5× notches, nearer 1.5×
+- **THEN** the thumb rests on 1.5×, the thumb and the chip read "1.5×", and playback runs at 1.5×
+
+#### Scenario: Live rate while dragging
+- **WHEN** a dictation is playing at 1× and the user drags the thumb across the 1.25× and 1.5× notches without releasing
+- **THEN** playback runs at 1.25× and then 1.5× during the drag, with no gap and the pitch unchanged
+
+#### Scenario: Haptic tick per notch
+- **WHEN** the user drags the thumb from 1× to 2× on a Force Touch trackpad
+- **THEN** four alignment haptics play, one per notch crossed (1.25×, 1.5×, 1.75×, 2×)
+
+### Requirement: Speed control keyboard and VoiceOver
+In the speed popover ← and → SHALL step one notch, Home and End SHALL go to the ends, and Esc and Return SHALL close it and return focus to the chip. The chip SHALL be an adjustable VoiceOver element "Playback speed" with a value such as "1.5x" that steps one notch per increment or decrement.
+
+#### Scenario: Keyboard in the popover
+- **WHEN** the popover is open at 1× and the user presses → twice and then Esc
+- **THEN** the speed is 1.5×, the popover closes and focus is on the chip
+
+#### Scenario: VoiceOver adjusts by notch
+- **WHEN** VoiceOver focuses the chip at 1.25× and the user swipes up
+- **THEN** the speed becomes 1.5× and VoiceOver reads "Playback speed, 1.5x"
 
 ### Requirement: Seeking and position
 The player SHALL seek by clicking or dragging on the waveform, by clicking a timed word and by keyboard, and SHALL report the position in recording time at every speed, shown as elapsed time ("0:04 / 0:12", or `h:mm:ss` from one hour), never as a time of day. At the end the player SHALL return to the start, paused, with highlighting off.
@@ -48,10 +81,21 @@ The player SHALL seek by clicking or dragging on the waveform, by clicking a tim
 
 #### Scenario: End of recording
 - **WHEN** playback reaches the end
-- **THEN** the player is paused at 0:00, the text is plain ink, and the next Play starts from the start
+- **THEN** the player is paused at 0:00, the text fades back to plain ink, and the next Play starts from the start
+
+### Requirement: Position at every speed
+The position SHALL count recording time, not output time, at every speed, verified against the real player node and time pitch graph in offline manual rendering, and SHALL be kept as a cached value while paused and after an output configuration change.
+
+#### Scenario: Position at 3x
+- **WHEN** the player graph renders 1 s of output at 3× after a seek to 0:02 in offline manual rendering
+- **THEN** the reported position is 0:05 within one render quantum
+
+#### Scenario: Paused position
+- **WHEN** playback is paused at 0:07 and the engine has stopped rendering
+- **THEN** the position still reads 0:07
 
 ### Requirement: Waveform envelope
-The player SHALL draw the recording as a mirrored filled contour, never bars, computed from the decrypted samples as 100 peaks per second, reduced to the view's width, with heights on a decibel scale and a minimum 1 pt line. Unplayed audio SHALL be ink-3, played audio ink, and the playhead a 1.5 pt ink line. Nothing in the player SHALL be gold.
+The player SHALL draw the recording as a mirrored filled contour, never bars, computed from the decrypted samples as 100 peaks per second, reduced to the view's width (the maximum of a column's peaks when the column spans 1 s or less, the 90th percentile when it spans more), with heights on a decibel scale and a minimum 1 pt line. Unplayed audio SHALL be ink-3, played audio ink, and the playhead a 1.5 pt ink line. Nothing in the player SHALL be gold.
 
 #### Scenario: Silence
 - **WHEN** part of the recording is silent
@@ -61,12 +105,20 @@ The player SHALL draw the recording as a mirrored filled contour, never bars, co
 - **WHEN** the player is drawn in any state, light or dark
 - **THEN** no layer of the player uses a gold token
 
+#### Scenario: A long recording stays readable
+- **WHEN** a 45 minute recording with speech and long pauses is drawn at the default width
+- **THEN** the contour is not a solid band: columns that are mostly silence draw at the 1 pt line
+
 ### Requirement: Time ruler and draw-in
 A ruler under the contour SHALL show ticks and elapsed-time labels in Martian Mono 11 ink-3, with the label step chosen so labels are at least 48 pt apart. When an envelope first appears, the contour and ruler SHALL draw in left to right over 220 ms, once per load.
 
 #### Scenario: A 12 second dictation
 - **WHEN** a 12 s dictation's detail opens at the default window width
 - **THEN** the ruler labels are elapsed times starting at 0:00 and at least 48 pt apart
+
+#### Scenario: A 3 second dictation
+- **WHEN** a 3 s dictation's detail opens at the default width
+- **THEN** the contour fills the full width and the ruler labels are 0:00, 0:01 and 0:02
 
 #### Scenario: Draw-in once
 - **WHEN** the window is resized after the envelope appeared
@@ -79,20 +131,45 @@ Hovering the waveform SHALL show a hover line and a label with the elapsed time 
 - **WHEN** the pointer rests over 0:07 of a timed dictation
 - **THEN** a label reads "0:07 · " followed by the words spoken from about that time
 
+### Requirement: Chapter segments on the timeline
+The player's timeline SHALL accept optional chapter segments (start, end, title) and marks (time, decision or action item). With no segments it SHALL draw a continuous baseline; with segments it SHALL draw one band per segment separated by small gaps. Hovering a segment SHALL show its title and its range in elapsed time, clicking a segment SHALL seek to its start, and marks SHALL be small ink ticks, never gold. Segments and marks SHALL be VoiceOver buttons that seek. Dictations pass no segments.
+
+#### Scenario: Synthetic chapters
+- **WHEN** the player is given three segments and one decision mark
+- **THEN** the timeline shows three bands with gaps and one ink tick, and hovering the second band shows its title and "1:20 to 2:45"
+
+#### Scenario: Click a chapter
+- **WHEN** the user clicks the third band
+- **THEN** the position moves to the third segment's start
+
+#### Scenario: A dictation has no chapters
+- **WHEN** a dictation's player is drawn
+- **THEN** the ruler shows one continuous baseline and no bands
+
 ### Requirement: Word timeline from the audio
-For a transcribed dictation with readable audio, the app SHALL obtain word times by running one word timing pass on the decrypted samples, through the same queue as other history passes, and never while a dictation is capturing. A queued pass for a dictation that is no longer shown SHALL be dropped.
+For a transcribed dictation with readable audio, the app SHALL obtain word times by running one word timing pass on the decrypted samples, through the same queue as other history passes, and never while a dictation is capturing.
 
 #### Scenario: First open
-- **WHEN** the user opens a 60 s dictation's detail on the M4 Max with Parakeet Ultra ready
-- **THEN** its words light during playback within 1 s of opening
+- **WHEN** the user opens a 60 s dictation's detail on the M4 Max with Parakeet Ultra ready and waits
+- **THEN** its words light during playback within 1.3 s of opening (the 300 ms dwell plus the 1 s pass)
 
-#### Scenario: Retry waits for a timing pass
-- **WHEN** a timing pass is running and the user chooses Retry
-- **THEN** the retry starts after the timing pass ends, and neither cancels the other
+### Requirement: When a timing pass starts
+A timing pass SHALL start once its dictation has been shown for 300 ms, or at once on the first Play, hover over the waveform or word click, and SHALL NOT start on every selection. A queued pass for a dictation that is no longer shown SHALL be dropped.
 
-#### Scenario: Browsing away
-- **WHEN** a timing pass for one dictation is queued and the user opens another dictation before it starts
-- **THEN** the first pass is dropped and only the second runs
+#### Scenario: Arrowing through the list
+- **WHEN** the user arrows through five dictations, resting under 300 ms on each, and stops on the sixth
+- **THEN** only the sixth dictation's timing pass starts
+
+### Requirement: When a timing pass stops
+A running pass SHALL be cancelled when its dictation is no longer shown or a dictation is about to capture, and its partial words SHALL be discarded. A pass cancelled for a capture SHALL be requested again when the dictation session settles if its dictation is still shown.
+
+#### Scenario: Moving on cancels a running pass
+- **WHEN** a timing pass of a 10 minute dictation is running and the user opens another dictation
+- **THEN** the running pass is cancelled before its next window and its partial words are discarded
+
+#### Scenario: Dictating cancels a running pass
+- **WHEN** a timing pass is running and the user holds Fn to dictate
+- **THEN** the pass is cancelled before its next window, and it is requested again after the dictation settles if the same dictation is still shown
 
 ### Requirement: Word times are never stored
 Word times SHALL be kept only in memory, for at most 64 dictations, least recently used out first, and cleared at quit, on library lock or close, on memory pressure, and per dictation on delete or audio removal. No word time SHALL be written to the store or any file, and no migration SHALL be added for it.
@@ -124,7 +201,19 @@ Shown words with no match SHALL take the time of the recognized words they repla
 - **THEN** "25" lights for the time "twenty five" was spoken
 
 ### Requirement: Coverage floor
-When fewer than half of the shown words are matched, highlighting SHALL be off for that text, and the player SHALL still play.
+Coverage SHALL be the share of shown words that are anchored, counting a shown word as anchored when it matches a recognized word or when it lies inside the range of a live stored replacement or snippet expansion (located in the shown text by its occurrence) whose gap holds at least one recognized word. When coverage is under one half, highlighting SHALL be off for that text, and the player SHALL still play.
+
+#### Scenario: A dictation that is only a snippet trigger
+- **WHEN** the user said only a snippet's trigger and the shown text is its expansion, with the snippet stored as a live replacement
+- **THEN** coverage is 1 and the expansion's words light across the time the trigger was spoken
+
+#### Scenario: A short dictation with a long expansion
+- **WHEN** the shown text is 5 recognized words followed by a 12 word snippet expansion stored as a live replacement
+- **THEN** highlighting is on for all 17 words
+
+#### Scenario: An edited expansion
+- **WHEN** the user's correction changed the words of an expansion so it no longer matches its stored replacement
+- **THEN** those words count only by ordinary matching, and highlighting is off if coverage falls under one half
 
 #### Scenario: Mostly rewritten text
 - **WHEN** a correction replaced most of the words so that under half of the shown words match
@@ -148,6 +237,24 @@ While a dictation is playing, or paused after its start, played words SHALL be i
 - **WHEN** a dictation's detail opens and nothing has played
 - **THEN** every word is ink and no word has a fill
 
+### Requirement: Engaging and disengaging fade
+Engaging the highlight (the first Play, or the timeline becoming ready while playing) and disengaging it (the end of playback, including the waveform's played tint) SHALL fade over about 140 ms, and SHALL be instant under Reduce Motion. Per-word steps during playback SHALL be instant.
+
+#### Scenario: Engaging fades
+- **WHEN** the user presses Play on a timed dictation at rest
+- **THEN** the unplayed words fade from ink to ink-2 over about 140 ms rather than switching in one frame
+
+### Requirement: Current-word fill motion
+The current-word fill SHALL glide for at most the lesser of 140 ms and half the word's on-screen time at the current rate, SHALL jump when that is under 50 ms, and SHALL jump or crossfade within 60 ms when the next word is on another line.
+
+#### Scenario: Next word on a new line
+- **WHEN** the current word is the last on a line and the next word starts the following line
+- **THEN** the fill does not travel across the paragraph: it jumps or crossfades to the next word
+
+#### Scenario: Fast playback
+- **WHEN** a dictation plays at 3× and each word is on screen for about 100 ms
+- **THEN** the fill jumps from word to word with no glide
+
 ### Requirement: Highlighting never edits the text
 Highlight colors SHALL be applied without editing the text storage, so selection, replacement markers and the accessibility text are unchanged. The current-word fill SHALL never be gold and SHALL have no outline, except that Increase Contrast SHALL add a 1.5 pt ink underline to the current word.
 
@@ -160,7 +267,7 @@ Highlight colors SHALL be applied without editing the text storage, so selection
 - **THEN** that word has the fill and a 1.5 pt ink underline
 
 ### Requirement: Click a word to play from it
-A plain click without drag on a timed word SHALL seek to that word's start: a playing player SHALL continue from it, and a paused or idle player SHALL move there and show it as current. The word's context menu SHALL begin with Play from Here, which seeks and plays. Double-click and drag SHALL still select text.
+A plain click without drag on a timed word SHALL seek to that word's start, and a playing player SHALL continue from it at once. The word's context menu SHALL begin with Play from Here, which seeks and plays. Double-click and drag SHALL still select text.
 
 #### Scenario: Click while playing
 - **WHEN** a dictation is playing and the user clicks a word near the end
@@ -173,6 +280,17 @@ A plain click without drag on a timed word SHALL seek to that word's start: a pl
 #### Scenario: Selecting still works
 - **WHEN** the user double-clicks a word
 - **THEN** the word is selected
+
+### Requirement: Clicking a word while not playing
+For a paused or idle player, a word click SHALL be applied only after the double-click interval passes with no second click and no drag, SHALL move only the waveform's playhead and arm Play from there, and an idle player SHALL NOT engage the text highlighting until Play. A double-click or drag SHALL cancel the pending seek.
+
+#### Scenario: Double-click while idle
+- **WHEN** a dictation is at rest and the user double-clicks a word
+- **THEN** the word is selected, the text stays plain ink and the playhead does not move
+
+#### Scenario: Click while idle arms Play
+- **WHEN** a dictation is at rest and the user clicks a word once
+- **THEN** after the double-click interval the waveform's playhead moves to that word, the text stays plain ink, and Space plays from that word
 
 ### Requirement: The page keeps the current word in view
 While playing, when the current word's line leaves the visible text area, the view SHALL scroll it to a third of the way down over 220 ms. A user scroll while playing SHALL stop following and show Jump to Playing, which SHALL scroll back and resume following; any seek SHALL resume following. Reduce Motion SHALL make the scroll instant.
@@ -207,8 +325,8 @@ The player row SHALL stay pinned under the toolbar on the ground color when the 
 The player's bare controls (the speed control, and in Part B the skip, Skip Silences and Volume controls) SHALL have no stroke at rest and SHALL show a soft rounded neutral hover fill fading in over about 120 ms, a deeper pressed fill and the pointing-hand cursor, instant under Reduce Motion. Play or Pause SHALL be a filled graphite circle. Every icon-only control SHALL have a tooltip naming its action and key and an accessibility label.
 
 #### Scenario: Hover the speed control
-- **WHEN** the pointer enters the speed control
-- **THEN** a soft neutral fill appears behind "1×" with no outline, and the tooltip reads "Playback speed ([ and ])"
+- **WHEN** the pointer enters the speed chip
+- **THEN** a soft neutral fill appears behind "1×" with no outline, and the tooltip reads "Playback speed ([ and ]). Option-click for 1×."
 
 ### Requirement: Controls menu
 A Controls menu SHALL list Play or Pause (Space), Skip Back 5 Seconds (⌥⌘←), Skip Forward 5 Seconds (⌥⌘→), Slower (`[`), Faster (`]`) and Jump to Playing. The chords SHALL be registered in the library shortcut table and pass the collision tests.
@@ -240,14 +358,14 @@ Space in the reading text SHALL play or pause, and Page Down SHALL still page. W
 - **THEN** the position becomes 0:09
 
 ### Requirement: Player accessibility
-The player SHALL be a VoiceOver group "Playback". Play or Pause SHALL be labelled "Play dictation" or "Pause dictation" with the position in whole seconds as its value. The waveform SHALL be an adjustable element "Playback position" moving 5 s per step. The speed SHALL be "Playback speed" with a value such as "1.5 times". Playback SHALL NOT announce each word.
+The player SHALL be a VoiceOver group "Playback". Play or Pause SHALL be labelled "Play dictation" or "Pause dictation" with the position in whole seconds as its value. The waveform SHALL be an adjustable element "Playback position" moving 5 s per step. The speed chip SHALL follow the speed control's VoiceOver requirement. Playback SHALL NOT announce each word.
 
 #### Scenario: Adjust with VoiceOver
 - **WHEN** VoiceOver focuses the waveform at 4 s of 12 and the user swipes up
 - **THEN** the position moves to 9 s and VoiceOver reads "9 seconds of 12 seconds"
 
 ### Requirement: Reduce Motion
-With Reduce Motion on, the playhead and played tint SHALL move in 250 ms steps without interpolation, the current-word fill and following scroll SHALL change instantly, and the envelope SHALL fade in over 120 ms instead of drawing in.
+With Reduce Motion on, the playhead and played tint SHALL move in 250 ms steps without interpolation, the current-word fill, the engage and disengage changes, the following scroll and the speed slider's thumb SHALL change instantly, and the envelope SHALL fade in over 120 ms instead of drawing in.
 
 #### Scenario: Reduce Motion
 - **WHEN** Reduce Motion is on and a dictation plays
@@ -278,16 +396,27 @@ Opening another item, closing the window, locking the library, deleting the dict
 - **WHEN** the user deletes the dictation that is playing
 - **THEN** playback stops and its audio is unloaded
 
-### Requirement: Decrypted audio stays in memory and is zeroed
-The player SHALL read and decrypt a dictation's audio into memory when its detail opens and SHALL NOT write audio, an envelope or word times to any file. On unload the app SHALL overwrite with zeros every sample buffer it owns: the samples array, the PCM buffer and the data chunks it built for the timing pass.
+### Requirement: Decrypted audio stays in memory
+The player SHALL read and decrypt a dictation's audio into memory when its detail opens and SHALL NOT write audio, an envelope or word times to any file. The samples SHALL be held by one owner object, allocated once at the recording's size and decrypted into in place, whose storage also backs the PCM buffer, and SHALL be lent to the envelope pass, the timing pass and Retry by buffer pointer, never handed out as arrays.
 
-#### Scenario: Unload zeroes buffers
-- **WHEN** the user opens another dictation after playing one
-- **THEN** the first dictation's samples array and PCM buffer read as zeros before they are released
+#### Scenario: No second copy
+- **WHEN** a dictation's audio is loaded for playback
+- **THEN** the PCM buffer's channel data is the owner's storage, and no sample array outlives the owner
 
 #### Scenario: Nothing on disk
 - **WHEN** a dictation is played from start to end
 - **THEN** the player opens no file for writing
+
+### Requirement: Decrypted audio is zeroed
+The store's reader SHALL zero each frame's plaintext after decoding it. On unload the owner's storage SHALL be overwritten with zeros, and each data chunk built for the timing pass SHALL be zeroed after it is sent. Copies Halo cannot reach (inside CryptoKit, the XPC transport and the speech service, and AVFoundation's render path) are outside this guarantee and SHALL be listed in the design.
+
+#### Scenario: Unload zeroes buffers
+- **WHEN** the user opens another dictation after playing one
+- **THEN** the first dictation's owner storage reads as zeros, and a lend from it returns nothing
+
+#### Scenario: Timing chunks
+- **WHEN** a timing pass sends a window of samples to the speech service
+- **THEN** the chunk it built reads as zeros after the send
 
 ### Requirement: Expired audio
 When a dictation's audio was removed by retention, the detail SHALL show its transcript and, in place of the player, one line naming the removal date and the window: "Audio removed on December 8, after 7 days. The transcript stays.", or for audio kept until transcription, "Audio removed after transcription on December 1. The transcript stays."
@@ -383,6 +512,28 @@ While a meeting holds playback, Halo SHALL answer play, pause, toggle, skip back
 #### Scenario: AirPods pause
 - **WHEN** a meeting is playing and the owner taps an AirPod
 - **THEN** playback pauses and Now Playing shows "Halo replay"
+
+### Requirement: Meeting chapters are produced locally (Part B)
+After a meeting is done, Halo SHALL produce chapters with one local language model pass (titles and starts snapped to sentence or speaker-turn boundaries, shaped by the meeting type), or, with no language model or on an 8 GB Mac, by cutting at long pauses and speaker changes titled by their first words. The transcript SHALL stay verbatim.
+
+#### Scenario: Chapters after a standup
+- **WHEN** a finished standup is opened with a language model installed
+- **THEN** the timeline shows chapters such as Updates, Blockers and Next steps, and clicking one seeks to it
+
+#### Scenario: No language model
+- **WHEN** a finished meeting is opened on a Mac with no language model
+- **THEN** chapters are cut at long pauses and speaker changes and titled by their first words
+
+### Requirement: Meeting chapters on the page (Part B)
+The meeting page SHALL feed chapters, decisions and action items to the player's timeline, show the current chapter's title above the transcript updated at boundaries, and offer a Chapters popover listing every chapter with its start time for one-click seeking. Chapter titles SHALL be renamable with Undo.
+
+#### Scenario: Current chapter title
+- **WHEN** playback crosses from one chapter into the next
+- **THEN** the title above the transcript changes to the next chapter's title
+
+#### Scenario: Rename with Undo
+- **WHEN** the owner renames a chapter and chooses Undo
+- **THEN** the chapter's previous title returns
 
 ### Requirement: Long recordings decrypt by range (Part B)
 Meeting audio SHALL be decrypted on demand by frame range into a bounded ring about 10 s ahead of the playhead, each buffer zeroed when played or dropped, and the envelope SHALL be built by one streaming pass that zeroes each chunk. Both 16-bit and 32-bit float frames SHALL be read.
