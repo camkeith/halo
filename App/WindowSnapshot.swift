@@ -261,6 +261,7 @@
             ("settings-snippets-edit", { S.snippetsWindow(editor: S.snippetEditor) }),
             ("settings-snippets-duplicate", { S.snippetsWindow(editor: S.snippetDuplicateEditor) }),
             ("settings-snippets-too-long", { S.snippetsWindow(editor: S.snippetTooLongEditor) }),
+            ("settings-snippets-typed-shortcut", { S.snippetsWindow(editor: S.snippetTypedShortcutEditor) }),
             ("settings-dictation-learning", { S.window(S.dictation, startsAtBottom: true) }),
             ("settings-dictation-teach-shortcut", { S.window(S.dictation, shortcuts: S.teachShortcuts) }),
             ("settings-privacy-personalization", { S.privacyBottomWindow() }),

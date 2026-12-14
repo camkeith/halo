@@ -26,6 +26,18 @@ public enum SnippetFold {
         return key
     }
 
+    /// The trigger starts with a character the key drops, or ends with one other than sentence punctuation, as typed
+    /// Text Replacements shortcuts do (";email", "@thanks", "addr;", "C++"). Speech carries no such punctuation, so
+    /// the key alone would match the bare word in ordinary sentences.
+    public static func hasEdgePunctuation(_ trigger: String) -> Bool {
+        let trimmed = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first, let last = trimmed.last else { return false }
+        return key(String(first)).isEmpty || (key(String(last)).isEmpty && !sentenceEnds.contains(last))
+    }
+
+    /// Punctuation a written phrase may end with ("My address!"), which `hasEdgePunctuation` allows.
+    public static let sentenceEnds: Set<Character> = [".", "!", "?", ","]
+
     /// An expansion as the store keeps it: line breaks become `\n`, and every other control character (C0 apart from
     /// tab, DEL and C1) is removed, so an imported or edited expansion cannot carry a terminal control sequence.
     public static func cleanExpansion(_ text: String) -> String {
