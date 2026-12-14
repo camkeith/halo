@@ -20,6 +20,8 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
     case duplicate(existingTerm: String)
     /// A term, alias or trigger with no letter or digit, or over its length limit.
     case invalidText
+    /// The volume holding the library is out of space (a journal file write failed with `ENOSPC`).
+    case diskFull
 
     var reason: String {
         switch self {
@@ -40,6 +42,7 @@ public enum StoreError: Error, Equatable, Sendable, CustomStringConvertible {
         case .tagExists: "tagExists"
         case .duplicate: "duplicate"
         case .invalidText: "invalidText"
+        case .diskFull: "diskFull"
         }
     }
 
