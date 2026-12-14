@@ -158,6 +158,15 @@ Machine load came from sibling worktrees (load average about 320 falling to 60 o
 - 7.3: `-test-iterations 20` repeats Swift Testing suites: "Test run with 160 tests in 20 suites passed after 433.112 seconds" (`AneSchedulerTests`) and "Test run with 220 tests in 20 suites passed after 6.532 seconds" (`DictationRetryTests`); `✔ Test twoFinalsNeverOverlap() passed` 20 times (Swift Testing does not print XCTest's `Test case '...' passed`); summary Passed, 19 unique, failed 0.
 - 7.4: `** TEST SUCCEEDED **` under stress; 8 and 11 tests passed; summary Passed, failed 0, expected failures 0.
 
+### Proof (2026-12-13)
+
+On the rebased tree (`w1-stability`), held in `halo-slot.sh` slots, at load average 44 to 155 from sibling worktrees:
+
+- HaloPlatform suites (7.1's filter): "Test run with 148 tests in 7 suites passed after 3.241 seconds".
+- `AneSchedulerTests` and `WindowCaptureCheckTests`: `** TEST SUCCEEDED **`; 11 tests, and 6 tests with the 2 intended known issues.
+- 7.6's command plus `FloatingBarSnapshotTests`, with 12 `yes` processes: `** TEST SUCCEEDED **`, "26 tests in 5 suites passed after 75.218 seconds with 30 known issues"; summary Passed, failed 0, expected failures 7, skipped 1. Brave Browser was in full screen, so every window was off the active Space and every known issue reads "the window is not on the active Space". That is the 5.4 proof (the AX and capture suites pass with known issues off-Space, and no off-Space window is captured). The on-Space stress run 7.6 asks for still needs a Mac with no app in full screen.
+- 7.5 (2026-12-07) found SwiftUI's `precondition failure: exhausted data space` after about 600 main windows in one hosted process (`-test-iterations 20`). One `make test` never builds that many, so this is noted for the lead and not changed here.
+
 ### Rebase onto develop (2026-12-13)
 
 The branch was meant to land first; `develop` moved 145 commits on and absorbed part of it through separate test PRs. The branch was rebased onto `origin/develop` at 23fbcae8 (wave 1, worktree `halo-worktrees/w1-stability`). What happened to each part:
