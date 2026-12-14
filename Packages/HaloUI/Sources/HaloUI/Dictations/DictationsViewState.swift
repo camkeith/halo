@@ -971,7 +971,7 @@ public struct DictationsViewState: Equatable, Sendable {
     }
 
     /// The `occurrence`-th non-overlapping literal match of `target`, counted as the library counts them.
-    static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
+    public static func occurrence(_ occurrence: Int, of target: String, in text: String) -> Range<String.Index>? {
         guard !target.isEmpty, occurrence >= 0 else { return nil }
         var start = text.startIndex
         var seen = 0

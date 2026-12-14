@@ -48,7 +48,9 @@ import Testing
         history: DictationHistory? = nil, player: TranscriptPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
-        copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
+        copyClock: any Clock<Duration> = ContinuousClock(),
+        chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" },
+        dwellClock: any Clock<Duration> = ContinuousClock()
     ) async -> DictationsModel {
         let last = last
         let spoken = spoken
@@ -64,7 +66,7 @@ import Testing
             environment: DictationsModel.Environment(
                 chord: chord,
                 lastTranscriptID: { last.id }, replaceLastTranscript: { last.replaced.append(($0, $1)) },
-                isCapturing: isCapturing, clock: { Self.clock }, copyClock: copyClock,
+                isCapturing: isCapturing, clock: { Self.clock }, copyClock: copyClock, dwellClock: dwellClock,
                 announce: { spoken.lines.append($0) },
                 glossary: { personal?.snapshot.glossary ?? .empty },
                 snippets: { personal?.snapshot.snippets ?? .empty },
@@ -908,13 +910,15 @@ import Testing
 final class GatedReads: DictationsStore {
     let store: LocalStore
     private let gate = RetryGate()
-    private let state = Mutex((closed: false, waiting: false))
+    private let state = Mutex((closed: false, waiting: false, reads: 0))
 
     init(_ store: LocalStore) {
         self.store = store
     }
 
     var waiting: Bool { state.withLock { $0.waiting } }
+    /// How many times a recording was read and decrypted.
+    var reads: Int { state.withLock { $0.reads } }
 
     func close() async { state.withLock { $0.closed = true } }
 
@@ -924,6 +928,7 @@ final class GatedReads: DictationsStore {
     }
 
     func readSamples(recordingID: String) async throws -> [Float] {
+        state.withLock { $0.reads += 1 }
         if state.withLock({ $0.closed }) {
             state.withLock { $0.waiting = true }
             await gate.wait()

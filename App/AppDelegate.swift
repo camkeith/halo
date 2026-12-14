@@ -116,7 +116,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // History and replay exist before the controller, so its first session is journaled (D3).
         let player = TranscriptPlayer()
         self.player = player
-        let history = DictationHistory(settings: historySettings, pausePlayback: { [weak player] in player?.pause() })
+        // A capture pauses playback and holds back a running word timing pass until it settles (add-transcript-player
+        // D6, D8).
+        let history = DictationHistory(
+            settings: historySettings,
+            pausePlayback: { [weak self, weak player] in
+                if let dictations = self?.dictations { dictations.captureWillStart() } else { player?.pause() }
+            })
         self.history = history
         retry = DictationRetry.live(speech)
         // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
@@ -129,11 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeLibraryInputs()
         // The app-wide dictation guard: keyDown until 1 s after settled (add-llm-service D9).
         let signals = wiring.controller.signals()
-        Task {
+        Task { [weak self] in
             for await signal in signals {
                 switch signal {
                 case .keyDown(let session, _): coordinator.keyDown(session: session)
-                case .settled(let session, _, _, _, _): coordinator.settled(session: session, at: .now)
+                case .settled(let session, _, _, _, _):
+                    coordinator.settled(session: session, at: .now)
+                    self?.dictations?.captureDidSettle()
                 }
             }
         }
