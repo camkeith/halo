@@ -69,6 +69,17 @@ struct DictationMachineTests {
         #expect(machine.handle(Self.up, at: ms(2000)).isEmpty)
     }
 
+    @Test func secureFieldWhilePausedCancels() {
+        var machine = DictationMachine()
+        _ = machine.handle(.toggle, at: ms(0))
+        _ = machine.handle(.pause, at: ms(100))
+        #expect(
+            machine.handle(.secureFieldDetected(1), at: ms(200)) == [
+                .cancelTimers, .cancel(1), .signal(.settled(1, .failed(.notInserted(.secureField, appName: nil)))),
+            ])
+        #expect(machine.snapshot.isIdle)
+    }
+
     @Test func secureFieldForAnEndedSessionIsIgnored() {
         var machine = DictationMachine()
         _ = machine.handle(Self.down, at: ms(0))

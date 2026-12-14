@@ -1067,7 +1067,7 @@ import Testing
             (.failed(.notInserted(.interrupted, appName: nil)), Context(), .d8, "outcome", "Not inserted."),
             (
                 .failed(.notInserted(.secureField, appName: nil)), Context(), .d9, "outcome",
-                "Not typed into a password field."
+                "Not typed into a password field, and not kept."
             ),
             (
                 .failed(.microphoneUnavailable), Context(microphoneAllowed: true), .b2, "blocker",
