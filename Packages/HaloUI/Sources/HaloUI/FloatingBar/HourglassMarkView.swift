@@ -579,8 +579,9 @@ final class HourglassMarkView: NSView {
 }
 
 /// The hourglass's colors (add-onboarding-shortcuts D6). Live: the matte gold two-stop fill and an ink-3 body with a
-/// gold streak. Rehearsal, for motion that is not listening: a graphite fill and a `border` body with an `ink`
-/// streak (4.27:1 light, 4.02:1 dark, `rehearsal_streak_3`), so gold keeps meaning only that Halo is listening.
+/// gold streak. Rehearsal, for motion that is not listening: a graphite fill and a `border` body with an
+/// `on-graphite` streak (4.20:1 light, 4.84:1 dark, 6.26:1 and 3.17:1 with Increase Contrast, `rehearsal_streak_3`),
+/// so gold keeps meaning only that Halo is listening.
 struct HourglassPalette: Equatable {
     /// The listening and ready fill, top stop first.
     let fill: [ColorToken]
@@ -594,7 +595,7 @@ struct HourglassPalette: Equatable {
         streak: HaloTokens.Color.markLight)
     static let rehearsal = HourglassPalette(
         fill: [HaloTokens.Color.graphite, HaloTokens.Color.graphite], body: HaloTokens.Color.border,
-        streak: HaloTokens.Color.ink)
+        streak: HaloTokens.Color.onGraphite)
 
     static func of(rehearsal: Bool) -> HourglassPalette { rehearsal ? .rehearsal : .live }
 

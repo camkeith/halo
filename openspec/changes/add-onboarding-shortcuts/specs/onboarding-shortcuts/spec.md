@@ -100,14 +100,14 @@ With Reduce Motion the demonstration SHALL show its phases as stills joined by 1
 
 ### Requirement: Rehearsal ink
 
-The demonstration and practice bar SHALL draw the listening fill in graphite, and the writing hourglass with its body in the border token and its streak in ink, never in gold, because Halo is not listening. The writing body and streak SHALL contrast at 3:1 or better in light and dark. The live floating bar SHALL keep its gold.
+The demonstration and practice bar SHALL draw the listening fill in graphite, and the writing hourglass with its body in the border token and its streak in the on-graphite token, never in gold, because Halo is not listening. The writing body and streak SHALL contrast at 3:1 or better in light and dark, with and without Increase Contrast. The live floating bar SHALL keep its gold.
 
 #### Scenario: No gold
 - **WHEN** the demonstration or a practice session shows the bar listening or writing
-- **THEN** the fill, body and streak use the graphite, border and ink tokens and no gold token
+- **THEN** the fill, body and streak use the graphite, border and on-graphite tokens and no gold token
 
 #### Scenario: Readable writing streak
-- **WHEN** the rehearsal writing colors are checked in light and dark
+- **WHEN** the rehearsal writing colors are checked in light and dark, with and without Increase Contrast
 - **THEN** the streak against the body is at least 3:1
 
 ### Requirement: Practice list

@@ -385,11 +385,11 @@ import Testing
         }
     }
 
-    @Test func rehearsalDrawsGraphiteBorderAndInkWithoutGold() {
+    @Test func rehearsalDrawsGraphiteBorderAndOnGraphiteWithoutGold() {
         let rehearsal = HourglassPalette.rehearsal
         #expect(rehearsal.fill == [HaloTokens.Color.graphite, HaloTokens.Color.graphite])
         #expect(rehearsal.body == HaloTokens.Color.border)
-        #expect(rehearsal.streak == HaloTokens.Color.ink)
+        #expect(rehearsal.streak == HaloTokens.Color.onGraphite)
         let gold = [
             HaloTokens.Color.markLight, HaloTokens.Color.markShadow,
             HaloTokens.Color.goldInk, HaloTokens.Color.goldWash,
@@ -431,14 +431,16 @@ import Testing
         #expect(body.map(rgb) == [HaloTokens.Color.border.light])
         let strokes = shapes.filter { $0.animation(forKey: "dash") != nil }
         #expect(strokes.count == 3)
-        #expect(strokes.compactMap(\.strokeColor).allSatisfy { rgb($0) == HaloTokens.Color.ink.light })
+        #expect(strokes.compactMap(\.strokeColor).allSatisfy { rgb($0) == HaloTokens.Color.onGraphite.light })
     }
 
-    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    @Test(arguments: [
+        NSAppearance.Name.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua,
+    ])
     func rehearsalStreakMeetsNonTextContrast(appearance: NSAppearance.Name) {
-        let ink = IslandContrast.channels(HaloTokens.Color.ink.value(for: appearance))
+        let streak = IslandContrast.channels(HaloTokens.Color.onGraphite.value(for: appearance))
         let border = IslandContrast.channels(HaloTokens.Color.border.value(for: appearance))
-        #expect(IslandContrast.ratio(ink, border) >= 3)
+        #expect(IslandContrast.ratio(streak, border) >= 3)
     }
 
     @Test(arguments: [

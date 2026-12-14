@@ -105,7 +105,7 @@ The demo plays on the plate, in the mark's slot: on the Shortcuts step `PlateVie
 
 On entry it plays a scripted demo once: the dictation key's cap presses and holds for 1.4 s while the bar listens with the `PracticeLevel` envelope, the cap releases, writing for 0.6 s, ready's half turn, hide; then two quick taps, the bar listens in its labeled (hands-free) layout for 1.4 s, one tap, writing, ready, hide (about 7 s). The labels "Hold to talk" and "Double-tap to lock" under the bar take ink in turn with the phase they show. A Replay control (arrow glyph and "Replay", plain button) plays it again. Any practice key press stops the demo and hands the bar to the practice, which also plays on the plate. Reduce Motion plays the same phases as stills joined by the 120 ms opacity change (DESIGN.md Motion): `ShortcutsDemo` exposes, per phase, whether the transition is motion or a fade, and the Reduce Motion fixture (D15) renders a still.
 
-Gold means only that Halo is listening (DESIGN.md, the one rule). The demo and the practice do not listen, so the bar draws them in rehearsal ink: the listening ribbon fill uses `graphite` instead of the mark gold, and the writing hourglass draws its body in `border` with the figure-eight streak in `ink` instead of the live ink-3 body and gold streak. Measured 2026-12-07 (WCAG relative luminance): ink-3 against graphite is 1.67:1 light and 1.60:1 dark, ink against ink-3 is 2.86:1 and 2.63:1, both under DESIGN.md's 3:1 for meaningful graphics; ink against border is 4.27:1 light and 4.02:1 dark. The `border`/`ink` pair joins `tokens.json` `contrastTests` as `rehearsal_streak_3` (non-text, 3:1, light and dark) and `FloatingBarTests` asserts it next to the no-gold check. `FloatingBarView` and `HourglassMarkView` gain one parameter, `rehearsal: Bool = false`; the live panel never sets it. The motion, durations and shapes are the bar's own.
+Gold means only that Halo is listening (DESIGN.md, the one rule). The demo and the practice do not listen, so the bar draws them in rehearsal ink: the listening ribbon fill uses `graphite` instead of the mark gold, and the writing hourglass draws its body in `border` with the figure-eight streak in `ink` instead of the live ink-3 body and gold streak. Measured 2026-12-07 (WCAG relative luminance): ink-3 against graphite is 1.67:1 light and 1.60:1 dark, ink against ink-3 is 2.86:1 and 2.63:1, both under DESIGN.md's 3:1 for meaningful graphics; ink against border is 4.27:1 light and 4.02:1 dark. The `border`/`ink` pair joins `tokens.json` `contrastTests` as `rehearsal_streak_3` (non-text, 3:1, light and dark) and `FloatingBarTests` asserts it next to the no-gold check. `FloatingBarView` and `HourglassMarkView` gain one parameter, `rehearsal: Bool = false`; the live panel never sets it. The motion, durations and shapes are the bar's own. (Amended in D18: the streak is now `on-graphite`, which keeps 3:1 under Increase Contrast.)
 
 ### D7. Conflicts and their fixes
 
@@ -207,6 +207,7 @@ No-scroll rule: the step's default, pressed, writing, practiced, right-option an
 ### D18. Amendments
 
 - DESIGN.md "Onboarding and permissions": the Shortcuts step after Try it in both step lists, the demo on the plate, the key-cap component, the rehearsal ink of the demo bar, and a Decisions Log row dated 2026-12-07.
+- Rehearsal streak under Increase Contrast (decided 2026-12-13 at the develop merge with `add-design-contrast-check`): the new `make lint` contrast check measures every `contrastTests` group in Increase Contrast too, where `border` darkens to `#5b625f` light and lightens to `#8c928f` dark, so `ink` on `border` falls to 2.86:1 and 2.63:1. The streak moves from `ink` to `on-graphite` (white in every appearance): 4.20:1 light, 4.84:1 dark, 6.26:1 and 3.17:1 with Increase Contrast. Rationale: it is the only existing token that clears 3:1 against the `border` body in all four appearances, and on the always-dark plate it looks almost the same as the dark `ink` it replaces. `rehearsal_streak` joins the contrast check's non-text groups, and `FloatingBarTests` checks all four appearances. This supersedes the `ink` streak named in D6 and task 4.3.
 - `docs/research/00-synthesis.md`: section 10 row 7c (`add-onboarding-shortcuts`, depends on 6, 7, 7b, 8; gate none; with the D2 note for `add-command-mode`) and section 4.10's onboarding row ("shortcut test and practice in the Shortcuts step").
 
 ### D19. Diagnostics and the hotkey step follow the key
@@ -244,7 +245,7 @@ No data migration. `dictation.key` gains one value; older builds read it as Fn. 
 
 ## Open Questions
 
-- O1. Rehearsal ink (D6) versus the real gold in the demo. Decided: graphite fill and the border/ink writing pair, to keep the one rule; it is one parameter if the owner wants gold.
+- O1. Rehearsal ink (D6) versus the real gold in the demo. Decided: graphite fill and the border/on-graphite writing pair (on-graphite since the D18 Increase Contrast amendment), to keep the one rule; it is one parameter if the owner wants gold.
 - O2. Command-/ for Help › Keyboard Shortcuts (D12). Decided: Command-/ (Command-? stays the system Help search).
 
 ## Dependency pins
