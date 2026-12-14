@@ -59,6 +59,20 @@ colors:
   info-dark: "#7cb0e5"
   bar-tint: "#e2e7e4"
   bar-tint-dark: "#202522"
+  island-hull: "#000000"
+  island-hull-dark: "#000000"
+  highlight: "#cdd3d0"
+  highlight-dark: "#353b38"
+  diffAdded: "#e3e8e5"
+  diffAdded-dark: "#232825"
+  diffRemoved: "#d2d7d4"
+  diffRemoved-dark: "#2f3431"
+  highlight-hc: "#bfc5c2"
+  highlight-hc-dark: "#3f4542"
+  diffAdded-hc: "#d8dddb"
+  diffAdded-hc-dark: "#2b302d"
+  diffRemoved-hc: "#c3c8c5"
+  diffRemoved-hc-dark: "#3c413e"
   strata-band-a: "#e9edeb"
   strata-band-a-dark: "#101412"
   strata-band-b: "#dee3e1"
@@ -797,3 +811,4 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-07 | Settings gains the Dictionary and Snippets panes (header, one table as the only scroll view, footer), the Learning section and Teach Halo shortcut in Dictation, and a 720 point window so nine tabs fit; replacements are marked with a neutral ink-3 dotted underline | `add-personalization` D16 and D10. A grouped form cannot hold a sortable list with inline edits, and a second scroll view would draw a band under the toolbar; gold stays for listening and provenance |
 | 2026-12-07 | `onboarding-live-mark`: one live mark (`LiveMarkView`) for the floating bar and the onboarding plate, shown on the plate while the Microphone step or Try it listens. The onboarding meter is the live mark plus one status row ("Too quiet. Move closer or speak up.", "Sounds good.", "Too loud. Move back a little."), not a tick ruler, and Too loud holds the step. Settings keeps its ruler. The notch island keeps its own renderer until owner decision 20, so onboarding matches the bar, not the island, on notched Macs | Owner request 2026-12-07: onboarding uses the same live hourglass motion as the floating bar, with state shown by the mark rather than by bars. A plate-sized mark does not fit Settings' control row, and an 18pt one is too small to read a level from. Moving the island now would change shipped notch behaviour before the owner unifies the two lobe orders |
 | 2026-12-08 | Notes editor (`add-notes-editor`): notes are opaque stone in one TextKit 2 text view with a styled source mode and a Reading view; a heading ramp (20, 17, 15 semibold) as a documented exception to the two-step heading rule; links ink with an underline (dotted when unresolved), tags ink-2 on a sunken token, three new neutral tokens `highlight`, `diffAdded` and `diffRemoved`; a 2pt ink-3 margin rule marks text from outside Halo; the Dictate item is the only new gold, and it is listening | Markdown headings carry author-chosen levels, so one heading size cannot serve them; provenance of pasted text must be visible without colour or gold; a red and green diff would add hues the system does not have |
+| 2026-12-13 | `make lint` runs the Touchstone contrast check (`Scripts/design-contrast/check.py`, `add-design-contrast-check`). `island-hull` gains its front-matter entries (black in both). Floating-bar labels and notices use only `ink` and `ink-2` on `bar-tint` (`allowedText`), checked at 4.5:1 on the opaque tint; the 92 percent glass proxy over white, black and mid-gray is advisory and glass stays a device check. The chat composer's foregrounds on `surface` are `ink`, `ink-2` and `ink-3` (placeholder). Graph outlines, the idle glyph in the well, the leaves-the-Mac and input error borders and the focused-row glyph gained declared 3:1 pairs | Every declared pair already met its floor; the gaps were a hull with no front-matter counterpart and component uses with no declared pair. `ink-3` over the glass proxy falls to 3.87:1 on white in dark, so it stays off the bar (lead default for the open O3 decision; the owner can override) |

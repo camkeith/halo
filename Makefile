@@ -27,7 +27,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 
 .PHONY: bootstrap generate resolve build run clean test test-tsan test-core test-mlx-preparation lint format design docs-check smoke \
 	dev-signing dev-signing-remove snapshots catalog site site-build site-preview site-check site-deploy infra-check \
-	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency
+	g0 g0-check personalization-eval-data bench-data bench-golden bench bench-check bench-publish bench-latency design-contrast-check
 
 bootstrap:
 	@actual="$$(xcodebuild -version | head -1)"; \
@@ -133,6 +133,10 @@ g0:
 # The g0 report's percentiles and gate clauses on in-memory cases and the committed samples; no app (D13).
 g0-check:
 	$(PYTHON) -I Evals/dictation-load/g0.py selftest
+
+# The Touchstone contrast checker's own fixture suite; no app, no network (add-design-contrast-check).
+design-contrast-check:
+	$(PYTHON) -I Scripts/design-contrast/test_check.py
 
 # Downloads the pinned public test sets from huggingface.co into the shared Hugging Face cache and prepares the clips in
 # build/bench/data (add-asr-benchmarks D3). Owner-run, uses the network, never in CI; BENCH_SETS picks sets.
@@ -264,6 +268,7 @@ lint:
 	xcrun swift-format lint --strict --recursive $(SWIFT_PATHS) || status=1; \
 	$(PYTHON) -I Scripts/gen-design.py --check || status=1; \
 	$(PYTHON) -I Design/Brand/source/lint_colors.py || status=1; \
+	$(PYTHON) -I -S Scripts/design-contrast/check.py > /dev/null || status=1; \
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
 	exit $$status

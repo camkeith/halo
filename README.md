@@ -64,7 +64,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
 - **Halo learns from you, never by watching you type.** Correct a dictation in Dictations (Correct…, ⌘E) and Halo learns the spelling at once, with "Halo will write “Siobhan” for “Shivon”." and Undo. Fix a word Halo typed and dictate into the same field again: after it sees the same fix twice, Halo learns it and says so on the bar, with Undo. Select a word in any app and use Teach Halo (a shortcut you record in Settings › Dictation, or the menu bar item), or choose Services › Add to Halo Dictionary. Settings › Dictionary › Learned lists what Halo learned and the fixes it has seen once, to add or dismiss. Learn from my corrections and Use names on screen are switches in Settings › Dictation.
 - **Every change is visible.** In Dictations each word Halo replaced has a dotted underline; click it to see why ("from your dictionary", "a name on screen", "a word Halo learned", "the snippet …") and undo it, which also stops Halo from making that replacement again. The Changes list under the text does the same from the keyboard.
 - **Snippets.** Settings › Snippets saves text you type often under a phrase you say, such as an address or a link. Snippets can include `{date}`, `{time}` and `{clipboard}`, show a live preview while you edit them, work in every app and language, and import from plain text, CSV, TSV or macOS Text Replacements. In terminals a snippet is pasted on one line and never runs.
-- Build, lint, test and docs checks through `make`, and GitHub Actions CI.
+- Build, lint, test and docs checks through `make`, and GitHub Actions CI. `make lint` includes an offline contrast check of the Touchstone palette (`Scripts/design-contrast/check.py`): it keeps the colors in `DESIGN.md` and `Design/System/tokens.json` in agreement and checks every declared text, control and graphic pairing against its WCAG floor (4.5:1 for text, 3:1 for graphics) in light, dark and both High Contrast appearances. It measures token values, not rendered glass.
 
 ## Planned features
 
@@ -291,7 +291,7 @@ Other targets:
 | `make snapshots` | render every registered window in light and dark to `build/snapshots/` (Debug only) |
 | `make test-core` | run the `HaloCore` package tests with SwiftPM (fast, no Xcode project) |
 | `make smoke` | structural checks of the built app: embedded services, bundle ids, signatures, Hardened Runtime, fonts, icon, microphone entitlement and usage string (run it before `make test`) |
-| `make lint` | swift-format lint, design token check, brand color check and the repository's source guards |
+| `make lint` | swift-format lint, design token check, brand color check, the Touchstone contrast check and the repository's source guards |
 | `make format` | format Swift sources in place |
 | `make design` | regenerate the Swift design tokens and accent color from `Design/System/tokens.json` |
 | `make docs-check` | check that README.md and CLAUDE.md match the repository |
@@ -304,6 +304,7 @@ Other targets:
 | `make bench-latency` | measure end of speech to insertion in a scratch TextEdit document (opt-in) |
 | `make g0` | the dictation-under-load gate: builds an optimized Debug app, makes three spoken fixtures with `say`, runs `G0_PAIRS` (default 200) idle and `G0_LOAD` (default `spin`) dictations in ABBA order into Halo's own test window, and prints the gate report from `build/g0/g0.jsonl`; it takes the screen for about 30 minutes |
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
+| `make design-contrast-check` | the contrast checker's own fixture tests (`Scripts/design-contrast/test_check.py`), no app needed; CI runs it |
 | `make personalization-eval-data` | opt-in: download and prepare the Earnings-22 dev split for the term-recall harness (needs `uv`; never in CI) |
 | `make clean` | remove `build/` |
 
