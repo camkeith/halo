@@ -144,7 +144,8 @@ struct TimelineRowView: View {
 
     @Environment(\.ledgerSelected) private var selected
     @Environment(\.ledgerOnGraphite) private var onGraphite
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The system setting, for the hover fill: every row hovers, and only rail rows are given `reduceMotion`.
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var hovering = false
     /// How much of the rail's segments an arrival has drawn, top to bottom.
     @State private var extended: CGFloat = 0
@@ -202,7 +203,7 @@ struct TimelineRowView: View {
                 .padding(.horizontal, HaloTokens.Layout.contentInset - HaloTokens.Spacing.sm)
                 .opacity(hovering && !selected && open != nil ? 1 : 0)
                 .animation(
-                    reduceMotion
+                    systemReduceMotion
                         ? .linear(duration: HaloTokens.Motion.reduceMotionFade)
                         : .easeInOut(duration: HaloTokens.Motion.quick),
                     value: hovering
