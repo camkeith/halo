@@ -705,6 +705,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notices?.post(NoticeCatalog.library(outcome))
     }
 
+    private static let chatsTrashedToast = "ask.chats-trashed"
+
     private func makeLibraryModel() -> LibraryWindowModel {
         let registry: LibrarySectionRegistry =
             asksEnabled && localStore != nil ? .shipping : LibraryOwnerViews.liveRegistry
@@ -724,6 +726,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showMainWindow()
                 mainWindowController?.askHalo(text)
             },
+            chatRemoved: { [weak self] id in self?.quickAsk?.chatRemoved(id) },
+            allChatsTrashed: { [weak self] count, undo in
+                self?.notices?.postToast(
+                    .init(
+                        key: Self.chatsTrashedToast, title: "\(count) \(count == 1 ? "chat" : "chats") moved to Trash",
+                        primary: .init("Undo", hint: "Puts the chats back.", perform: undo)))
+            },
+            allChatsUndone: { [weak self] in self?.notices?.retireToast(key: Self.chatsTrashedToast) },
             dictationsShown: { [weak self] in
                 guard let self else { return }
                 if let recovery { recovery.markSeen() } else { showedDictationsBeforeRecovery = true }
@@ -1021,7 +1031,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 languageModels: languageModels,
                 resetOnboarding: { [weak self] in self?.rerunSetup() },
                 resetSettings: { [weak self] in
-                    self?.askSettings?.reset()
+                    self?.resetAskSettings()
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
@@ -1036,6 +1046,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 apps: .live,
                 lowPower: LowPowerState(),
                 showKeyboardShortcuts: { [weak self] in self?.showKeyboardShortcuts(source: "settings") }))
+    }
+
+    /// Reset Settings for Ask: the Quick Ask timeout, Keep chats, the model and web search. Chats stay.
+    func resetAskSettings() {
+        askSettings?.reset()
+        askWebProviderSettings?.reset()
+        _ = languageModels?.chooseAskModel(nil)
     }
 
     /// Settings with the Ask pane when Ask runs over the open library (add-ask D15).
@@ -1054,7 +1071,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 set: { [weak askSession] in askSession?.chooseModel($0) }),
             getModel: { [weak askSession] in askSession?.getModel() },
             shortcut: { [weak askSession] in askSession?.quickAskShortcut },
-            lookup: { [weak askSession] in askSession?.quickAskLookup ?? .fixed() })
+            lookup: { [weak askSession] in askSession?.quickAskLookup ?? .fixed() },
+            deleteAll: { [libraryModel] erase, undoManager in
+                try await libraryModel.deleteAllChats(erase: erase, undoManager: undoManager)
+            },
+            chatsExpired: { [libraryModel] in await libraryModel.chatsExpired() })
         askSources.webSearch = askWebProviderSettings
         sources.ask = askSources
         return SettingsWindowController(sources: sources)

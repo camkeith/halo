@@ -21,6 +21,8 @@ import SwiftUI
     }
 
     private(set) var chatID: String?
+    /// The chat the panel let go of for a new one (the idle reset, New Chat), for the status item's Continue row.
+    private var previousChat: (id: String, title: String)?
     private(set) var isPresented = false
     private var summons = 0
     var onboardingPlaceholder: String? {
@@ -135,19 +137,34 @@ import SwiftUI
                 pendingReply: pending, canMoveDraft: session.canMoveDraft, sheetOpen: panel.attachedSheet != nil)
             {
                 // Keep the composer intact and detach only from the old conversation.
+                previousChat = heldChat ?? previousChat
                 self.chatID = nil
             }
             show(on: display, isSummon: true)
         }
     }
 
-    /// The chat Quick Ask last showed, while the panel is hidden: the status item's "Continue: {title}" row reopens it
-    /// even after the idle reset (quick-ask spec).
-    var continueChat: (id: String, title: String)? {
-        guard !isPresented, let chatID, let thread = session.transcript?.thread, thread.id == chatID,
-            !thread.title.isEmpty
+    private var heldChat: (id: String, title: String)? {
+        guard let chatID, let thread = session.transcript?.thread, thread.id == chatID, !thread.title.isEmpty
         else { return nil }
         return (chatID, thread.title)
+    }
+
+    /// The status item's "Continue: {title}" row: the chat the hidden panel holds, or, while the composer is empty
+    /// after the idle reset or New Chat, the chat before it (quick-ask spec).
+    var continueChat: (id: String, title: String)? {
+        guard chatID != nil else { return previousChat }
+        return isPresented ? nil : heldChat
+    }
+
+    /// The chat, or every chat for nil, went to Trash or was erased: let go of it and keep the draft.
+    func chatRemoved(_ id: String?) {
+        if id == nil || previousChat?.id == id { previousChat = nil }
+        guard let chatID, id == nil || chatID == id else { return }
+        session.attachmentPreview.close()
+        session.retireWebPresentation()
+        self.chatID = nil
+        applyFrame()
     }
 
     /// Notice Open always presents the requested chat; it never toggles the panel out of sight.
@@ -296,6 +313,7 @@ import SwiftUI
         guard canNewChat else { return }
         session.attachmentPreview.close()
         session.retireWebPresentation()
+        previousChat = heldChat ?? previousChat
         chatID = nil
         applyFrame()
         field.focus()

@@ -124,17 +124,6 @@ When the Ask model does not fit in memory and a smaller installed model that pas
 - **WHEN** the Ask model does not fit after the 30 s wait and a smaller qualified model is installed that fits
 - **THEN** the turn reads "Not enough free memory for {model} right now ({n} GB needed, {m} GB free)." with "Use {smaller} for This Reply", and choosing it writes this reply on the smaller model without changing Settings › Ask
 
-### Requirement: Content-free notifications
-When Settings › Ask's notification setting is on and Halo is not the active app, a finished reply SHALL post one system notification reading "An answer is ready in Halo." with no chat title or text. Halo SHALL request notification permission only when the owner turns the setting on.
-
-#### Scenario: Setting off
-- **WHEN** the setting is off and a reply finishes while Halo is in the background
-- **THEN** no system notification is posted
-
-#### Scenario: Setting on
-- **WHEN** the setting is on and a reply finishes while Halo is not the active app
-- **THEN** one notification is posted whose title and body contain no chat title and no chat text, and whose body reads "An answer is ready in Halo."
-
 ### Requirement: Quitting while a reply writes
 Quitting Halo while any reply is writing SHALL ask "A reply is still writing." with Wait and Quit; Quit SHALL keep every partial reply as stopped.
 

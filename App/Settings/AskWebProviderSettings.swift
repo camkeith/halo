@@ -1,5 +1,7 @@
 import Foundation
+import HaloCore
 import Observation
+import os
 
 @MainActor @Observable final class AskWebProviderSettings {
     enum Provider: String, CaseIterable {
@@ -53,6 +55,28 @@ import Observation
         }
         instanceURL = url
         onChange()
+    }
+
+    func removeInstance() {
+        guard instanceURL != nil else { return }
+        revision.write {
+            defaults.removeObject(forKey: Self.instanceKey)
+            return true
+        }
+        instanceURL = nil
+        onChange()
+    }
+
+    /// Settings › Reset Settings: None, with no address and no key left behind. A Keychain that refuses keeps the key
+    /// but not the provider, so nothing can be sent.
+    func reset() {
+        select(.none)
+        removeInstance()
+        do {
+            try removeExaKey()
+        } catch {
+            HaloLog.llm.notice("ask web key removal failed")
+        }
     }
 
     private static func validInstance(_ text: String) -> URL? {

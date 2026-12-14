@@ -952,8 +952,20 @@ import Testing
         #expect(session.draftFiles.map(\.id) == draft.files.map(\.id))
         #expect(try await fixture.store.recentConversations(limit: 5).map(\.id) == [chatID])
         #expect(try await fixture.store.conversation(id: chatID)?.selectedPath().last?.reply?.state == .done)
+        // After lunch: the empty composer shows, and the status item still offers the chat it replaced.
+        #expect(controller.continueChat?.id == chatID)
+        #expect(controller.continueChat?.title == "First question")
+        controller.hide()
+        #expect(controller.continueChat?.id == chatID)
         #expect(controller.openChat(chatID))
         #expect(controller.chatID == chatID)
+        #expect(controller.continueChat == nil)
+
+        // A chat that went to Trash is let go of, with the draft kept and nothing to continue.
+        controller.chatRemoved(chatID)
+        #expect(controller.chatID == nil)
+        #expect(controller.continueChat == nil)
+        #expect(session.draft == draft.text)
     }
 
     /// Settings › Ask › Start a new chat after drives the idle reset: Never keeps the chat, 5 minutes resets after 5.

@@ -240,3 +240,13 @@ Layout progress (13.3): `AskLayoutStabilityTests` opens a saved fixture chat in 
 - [x] 15.5 `make -C $ROOT docs-check` exits 0.
 - [x] 15.6 `cd $ROOT && openspec validate add-ask --strict` prints that the change is valid.
 - [x] 15.7 No em dashes in this change: `cd $ROOT && git diff ee2b10a --name-only | xargs grep -l "$EM" 2>/dev/null | while read f; do test "$(git -C $ROOT show ee2b10a:$f 2>/dev/null | grep -c "$EM")" = "$(grep -c "$EM" $f)" || echo $f; done` prints nothing.
+
+## 16. Independent review fixes (2026-12-14)
+
+- [x] 16.1 Delete All Chats… through the runner: no reply outlives its chat or blocks Quit, the main window reloads, and one Undo (Settings ⌘Z or the toast) puts every chat back (D45). Verify: `AskTrashFlowTests.eraseAllChatsStopsTheWritingReplyAndQuitCanFinish`, `aReplyWhoseChatWasErasedDoesNotHoldUpQuit`, `anUnsavedReplyIsDroppedWithItsChat`, `trashAllChatsRefreshesTheWindowAndOneUndoRestoresThemAll`; `AskTrashTests.deleteAllChatsMovesEveryChatToTrashWithUndo`.
+- [x] 16.2 A chat with more than 500 turns is erased and does not roll back retention (D48). Verify: `AskTrashTests.chatWithHundredsOfTurnsIsErasedAndDoesNotBlockRetention`.
+- [x] 16.3 Each card's own text reaches the reply (D47). Verify: `AskRunnerTests.eachCardSendsItsOwnTextWhenItsBytesAreStoredAlready`, `AskStoreTests.contentStoredWithoutTextTakesAReadableCardsText`.
+- [x] 16.4 Reset Settings and Remove instance clear web search, and Reset Settings clears the Ask model (issue #194, D46). Verify: `AskWebProviderSettingsTests.resetSettingsClearsWebSearchAndTheAskModel`, `theSavedInstanceCanBeRemoved`.
+- [x] 16.5 Continue stays in the status item after the idle reset (D49). Verify: the idle reset test in `QuickAskPanelTests`.
+- [x] 16.6 The specs no longer require a system notification or its switch (D24).
+- [x] 16.7 Paste Last into the composer honors the paste permit and clears its entry. Verify: `DictationControllerInProcessTests.deletingTheDictationRevokesAPasteLastQueuedForTheComposer`.

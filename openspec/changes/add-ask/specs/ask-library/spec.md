@@ -88,8 +88,16 @@ Each reply's cited excerpts SHALL be registered derived data: when the cited dic
 - **THEN** the chat's source card for it reads "This source was deleted." and the excerpt is no longer in the database
 
 ### Requirement: Delete All Chats
-Settings › Ask › Delete All Chats… SHALL move every chat to Trash in one change set unless the confirmation's "Erase immediately" is chosen.
+Settings › Ask › Delete All Chats… SHALL stop every reply still writing or waiting, then move every chat to Trash in one transaction with one change set per chat and one Undo for all of them, unless the confirmation's "Erase Immediately" is chosen. The main window SHALL show the change at once. No reply of an erased chat SHALL stay in memory or hold up Quit.
 
 #### Scenario: Default delete all
-- **WHEN** the owner confirms Delete All Chats… without "Erase immediately"
-- **THEN** every chat is in Trash and one Undo restores them all
+- **WHEN** the owner confirms Delete All Chats… without "Erase Immediately"
+- **THEN** every chat is in Trash, a toast offers Undo, and one Undo (the toast or ⌘Z in Settings) restores them all
+
+#### Scenario: Erase while a reply writes
+- **WHEN** the owner chooses Erase Immediately while a reply is writing, and then quits Halo
+- **THEN** the reply stops, every chat and its files are deleted, and Halo quits without asking about a reply it could not save
+
+#### Scenario: A chat with hundreds of turns
+- **WHEN** a chat with 600 turns is erased, or its 30 days in Trash are over
+- **THEN** it is deleted, and the same retention pass still deletes the dictations and audio that are due

@@ -473,7 +473,10 @@ import Testing
         #expect(AdvancedSettingsView.resetTitle == PrivacySettingsViewState.resetSettingsTitle)
         #expect(AdvancedSettingsView.resetTitle == "Reset Settings")
         #expect(AdvancedSettingsView.resetConfirm == PrivacySettingsViewState.resetSettingsConfirm)
-        for word in ["shortcuts", "microphone", "cleanup", "learning", "Always-on", "dictation history"] {
+        let words = [
+            "shortcuts", "microphone", "cleanup", "learning", "Always-on", "dictation history", "Ask", "Web search",
+        ]
+        for word in words {
             #expect(PrivacySettingsViewState.resetSettingsConfirm.contains(word), "\(word)")
         }
     }

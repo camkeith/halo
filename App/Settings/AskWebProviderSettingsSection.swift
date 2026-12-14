@@ -17,8 +17,11 @@ struct AskWebProviderSettingsSection: View {
             case .searxng:
                 TextField("Instance URL", text: $instance, prompt: Text("https://search.example.org"))
                     .onSubmit(saveInstance)
-                Button("Save instance", action: saveInstance)
-                    .disabled(instance == (settings.instanceURL?.absoluteString ?? "") || instance.isEmpty)
+                HStack {
+                    Button("Save instance", action: saveInstance)
+                        .disabled(instance == (settings.instanceURL?.absoluteString ?? "") || instance.isEmpty)
+                    if settings.instanceURL != nil { Button("Remove instance", action: removeInstance) }
+                }
                 Text("The instance must support JSON search results.").font(.footnote)
             case .exa:
                 SecureField(
@@ -69,6 +72,12 @@ struct AskWebProviderSettingsSection: View {
         } catch {
             notice = "Enter an HTTPS instance URL without a username, password, query or fragment."
         }
+    }
+
+    private func removeInstance() {
+        settings.removeInstance()
+        instance = ""
+        notice = nil
     }
 
     private func saveKey() {

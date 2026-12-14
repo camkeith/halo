@@ -1,5 +1,7 @@
 #if DEBUG
     import Foundation
+    import HaloCore
+    import HaloModels
     import Security
     import Synchronization
     import Testing
@@ -82,6 +84,76 @@
             #expect(try !credentials.hasExaKey() && changes == 7)
             settings.select(.none)
             #expect(AskWebProviderSettings(defaults: defaults, credentials: credentials).provider == .none)
+        }
+
+        /// Issue #194: Reset Settings leaves no provider, address, key or Ask model behind.
+        @Test func resetSettingsClearsWebSearchAndTheAskModel() async throws {
+            let fixture = try await TemporaryStore()
+            defer { fixture.remove() }
+            let suite = UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set(ModelRegistry.qwen35_4B.id, forKey: "ask.model")
+            let modelStore = ModelStore(
+                root: fixture.support.appending(path: "Models"), source: CountingFileSource(),
+                egress: ModelEgressSettings(defaults: defaults).policy, availableCapacity: { _ in 1 })
+            let models = LanguageModelCoordinator(
+                client: UnusedService(), installs: ResourceCoordinator(store: modelStore, models: []),
+                defaults: defaults)
+            #expect(models.askModelOverride?.id == ModelRegistry.qwen35_4B.id)
+            let app = AppDelegate()
+            app.configureLibrary(
+                service: NoService(), tier: .essentials, languageModels: models, defaults: defaults,
+                makeStore: { fixture.store })
+            let credentials = MemoryCredentials()
+            let web = AskWebProviderSettings(defaults: defaults, credentials: credentials)
+            app.installAskWebProviderSettings(web) { _ in throw CancellationError() }
+            try web.saveInstance("https://search.example.org")
+            try web.saveExaKey("fixture")
+            web.select(.exa)
+            let permit = web.configurationPermit()
+
+            app.resetAskSettings()
+            #expect(web.provider == .none)
+            #expect(web.instanceURL == nil)
+            #expect(try !credentials.hasExaKey())
+            #expect(permit.withCurrent { true } == nil)
+            #expect(models.askModelOverride == nil && defaults.string(forKey: "ask.model") == nil)
+            let reread = AskWebProviderSettings(defaults: defaults, credentials: credentials)
+            #expect(reread.provider == .none && reread.instanceURL == nil)
+
+            // A Keychain that refuses keeps the key, but nothing can be sent.
+            try web.saveExaKey("fixture")
+            web.select(.exa)
+            credentials.state.withLock { $0.refuse = true }
+            app.resetAskSettings()
+            #expect(web.provider == .none)
+        }
+
+        @Test func theSavedInstanceCanBeRemoved() throws {
+            let suite = UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = AskWebProviderSettings(defaults: defaults, credentials: MemoryCredentials())
+            settings.select(.searxng)
+            try settings.saveInstance("https://search.example.org")
+            let permit = settings.configurationPermit()
+            var changes = 0
+            settings.onChange = { changes += 1 }
+            settings.removeInstance()
+            settings.removeInstance()
+            #expect(settings.instanceURL == nil && changes == 1)
+            #expect(permit.withCurrent { true } == nil)
+            #expect(defaults.string(forKey: "ask.web.searxng.instance") == nil)
+        }
+
+        private actor NoService: AskStreamingService {
+            func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+                async throws -> LLMResult
+            {
+                throw LLMServiceError.cancelled
+            }
+            func cancel(requestID: UUID) async {}
         }
 
         @Test func invalidKeysAndRefusedKeychainWritesLeaveTheSavedKeyAndApprovalAlone() throws {

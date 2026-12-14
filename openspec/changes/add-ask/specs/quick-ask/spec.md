@@ -43,7 +43,7 @@ Esc, ⌘W, the chord while the panel is key, and a click outside SHALL hide the 
 - **THEN** the panel stays as a drop target and the file attaches when dropped on it
 
 ### Requirement: Idle reset and Continue
-Summoning the panel after the Settings › Ask idle time (default 15 minutes) with no running reply SHALL start a new chat, carrying over a non-empty draft. The status item menu SHALL list "Continue: {title}" while a recent panel chat exists.
+Summoning the panel after the Settings › Ask idle time (default 15 minutes) with no running reply SHALL start a new chat, carrying over a non-empty draft. The status item menu SHALL list "Continue: {title}" while a recent panel chat exists: the chat the hidden panel holds, or the one an empty composer replaced (the idle reset or New Chat). A chat moved to Trash or erased SHALL leave the panel and the menu.
 
 #### Scenario: After lunch
 - **WHEN** the panel was hidden for 40 minutes with an empty draft and the owner summons it

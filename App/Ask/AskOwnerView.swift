@@ -150,7 +150,7 @@ struct AskOwnerView: View {
             }
         }
         .task(id: id) { await session.watchHistory(in: id) }
-        .task(id: id == nil ? library.state.trash.filter { $0.kind == .chat }.map(\.id) : nil) {
+        .task(id: id == nil ? library.chatsRevision : nil) {
             if id == nil { await session.refreshRecent() }
         }
     }
@@ -374,7 +374,7 @@ private struct AskAllChatsView: View {
             .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
         }
-        .task(id: "\(library.state.trash.filter { $0.kind == .chat }.map(\.id))-\(revision)") {
+        .task(id: "\(library.chatsRevision)-\(revision)") {
             do {
                 let rows = try await session.allChats()
                 guard !Task.isCancelled else { return }

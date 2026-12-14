@@ -283,7 +283,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
         if let ask = sources.ask {
-            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(AskSettingsHost(sources: ask))), at: 4)
+            let host = AskSettingsHost(sources: ask, undoManager: undoManager)
+            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(host)), at: 4)
         }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
@@ -684,11 +685,17 @@ struct AskSettingsHost: View {
         let getModel: @MainActor () -> Void
         let shortcut: @MainActor () -> QuickAskShortcut?
         let lookup: @MainActor () -> ShortcutLookup
+        /// Delete All Chats…, through Ask's runner so replies still writing stop first.
+        let deleteAll: @MainActor (_ erase: Bool, UndoManager) async throws -> Void
+        /// Keep chats deleted chats, so the main window's lists read again.
+        let chatsExpired: @MainActor () async -> Void
         var webSearch: AskWebProviderSettings? = nil
         var now: @MainActor () -> Date = { Date() }
     }
 
     let sources: Sources
+    /// The Settings window's undo manager.
+    let undoManager: UndoManager
     @State private var storage: String?
     @State private var question: AskSettingsView.RetentionQuestion?
     @State private var notice: String?
@@ -771,6 +778,7 @@ struct AskSettingsHost: View {
         sources.settings.keepChats = pending.choice
         Task {
             _ = try? await sources.store.applyAskRetention(keepDays: pending.choice.days, at: sources.now())
+            await sources.chatsExpired()
             await refreshStorage()
         }
     }
@@ -778,11 +786,8 @@ struct AskSettingsHost: View {
     private func deleteAll(erase: Bool) {
         Task {
             do {
-                if erase {
-                    try await sources.store.deleteAllConversationsNow()
-                } else {
-                    try await sources.store.trashAllConversations(at: sources.now())
-                }
+                try await sources.deleteAll(erase, undoManager)
+                notice = nil
             } catch {
                 notice = "Couldn’t delete your chats. Try again."
             }

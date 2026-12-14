@@ -40,6 +40,12 @@ final class LibraryWindowModel {
         var quickAsk: @MainActor () -> Void = {}
         var stopAllAskReplies: @MainActor () -> Void = {}
         var askHalo: @MainActor (String) -> Void = { _ in }
+        /// A chat (every chat for nil) went to Trash or was erased, so Quick Ask lets go of it.
+        var chatRemoved: @MainActor (String?) -> Void = { _ in }
+        /// Delete All Chats… moved this many chats to Trash; the toast offers their Undo.
+        var allChatsTrashed: @MainActor (_ count: Int, _ undo: @escaping @MainActor () -> Bool) -> Void = { _, _ in }
+        /// That Undo started, from the toast or ⌘Z.
+        var allChatsUndone: @MainActor () -> Void = {}
         /// Showing Dictations by any path, the sidebar included (add-dictation-history D4: the one rule that clears
         /// the recovered flag).
         var dictationsShown: @MainActor () -> Void = {}
@@ -57,6 +63,10 @@ final class LibraryWindowModel {
     @ObservationIgnored var host = Host()
     @ObservationIgnored var askRunner: AskRunner?
     @ObservationIgnored weak var askNotices: AskNotices?
+    /// Counts erasures outside Trash, which leave `state.trash` as it was.
+    private(set) var chatsErased = 0
+    /// Changes when a chat enters or leaves Trash or is erased; Recent and All Chats read again on it.
+    var chatsRevision: String { "\(state.trash.filter { $0.kind == .chat }.map(\.id))-\(chatsErased)" }
     /// The window's undo manager; the controller points it at its window, tests at their own.
     @ObservationIgnored var undoManager: @MainActor () -> UndoManager? = { nil }
     /// A VoiceOver announcement; tests record it.
@@ -571,6 +581,7 @@ final class LibraryWindowModel {
             state.selection.remove(LibraryWindowState.rowID(.chat, id))
             if state.path.last == .item(.chat, id) { state.back() }
             askNotices?.chatTrashed(id)
+            host.chatRemoved(id)
             announce("Moved chat to Trash. Press Command-Z to undo.")
         }
         write("Move Chat to Trash", onSuccess: didTrash) { [askRunner] store, now in
@@ -595,6 +606,8 @@ final class LibraryWindowModel {
             state.selection.remove(LibraryWindowState.rowID(.chat, id))
             if state.path.last == .item(.chat, id) { state.back() }
             askNotices?.chatDeleted(id)
+            host.chatRemoved(id)
+            chatsErased += 1
             announce("Chat deleted.")
         }
         write(nil, onSuccess: didDelete) { [askRunner] store, _ in
@@ -605,6 +618,51 @@ final class LibraryWindowModel {
             }
             return []
         }
+    }
+
+    /// Settings › Ask › Delete All Chats… (add-ask D28): every chat to Trash, with one Undo in `manager` (the window
+    /// that asked) and in a toast, or erased now without Undo.
+    func deleteAllChats(erase: Bool, undoManager manager: UndoManager) async throws {
+        guard let store else { return }
+        var sets: [String] = []
+        if erase {
+            if let askRunner {
+                try await askRunner.deleteAllConversationsNow()
+            } else {
+                try await store.deleteAllConversationsNow()
+            }
+            chatsErased += 1
+        } else if let askRunner {
+            sets = try await askRunner.trashAllConversations(at: Date())
+        } else {
+            sets = try await store.trashAllConversations(at: Date())
+        }
+        while state.path.contains(where: { if case .item(.chat, _) = $0 { true } else { false } }) { state.back() }
+        state.selection = state.selection.filter { !$0.hasPrefix(LibraryWindowState.rowID(.chat, "")) }
+        askNotices?.allChatsRemoved(erased: erase)
+        host.chatRemoved(nil)
+        if erase {
+            announce("All chats deleted.")
+        } else if !sets.isEmpty {
+            let name = "Delete All Chats"
+            registerUndo(name: name, in: manager) { [weak self] in
+                self?.host.allChatsUndone()
+                return sets
+            }
+            host.allChatsTrashed(sets.count) { [weak manager] in
+                guard let manager, manager.canUndo, manager.undoActionName == name else { return false }
+                manager.undo()
+                return true
+            }
+            announce("Moved all chats to Trash. Press Command-Z to undo.")
+        }
+        await reload()
+    }
+
+    /// Keep chats deleted the chats past a shorter window.
+    func chatsExpired() async {
+        chatsErased += 1
+        await reload()
     }
 
     func moveToTrash(_ ids: [String]) {
@@ -765,19 +823,19 @@ final class LibraryWindowModel {
     /// The registration's own target, so a Redo that would do nothing can be removed alone.
     private final class UndoToken {}
 
-    /// Registers an Undo that reverts the change sets `pending` yields. `LocalStore` is an actor, so the handler
+    /// Registers an Undo in `window` (nil: the main window's) that reverts the change sets `pending` yields. `LocalStore` is an actor, so the handler
     /// starts a task and, synchronously inside the handler, registers the inverse: NSUndoManager files a
     /// registration as Redo only while `isUndoing` is true. The inverse awaits that task and reverts the change sets
     /// it recorded, so Redo never waits on a registration made after an `await`.
     @discardableResult
-    private func registerUndo(name: String, _ pending: @escaping @MainActor () async -> [String])
-        -> UndoToken?
-    {
-        guard let manager = undoManager() else { return nil }
+    private func registerUndo(
+        name: String, in window: UndoManager? = nil, _ pending: @escaping @MainActor () async -> [String]
+    ) -> UndoToken? {
+        guard let manager = window ?? undoManager() else { return nil }
         let token = UndoToken()
         // The handler holds the token, so the target lives as long as the registration does.
-        manager.registerUndo(withTarget: token) { [weak self, token] _ in
-            withExtendedLifetime(token) { self?.revert(name: name, pending) }
+        manager.registerUndo(withTarget: token) { [weak self, weak manager, token] _ in
+            withExtendedLifetime(token) { self?.revert(name: name, in: manager, pending) }
         }
         manager.setActionName(name)
         return token
@@ -786,9 +844,11 @@ final class LibraryWindowModel {
     /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
     /// expired) or a field kept because it changed later is reported by the toast owner. A thrown write stops
     /// the group and keeps committed inverses. When nothing was recorded, the empty inverse is removed.
-    private func revert(name: String, _ pending: @escaping @MainActor () async -> [String]) {
+    private func revert(
+        name: String, in manager: UndoManager?, _ pending: @escaping @MainActor () async -> [String]
+    ) {
         let store = self.store
-        let operation: NoticeCatalog.LibraryOutcome.Revert = undoManager()?.isRedoing == true ? .redo : .undo
+        let operation: NoticeCatalog.LibraryOutcome.Revert = manager?.isRedoing == true ? .redo : .undo
         let task = Task {
             var outcome = RevertOutcome()
             guard let store else { return outcome }
@@ -811,10 +871,10 @@ final class LibraryWindowModel {
             }
             return outcome
         }
-        let inverse = registerUndo(name: name) { await task.value.recorded }
+        let inverse = registerUndo(name: name, in: manager) { await task.value.recorded }
         Task {
             let outcome = await task.value
-            if outcome.recorded.isEmpty, let inverse { undoManager()?.removeAllActions(withTarget: inverse) }
+            if outcome.recorded.isEmpty, let inverse { manager?.removeAllActions(withTarget: inverse) }
             if let failure = outcome.failure {
                 host.postOutcome(.revertUnavailable(operation, failure, partial: !outcome.recorded.isEmpty))
             } else if outcome.kept {

@@ -1119,7 +1119,8 @@ enum AskStore {
         for id in conversationIDs {
             // Turns and versions form one chain of cascades, and SQLite stops a delete at 1,000 nested ones (about
             // 500 turns). Unlinked turns are all deleted from the chat's own cascade instead.
-            try db.execute(sql: "UPDATE ask_turn SET parent_version_id = NULL WHERE conversation_id = ?", arguments: [id])
+            try db.execute(
+                sql: "UPDATE ask_turn SET parent_version_id = NULL WHERE conversation_id = ?", arguments: [id])
             try db.execute(sql: delete, arguments: [id])
             guard db.changesCount == 1 else { throw StoreError.invalidChat }
             // Other chats can cite the owner's words in this chat. Keep the citation, not its copied content.

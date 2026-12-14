@@ -37,6 +37,53 @@ import Testing
         #expect(details?.sources.map(\.itemID) == [item])
     }
 
+    /// One message with the same bytes as a file Halo can't read, a text file and a pasted card (add-ask-web-search,
+    /// "Same bytes with different current card metadata"): each readable card brings its own words and name.
+    @Test func eachCardSendsItsOwnTextWhenItsBytesAreStoredAlready() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let bytes = Data("orchard".utf8)
+        let opaque = AskDraftAttachment(data: bytes, kind: "file")
+        let first = AskDraftAttachment(data: bytes, kind: "text", extractedText: "orchard as text")
+        let second = AskDraftAttachment(data: bytes, kind: "pasted", extractedText: "orchard as paste")
+        let service = Service()
+        let runner = AskRunner(store: store, service: service, tier: .gigabytes16)
+        func send(_ cards: [(AskDraftAttachment, String)], after parent: (chat: String, version: String)?) async throws
+            -> (chat: String, version: String)
+        {
+            let version = AskVersion(
+                turnID: UUID().uuidString, ordinal: 1, text: "What about the orchard?", sentAt: date,
+                lookIn: .init(shipped: [.dictations]),
+                attachments: cards.map { .init(blobHash: $0.0.hash, name: $0.1) })
+            let drafts = cards.map(\.0)
+            let chat: String
+            if let parent {
+                chat = parent.chat
+                try await store.appendTurn(
+                    conversationID: chat, parentVersionID: parent.version, version: version, attachments: drafts)
+            } else {
+                chat = try await store.createConversation(firstVersion: version, attachments: drafts, at: date)
+            }
+            try await runner.enqueue(
+                chatID: chat, versionID: version.id, model: model, excerpts: AskRunner.excerpts(drafts))
+            await runner.waitForReply(in: chat)
+            return (chat, version.id)
+        }
+        func lastPrompt() async -> String { await service.requests.last?.messages.last?.content ?? "" }
+
+        let opening = try await send([(opaque, "notes")], after: nil)
+        #expect(await !lastPrompt().contains("orchard as"))
+        let next = try await send([(opaque, "notes"), (first, "notes.txt"), (second, "Pasted text")], after: opening)
+        let prompt = await lastPrompt()
+        #expect(prompt.contains("orchard as text"))
+        #expect(prompt.contains("orchard as paste"))
+        #expect(prompt.contains("notes.txt"))
+        _ = try await send([(opaque, "notes")], after: next)
+        #expect(await !lastPrompt().contains("orchard as"))
+        #expect(try await store.blob(hash: opaque.hash)?.extractedText == "orchard as text")
+    }
+
     @Test func webTransportReceivesOnlyTheApprovedQuery() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

@@ -149,6 +149,119 @@ import Vision
         await runner.stopAll()
     }
 
+    /// Settings › Ask › Delete All Chats › Erase Immediately while a reply writes: the run stops, nothing of it stays
+    /// in memory, and Quit has nothing left to save.
+    @Test func eraseAllChatsStopsTheWritingReplyAndQuitCanFinish() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let service = HeldGeneration()
+        let runner = AskRunner(store: store, service: service, tier: .essentials)
+        let library = await model(store)
+        library.askRunner = runner
+        var detached = 0
+        library.host.chatRemoved = { id in if id == nil { detached += 1 } }
+        let id = try await writingChat(in: store, runner: runner)
+        library.state.select(.section(.ask))
+        library.state.open(.item(.chat, id))
+        let undo = UndoManager()
+
+        try await library.deleteAllChats(erase: true, undoManager: undo)
+        #expect(try await store.conversation(id: id) == nil)
+        #expect(await runner.preview(in: id) == nil)
+        #expect(await !runner.hasPendingReply(in: id))
+        #expect(await runner.drainForQuit())
+        #expect(library.state.path.isEmpty)
+        #expect(library.chatsErased == 1)
+        #expect(detached == 1)
+        #expect(!undo.canUndo)
+    }
+
+    /// A chat erased behind the runner (another path, another store) leaves a reply with no row to save to.
+    @Test func aReplyWhoseChatWasErasedDoesNotHoldUpQuit() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let runner = AskRunner(store: fixture.store, service: HeldGeneration(), tier: .essentials)
+        let id = try await writingChat(in: fixture.store, runner: runner)
+        try await fixture.store.deleteAllConversationsNow()
+        #expect(await runner.drainForQuit())
+        #expect(await runner.preview(in: id) == nil)
+    }
+
+    /// A save that failed for another reason, whose chat was erased before the retry.
+    @Test func anUnsavedReplyIsDroppedWithItsChat() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let runner = AskRunner(
+            store: fixture.store, service: HeldGeneration(), tier: .essentials,
+            beforeSavingReply: { if $0 == .finish { throw StoreError.fileSystem } })
+        let id = try await writingChat(in: fixture.store, runner: runner)
+        await runner.stop(chatID: id)
+        #expect(await runner.preview(in: id)?.saveFailed == true)
+        #expect(await !runner.drainForQuit())
+        try await fixture.store.deleteAllConversationsNow()
+        #expect(await runner.drainForQuit())
+        #expect(await !runner.hasPendingReply(in: id))
+    }
+
+    /// Delete All Chats › Move to Trash: the main window shows Trash at once, and one Undo in the Settings window, by
+    /// ⌘Z or the toast, puts every chat back.
+    @Test(arguments: [false, true])
+    func trashAllChatsRefreshesTheWindowAndOneUndoRestoresThemAll(throughToast: Bool) async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let runner = AskRunner(store: store, service: HeldGeneration(), tier: .essentials)
+        let library = await model(store)
+        library.askRunner = runner
+        let mainUndo = UndoManager()
+        library.undoManager = { mainUndo }
+        var toast: (count: Int, undo: @MainActor () -> Bool)?
+        var retired = 0
+        library.host.allChatsTrashed = { toast = ($0, $1) }
+        library.host.allChatsUndone = { retired += 1 }
+        let writing = try await writingChat(in: store, runner: runner)
+        let other = AskThread.start(text: "Other question", lookIn: AskScope(shipped: [.dictations]), at: .now)
+        try await store.createConversation(
+            id: other.id, firstVersion: try #require(other.selectedPath().first), attachments: [], at: .now)
+        let ids = Set([writing, other.id])
+        let settingsUndo = UndoManager()
+
+        try await library.deleteAllChats(erase: false, undoManager: settingsUndo)
+        #expect(Set(library.state.trashRows.map(\.itemID)) == ids)
+        #expect(try await store.recentConversations(limit: 5).isEmpty)
+        let kept = try await store.conversation(id: writing)?.selectedPath().first?.reply
+        #expect(kept?.state == .stopped)
+        #expect(kept?.text == "Original partial")
+        #expect(settingsUndo.undoActionName == "Delete All Chats")
+        #expect(!mainUndo.canUndo)
+        #expect(toast?.count == 2)
+
+        if throughToast { #expect(toast?.undo() == true) } else { settingsUndo.undo() }
+        try await waitUntil { library.state.trashRows.isEmpty }
+        #expect(Set(try await store.recentConversations(limit: 5).map(\.id)) == ids)
+        #expect(retired == 1)
+        #expect(toast?.undo() == false)
+        try await waitUntil { settingsUndo.canRedo }
+        settingsUndo.redo()
+        try await waitUntil { library.state.trashRows.count == 2 }
+    }
+
+    /// A chat whose reply is writing "Original partial".
+    private func writingChat(in store: LocalStore, runner: AskRunner) async throws -> String {
+        let thread = AskThread.start(text: "Held question", lookIn: AskScope(shipped: [.dictations]), at: .now)
+        let first = try #require(thread.selectedPath().first)
+        let id = try await store.createConversation(id: thread.id, firstVersion: first, attachments: [], at: .now)
+        try await runner.enqueue(
+            chatID: id, versionID: first.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while await runner.preview(in: id)?.text != "Original partial", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(await runner.preview(in: id)?.text == "Original partial")
+        return id
+    }
+
     @Test func mountedTrashRowsExposeTheirKindAndRetention() async throws {
         try await withMountedTrash { library, _ in
             let labels = library.state.trashRows.map(\.accessibilityLabel).sorted()

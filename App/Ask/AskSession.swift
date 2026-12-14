@@ -775,7 +775,13 @@ import Observation
             let snapshots = try await store.observeAskConversation(id: id)
             for try await snapshot in snapshots {
                 guard !Task.isCancelled, chatRead == read else { return }
-                guard let snapshot else { throw StoreError.invalidChat }
+                guard let snapshot else {
+                    guard transcript?.thread.id == id else { throw StoreError.invalidChat }
+                    // Erased while it was open. The library is fine, and the host lets go of the chat.
+                    transcript = nil
+                    preview = nil
+                    return
+                }
                 var thread = snapshot.thread
                 if let versionID { reveal(versionID, in: &thread) }
                 transcript = Transcript(
@@ -903,7 +909,10 @@ import Observation
             try await store.addVersion(
                 turnID: fork.turnID, version: fork, attachments: attachments, select: true, startsReply: true)
             if edit?.id == closingEdit { edit = nil }
-            try await runner.enqueue(chatID: chatID, versionID: fork.id, model: model, epoch: epoch)
+            try await runner.enqueue(
+                chatID: chatID, versionID: fork.id, model: model,
+                excerpts: AskRunner.excerpts(attachments, from: fork.attachments.count - attachments.count),
+                epoch: epoch)
         }
     }
 
@@ -1002,7 +1011,8 @@ import Observation
             if draft == text { draft = "" }
             draftFiles.removeAll()
             try await runner.enqueue(
-                chatID: chatID, versionID: version.id, model: model, epoch: epoch,
+                chatID: chatID, versionID: version.id, model: model, excerpts: AskRunner.excerpts(files.map(\.draft)),
+                epoch: epoch,
                 webApproval: approval?.live == nil ? approval?.approval : nil, liveWeb: approval?.live)
             enqueued = true
         } catch StoreError.invalidAttachment {
@@ -1079,7 +1089,8 @@ import Observation
             sessionWebReplies = [:]
             open(id)
             try await runner.enqueue(
-                chatID: id, versionID: version.id, model: model, epoch: epoch,
+                chatID: id, versionID: version.id, model: model, excerpts: AskRunner.excerpts(files.map(\.draft)),
+                epoch: epoch,
                 webApproval: approval?.live == nil ? approval?.approval : nil, liveWeb: approval?.live)
             enqueued = true
             await refreshRecent()

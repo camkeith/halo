@@ -90,6 +90,15 @@ import Observation
     /// The chat moved to Trash: its toast goes (Open would find nothing), and its unread dot stays for an Undo.
     func chatTrashed(_ chatID: String) { retireToast(chatID) }
 
+    /// Settings › Ask › Delete All Chats…: every toast goes, and after an erase every unread dot too.
+    func allChatsRemoved(erased: Bool) {
+        for id in posted.keys { retireToast(id) }
+        if erased {
+            unread.removeAll()
+            quickChats.removeAll()
+        }
+    }
+
     func refreshVisibility() {
         let visible = visibility()
         if visible.mainIsActiveAndKey, let chatID = visible.mainChat {

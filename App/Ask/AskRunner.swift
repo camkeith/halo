@@ -128,6 +128,7 @@ actor AskRunner: AskQuitWork {
         var webApproval: AskWebSearch.Approval?
         var webWork: WebWork?
         var liveWeb: LiveWeb?
+        let excerpts: [Int: String]
         var cancelGroundedStream: (@Sendable () -> Void)?
         var guardedWebFinish = false
         var title: String?
@@ -222,9 +223,17 @@ actor AskRunner: AskQuitWork {
         return epoch
     }
 
+    /// Each card's own text, by its place in the message; empty for one Halo can't read. Content is stored once per
+    /// hash, so the stored text can come from another card with the same bytes. A place without an entry (a kept or
+    /// retried attachment) reads the stored text.
+    nonisolated static func excerpts(_ drafts: [AskDraftAttachment], from first: Int = 0) -> [Int: String] {
+        Dictionary(
+            uniqueKeysWithValues: drafts.enumerated().map { (first + $0.offset, $0.element.extractedText ?? "") })
+    }
+
     /// Starts work for a saved version unless Stop All crossed its save. One run per chat.
     func enqueue(
-        chatID: String, versionID: String, model: Model?, epoch: UUID? = nil,
+        chatID: String, versionID: String, model: Model?, excerpts: [Int: String] = [:], epoch: UUID? = nil,
         webApproval: AskWebSearch.Approval? = nil, liveWeb: LiveWeb? = nil
     ) async throws {
         let ticket: UUID
@@ -239,8 +248,8 @@ actor AskRunner: AskQuitWork {
             return
         }
         startRun(
-            chatID: chatID, versionID: versionID, model: model, webApproval: liveWeb == nil ? webApproval : nil,
-            liveWeb: liveWeb)
+            chatID: chatID, versionID: versionID, model: model, excerpts: excerpts,
+            webApproval: liveWeb == nil ? webApproval : nil, liveWeb: liveWeb)
     }
 
     /// Turning Web off releases a pending search without stopping the local reply.
@@ -433,7 +442,8 @@ actor AskRunner: AskQuitWork {
         publishPreview(in: chatID)
         do {
             try await enqueue(
-                chatID: chatID, versionID: refused.message.version.id, model: refused.message.model, epoch: epoch)
+                chatID: chatID, versionID: refused.message.version.id, model: refused.message.model,
+                excerpts: Self.excerpts(refused.message.attachments), epoch: epoch)
         } catch {
             log(AskLogLine.failed(.libraryUnavailable))
         }
@@ -512,6 +522,38 @@ actor AskRunner: AskQuitWork {
         publishPreview(in: id)
     }
 
+    /// Settings › Ask › Delete All Chats…, to Trash: stops every reply, keeps its partial text, and admits no new work
+    /// until Trash commits. Returns the change sets for one Undo.
+    func trashAllConversations(at time: Date) async throws -> [String] {
+        stoppingAll += 1
+        defer { stoppingAll -= 1 }
+        await stopAll()
+        for id in unwrittenReplies.keys.sorted() {
+            guard await saveUnwrittenReply(in: id) else { throw StoreError.fileSystem }
+        }
+        let undo = try await store.trashAllConversations(at: time)
+        forgetSessionWebReplies()
+        return undo
+    }
+
+    /// Delete All Chats… with Erase Immediately: the same stop, then every chat and all work held for one is gone.
+    func deleteAllConversationsNow() async throws {
+        stoppingAll += 1
+        defer { stoppingAll -= 1 }
+        await stopAll()
+        for id in unwrittenReplies.keys { _ = await unwrittenReplies[id]?.retry?.value }
+        try await store.deleteAllConversationsNow()
+        unwrittenReplies.removeAll()
+        queuedMessages.removeAll()
+        refusedFollowUps.removeAll()
+        forgetSessionWebReplies()
+    }
+
+    private func forgetSessionWebReplies() {
+        sessionWebReplies.removeAll()
+        for id in observers.keys { publishPreview(in: id) }
+    }
+
     private func stopWorkForRemoval(in id: String) async {
         let retry = followUpRetries[id]
         retry?.cancel()
@@ -565,9 +607,14 @@ actor AskRunner: AskQuitWork {
             do {
                 try await reply.save()
             } catch {
-                unwrittenReplies[chatID]?.retry = nil
                 log(AskLogLine.failed(.libraryUnavailable))
-                return false
+                guard await isErased(chatID) else {
+                    unwrittenReplies[chatID]?.retry = nil
+                    return false
+                }
+                unwrittenReplies[chatID] = nil
+                publishPreview(in: chatID)
+                return true
             }
             unwrittenReplies[chatID] = nil
             publishPreview(in: chatID)
@@ -576,6 +623,13 @@ actor AskRunner: AskQuitWork {
         }
         unwrittenReplies[chatID]?.retry = retry
         return await retry.value
+    }
+
+    /// The chat's row is gone, so a reply that could not be saved has nowhere to go and must not hold up Quit. A read
+    /// that fails is not proof, and a stopped run's cancelled task must not cancel it.
+    private func isErased(_ chatID: String) async -> Bool {
+        let read = Task { [store] in try await store.conversation(id: chatID) == nil }
+        return (try? await read.value) ?? false
     }
 
     private func notifyReplyCompleted(chatID: String, title: String) async {
@@ -637,12 +691,12 @@ actor AskRunner: AskQuitWork {
     }
 
     private func startRun(
-        chatID: String, versionID: String, model: Model?, webApproval: AskWebSearch.Approval? = nil,
-        liveWeb: LiveWeb? = nil
+        chatID: String, versionID: String, model: Model?, excerpts: [Int: String],
+        webApproval: AskWebSearch.Approval? = nil, liveWeb: LiveWeb? = nil
     ) {
         let run = Run(
             versionID: versionID, model: model, preview: Preview(versionID: versionID), webApproval: webApproval,
-            liveWeb: liveWeb)
+            liveWeb: liveWeb, excerpts: excerpts)
         runs[chatID] = run
         runs[chatID]?.task = Task { await execute(chatID: chatID, run: run) }
     }
@@ -717,7 +771,9 @@ actor AskRunner: AskQuitWork {
             admission.finish(chatID)
             publishPreview(in: chatID)
             if let followUp, !suppressFollowUp {
-                startRun(chatID: chatID, versionID: followUp.version.id, model: followUp.model)
+                startRun(
+                    chatID: chatID, versionID: followUp.version.id, model: followUp.model,
+                    excerpts: Self.excerpts(followUp.attachments))
             }
             startAdmitted()
         }
@@ -810,7 +866,7 @@ actor AskRunner: AskQuitWork {
 
         do {
             try Task.checkCancellation()
-            let attachments = try await chunks(for: version)
+            let attachments = try await chunks(for: version, excerpts: run.excerpts)
             let budget = max(0, (run.model?.contextTokens ?? 0) - AskPrompt.replyTokens)
             let calendar = Calendar.current
             let result = try await retriever.retrieve(
@@ -1008,6 +1064,10 @@ actor AskRunner: AskQuitWork {
         } catch AskSearchOnlyCommitError.approvalRevoked {
             return await finishLocallyAfterRevocation()
         } catch {
+            if await isErased(chatID) {
+                log(AskLogLine.failed(.libraryUnavailable))
+                return false
+            }
             var preview = runs[chatID]?.preview ?? Preview(versionID: version.id)
             preview.text = text
             preview.phase = nil
@@ -1206,10 +1266,16 @@ actor AskRunner: AskQuitWork {
         throw CancellationError()
     }
 
-    private func chunks(for version: AskVersion) async throws -> [AskPrompt.AttachmentChunk] {
+    private func chunks(for version: AskVersion, excerpts: [Int: String]) async throws -> [AskPrompt.AttachmentChunk] {
         var chunks: [AskPrompt.AttachmentChunk] = []
-        for ref in version.attachments {
-            if let text = try await store.blob(hash: ref.blobHash)?.extractedText, !text.isEmpty {
+        for (index, ref) in version.attachments.enumerated() {
+            let text: String?
+            if let own = excerpts[index] {
+                text = own
+            } else {
+                text = try await store.blob(hash: ref.blobHash)?.extractedText
+            }
+            if let text, !text.isEmpty {
                 chunks.append(.init(name: ref.name, ownWriting: ref.ownWriting, text: text))
             }
         }
