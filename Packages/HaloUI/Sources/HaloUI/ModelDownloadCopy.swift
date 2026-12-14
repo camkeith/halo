@@ -15,6 +15,12 @@ public enum ModelDownloadCopy {
         return "Download \(count) \(noun) (\(size(bytes)))"
     }
 
+    /// A checklist row's VoiceOver label: "Parakeet Ultra, Dictation, 632.2 MB" for the detail "Dictation · 632.2 MB".
+    public static func checkLabel(name: String, detail: String) -> String {
+        guard detail != name else { return name }
+        return ([name] + detail.components(separatedBy: " · ")).joined(separator: ", ")
+    }
+
     public static func size(_ bytes: Int64) -> String {
         if bytes >= 1_000_000_000 {
             return String(format: "%.1f GB", Double(bytes) / 1_000_000_000)

@@ -19,12 +19,16 @@ import Observation
 
     init(progress: OnboardingProgress, memoryBytes: UInt64?) {
         self.progress = progress
-        let downloadable = Self.firstRunModels.map(\.id)
-        let defaults = HardwareModelTiers.defaultSelection(memoryBytes: memoryBytes, downloadableIDs: downloadable)
+        let defaults = HardwareModelTiers.defaultSelection(
+            memoryBytes: memoryBytes, downloadableIDs: Self.firstRunModels.map(\.id))
         recommended = Set(defaults)
         memoryKnown = memoryBytes != nil
-        let resolved = HardwareModelTiers.resolvedSelection(
-            memoryBytes: memoryBytes, downloadableIDs: downloadable, saved: progress.downloadSelection)
+        // Settings › Models checks any pinned model, word boosting included, so a saved check of any of them stays.
+        let resolved =
+            progress.downloadSelection.map { saved in
+                HardwareModelTiers.resolvedSelection(
+                    memoryBytes: memoryBytes, downloadableIDs: ModelRegistry.all.map(\.id), saved: saved)
+            } ?? defaults
         checked = Set(resolved)
     }
 
@@ -42,5 +46,20 @@ import Observation
     /// Checked ids in registry order, which is the one-at-a-time install order.
     var installOrder: [String] {
         ModelRegistry.all.map(\.id).filter { checked.contains($0) }
+    }
+
+    /// The checked first-run models: what a launch resumes with saved consent and what onboarding's ledger
+    /// downloads. A model only Settings offers, such as word boosting, downloads when Settings' Download is
+    /// pressed, never on its own at launch or from the ledger, which does not show it.
+    var firstRunOrder: [String] {
+        let firstRun = Set(Self.firstRunModels.map(\.id))
+        return installOrder.filter { firstRun.contains($0) }
+    }
+
+    /// The models whose absence makes the status item say "Halo Needs Attention": the checked first-run models the
+    /// user has not removed. A removed model stays out of the launch resume, so counting it would nag forever.
+    var attentionOrder: [String] {
+        let removed = progress.removedModels
+        return firstRunOrder.filter { !removed.contains($0) }
     }
 }
