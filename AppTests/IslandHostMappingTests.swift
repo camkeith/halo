@@ -1,3 +1,4 @@
+import Foundation
 import HaloPlatform
 import HaloUI
 import Testing
@@ -20,6 +21,19 @@ import Testing
             IslandHost.event(for: .copiedInstead(.couldNotType, appName: "Safari"), app: nil)
                 == .pasteFailed(appName: "Safari"))
         #expect(IslandHost.event(for: .copiedInstead(.noTextField, appName: nil), app: nil) == .noTextField)
+    }
+
+    /// The clipboard rejection shows through the same step the host posts and arms for auto-dismiss, once per
+    /// rejection: a refresh of the same rejection, or one without an id, shows nothing.
+    @Test func aClipboardRejectionShowsOnceThroughTheArmedPath() {
+        var machine = IslandMachine()
+        let failure = DictationFailure.notInserted(.pasteboardRejected, appName: "Notes")
+        let id = UUID()
+        let step = IslandHost.failureStep(for: failure, app: nil, rejectionID: id, machine: &machine)
+        #expect(step?.capture == .fault(.pasteboardRejected))
+        #expect(IslandHost.failureStep(for: failure, app: nil, rejectionID: id, machine: &machine) == nil)
+        var fresh = IslandMachine()
+        #expect(IslandHost.failureStep(for: failure, app: nil, rejectionID: nil, machine: &fresh) == nil)
     }
 
     @Test func theSecureNoticeOnlyDismisses() {

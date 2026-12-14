@@ -401,21 +401,31 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
 
     private func driveFailure(_ failure: DictationFailure, app: String?) {
         meterLink.pause()
+        guard
+            let step = Self.failureStep(
+                for: failure, app: app, rejectionID: dictation.pasteboardRejectionID, machine: &machine)
+        else { return }
+        if case .copiedInstead(.noTextField, _) = failure { noFieldSaved = keepsDictations() }
+        post(step)
+        // Every notice a failure shows closes by itself, the clipboard rejection included.
+        armNotice()
+    }
+
+    /// The step a dictation failure posts, or nil when it shows nothing new. Every non-nil step is posted and arms
+    /// the notice's auto-dismiss, so no failure notice can stay on the notch until clicked.
+    static func failureStep(
+        for failure: DictationFailure, app: String?, rejectionID: UUID?, machine: inout IslandMachine
+    ) -> IslandStep? {
         if case .notInserted(.pasteboardRejected, _) = failure {
             // A refresh of the same rejection must not reopen a dismissed notice.
-            guard let id = dictation.pasteboardRejectionID, let step = machine.showPasteboardRejection(id: id) else {
-                return
-            }
-            post(step)
-            return
+            guard let rejectionID else { return nil }
+            return machine.showPasteboardRejection(id: rejectionID)
         }
-        let event = Self.event(for: failure, app: app)
+        let event = event(for: failure, app: app)
         // Every failure event enters a fault; one already showing is not entered again.
         var next = machine
-        guard next.handle(event).capture != machine.capture else { return }
-        if event == .noTextField { noFieldSaved = keepsDictations() }
-        post(machine.handle(event))
-        armNotice()
+        guard next.handle(event).capture != machine.capture else { return nil }
+        return machine.handle(event)
     }
 
     /// The island event for a dictation failure. A password field is matched before the other `notInserted`
