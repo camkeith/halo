@@ -43,6 +43,8 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     private var guide: SettingsGuidePanel?
     private var liveToken: HealthMonitor.LiveToken?
     private var speechTask: Task<Void, Never>?
+    /// Turns Copy Report's "Copied" back after a moment.
+    private var copiedTask: Task<Void, Never>?
     /// Typing and hotkey panes opened from a fix; checked again after Halo comes back (D5 "Known caches").
     private var openedPanes: Set<SystemSettingsPane> = []
     private var activationObserver: (any NSObjectProtocol)?
@@ -69,6 +71,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     isolated deinit {
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         speechTask?.cancel()
+        copiedTask?.cancel()
     }
 
     func show() {
@@ -170,11 +173,22 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         copyReport()
     }
 
-    private func copyReport() {
-        let pasteboard = NSPasteboard.general
+    /// Copies the report, then confirms: the button reads "Copied" for a moment and VoiceOver hears it (QA DIAG-9).
+    func copyReport(to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
         pasteboard.setString(DiagnosticsInputs.reportText(live.inputs), forType: .string)
+        live.copied = true
+        DictationsModel.postAnnouncement(DiagnosticsViewState.copiedTitle)
+        copiedTask?.cancel()
+        copiedTask = Task { [weak self] in
+            try? await Task.sleep(for: DiagnosticsViewState.copiedDuration)
+            guard !Task.isCancelled else { return }
+            self?.live.copied = false
+        }
     }
+
+    /// Copy Report's confirmation is showing (tests read it).
+    var reportCopied: Bool { live.copied }
 
     /// After Halo comes back from a pane it opened, a check still off `staleDelay` later offers Quit and Reopen.
     private func checkStaleAfterReturn() {
@@ -197,6 +211,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
     var speech: SpeechServiceStatus?
     var speechAnswered = false
     var stale: Set<SystemSettingsPane> = []
+    var copied = false
 
     @ObservationIgnored private let monitor: HealthMonitor
     @ObservationIgnored private let coordinator: ResourceCoordinator?
@@ -212,7 +227,7 @@ final class DiagnosticsWindowController: NSObject, NSWindowDelegate {
         DiagnosticsInputs(
             report: monitor.report, readiness: coordinator?.readiness ?? [:], speech: speech,
             speechAnswered: speechAnswered, stale: stale, checkedAt: monitor.checkedAt,
-            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off)
+            key: dictation?.settings.key ?? .fn, listener: dictation?.controller.listener ?? .off, copied: copied)
     }
 }
 

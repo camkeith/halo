@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import HaloCore
 import HaloModels
@@ -159,6 +160,46 @@ import Testing
         #expect(failed?.status == .problem)
         #expect(failed?.consequence == "Halo couldn't start its key listener.")
         #expect(failed?.fix.flatMap { DiagnosticsFix(id: $0.id) } == .quitAndReopen)
+    }
+
+    /// Copy Report carries the listener's state, so a refused tap the window shows as a problem is in the report
+    /// too, not hidden behind `hotkey=ready` (QA DIAG-8).
+    @Test func reportNamesTheListenerState() {
+        var inputs = Self.inputs
+        inputs.report.hotkeyReady = true
+        inputs.listener = .failed
+        let text = DiagnosticsInputs.reportText(inputs)
+        #expect(text.contains("hotkey=ready\n"))
+        #expect(text.contains("listener=failed\n"))
+        inputs.listener = .listening
+        #expect(DiagnosticsInputs.reportText(inputs).contains("listener=listening\n"))
+        inputs.listener = .off
+        #expect(DiagnosticsInputs.reportText(inputs).contains("listener=off\n"))
+    }
+
+    /// Copy Report confirms: the button reads "Copied", then "Copy Report" again (QA DIAG-9). A private pasteboard
+    /// keeps the user's clipboard untouched.
+    @Test func copyReportConfirms() async throws {
+        let monitor = HealthMonitor(
+            probes: OnboardingModelTests.FakeSystem().probes,
+            facts: SystemFacts(
+                osVersion: OperatingSystemVersion(majorVersion: 26, minorVersion: 1, patchVersion: 0),
+                signature: .certificate))
+        let diagnostics = DiagnosticsWindowController(monitor: monitor, coordinator: nil, speech: nil, dictation: nil)
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("halo.diagnostics.tests.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        #expect(!diagnostics.reportCopied)
+        diagnostics.copyReport(to: pasteboard)
+        #expect(pasteboard.string(forType: .string)?.hasPrefix("Halo Diagnostics") == true)
+        #expect(diagnostics.reportCopied)
+        var inputs = Self.inputs
+        inputs.copied = true
+        #expect(DiagnosticsInputs.makeState(inputs).copyReportTitle == "Copied")
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        while diagnostics.reportCopied && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!diagnostics.reportCopied)
     }
 
     @Test func fixIdsRoundTrip() {

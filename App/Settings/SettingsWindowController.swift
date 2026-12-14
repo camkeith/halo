@@ -8,12 +8,12 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The Settings window: one instance, an `NSTabViewController` with the toolbar tab style and the panes that have
-/// data today (General, Dictation, Dictionary, Snippets, Always-on, Models, Privacy, Advanced, About), opening on
-/// Dictation. Titled, closable, not resizable, full-size content, at the token size (wide enough for nine tabs,
-/// add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
+/// data today (General, Dictation, Dictionary, Snippets, Models, Privacy, Advanced, About), opening on Dictation.
+/// Titled with the selected pane's name, closable, not resizable, full-size content, at the token size
+/// (add-personalization D16). Each pane owns one scroll view (a grouped form, or the Dictionary and Snippets tables)
 /// and paints `ground` under the toolbar. Changes write settings at once; dictionary and snippet edits are journaled
 /// and undone through the window's undo manager. The Microphone meter runs its own capture only while the window is
-/// key, Microphone is allowed and no dictation runs.
+/// key and shows the Dictation pane (the only pane that draws it), Microphone is allowed and no dictation runs.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// Where the window reads and what it does; the app passes the live pieces, tests pass fakes.
     struct Sources {
@@ -25,7 +25,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         var personalStore: @MainActor () -> PersonalizationStore?
         /// The common-word answers for the Dictionary pane's sounds-like note (D5).
         var commonWords: SpellCheckerCommonWords
-        var alwaysOn: AlwaysOnSettings
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
         var network: ModelEgressSettings? = nil
@@ -100,6 +99,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // below; with it the pane's ground runs under the toolbar and the tabs sit on glass (measured 2026-12-04).
         window.titlebarAppearsTransparent = true
         window.contentViewController = tabs
+        window.title = tabs.selection.label ?? ""
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
         window.setContentSize(size)
@@ -108,6 +108,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     private static func item(_ view: some View, label: String, symbol: String, size: NSSize) -> NSTabViewItem {
         let hosting = NSHostingController(rootView: view)
+        // The tab view controller passes the selected pane's title up to the window, which names it for VoiceOver and
+        // the Window menu.
+        hosting.title = label
         // The window keeps its token size: the tab view controller would otherwise resize it to SwiftUI's fit.
         hosting.sizingOptions = []
         hosting.preferredContentSize = size
@@ -136,6 +139,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// How often the meter samples the capture's level.
     private static let meterInterval: Duration = .milliseconds(33)
+    /// The pane that draws the meter.
+    static let meterPane = "Dictation"
 
     init(sources: Sources) {
         self.sources = sources
@@ -193,6 +198,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate()
     }
 
+    /// Help › Acknowledgements: About, scrolled to its Acknowledgements section.
+    func showAcknowledgements() {
+        show(tab: "About")
+        live.acknowledgementsRequest += 1
+    }
+
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
         undoManager
     }
@@ -244,11 +255,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 label: "Dictionary", symbol: "character.book.closed",
                 view: AnyView(DictionaryHost(model: dictionary))),
             Tab(label: "Snippets", symbol: "text.badge.plus", view: AnyView(SnippetsHost(model: snippets))),
-            Tab(label: "Always-on", symbol: "waveform", view: AnyView(AlwaysOnHost(sources: sources))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
             Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
-            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources))),
+            Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()
@@ -414,9 +424,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Meter
 
-    /// The meter follows the window's key state, the Microphone grant, running dictations and the chosen device.
+    /// The meter follows the window's key state, the selected pane, the Microphone grant, running dictations and the
+    /// chosen device.
     private func observeMeterConditions() {
         withObservationTracking {
+            _ = tabs?.selection.label
             _ = sources.report().microphone
             _ = sources.dictationRunning()
             _ = sources.settings.microphone
@@ -428,8 +440,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private var tabs: SettingsTabViewController? {
+        window?.contentViewController as? SettingsTabViewController
+    }
+
+    /// Only the Dictation pane draws the meter, so About, Acknowledgements and the other panes never turn the
+    /// microphone on.
     private func updateMeter() {
-        let wanted = isKey && sources.report().microphone == .granted && !sources.dictationRunning()
+        let wanted =
+            isKey && tabs?.selection.label == Self.meterPane && sources.report().microphone == .granted
+            && !sources.dictationRunning()
         guard wanted else {
             stopMeter()
             return
@@ -488,13 +508,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// What the live window holds besides the observable sources: the devices, the speech status, the login item and the
-/// meter's level.
+/// What the live window holds besides the observable sources: the devices, the speech status, the login item, the
+/// meter's level and the Acknowledgements requests.
 @Observable final class SettingsLive {
     var environment = InputEnvironment(defaultInput: nil, devices: [], lidClosed: false)
     var speech: SpeechServiceStatus?
     var loginItem = GeneralSettingsViewState.LoginItem.notRegistered
     var level = MicrophoneCapture.floor
+    /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
+    var acknowledgementsRequest = 0
 }
 
 private struct GeneralHost: View {
@@ -540,21 +562,6 @@ private struct SnippetsHost: View {
 
     var body: some View {
         SnippetsSettingsView(state: model.state, actions: model.actions)
-    }
-}
-
-private struct AlwaysOnHost: View {
-    let sources: SettingsWindowController.Sources
-
-    var body: some View {
-        AlwaysOnSettingsView(
-            state: AlwaysOnSettingsViewState(audioRetention: sources.alwaysOn.audioRetention.rawValue),
-            actions: AlwaysOnSettingsActions(
-                setAudioRetention: { id in
-                    if let value = AlwaysOnAudioRetention(rawValue: id) {
-                        sources.alwaysOn.audioRetention = value
-                    }
-                }))
     }
 }
 
@@ -672,6 +679,7 @@ private struct AdvancedHost: View {
 
 struct AboutHost: View {
     let sources: SettingsWindowController.Sources
+    var live: SettingsLive?
 
     var body: some View {
         AboutSettingsView(
@@ -679,7 +687,7 @@ struct AboutHost: View {
                 languageModels: sources.languageModels.map { llm in
                     llm.specs.filter { llm.installedIDs.contains($0.id) }
                 } ?? []),
-            actions: actions)
+            actions: actions, acknowledgementsRequest: live?.acknowledgementsRequest ?? 0)
     }
 
     var actions: AboutSettingsActions {

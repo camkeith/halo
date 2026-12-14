@@ -64,10 +64,13 @@ public struct DiagnosticsViewState: Sendable, Equatable {
     /// Permissions, Keyboard, Models and speech, System.
     public var sections: [Section]
     public var checkedAt: Date
+    /// Copy Report just put the report on the clipboard; the button reads "Copied" for a moment.
+    public var copied: Bool
 
-    public init(sections: [Section], checkedAt: Date) {
+    public init(sections: [Section], checkedAt: Date, copied: Bool = false) {
         self.sections = sections
         self.checkedAt = checkedAt
+        self.copied = copied
     }
 
     public static let sectionTitles = ["Permissions", "Keyboard", "Models and speech", "System"]
@@ -83,7 +86,11 @@ public struct DiagnosticsViewState: Sendable, Equatable {
         return "Checked at \(checkedAt.formatted(style))"
     }
 
-    public var copyReportTitle: String { "Copy Report" }
+    public var copyReportTitle: String { copied ? Self.copiedTitle : "Copy Report" }
+    /// The confirmation after Copy Report, on the button and to VoiceOver.
+    public static let copiedTitle = "Copied"
+    /// How long the button reads "Copied".
+    public static let copiedDuration: Duration = .seconds(2)
 }
 
 /// The Diagnostics window's actions; defaults do nothing, for fixtures.

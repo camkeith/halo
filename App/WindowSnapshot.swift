@@ -116,6 +116,7 @@
             ("diagnostics", { F.diagnosticsWindow(F.diagnostics) }),
             ("diagnostics-attention", { F.diagnosticsWindow(F.diagnosticsAttention) }),
             ("diagnostics-cleanup-failed", { F.diagnosticsWindow(F.diagnosticsCleanupFailed) }),
+            ("diagnostics-copied", { F.diagnosticsWindow(F.diagnosticsCopied) }),
             ("settings-general", { S.generalWindow() }),
             ("settings-dictation", { S.window(S.dictation) }),
             ("settings-dictation-custom", { S.window(S.dictationCustom, shortcuts: S.customShortcuts) }),
@@ -133,7 +134,6 @@
             // The top of the pane, so the Status rows these two states add are in frame (review finding 11).
             ("settings-dictation-cleanup-failed-status", { S.window(S.cleanupFailed) }),
             ("settings-dictation-cleanup-low-power-status", { S.window(S.cleanupLowPower) }),
-            ("settings-always-on", { S.alwaysOnWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
@@ -159,6 +159,7 @@
             ("settings-about", { S.aboutWindow() }),
             ("settings-about-license", { S.aboutLicenseWindow() }),
             ("settings-about-credits", { S.aboutCreditsWindow() }),
+            ("settings-about-acknowledgements", { S.aboutAcknowledgementsWindow() }),
             (
                 "legal-privacy",
                 { LegalWindowController.makeWindow(markdown: legal("privacy"), title: "Privacy Policy") }

@@ -394,6 +394,13 @@
                 speechAnswered: true, checkedAt: checkedAt)
         }
 
+        /// Everything ready, just after Copy Report: the button reads "Copied" (QA DIAG-9).
+        static var diagnosticsCopied: DiagnosticsInputs {
+            var inputs = diagnostics
+            inputs.copied = true
+            return inputs
+        }
+
         /// Everything ready except S1-mini, which is verified on disk but the speech service could not load
         /// (add-dictation-cleanup D10): the state Settings' "AI cleanup could not start" row sends the user to.
         static var diagnosticsCleanupFailed: DiagnosticsInputs {

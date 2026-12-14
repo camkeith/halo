@@ -77,6 +77,15 @@ import Testing
         #expect(problems.contains { $0.contains("⌘[") && $0.contains("no menu item") }, "\(problems)")
     }
 
+    /// The running app's Edit menu has no Start Dictation item of AppKit's own: Halo's dictation is the only one
+    /// offered (QA DIAG-14).
+    @Test func editMenuOffersNoAppleDictation() throws {
+        let edit = try #require(NSApp.mainMenu?.items.first { $0.title == "Edit" }?.submenu)
+        let titles = edit.items.map(\.title)
+        #expect(!edit.items.contains { $0.action == NSSelectorFromString("startDictation:") }, "\(titles)")
+        #expect(UserDefaults.standard.bool(forKey: MainMenu.disabledDictationKey))
+    }
+
     /// Every item of the main menu for `registry`.
     private func menuItems(registry: LibrarySectionRegistry) -> [NSMenuItem] {
         ShortcutCollisions.items(in: withAppMenusKept { MainMenu.make(registry: registry) })

@@ -52,6 +52,8 @@ final class SettingsTabViewController: NSTabViewController {
     private func syncSelection() {
         let index = selectedTabViewItemIndex
         selection.label = tabViewItems.indices.contains(index) ? tabViewItems[index].label : nil
+        // The window is named after the selected pane, as macOS Settings windows are.
+        viewIfLoaded?.window?.title = selection.label ?? ""
     }
 }
 

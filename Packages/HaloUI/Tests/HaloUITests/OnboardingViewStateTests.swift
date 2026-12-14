@@ -664,6 +664,8 @@ import Testing
         let state = DiagnosticsViewState(sections: [], checkedAt: date)
         #expect(state.checkedAtText == "Checked at 14:02:31")
         #expect(state.copyReportTitle == "Copy Report")
+        // Copy Report confirms on its own button (QA DIAG-9).
+        #expect(DiagnosticsViewState(sections: [], checkedAt: date, copied: true).copyReportTitle == "Copied")
         #expect(DiagnosticsViewState.sectionTitles == ["Permissions", "Keyboard", "Models and speech", "System"])
     }
 }

@@ -24,7 +24,7 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
-            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
+            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil, acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -39,9 +39,6 @@
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
-            let alwaysOn = AlwaysOnSettingsView(
-                state: AlwaysOnSettingsViewState(audioRetention: AlwaysOnAudioRetention.oneDay.rawValue),
-                actions: AlwaysOnSettingsActions())
             let models = ModelsSettingsView(
                 state: models
                     ?? modelsState(
@@ -51,13 +48,13 @@
             let privacy = PrivacySettingsView(
                 state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
-            let about = AboutSettingsView(state: aboutState, actions: AboutSettingsActions())
+            let about = AboutSettingsView(
+                state: aboutState, actions: AboutSettingsActions(), acknowledgementsRequest: acknowledgementsRequest)
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
                 .init(label: "Dictionary", symbol: "character.book.closed", view: AnyView(dictionaryView)),
                 .init(label: "Snippets", symbol: "text.badge.plus", view: AnyView(snippetsView)),
-                .init(label: "Always-on", symbol: "waveform", view: AnyView(alwaysOn)),
                 .init(label: "Models", symbol: "square.stack.3d.up", view: AnyView(models)),
                 .init(label: "Privacy", symbol: "hand.raised", view: AnyView(privacy)),
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
@@ -110,17 +107,18 @@
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
         static func dictionaryWindow() -> NSWindow { paneWindow(2) }
-        static func alwaysOnWindow() -> NSWindow { paneWindow(4) }
         static func modelsWindow(language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil) -> NSWindow {
-            paneWindow(5, language: language, scrollTo: offset)
+            paneWindow(4, language: language, scrollTo: offset)
         }
-        static func privacyWindow() -> NSWindow { paneWindow(6) }
-        static func advancedWindow() -> NSWindow { paneWindow(7) }
-        static func aboutWindow() -> NSWindow { paneWindow(8) }
+        static func privacyWindow() -> NSWindow { paneWindow(5) }
+        static func advancedWindow() -> NSWindow { paneWindow(6) }
+        static func aboutWindow() -> NSWindow { paneWindow(7) }
         /// About scrolled to its end, so the acknowledgements are in frame (add-license D8).
-        static func aboutCreditsWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        static func aboutCreditsWindow() -> NSWindow { paneWindow(7, startsAtBottom: true) }
         /// About scrolled so the License section and both of its buttons are in frame (add-license D8).
-        static func aboutLicenseWindow() -> NSWindow { paneWindow(8, down: 300) }
+        static func aboutLicenseWindow() -> NSWindow { paneWindow(7, down: 300) }
+        /// About as Help › Acknowledgements opens it: scrolled to the Acknowledgements section by the pane itself.
+        static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(7, acknowledgementsRequest: 1) }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
@@ -128,12 +126,12 @@
             state.history = PrivacySettingsViewState.History(
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
-            return paneWindow(6, privacy: state)
+            return paneWindow(5, privacy: state)
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
         static func advancedFinenessWindow() -> NSWindow {
-            paneWindow(7, advanced: AdvancedSettingsViewState(showFineness: false))
+            paneWindow(6, advanced: AdvancedSettingsViewState(showFineness: false))
         }
 
         private static func paneWindow(
@@ -142,11 +140,13 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
-            down: CGFloat? = nil, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil
+            down: CGFloat? = nil, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil,
+            acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let window = SettingsFixtures.window(
                 dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
-                opening: opening, editor: editor, models: models, language: language, scrollTo: offset)
+                opening: opening, editor: editor, models: models, language: language, scrollTo: offset,
+                acknowledgementsRequest: acknowledgementsRequest)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
             return window
@@ -178,11 +178,11 @@
         static func modelsBoostingWindow(installed: Bool) -> NSWindow {
             let state = ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
-            return paneWindow(5, models: state, down: installed ? 380 : 300)
+            return paneWindow(4, models: state, down: installed ? 380 : 300)
         }
 
-        static func privacyBottomWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
-        static func aboutBottomWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
+        static func privacyBottomWindow() -> NSWindow { paneWindow(5, startsAtBottom: true) }
+        static func aboutBottomWindow() -> NSWindow { paneWindow(7, startsAtBottom: true) }
 
         static var modelsState: ModelsSettingsViewState {
             ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .missing)))
