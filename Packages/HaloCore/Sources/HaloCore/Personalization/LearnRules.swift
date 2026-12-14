@@ -33,8 +33,8 @@ public enum LearnRules {
     /// The pairs an edit of inserted text teaches: none when fewer than half of the inserted words survive (a
     /// rewrite); substitutions of 1 to 3 words per side, equal-length ones split into per-word pairs, one word
     /// becoming several never learned; casing, accent or spacing fixes kept, except a capital that only starts a
-    /// sentence ("so" to "So" at the start of the edit or after `.`, `!`, `?` or a line break) and a fix to an
-    /// all-lowercase common word, which are grammar, not spellings; otherwise the right side must hold a word that is
+    /// sentence ("so" to "So" at the start of the edit or after `.`, `!`, `?` or a line break) and a casing-only fix
+    /// to an all-lowercase common word, which are grammar, not spellings (accent and spacing fixes are always kept); otherwise the right side must hold a word that is
     /// not common and is not a lowercase common word, and a lowercase common word is never learned as the wrong side.
     /// At most `maximumPairs`, never a tombstoned pair.
     public static func pairs(
@@ -101,6 +101,9 @@ public enum LearnRules {
         let rightWords = pair.right.split(separator: " ").map(String.init)
         let wrongWords = pair.wrong.split(separator: " ").map(String.init)
         if sameFold(pair.wrong, pair.right) {
+            // An accent or spacing fix ("cafe" to "café", "note book" to "notebook") is a spelling; only a pure
+            // casing change can be grammar.
+            guard pair.wrong.lowercased() == pair.right.lowercased() else { return true }
             if sentenceStart, sentenceCapital(pair) { return false }
             return pair.right.contains(where: \.isUppercase) || !rightWords.allSatisfy(commonWords.isCommon)
         }

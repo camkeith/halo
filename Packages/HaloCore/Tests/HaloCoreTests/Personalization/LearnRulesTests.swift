@@ -75,6 +75,22 @@ import Testing
         #expect(pairs("and So we left", "and so we left").isEmpty)
     }
 
+    /// Only a pure casing change can be grammar: accent and spacing fixes to common lowercase words are still learned.
+    @Test func accentAndSpacingFixesToCommonWordsAreKept() {
+        #expect(
+            pairs("meet me at the cafe today", "meet me at the café today") == [
+                LearnedPair(wrong: "cafe", right: "café")
+            ])
+        #expect(
+            pairs("send your resume today", "send your résumé today") == [LearnedPair(wrong: "resume", right: "résumé")]
+        )
+        #expect(pairs("deja vu again", "déjà vu again") == [LearnedPair(wrong: "deja", right: "déjà")])
+        #expect(
+            pairs("we use the note book daily", "we use the notebook daily") == [
+                LearnedPair(wrong: "note book", right: "notebook")
+            ])
+    }
+
     @Test func lowercaseCommonWrongSideIsNotLearned() {
         #expect(pairs("we need a knee for it", "we need a Neev for it").isEmpty)
     }
