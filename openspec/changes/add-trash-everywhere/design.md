@@ -13,7 +13,7 @@ What exists on `develop` (23fbcae8):
 
 ## Decisions
 
-### D1. One column and one trigger (migration `v6-trash`)
+### D1. One column and one trigger (migration `v12-trash`)
 
 `ALTER TABLE dictation ADD COLUMN trashed_at TEXT`, an index on it, and `dictation_journal_ad AFTER DELETE ON dictation`, which nulls `before_value` and `after_value` of every `change_field` naming the dictation and tombstones those sets, exactly as `note_journal_ad` does for notes. A trigger, not Swift code, because a dictation row is deleted in seven places (Delete Immediately, Delete Now, Empty Trash, the 30-day purge, retention expiry, Don't keep's discard and recovery's shred of an empty journal), and every one must leave no Undo that could resurrect nothing. The file is pinned by SHA-256 like the others.
 
@@ -80,11 +80,19 @@ No new log line. Trash titles are previews and are never logged; the library's e
 - Settings' Undo after Delete All keeps its line when the revert brings nothing back, so it can be tried again; a failed Move to Trash shows the existing failure line.
 - Edit › Undo and Redo after a Move to Trash in the Dictations section are the window's (the section lives in the main window), registered by `LibraryWindowModel.dictationsMovedToTrash`.
 
+### D14. The migration takes its final identifier now (`v12-trash`), with a bridge from `v6-trash`
+
+Review finding: the branch registered `v6-trash` and left the rename to the merge, but nothing enforced it, and a library that applied `v6-trash` would fail to open after a rename (`ALTER TABLE dictation ADD COLUMN trashed_at` runs again and hits a duplicate column). The lead's fixed order (v1 to `v5-personalization`, `v6-ask`, `v6-meeting-capture`, `v7-notes-editor`, `v8-speech-timing`, then wave 2's `v9-time-views`, `v10-dictation-field-groups`, `v11-dictation-start-precision`, all pinned in `private/release-owner-storage`) has no trash slot, and no one was asked (lead rule). Lead default taken: the first ordinal no planned chain uses, `v12-trash`, registered last, so no other change renames or reorders anything. The file is renamed to `Migrations/v12-trash.sql` with its bytes and SHA-256 unchanged (`bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81`). It registers with GRDB's `merging: ["v6-trash"]`, as `v7-notes-editor` does for `v5-notes-editor`: a library that applied the branch's `v6-trash` skips the SQL only when `dictation.trashed_at` is a `TEXT` column and the `dictation_trashed_at` index and `dictation_journal_ad` trigger DDL hash to the pinned digest (`4f84e466...9991`); otherwise the open fails with `cipherMismatch` instead of trusting the receipt. GRDB replaces the old receipt with `v12-trash`. Because `migrationIdentifiers()` sorts by identifier, `v12-trash` reads back after `v1`; the order applied is the registration order. Rationale: a fixed identifier now removes the rename hazard, and the bridge protects any dev library opened by a Debug build of this branch.
+
+### D15. File › Move to Trash and Delete Immediately… act only in the key main window
+
+Review finding: the app delegate answered both items when the main window was not in the responder chain, from `deletionTargets` (the shown item or the Dictations selection), which persist with the main window behind another window or closed. ⌘⌫ in Settings › Dictionary with a table row selected would have brought the main window forward and trashed the dictation it showed. Now `AppDelegate.validateMenuItem` disables both unless the main window is key (where `MainWindowController` answers them first), and the delegate's two actions do nothing. Every other Halo window is a regular window that becomes main, and the island panels never become key, so the main window's controller is in the chain only when it is the window the owner is using. Rationale: a destructive command acts only on what the owner selected in the window they are using.
+
 ## Integration with in-flight changes
 
 - `add-meeting-capture` (#49, `codex/meeting-capture-resume`) adds `meeting.trashed_at`, `TrashRow.kind` (default `.note`), `deleteTrashedItem(id:kind:)`, `TrashRowState.itemID` with a kind-prefixed `id`, `LibraryTrashItem.kind`, `LibraryAlert.deleteNow(rowID:)` and `selectedTrashIDs`. This change adds the same names and shapes for dictations, so the merge keeps one copy of each and unions the `trashRows()` SQL. Its Restore becomes Put Back.
 - `add-notes-editor` adds Notes, Folders and Tags to the shipping registry; with Notes, Trash shows always (D6).
-- Migration order: wave 1 registers `v1` to `v5-personalization`, `v6-ask`, `v6-meeting-capture`, `v7-notes-editor`, `v8-speech-timing`. This change's file is written as `v6-trash` (develop's next) and registers after whatever the train has merged; the lead renames the identifier at the merge (the file's bytes and digest do not change).
+- Migration order: wave 1 registers `v1` to `v5-personalization`, `v6-ask`, `v6-meeting-capture`, `v7-notes-editor`, `v8-speech-timing`. This change's migration is `v12-trash` (D14) and registers after every migration on develop at the merge; whoever merges ahead of it keeps it last in `LocalStore.migrate()`. `private/release-owner-storage` adds `v12-trash` (digest `bc96250b...cc81`) to its verified history when it rebases.
 - `add-app-notification-toasts`: see D7.
 - `update-legal-terms` (audio 7 days by default): both edit `docs/legal/privacy.md`; the paragraphs this change touches are "Deleting dictations" and the Trash bullets.
 

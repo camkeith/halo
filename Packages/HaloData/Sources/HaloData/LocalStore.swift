@@ -162,10 +162,15 @@ public actor LocalStore {
     private static let migrationV6AskDigest = "83c1649eb5908028df40b33eded012b0f6b0c6b39a569dc9be2af89eb84950b5"
     /// `v8-speech-timing.sql` (add-speech-timing D8), registered after the meeting migration in the lead's order.
     private static let migrationV8Digest = "21af06720146ead34ef45fce75963902bf8bb06c9dd4092147a46720c09c7b75"
-    /// `v6-trash.sql` (add-trash-everywhere D1). It registers after `v8-speech-timing`. The file's bytes and digest
-    /// do not change when the identifier takes its final name, `v12-trash`.
-    static let trashMigration = "v6-trash"
-    private static let migrationV6TrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
+    /// `v12-trash.sql` (add-trash-everywhere D1, D14). It registers after `v8-speech-timing`. A library that applied
+    /// the former `v6-trash` name keeps that schema when it matches the pin.
+    static let trashMigration = "v12-trash"
+    private static let migrationTrashDigest = "bc96250b08407bd22fc92b113da77d7871019567d77443564ed9e179b366cc81"
+    /// The name the trash migration had on its branch before it took its final slot (D14).
+    static let trashMigrationFormerNames: Set<String> = ["v6-trash"]
+    /// SHA-256 of the `dictation_journal_ad` trigger's and `dictation_trashed_at` index's DDL, joined by NUL in name
+    /// order. A former receipt counts as applied only when the schema it left matches this.
+    private static let trashFormerSchemaDigest = "4f84e4664d5a42261572d892cf9ded49771cbdd3e81078af36dfeaa2d55b9991"
     private static let readerCount = 1
     private static let cacheKiBPerConnection = 131_072
 
@@ -1869,7 +1874,7 @@ public actor LocalStore {
         let v6 = try migrationSQL(name: "v6-retry-previous")
         let meetings = try migrationSQL(name: Self.meetingMigration)
         let v8 = try migrationSQL(name: "v8-speech-timing")
-        let v6Trash = try migrationSQL(name: Self.trashMigration)
+        let trash = try migrationSQL(name: Self.trashMigration)
         let v1Digest = SHA256.hash(data: Data(v1.utf8)).map { String(format: "%02x", $0) }.joined()
         let v2Digest = SHA256.hash(data: Data(v2.utf8)).map { String(format: "%02x", $0) }.joined()
         let v3Digest = SHA256.hash(data: Data(v3.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -1879,13 +1884,13 @@ public actor LocalStore {
         let v6Digest = SHA256.hash(data: Data(v6.utf8)).map { String(format: "%02x", $0) }.joined()
         let meetingDigest = SHA256.hash(data: Data(meetings.utf8)).map { String(format: "%02x", $0) }.joined()
         let v8Digest = SHA256.hash(data: Data(v8.utf8)).map { String(format: "%02x", $0) }.joined()
-        let v6TrashDigest = SHA256.hash(data: Data(v6Trash.utf8)).map { String(format: "%02x", $0) }.joined()
+        let trashDigest = SHA256.hash(data: Data(trash.utf8)).map { String(format: "%02x", $0) }.joined()
         guard
             v1Digest == Self.migrationV1Digest, v2Digest == Self.migrationV2Digest,
             v3Digest == Self.migrationV3Digest, v4Digest == Self.migrationV4Digest,
             v5Digest == Self.migrationV5Digest, v6Digest == Self.migrationV6Digest,
             meetingDigest == Self.migrationMeetingDigest, notesDigest == Self.migrationNotesDigest,
-            v8Digest == Self.migrationV8Digest, v6TrashDigest == Self.migrationV6TrashDigest
+            v8Digest == Self.migrationV8Digest, trashDigest == Self.migrationTrashDigest
         else {
             throw StoreError.cipherMismatch
         }
@@ -1918,8 +1923,7 @@ public actor LocalStore {
             }
         }
         // The v1 migration train (lead 2026-12-14): v6-retry-previous, v6-ask, then v6-meeting-capture, then
-        // v7-notes-editor, v8-speech-timing, then v6-trash (the interim name for the v12-trash slot). v10 and v11
-        // are not in this tree.
+        // v7-notes-editor, v8-speech-timing, then v12-trash. v10 and v11 are not in this tree.
         // The meeting migration touches the meeting and recording tables only, disjoint from v6-retry-previous
         // (dictation) and the Ask tables, so either order is the same schema, and GRDB runs a migration registered
         // before one already applied (a Debug library that took v6-meeting-capture before v6-ask existed gains v6-ask
@@ -1944,7 +1948,7 @@ public actor LocalStore {
                       AND sql IS NOT NULL
                     ORDER BY name
                     """)
-            let digest = SHA256.hash(data: Data(definitions.joined(separator: "\0").utf8))
+            let digest = SHA256.hash(data: Data(definitions.joined(separator: "\u{0}").utf8))
                 .map { String(format: "%02x", $0) }.joined()
             guard digest == Self.notesFormerSchemaDigest else { throw StoreError.cipherMismatch }
         }
@@ -1955,9 +1959,26 @@ public actor LocalStore {
                 try db.execute(sql: v8)
             }
         }
-        // After v8-speech-timing. The identifier is still v6-trash; the final name is v12-trash.
-        migrator.registerMigration(Self.trashMigration) { db in
-            try db.execute(sql: v6Trash)
+        // After v8-speech-timing. A former v6-trash receipt skips the SQL only when its schema matches.
+        migrator.registerMigration(Self.trashMigration, merging: Self.trashMigrationFormerNames) { db, applied in
+            guard !applied.isDisjoint(with: Self.trashMigrationFormerNames) else {
+                try db.execute(sql: trash)
+                return
+            }
+            // A v6-trash receipt skips the SQL only when the column, index and trigger it left are exactly the
+            // pinned ones; anything else must not authorize skipping the migration.
+            let column = try Row.fetchAll(db, sql: "PRAGMA table_info(dictation)")
+                .contains { $0["name"] as String? == "trashed_at" && $0["type"] as String? == "TEXT" }
+            let definitions = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT sql FROM sqlite_schema
+                    WHERE name IN ('dictation_trashed_at', 'dictation_journal_ad') AND sql IS NOT NULL
+                    ORDER BY name
+                    """)
+            let digest = SHA256.hash(data: Data(definitions.joined(separator: "\u{0}").utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            guard column, digest == Self.trashFormerSchemaDigest else { throw StoreError.cipherMismatch }
         }
         return migrator
     }
