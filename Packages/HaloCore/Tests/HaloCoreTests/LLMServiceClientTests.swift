@@ -20,6 +20,8 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
 
     let events = OSAllocatedUnfairLock(initialState: [LLMEvent]())
     let invalidateOnStatus: OSAllocatedUnfairLock<Bool>
+    /// Set to hold ping replies until the test sends them.
+    let heldPings = OSAllocatedUnfairLock<[@Sendable () -> Void]?>(initialState: nil)
 
     init(invalidateOnStatus: OSAllocatedUnfairLock<Bool>) {
         self.invalidateOnStatus = invalidateOnStatus
@@ -36,7 +38,14 @@ private final class RecordingLLMResponder: NSObject, HaloLLMServiceXPC, Sendable
     }
 
     func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
-        reply((try? PingReply(kind: .llm, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+        let answer: @Sendable () -> Void = {
+            reply((try? PingReply(kind: .llm, version: "1", build: "1", processID: getpid()).jsonData()) ?? Data())
+        }
+        let held = heldPings.withLock { pings in
+            pings?.append(answer)
+            return pings != nil
+        }
+        if !held { answer() }
     }
 
     func status(withReply reply: @escaping @Sendable (Data) -> Void) {
@@ -121,6 +130,149 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
 
     func events(_ index: Int) -> [LLMEvent] {
         responders.withLock { $0[index] }.events.withLock { $0 }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct LLMPeerAdmissionTests {
+    @Test(arguments: [true, false])
+    func refusesUntrustedLLMPeerOnReconnect(checkOnClient: Bool) async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: checkOnClient ? nil : policy,
+            makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        if checkOnClient {
+            #expect(try await LLMServiceClient(endpoint: listener.endpoint).status() == RecordingLLMResponder.status)
+        }
+        let client = LLMServiceClient(
+            endpoint: listener.endpoint, sleep: { try await Task.sleep(for: $0) },
+            peerSigning: checkOnClient ? policy : nil)
+        for _ in 0..<2 {
+            if checkOnClient {
+                await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+                    try await client.status()
+                }
+            } else {
+                await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+            }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while await client.hasLiveConnection, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let hasConnection = await client.hasLiveConnection
+            try #require(!hasConnection)
+        }
+        if !checkOnClient { #expect(responder.events.withLock { $0.isEmpty }) }
+    }
+
+    /// The signed lane keeps add-llm-service D9: a service that answered and then exits ends the call cancelled,
+    /// on the first call of a new connection too, and the next call reconnects.
+    @Test func signedLaneEndsAServiceExitCancelled() async throws {
+        let delegate = RecordingLLMDelegate()
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(signedLaneEndpoint: listener.endpoint)
+
+        let hang = LLMRequest(
+            role: .notes, messages: [LLMMessage(role: .user, content: RecordingLLMResponder.hang)], maxTokens: 8)
+        #expect(try await client.generate(hang).finish == .cancelled)
+        #expect(await !client.hasLiveConnection)
+
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        delegate.invalidateOnStatus.withLock { $0 = true }
+        await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+        #expect(await !client.hasLiveConnection)
+
+        #expect(try await client.quickCheck(ModelRegistry.qwen35_4B).passed)
+        #expect(delegate.accepted == 3)
+        #expect(delegate.events(0) == [.guardState(held: false, sequence: 0), .generate])
+        #expect(delegate.events(2) == [.guardState(held: false, sequence: 0), .quickCheck])
+    }
+
+    /// The service does not know a request until its connection has answered the first ping, so a cancel that
+    /// arrives before then stops the request from being sent at all.
+    @Test func signedLaneCancelsARequestStillWaitingForAdmission() async throws {
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        responder.heldPings.withLock { $0 = [] }
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: nil, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        let client = LLMServiceClient(signedLaneEndpoint: listener.endpoint)
+        let ask = LLMRequest(role: .agent, messages: [LLMMessage(role: .user, content: "Hi")], maxTokens: 8)
+
+        async let result = client.generate(ask)
+        #expect(await eventually { responder.heldPings.withLock { $0?.count } == 1 })
+        await client.cancel(requestID: ask.id)
+        let held = responder.heldPings.withLock { pings in
+            defer { pings = nil }
+            return pings ?? []
+        }
+        for answer in held { answer() }
+
+        #expect(try await result.finish == .cancelled)
+        #expect(await client.hasLiveConnection)
+        #expect(try await client.generate(ask).finish == .stop)
+        #expect(responder.events.withLock { $0 } == [.guardState(held: false, sequence: 0), .generate])
+    }
+
+    /// A listener refusal never answers, so the signed lane reports it as the content-free transport failure.
+    @Test func signedLaneReportsARefusalAsConnectionFailed() async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: policy, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        let client = LLMServiceClient(signedLaneEndpoint: listener.endpoint)
+
+        await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+            try await client.quickCheck(ModelRegistry.qwen35_4B)
+        }
+        #expect(await !client.hasLiveConnection)
+        #expect(responder.events.withLock { $0.isEmpty })
+    }
+
+    @Test func delayedInterruptionLeavesReplacementAndItsGuardIntact() async throws {
+        let delegate = RecordingLLMDelegate()
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(endpoint: listener.endpoint)
+        await client.setGuard(held: true)
+        _ = try await client.status()
+        let retiredID = try #require(await client.connectionIdentity)
+
+        delegate.invalidateOnStatus.withLock { $0 = true }
+        await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+        try #require(await eventually { await !client.hasLiveConnection })
+        #expect(delegate.accepted == 1)
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        try #require(delegate.accepted == 2)
+        let replacementID = try #require(await client.connectionIdentity)
+        try #require(replacementID != retiredID)
+        #expect(delegate.events(1) == [.guardState(held: true, sequence: 1), .status])
+
+        // Deliver the retired transport's interruption at the actor after the retry has answered.
+        await client.connectionInterrupted(retiredID)
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        #expect(await client.connectionIdentity == replacementID)
+        #expect(delegate.accepted == 2)
+        #expect(delegate.events(1) == [.guardState(held: true, sequence: 1), .status, .status])
+
+        await client.connectionInterrupted(replacementID)
+        #expect(await !client.hasLiveConnection)
+        #expect(delegate.accepted == 2)
     }
 }
 

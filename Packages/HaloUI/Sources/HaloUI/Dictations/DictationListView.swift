@@ -19,24 +19,29 @@ public struct DictationListView: View {
     /// The rows inside the Lens range.
     private var state: DictationsViewState { allRows.within(lens.range) }
 
-    public init(state: DictationsViewState, actions: DictationsActions, focusSearch: @escaping @MainActor () -> Void) {
+    /// `deleting` opens the Delete confirmation for that dictation; the snapshot fixtures use it.
+    public init(
+        state: DictationsViewState, actions: DictationsActions, focusSearch: @escaping @MainActor () -> Void,
+        deleting: String? = nil
+    ) {
         allRows = state
         self.actions = actions
         self.focusSearch = focusSearch
+        _pendingDelete = State(initialValue: deleting)
     }
 
     public var body: some View {
         content
-            .confirmationDialog(
-                DictationsCopy.deleteTitle,
-                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
-            ) {
-                Button(DictationsCopy.deleteButton, role: .destructive) {
-                    if let id = pendingDelete { actions.delete(id) }
-                    pendingDelete = nil
-                }
-            } message: {
-                Text(DictationsCopy.deleteMessage)
+            // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119, #177).
+            .sheet(isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
+                HaloDestructiveConfirmation(
+                    title: DictationsCopy.deleteTitle, message: DictationsCopy.deleteMessage,
+                    confirmTitle: DictationsCopy.deleteButton,
+                    cancel: { pendingDelete = nil },
+                    confirm: {
+                        if let id = pendingDelete { actions.delete(id) }
+                        pendingDelete = nil
+                    })
             }
     }
 

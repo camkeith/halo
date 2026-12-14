@@ -25,7 +25,9 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
-            language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil, acknowledgementsRequest: Int = 0
+            language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
+            scrollTo offset: CGFloat? = nil, showsSparkleNotice: Bool = false,
+            updates: GeneralSettingsViewState.Updates? = nil, acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let dictation = DictationSettingsView(
                 state: SettingsInputs.makeState(inputs, locale: Locale(identifier: "en_US")),
@@ -36,7 +38,8 @@
                 },
                 appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
-                state: general ?? GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+                state: general ?? GeneralSettingsViewState(loginItem: loginItem, updates: updates),
+                actions: GeneralSettingsActions())
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
@@ -45,12 +48,14 @@
                     ?? modelsState(
                         chip: LanguageModelFixtures.chip(language?.memoryBytes),
                         memoryBytes: language?.memoryBytes ?? LanguageModelFixtures.mac48),
-                actions: ModelsSettingsActions(), languageModels: language?.input)
+                actions: ModelsSettingsActions(), languageModels: language?.input, opening: modelsOpening)
             let privacy = PrivacySettingsView(
                 state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
+            var aboutActions = AboutSettingsActions(openThirdPartyNotices: {})
+            if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
             let about = AboutSettingsView(
-                state: aboutState, actions: AboutSettingsActions(), acknowledgementsRequest: acknowledgementsRequest)
+                state: aboutState, actions: aboutActions, acknowledgementsRequest: acknowledgementsRequest)
             let window = SettingsWindowController.makeWindow(tabs: [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
@@ -107,6 +112,14 @@
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
 
+        /// General in a Distribution build with feed settings: the Updates rows, online or Offline (D6).
+        static func generalUpdatesWindow(offline: Bool) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, updates: .init(automatic: !offline, offline: offline))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            scrollToEnd(window)
+            return window
+        }
+
         /// General with the Notices rows changed from their defaults, or with Halo's menu bar icon behind the camera
         /// (improve-notch-island D7, D20).
         static func generalNoticesWindow(iconHidden: Bool = false) -> NSWindow {
@@ -148,6 +161,12 @@
         /// About as Help › Acknowledgements opens it: scrolled to the Acknowledgements section by the pane itself.
         static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(7, acknowledgementsRequest: 1) }
 
+        static func aboutSparkleNoticeWindow() -> NSWindow {
+            let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 7
+            return window
+        }
+
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {
             var state = privacyState
@@ -155,6 +174,11 @@
                 keep: DictationKeep.sevenDays.rawValue, audio: DictationAudioKeep.oneDay.rawValue,
                 audioChoices: DictationKeep.sevenDays.audioChoices.map(\.rawValue))
             return paneWindow(5, privacy: state)
+        }
+
+        /// Advanced just after Copy Report: the button reads "Copied" (issue #181).
+        static func advancedCopiedWindow() -> NSWindow {
+            paneWindow(6, advanced: AdvancedSettingsViewState(reportCopied: true))
         }
 
         /// Advanced with "Show how much Halo changed" turned off (add-dictation-history D6).
@@ -168,12 +192,14 @@
             dictionary: DictionarySettingsViewState = dictionaryState,
             snippets: SnippetsSettingsViewState = snippetsState, opening: DictionarySettingsView.Opening? = nil,
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil, startsAtBottom: Bool = false,
-            down: CGFloat? = nil, language: LanguageModelFacts? = nil, scrollTo offset: CGFloat? = nil,
+            down: CGFloat? = nil, language: LanguageModelFacts? = nil,
+            modelsOpening: ModelsSettingsView.Opening? = nil, scrollTo offset: CGFloat? = nil,
             acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let window = SettingsFixtures.window(
                 dictation, privacy: privacy, advanced: advanced, dictionary: dictionary, snippets: snippets,
-                opening: opening, editor: editor, models: models, language: language, scrollTo: offset,
+                opening: opening, editor: editor, models: models, language: language,
+                modelsOpening: modelsOpening, scrollTo: offset,
                 acknowledgementsRequest: acknowledgementsRequest)
             (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = index
             if startsAtBottom || down != nil { scrollToEnd(window, down: down) }
@@ -207,6 +233,19 @@
             let state = ModelsSettingsViewState.make(
                 modelsInput(boosting: boostingModel(phase: installed ? .ready : .missing)))
             return paneWindow(4, models: state, down: installed ? 380 : 300)
+        }
+
+        /// Remove on the installed word-boosting model, the pane's confirmation for a speech or cleanup model.
+        static func modelsRemoveSpeechWindow() -> NSWindow {
+            let state = ModelsSettingsViewState.make(modelsInput(boosting: boostingModel(phase: .ready)))
+            return paneWindow(4, models: state, modelsOpening: .remove(ModelRegistry.parakeetCtc110m.id))
+        }
+
+        /// Remove… or Discard on a language model.
+        static func modelsWindow(
+            language: LanguageModelFacts, opening: ModelsSettingsView.Opening
+        ) -> NSWindow {
+            paneWindow(4, language: language, modelsOpening: opening)
         }
 
         /// Models with Parakeet Ultra failing its check and the English fallback paused on a nearly full disk, each
@@ -930,24 +969,16 @@
             return contentWindow(view, size: CatalogListView.size, title: LanguageModelsViewState.catalogTitle)
         }
 
-        /// Remove... on the main model, as the pane's confirmation presents it (an alert).
+        /// Remove… on the main model.
         static func removeWindow() -> NSWindow {
             var facts = installed
             facts.specs = ModelRegistry.languageModels
-            let state = LanguageModelsViewState.make(facts.input)
-            let confirm = state.rows.first { $0.id == large.id }?.confirmRemove
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = confirm?.title ?? ""
-            alert.informativeText = confirm?.message ?? ""
-            alert.addButton(withTitle: confirm?.confirm ?? "Remove").hasDestructiveAction = true
-            alert.addButton(withTitle: LanguageModelsViewState.cancelTitle)
-            alert.layout()
-            alerts.append(alert)
-            return alert.window
+            return SettingsFixtures.modelsWindow(language: facts, opening: .removeLanguageModel(large.id))
         }
 
-        /// Keeps each alert alive while the snapshot run holds its window.
-        private static var alerts: [NSAlert] = []
+        /// Discard on the paused Qwen3-8B download.
+        static func discardWindow() -> NSWindow {
+            SettingsFixtures.modelsWindow(language: downloading, opening: .discard(eight.id))
+        }
     }
 #endif

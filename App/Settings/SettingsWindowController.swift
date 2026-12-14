@@ -29,6 +29,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         /// Dictation history windows, Delete All and the fineness switch (add-dictation-history D5, D6).
         var history: HistorySettingsModel
         var network: ModelEgressSettings? = nil
+        /// Update checks; nil, or a controller without feed settings, hides the Updates rows.
+        var updates: UpdateController? = nil
         /// The health report (observable through `HealthMonitor`).
         var report: @MainActor () -> HealthReport
         var refreshHealth: @MainActor () -> Void
@@ -144,6 +146,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var meterTask: Task<Void, Never>?
     private var captureEvents: Task<Void, Never>?
     private var speechTask: Task<Void, Never>?
+    /// Turns Copy Report's "Copied" back after a moment.
+    private var copiedTask: Task<Void, Never>?
     /// The device the meter captures from, so a change restarts it.
     private var meterDevice: String??
 
@@ -263,7 +267,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let panes = [
             Tab(
                 label: "General", symbol: "gearshape",
-                view: AnyView(GeneralHost(live: live, settings: sources.settings, actions: generalActions))),
+                view: AnyView(
+                    GeneralHost(
+                        live: live, settings: sources.settings, updates: sources.updates, actions: generalActions))),
             Tab(
                 label: "Dictation", symbol: "mic",
                 view: AnyView(DictationHost(live: live, sources: sources, actions: dictationActions))),
@@ -273,7 +279,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(label: "Snippets", symbol: "text.badge.plus", view: AnyView(SnippetsHost(model: snippets))),
             Tab(label: "Models", symbol: "square.stack.3d.up", view: AnyView(ModelsHost(live: live, sources: sources))),
             Tab(label: "Privacy", symbol: "hand.raised", view: AnyView(PrivacyHost(sources: sources))),
-            Tab(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(AdvancedHost(sources: sources))),
+            Tab(
+                label: "Advanced", symbol: "slider.horizontal.3",
+                view: AnyView(
+                    AdvancedHost(live: live, sources: sources, copyReport: { [weak self] in self?.copyReport() }))),
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
         let window = Self.makeWindow(tabs: panes, delegate: self)
@@ -286,6 +295,22 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
+    /// Advanced › Copy Report: copies the Diagnostics report, then the button reads "Copied" for a moment, as in
+    /// Diagnostics (issue #181).
+    func copyReport() {
+        sources.copyReport()
+        live.reportCopied = true
+        copiedTask?.cancel()
+        copiedTask = Task { [weak self] in
+            try? await Task.sleep(for: DiagnosticsViewState.copiedDuration)
+            guard !Task.isCancelled else { return }
+            self?.live.reportCopied = false
+        }
+    }
+
+    /// Copy Report's confirmation is showing (tests read it).
+    var reportCopied: Bool { live.reportCopied }
+
     private var generalActions: GeneralSettingsActions {
         GeneralSettingsActions(
             setOpenAtLogin: { [weak self] on in
@@ -295,6 +320,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             },
             openLoginItems: { [weak self] in self?.sources.loginItem.openSystemSettingsLoginItems() },
             rerunSetup: { [weak self] in self?.sources.resetOnboarding() },
+            setAutomaticUpdates: { [weak self] on in self?.sources.updates?.choose(on ? .automatic : .manual) },
+            checkForUpdates: { [weak self] in self?.sources.updates?.checkNow() },
             openMenuBarSettings: {
                 if let url = StatusItemPlacement.menuBarSettingsURL { NSWorkspace.shared.open(url) }
             },
@@ -557,6 +584,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var level = MicrophoneCapture.floor
     /// Counts Help › Acknowledgements requests; About scrolls to its Acknowledgements section on each.
     var acknowledgementsRequest = 0
+    /// Advanced's Copy Report just copied the report.
+    var reportCopied = false
     /// Bumped when a recorded chord changes, so the panes that name a chord draw again.
     var shortcutsRevision = 0
 }
@@ -564,13 +593,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 private struct GeneralHost: View {
     let live: SettingsLive
     let settings: DictationSettings
+    let updates: UpdateController?
     let actions: GeneralSettingsActions
 
     var body: some View {
         GeneralSettingsView(
             state: GeneralSettingsViewState(
                 loginItem: live.loginItem, menuBarIconHidden: StatusItemPlacement.current.hidden,
-                notices: Self.notices(settings)),
+                notices: Self.notices(settings), updates: updates?.settingsState),
             actions: actions)
     }
 
@@ -713,15 +743,17 @@ struct PrivacyHost: View {
 }
 
 private struct AdvancedHost: View {
+    let live: SettingsLive
     let sources: SettingsWindowController.Sources
+    let copyReport: @MainActor @Sendable () -> Void
 
     var body: some View {
         let history = sources.history
         AdvancedSettingsView(
-            state: AdvancedSettingsViewState(showFineness: history.showFineness),
+            state: AdvancedSettingsViewState(showFineness: history.showFineness, reportCopied: live.reportCopied),
             actions: AdvancedSettingsActions(
                 showDiagnostics: { sources.showDiagnostics() },
-                copyReport: { sources.copyReport() },
+                copyReport: copyReport,
                 resetSettings: { sources.resetSettings() },
                 setShowFineness: { history.setShowFineness($0) }))
     }
@@ -747,7 +779,13 @@ struct AboutHost: View {
             openSource: { sources.openBrowser(Self.source) },
             openIssues: { sources.openBrowser(Self.issues) },
             openLicense: { sources.openBrowser(Self.license) },
-            openLicensing: { sources.openBrowser(Self.licensing) })
+            openLicensing: { sources.openBrowser(Self.licensing) },
+            openThirdPartyNotices: AboutPaneBuilder.noticeAction("ThirdPartyNotices") { notices in
+                LegalWindowController.shared.showThirdPartyNotices(notices)
+            },
+            openSparkleNotice: AboutPaneBuilder.noticeAction("Sparkle-LICENSE") { notice in
+                LegalWindowController.shared.showSparkleNotice(notice)
+            })
     }
 
     private static let source = URL(string: "https://github.com/camkeith/halo")!

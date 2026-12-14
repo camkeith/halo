@@ -57,6 +57,24 @@
             #expect(Set(names).count == names.count)
         }
 
+        /// Every confirmation that deletes something opens in Halo's own sheet, never the system dialog, whose
+        /// destructive button measured below 4.5:1 (issue #177).
+        @Test(arguments: [
+            "settings-models-remove", "settings-models-remove-speech", "settings-models-discard",
+            "dictations-list-delete", "dictations-detail-delete", "library-alert-empty-trash",
+        ])
+        func destructiveConfirmationsOpenHalosSheet(name: String) async throws {
+            let entry = try #require(WindowSnapshot.windows.first { $0.name == name })
+            let window = entry.make()
+            window.animationBehavior = .none
+            defer { WindowSnapshot.dismiss(window) }
+            window.orderFront(nil)
+            window.contentView?.layoutSubtreeIfNeeded()
+            #expect(await eventually { window.attachedSheet != nil })
+            let sheet = try #require(window.attachedSheet)
+            #expect(!String(describing: type(of: sheet)).contains("Alert"), "\(type(of: sheet))")
+        }
+
         @Test func firstSuccessNeitherRetriesNorWaits() async throws {
             var waits: [Duration] = []
             var retries: [Int] = []

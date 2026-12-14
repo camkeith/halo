@@ -25,6 +25,7 @@ import Testing
         var downloads: [String] = []
         var removals: [String] = []
         var browserURLs: [URL] = []
+        var reportCopies = 0
     }
 
     static func sources(_ world: FakeWorld) -> SettingsWindowController.Sources {
@@ -66,7 +67,7 @@ import Testing
             coordinator: nil,
             resetOnboarding: {},
             resetSettings: {},
-            copyReport: {},
+            copyReport: { world.reportCopies += 1 },
             openLegal: { _ in },
             openBrowser: { world.browserURLs.append($0) },
             apps: SettingsFixtures.apps,
@@ -222,6 +223,22 @@ import Testing
         actions.openLicensing()
         #expect(
             world.browserURLs.map(\.absoluteString) == ["https://github.com/camkeith/halo/blob/develop/LICENSING.md"])
+    }
+
+    /// Advanced's Copy Report reads "Copied" for the same moment as the Diagnostics button, then "Copy Report"
+    /// again (issue #181).
+    @Test func advancedCopyReportConfirms() async throws {
+        let world = FakeWorld()
+        let controller = SettingsWindowController(sources: Self.sources(world))
+        #expect(!controller.reportCopied)
+        controller.copyReport()
+        #expect(world.reportCopies == 1)
+        #expect(controller.reportCopied)
+        let deadline = ContinuousClock.now + DiagnosticsViewState.copiedDuration + .seconds(3)
+        while controller.reportCopied && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!controller.reportCopied)
     }
 
     @Test func closingTheLegalWindowDoesNotReleaseIt() {
