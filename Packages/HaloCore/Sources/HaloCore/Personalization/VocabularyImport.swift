@@ -217,7 +217,7 @@ public enum VocabularyImport {
     }
 
     /// The duplicate key: a term's key, an alias's (wrong, right) keys, or a trigger's key.
-    private static func key(of row: ImportResult.Row) -> String {
+    public static func key(of row: ImportResult.Row) -> String {
         switch row {
         case .term(let text): TermFold.key(text)
         case .alias(let wrong, let right): aliasKey(wrong: wrong, right: right)

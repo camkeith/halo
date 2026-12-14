@@ -133,6 +133,7 @@
         /// view is the field, so no trial types into another app, even when macOS refuses Halo's activation.
         private func makeController(defaults: UserDefaults) -> DictationController {
             let accessibility = LiveAccessibilityClient()
+            let clock = SystemInsertionClock()
             let ownWindow = OwnWindowText(pid: ProcessInfo.processInfo.processIdentifier) {
                 [textView = target.textView] in
                 textView
@@ -161,8 +162,8 @@
                     frontmost: { ownApp },
                     isActive: { NSApp.isActive },
                     voiceOverRunning: { false },
-                    announcer: Announcer { _ in },
-                    clock: SystemInsertionClock(),
+                    announcer: .silent(clock: clock),
+                    clock: clock,
                     history: .none,
                     personalization: PersonalizationSettings(defaults: defaults),
                     commonWords: SpellCheckerCommonWords()))
