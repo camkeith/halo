@@ -457,46 +457,9 @@ private struct QuickAskContent: View {
     }
 
     private func header(_ controller: QuickAskController, title: String) -> some View {
-        HStack {
-            Button("Close", systemImage: "xmark") { [weak controller] in controller?.hide() }
-                .labelStyle(.iconOnly)
-                .help("Close (⌘W)")
-            Text(title)
-                .haloTextStyle(HaloTokens.Typography.body)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Open in Halo", systemImage: "arrow.up.right") { [weak controller] in controller?.openInHalo() }
-                .labelStyle(.iconOnly)
-                .help("Open in Halo (⌘J)")
-            QuickAskNewChatButton { [weak controller] in controller?.newChat() }
-                .disabled(!controller.canNewChat)
-        }
-        .padding(HaloTokens.Spacing.md)
-    }
-}
-
-private struct QuickAskNewChatButton: NSViewRepresentable {
-    @Environment(\.isEnabled) private var isEnabled
-    let action: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: "New Chat", target: context.coordinator, action: #selector(Coordinator.press))
-        button.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
-        button.imagePosition = .imageOnly
-        button.toolTip = "New Chat (⌥⌘N)"
-        button.setAccessibilityLabel("New Chat")
-        return button
-    }
-
-    func updateNSView(_ button: NSButton, context: Context) {
-        button.isEnabled = isEnabled
-        context.coordinator.action = action
-    }
-
-    final class Coordinator: NSObject {
-        var action: (() -> Void)?
-        @objc func press() { action?() }
+        QuickAskHeader(
+            title: title, canNewChat: controller.canNewChat, close: { [weak controller] in controller?.hide() },
+            openInHalo: { [weak controller] in controller?.openInHalo() },
+            newChat: { [weak controller] in controller?.newChat() })
     }
 }

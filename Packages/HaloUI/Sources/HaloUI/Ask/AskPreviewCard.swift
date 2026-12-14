@@ -178,7 +178,7 @@ public struct AskPreviewCard: View {
                 cardFace.accessibilityHidden(true).overlay {
                     AskPressControl(
                         label: card.accessibilityLabel, activateFrom: { preview(card.id, $0) },
-                        hint: "Opens a preview"
+                        hint: "Opens a preview", radius: HaloTokens.Radius.xl
                     )
                     .help(tooltip)
                 }
@@ -192,6 +192,8 @@ public struct AskPreviewCard: View {
         }
         .padding(.top, removable ? Self.badgeRoom : 0)
         .padding(.trailing, removable ? Self.badgeRoom : 0)
+        .focusEffectDisabled()
+        .pointerStyle(.link)
         .onHover { inside in
             withAnimation(appearance.animation(inside ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut)) {
                 hovering = inside
@@ -252,10 +254,14 @@ public struct AskPreviewCard: View {
     private var background: some View {
         let shape = RoundedRectangle(cornerRadius: HaloTokens.Radius.xl)
         return shape.fill(HaloTokens.Color.surface.color)
-            // One step toward `sunken` on hover (the mock's 70 percent mix).
-            .overlay(shape.fill(HaloTokens.Color.sunken.color.opacity(hovering ? 0.3 : 0)))
-            // The edge is drawn inside, so a clipping strip never cuts it.
-            .overlay(shape.strokeBorder(HaloTokens.Color.rule.color.opacity(0.7), lineWidth: 1))
+            // A soft step toward `sunken` on hover, the full step with keyboard focus (D41).
+            .overlay(shape.fill(HaloTokens.Color.sunken.color.opacity(focused == .body ? 1 : hovering ? 0.6 : 0)))
+            .overlay {
+                // Drawn inside, so a clipping strip never cuts it.
+                if appearance.increaseContrast {
+                    shape.strokeBorder(AskAppearance.borderHC.color, lineWidth: focused == .body ? 2 : 1)
+                }
+            }
     }
 
     @ViewBuilder private var content: some View {

@@ -867,7 +867,7 @@ import Testing
             title: "Earlier chat", firstVersion: version, attachments: [], at: version.sentAt)
         try #require(controller.openChat(chat))
         let threadComposer = try await field(in: panel)
-        try await wait(in: panel) { threadComposer.visiblePlaceholder == "Ask about everything" }
+        try await wait(in: panel) { threadComposer.visiblePlaceholder == "Ask anything" }
         controller.newChat()
         try #require(controller.chatID == nil)
         controller.hide()

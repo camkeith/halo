@@ -154,7 +154,7 @@ public struct AskComposerState: Equatable {
 
     public var host: Host
     public var placeholder: String
-    /// Under 440 pt of composer width ("Ask about everything", "Ask about 2 sources").
+    /// Under 440 pt of composer width ("Ask anything", "Ask about 2 sources").
     public var shortPlaceholder: String
     public var notice: Notice?
     public var cards: [AskCardInput]

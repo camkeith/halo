@@ -413,7 +413,7 @@ def coverage_fixture(color_overrides=None):
         "floating-bar-label": {"textColor": "ink"},
         "floating-bar-notice": {"backgroundColor": "bar-tint"},
         "floating-bar-mark-idle": {"textColor": "ink-3"},
-        "chat-composer": {"backgroundColor": "surface"},
+        "chat-composer": {"backgroundColor": "selection"},
         "strata-band-a": {"backgroundColor": "strata-band-a"},
         "strata-band-b": {"backgroundColor": "strata-band-b"},
         "button-primary": {"backgroundColor": "graphite", "textColor": "on-graphite"},
@@ -621,7 +621,7 @@ class CoverageTests(FixtureTests):
 
     def test_composer_fill_requires_its_foregrounds(self):
         design, tokens = coverage_fixture()
-        design = design.replace('  chat-composer:\n    backgroundColor: "{colors.surface}"',
+        design = design.replace('  chat-composer:\n    backgroundColor: "{colors.selection}"',
                                 '  chat-composer:\n    backgroundColor: "{colors.gold-wash}"')
         self.assert_findings(self.run_fixture(design=design, tokens=tokens),
                              ("restricted-fill:", "components.chat-composer.backgroundColor", "ink-3 on gold-wash"),

@@ -91,6 +91,8 @@ public struct AskComposerView: View {
             actions.dropTargeted(targeted)
         }
         .reportFrame(.card)
+        // The controls mark keyboard focus with their soft fill (D41), never the system ring.
+        .focusEffectDisabled()
         .coordinateSpace(.named(AskComposerControl.space))
         .onPreferenceChange(AskControlFramesKey.self) { frames in
             MainActor.assumeIsolated { onControlFrames?(frames) }
@@ -116,17 +118,12 @@ public struct AskComposerView: View {
 
     // MARK: Card
 
-    private var edge: some View {
-        let edge: (token: ColorToken, width: CGFloat) =
-            if state.isDropTarget {
-                (HaloTokens.Color.graphite, 2)
-            } else if !focused {
-                (HaloTokens.Color.rule, 0)
-            } else {
-                appearance.composerEdge(focused: focused)
-            }
-        return shape.strokeBorder(edge.token.color, lineWidth: edge.width)
-            .allowsHitTesting(false)
+    @ViewBuilder private var edge: some View {
+        let edge: (token: ColorToken, width: CGFloat)? =
+            state.isDropTarget ? (HaloTokens.Color.graphite, 2) : appearance.composerEdge(focused: focused)
+        if let edge {
+            shape.strokeBorder(edge.token.color, lineWidth: edge.width).allowsHitTesting(false)
+        }
     }
 
     /// State 25: the 2 pt graphite edge and "Drop to attach".
@@ -192,7 +189,7 @@ public struct AskComposerView: View {
             Image(systemName: "plus").font(.system(size: 16))
                 .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
-        .buttonStyle(AskControlStyle(appearance: appearance))
+        .askControlStyle(AskControlStyle(appearance: appearance))
         .help("Attach files (⇧⌘A)")
         .accessibilityLabel("Attach files")
         .reportFrame(.attach)
@@ -203,11 +200,11 @@ public struct AskComposerView: View {
         return Button {
             openLookIn()
         } label: {
-            Image(systemName: state.web == nil ? "globe" : "line.3.horizontal.decrease")
+            Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 16))
                 .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
-        .buttonStyle(AskControlStyle(appearance: appearance))
+        .askControlStyle(AskControlStyle(appearance: appearance))
         .fixedSize()
         .background(AskMenuAnchorView(anchor: lookInAnchor))
         .help("Look in: \(lookIn.fullLabel)")
@@ -218,19 +215,19 @@ public struct AskComposerView: View {
     }
 
     private func webButton(_ web: AskComposerState.Web) -> some View {
-        let title = web.needsSetup ? "Set up" : (web.enabled ? "Web" : "Web off")
+        let title = web.needsSetup ? "Set up Web Search" : (web.enabled ? "Web" : "Web off")
+        // The fill rests behind the globe while Web is on, so on and off differ by more than the glyph's tone.
         return Button(action: actions.toggleWebPanel) {
-            Text(title).haloTextStyle(HaloTokens.Typography.body)
-                .frame(width: 58, height: AskComposerMetrics.control)
+            Image(systemName: "globe").font(.system(size: 16))
+                .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
-        .buttonStyle(AskControlStyle(appearance: appearance, narrowed: web.expanded))
+        .askControlStyle(AskControlStyle(appearance: appearance, narrowed: web.enabled || web.expanded))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .overlay {
             AskPressControl(
-                label: web.needsSetup ? "Set up Web Search" : title,
-                value: web.needsSetup ? "" : (web.enabled ? "On" : "Off"),
-                activateFrom: { _ in actions.toggleWebPanel() })
+                label: title, value: web.needsSetup ? "" : (web.enabled ? "On" : "Off"),
+                activateFrom: { _ in actions.toggleWebPanel() }, tooltip: title, washesHover: true, radius: nil)
         }
         .reportFrame(.web)
     }
@@ -293,18 +290,24 @@ public struct AskComposerView: View {
 
     @ViewBuilder private func webReviewActions(canSubmit: Bool) -> some View {
         webAction("Edit query", action: actions.editWebQuery)
-        webAction("Search and Send", enabled: canSubmit, action: actions.submitWeb)
+        webAction("Search and Send", enabled: canSubmit, role: .primary, action: actions.submitWeb)
     }
 
-    private func webAction(_ title: String, enabled: Bool = true, action: @escaping @MainActor () -> Void) -> some View
-    {
+    private func webAction(
+        _ title: String, enabled: Bool = true, role: HaloButtonStyle.Role = .plain,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
         Button(title, action: action)
-            .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+            .buttonStyle(HaloButtonStyle(role, size: .small))
             .disabled(!enabled)
             .allowsHitTesting(false)
             .accessibilityHidden(enabled)
             .overlay {
-                if enabled { AskPressControl(label: title, activateFrom: { _ in action() }) }
+                if enabled {
+                    AskPressControl(
+                        label: title, activateFrom: { _ in action() }, washesHover: true,
+                        radius: HaloTokens.Radius.md)
+                }
             }
     }
 
@@ -322,7 +325,7 @@ public struct AskComposerView: View {
                     .frame(height: AskComposerMetrics.control)
             }
         }
-        .buttonStyle(AskControlStyle(appearance: appearance))
+        .askControlStyle(AskControlStyle(appearance: appearance))
         .fixedSize()
         .background(AskMenuAnchorView(anchor: modelAnchor))
         .help(model.tooltip)
@@ -354,7 +357,7 @@ public struct AskComposerView: View {
             Image(systemName: "arrow.up.forward.app").font(.system(size: 16))
                 .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
-        .buttonStyle(AskControlStyle(appearance: appearance))
+        .askControlStyle(AskControlStyle(appearance: appearance))
         .help("Open in Halo (⌘J)")
         .accessibilityLabel("Open in Halo")
         .reportFrame(.openInHalo)
@@ -366,7 +369,7 @@ public struct AskComposerView: View {
         Button(action: actions.mic) {
             micContent
         }
-        .buttonStyle(AskControlStyle(appearance: appearance, live: state.isLive))
+        .askControlStyle(AskControlStyle(appearance: appearance, live: state.isLive))
         .fixedSize()
         .animation(
             appearance.reduceMotion ? nil : .spring(duration: HaloTokens.Motion.turn, bounce: 0), value: state.isLive
@@ -427,7 +430,7 @@ public struct AskComposerView: View {
             }
             .frame(width: AskComposerMetrics.control, height: AskComposerMetrics.control)
         }
-        .buttonStyle(AskSendStyle(appearance: appearance, enabled: state.sendEnabled))
+        .askControlStyle(AskSendStyle(appearance: appearance, enabled: state.sendEnabled))
         .disabled(!state.sendEnabled)
         .animation(appearance.animation(HaloTokens.Motion.quick), value: state.sendSlot)
         .animation(appearance.animation(HaloTokens.Motion.quick), value: state.sendEnabled)
@@ -467,7 +470,7 @@ struct AskMicPopoverView: View {
                 .foregroundStyle(HaloTokens.Color.ink.color)
                 .fixedSize()
             Button(popover.actionTitle, action: action)
-                .buttonStyle(HaloButtonStyle(.secondary, size: .small))
+                .buttonStyle(HaloButtonStyle(.primary, size: .small))
                 .fixedSize()
         }
         .padding(12)

@@ -341,13 +341,10 @@ components:
     textColor: "{colors.ink-2}"
     width: 96px
   chat-composer:
-    backgroundColor: "{colors.surface}"
-    tintOpacity: 0.92
-    borderColor: "{colors.rule}"
-    focusBorderColor: "{colors.border}"
+    backgroundColor: "{colors.selection}"
+    increaseContrastBorderColor: "{colors.border}"
     placeholderColor: "{colors.ink-2}"
     rounded: "{rounded.composer}"
-    elevation: "{elevation.composer}"
     inset: 8px
     height: 80px
   composer-control:
@@ -355,10 +352,11 @@ components:
     shape: capsule
     height: 32px
   composer-control-hover:
-    backgroundColor: "{colors.sunken}"
+    backgroundColor: "{colors.sidebar-selection}"
+    backgroundOpacity: 0.6
     textColor: "{colors.ink}"
   composer-control-pressed:
-    backgroundColor: "{colors.control-pressed}"
+    backgroundColor: "{colors.sidebar-selection}"
     textColor: "{colors.ink}"
   composer-control-disabled:
     textColor: "{colors.ink-3}"
@@ -404,6 +402,9 @@ components:
     maxWidth: 560px
     maxWidthFraction: 0.85
     increaseContrastBorderColor: "{colors.border}"
+  chat-bubble-focused:
+    backgroundColor: "{colors.sidebar-selection}"
+    textColor: "{colors.ink}"
   message-meta:
     textColor: "{colors.ink-3}"
     hallmarkColor: "{colors.gold-ink}"
@@ -411,8 +412,7 @@ components:
     heightReply: 32px
   preview-card:
     backgroundColor: "{colors.surface}"
-    borderColor: "{colors.rule}"
-    borderOpacity: 0.7
+    increaseContrastBorderColor: "{colors.border}"
     rounded: "{rounded.xl}"
     height: 64px
     width: 216px
@@ -422,8 +422,6 @@ components:
     backgroundColor: "{colors.sunken}"
   cite-card:
     backgroundColor: "{colors.surface}"
-    borderColor: "{colors.rule}"
-    borderOpacity: 0.7
     numberColor: "{colors.gold-ink}"
     timeColor: "{colors.ink-3}"
     rounded: "{rounded.xl}"
@@ -608,15 +606,15 @@ These sizes are fixed on the Mac. Halo's own text scaling is ReadingStyle.
 **Liquid Glass is for things that float.** If it scrolls, it is opaque stone. Glass appears only on:
 - the sidebar, toolbar and inspector, drawn by the system with zero custom code;
 - the floating bar (`GlassEffectContainer` around one shape with `.glassEffect(.regular.tint(barTint.opacity(0.92)).interactive(), in: shape)`), controls morphing with `glassEffectID`;
-- the Ask composer floating over the scrolling thread (Halo glass, tinted `surface` at 92 percent, with a 1pt rule hairline; Reduce Transparency makes it a solid `surface` card of the same shape), and in Quick Ask the composer part only, since the thread above it is opaque `surface`; and transient canvas controls on the graph (zoom, filter, layout) as `.buttonStyle(.glass)` in one container per cluster.
+- transient canvas controls on the graph (zoom, filter, layout) as `.buttonStyle(.glass)` in one container per cluster.
 
 Glass never appears on transcripts, summaries, notes, list rows, tables, sheets, onboarding bodies or the website. No `.clear` glass anywhere. Nothing is a frosted card.
 
-**Tint rule.** System glass stays untinted. Halo's own glass (the bar and the Ask composer) carries the stone tint at 92 percent so the ground under gold is known, and the mark sits in an opaque well.
+**Tint rule.** System glass stays untinted. Halo's own glass (the bar) carries the stone tint at 92 percent so the ground under gold is known, and the mark sits in an opaque well.
 
 **Reduce Transparency.** System glass becomes opaque by itself. The bar becomes a solid bar-tint plate with a 1pt rule stroke, same shape, same layout. A non-key `NSPanel` may render the inactive, foggier glass; spike it in week one, and if it does, use `NSVisualEffectView(material: .hudWindow, blendingMode: .behindWindow, state: .active)` behind the same SwiftUI content with the stone tint layered on top. Test both paths over a white document, a black terminal, a mid-grey photo and full-screen video, with Reduce Transparency and Increase Contrast each on and off.
 
-**Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. Ask composer (`elevation.composer`): 0 8 32 at 8 percent plus 0 1 2 at 6 percent, softer than a popover because it stays on the page; in dark the rule hairline carries its edge. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
+**Shadows have an offset.** Bar: 0 6 20 at 18 percent black plus 0 1 2 at 12 percent. Popovers: 0 8 24 at 14 percent. The Ask composer casts none: its fill alone separates it from the page. Windows: system. Hallmarks get a 1pt inner shadow (a deboss, as if punched) at 10 percent. No zero-offset glows, no colored halos, no spotlight gradients, ever.
 
 **Scroll edges.** Keep `.scrollEdgeEffectStyle(.automatic, for: .top)` on reading views; force `.hard` under pinned table headers. Do not stack custom blurs under the toolbar.
 
@@ -731,7 +729,7 @@ Timestamp gutter 64pt (Martian Mono 11, ink-3, on the first baseline), speaker g
 
 ### Agent chat (Ask)
 
-Your messages are right-aligned bubbles (`chat-bubble`: `sunken`, radius 20, padding 8 by 16, SF Pro 14/20 ink, at most min(85 percent, 560pt) wide; Increase Contrast adds a 1pt border-hc edge), with their attachments as preview cards directly above the bubble. Halo's replies are left-aligned New York 15/24 ink with no bubble and no label; a citation is a raised source numeral in Martian Mono 11 gold-ink right after the cited words, never bracketed, and the cited items follow the reply as source cards (`cite-card`) numbered to match. Every message carries its time in Martian Mono 11 ink-3 (`message-meta`: the sent time under yours, the finished time under Halo's, in the Mac's own hour cycle). One hallmark per answer, inline after the reply's time ("on this Mac · {model}" with the 14pt mark): in full on the last reply, the mark alone on older ones. Actions under the last reply are always visible; under older messages they fade in on hover or focus by opacity only (`hoverIn` 110 ms, `hoverOut` 160 ms) and keep their space while hidden, and each one is also in the context menu and the VoiceOver actions. Rows insert with opacity only: a new message fades in at its final position, nothing slides into place, and nothing already on screen fades again. Attachments and source cards share one card (`preview-card`, 64pt tall, 216 wide or a 64pt square image, xl radius, a 70 percent rule edge inside). The composer (`chat-composer`) is a two-row card docked at the bottom of the thread: the field on top, one control row under it (`+`, Look in, the model chip, a flexible gap, the microphone and Send), 80pt tall at one line and up to `composerMaxLines` 10. Quick Ask (`quick-ask-panel`) is the same composer in a non-activating panel, 640 wide, that grows upward from a fixed bottom edge up to 6 field lines and 720pt. Transcripts keep "No chat bubbles": a transcript is a record of what was said, a chat is a conversation. When tools arrive (`add-agent`), tool calls render as a compact mono row: server, tool, arguments summary, duration, and a place marker. Local tools say "on this Mac". Any MCP server with network access shows a solid, un-debossed **"leaves this Mac"** cartouche in the warning color with the triangle glyph and the destination host ("leaves this Mac: api.linear.app"), and asks before running (Run once, Always for this server, Cancel).
+Your messages are right-aligned bubbles (`chat-bubble`: `sunken`, radius 20, padding 8 by 16, SF Pro 14/20 ink, at most min(85 percent, 560pt) wide; Increase Contrast adds a 1pt border-hc edge), with their attachments as preview cards directly above the bubble. Halo's replies are left-aligned New York 15/24 ink with no bubble and no label; a citation is a raised source numeral in Martian Mono 11 gold-ink right after the cited words, never bracketed, and the cited items follow the reply as source cards (`cite-card`) numbered to match. Every message carries its time in Martian Mono 11 ink-3 (`message-meta`: the sent time under yours, the finished time under Halo's, in the Mac's own hour cycle). One hallmark per answer, inline after the reply's time ("on this Mac · {model}" with the 14pt mark): in full on the last reply, the mark alone on older ones. Actions under the last reply are always visible; under older messages they fade in on hover or focus by opacity only (`hoverIn` 110 ms, `hoverOut` 160 ms) and keep their space while hidden, and each one is also in the context menu and the VoiceOver actions. Rows insert with opacity only: a new message fades in at its final position, nothing slides into place, and nothing already on screen fades again. Attachments and source cards share one card (`preview-card`, 64pt tall, 216 wide or a 64pt square image, xl radius, no edge). The composer (`chat-composer`) is a two-row card docked at the bottom of the thread: the field on top, one control row under it (`+`, Look in, the web globe, the model's name, a flexible gap, the microphone and Send), 80pt tall at one line and up to `composerMaxLines` 10. Nothing in the composer or the thread has an outline, border or divider at rest: the composer is one opaque `selection` container, its controls are bare glyphs and plain text, and hover, press and keyboard focus each show a soft fill (`composer-control-hover`, `composer-control-pressed`, `chat-bubble-focused`) instead of a ring, with the pointing hand over a button. Only Increase Contrast (border-hc, 1pt, 2pt focused) and files dragged over the composer (2pt graphite) draw an edge. Quick Ask (`quick-ask-panel`) is the same composer in a non-activating panel, 640 wide, that grows upward from a fixed bottom edge up to 6 field lines and 720pt. Transcripts keep "No chat bubbles": a transcript is a record of what was said, a chat is a conversation. When tools arrive (`add-agent`), tool calls render as a compact mono row: server, tool, arguments summary, duration, and a place marker. Local tools say "on this Mac". Any MCP server with network access shows a solid, un-debossed **"leaves this Mac"** cartouche in the warning color with the triangle glyph and the destination host ("leaves this Mac: api.linear.app"), and asks before running (Run once, Always for this server, Cancel).
 
 ### Context graph: Strata
 
@@ -747,7 +745,7 @@ The window that exists uses the standard Settings scene with a grouped Form. Pan
 
 **Language model rows (Models).** The This Mac line carries the language model budget ("Halo can use 38.1 GB for language models"; on 8 GB, how much memory to free). The Language models section uses the speech rows' anatomy: the model id in Martian Mono 12, role and residency words in a fixed state column, the status sentence (most limiting first), size, short revision and the verified SHA-256 hallmark, and inline buttons in the speech rows' slots (Verify Now, Show in Finder, Remove...; Pause, Resume and Cancel while downloading, with progress in graphite on the row). **Use as Main Model...** is the only switch control and opens a popover that says what the switch costs. **Best for this Mac** names the best tested main model for this Mac with lab evidence words ("Ask 9/11 lab · notes 0.83 lab") and the speed marked "here" or "est.", up to two alternatives, a See All sheet and the lab run date. The download offer (the no-model Download row, Best for this Mac and Use as Main Model...) is gated until the first feature sends text to a model. The whole pane has one "leaves this Mac" cartouche wording: "Downloads leave this Mac: huggingface.co and its download network."
 
-`add-personalization` adds two panes after Dictation, **Dictionary** (`character.book.closed`) and **Snippets** (`text.badge.plus`), so the toolbar has eight tabs (General, Dictation, Dictionary, Snippets, Models, Privacy, Advanced, About; Always-on gets its pane only when its feature ships) and the window is 720 points wide (`settingsWindow.width`), with no tab in an overflow chevron. The window is titled with the selected pane's name ("Dictation", "About"), so VoiceOver and the Window menu can name it. These two panes are not grouped forms: each is a **header** (one line saying what the pane does, search, the filter or Add and Import…, and for Dictionary a menu with Clear Learned Words… and Delete All Words…), a **table** that is the pane's only scroll view and fills the window under the toolbar with `ground` and no band, its rows aligned to the header's 24 pt inset, and a **footer** (Dictionary: the word boosting line with its one button, whose Download says it leaves this Mac; Snippets: the terminal footnote). Their empty states follow Empty states below, inside the table area under the header. The snippet editor and the import, clear and delete confirmations are sheets and alerts attached to the Settings window. Dictation gains a **Learning** section (Learn from my corrections, Use names on screen, each with a footnote that says what Halo reads) and the Teach Halo shortcut row; Privacy's On this Mac list says what personalization keeps and reads; Models lists the word boosting model; About carries its attribution. Every edit in Dictionary and Snippets is undoable with Edit › Undo, named for the edit ("Undo Add Word"). Replacements Halo made are marked in the Dictations detail with a 1 pt dotted underline in `ink-3`, never gold: a neutral mark reads as "Halo changed this", not as a citation.
+`add-personalization` adds two panes after Dictation, **Dictionary** (`character.book.closed`) and **Snippets** (`text.badge.plus`), so the toolbar has nine tabs with `add-ask`'s Ask (General, Dictation, Dictionary, Snippets, Ask, Models, Privacy, Advanced, About; Always-on gets its pane only when its feature ships) and the window is 720 points wide (`settingsWindow.width`), with no tab in an overflow chevron. The window is titled with the selected pane's name ("Dictation", "About"), so VoiceOver and the Window menu can name it. These two panes are not grouped forms: each is a **header** (one line saying what the pane does, search, the filter or Add and Import…, and for Dictionary a menu with Clear Learned Words… and Delete All Words…), a **table** that is the pane's only scroll view and fills the window under the toolbar with `ground` and no band, its rows aligned to the header's 24 pt inset, and a **footer** (Dictionary: the word boosting line with its one button, whose Download says it leaves this Mac; Snippets: the terminal footnote). Their empty states follow Empty states below, inside the table area under the header. The snippet editor and the import, clear and delete confirmations are sheets and alerts attached to the Settings window. Dictation gains a **Learning** section (Learn from my corrections, Use names on screen, each with a footnote that says what Halo reads) and the Teach Halo shortcut row; Privacy's On this Mac list says what personalization keeps and reads; Models lists the word boosting model; About carries its attribution. Every edit in Dictionary and Snippets is undoable with Edit › Undo, named for the edit ("Undo Add Word"). Replacements Halo made are marked in the Dictations detail with a 1 pt dotted underline in `ink-3`, never gold: a neutral mark reads as "Halo changed this", not as a citation.
 
 Dictation › Notch holds the hover or click preference, trackpad feedback and recent dictations. General › Notices holds the attention and background notice switches, notice duration and the Listening cue. Automatic share detection is out of scope for this change.
 
@@ -769,7 +767,7 @@ Titlebar-only window, 760 by 520. Left plate (280pt, Lydite stone with grain) ho
 
 ### Controls
 
-- Buttons: primary (graphite fill, white label), secondary (surface fill, border, ink label), destructive (surface fill, border, error label), plain (ink label only). States: hover (primary graphite-hover; secondary and destructive sunken), pressed (primary graphite-pressed; secondary and destructive control-pressed, where error measures 4.69 light and 5.01 dark), focus-visible (2pt graphite ring at 2pt offset), disabled (sunken fill, ink-3 label). Every state's label color is listed in `tokens.json` `button` and tested in CI. Height 28 (22 small, 36 large on Persuade). Never gold, never a gradient, never a pill. The one exception is inside the Ask composer, where controls are 32pt capsules and Send is a circle, concentric with the card; everywhere else buttons stay md 6.
+- Buttons: primary (graphite fill, white label), secondary (surface fill, border, ink label), destructive (surface fill, border, error label), plain (ink label only). States: hover (primary graphite-hover; secondary and destructive sunken), pressed (primary graphite-pressed; secondary and destructive control-pressed, where error measures 4.69 light and 5.01 dark), focus-visible (2pt graphite ring at 2pt offset; Ask's composer and thread use a soft fill instead), disabled (sunken fill, ink-3 label). Every state's label color is listed in `tokens.json` `button` and tested in CI. Height 28 (22 small, 36 large on Persuade). Never gold, never a gradient, never a pill. The one exception is inside the Ask composer, where controls are 32pt capsules and Send is a circle, concentric with the card; everywhere else buttons stay md 6.
 - Inputs: surface fill, border stroke (3:1 or better), ink text, ink-3 placeholder; focus draws the graphite ring; error swaps the stroke to error and adds a one-line message with the error glyph under the field.
 - Toggles and checkboxes: system controls tinted by graphite.
 - Key caps: Martian Mono words, not modifier symbols. Use `right option` and `right command` for the side-specific keys, and one cap followed by `×2` for a double-tap. A cap at rest uses `sunken` fill, a `border` stroke and `ink` text; a pressed cap uses graphite with `on-graphite` text. Never gold.
@@ -916,3 +914,4 @@ Empty states use an Archivo 24 headline, one SF Pro sentence that states a fact,
 | 2026-12-13 | `make lint` runs the Touchstone contrast check (`Scripts/design-contrast/check.py`, `add-design-contrast-check`). `island-hull` gains its front-matter entries (black in both). Floating-bar labels and notices use only `ink` and `ink-2` on `bar-tint` (`allowedText`), checked at 4.5:1 on the opaque tint; the 92 percent glass proxy over white, black and mid-gray is advisory and glass stays a device check. The chat composer's foregrounds on `surface` are `ink`, `ink-2` and `ink-3` (placeholder). Graph outlines, the idle glyph in the well, the leaves-the-Mac and input error borders and the focused-row glyph gained declared 3:1 pairs | Every declared pair already met its floor; the gaps were a hull with no front-matter counterpart and component uses with no declared pair. `ink-3` over the glass proxy falls to 3.87:1 on white in dark, so it stays off the bar (lead default for the open O3 decision; the owner can override) |
 | 2026-12-14 | Settings has eight tabs: the Always-on pane is removed until `add-always-on` ships, and the window is titled with the selected pane | CLAUDE.md section 8 allows no pane for a feature that is not built (QA DIAG-7); a titled window lets VoiceOver and the Window menu name it (QA DIAG-13). |
 | 2026-12-14 | Clock times follow the Mac (owner rule CLOCK TIMES, QA round 1): the library ledger, calendar, Dictations and hallmark times use the locale's own `jmm` pattern and Diagnostics' "Checked at" uses `jmmss`, so a 12-hour Mac reads "6:41 AM" and "Checked at 2:02:31 PM" and an en_GB Mac "06:41" and "14:02:31". This replaces the 2026-12-07 two-digit hour; lint guard 15 (`clockTimes`) rejects hard-coded "HH:mm"-style patterns and two-digit or 24-hour hour fields in App and HaloUI | Owner rule: never a hard-coded pattern, never a padded 12-hour hour. On a 12-hour Mac times in a column differ in width by one digit; the time gutter keeps its fixed width, so titles stay in one column |
+| 2026-12-14 | Ask has no outlines (`add-ask` D41): the composer is one opaque `selection` container with bare glyphs (attach, Look in, web globe, microphone, filled Send) and the model's name as text; bubbles, replies, source and attachment cards have no edge; hover, press and keyboard focus are soft `sidebar-selection` fills, never a ring; Increase Contrast keeps its edges. Settings has nine tabs, Ask before Models | Owner rules CLEAN COMPOSER and CLEAN CHAT, 2026-12-13: "NOTHING has an outline at rest", with a soft hover fill on every control. This replaces the 2026-12-08 hairlines and the glass composer |

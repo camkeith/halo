@@ -664,10 +664,11 @@ public actor LocalStore {
         }
     }
 
+    /// The migrations this library ran, in the order they were applied.
     public func migrationIdentifiers() async throws -> [String] {
         try await exclusive {
             try await self.read { db in
-                try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY identifier")
+                try String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
             }
         }
     }

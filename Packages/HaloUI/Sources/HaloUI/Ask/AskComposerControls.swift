@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// A borderless composer control (composer spec 4.2): no fill at rest with an `ink-2` glyph; `sunken` fades in on
-/// hover (110 ms in, 160 ms out) and the glyph steps to `ink`; `control-pressed` at once on press. With Increase
-/// Contrast a 1 pt `border-hc` capsule shows at rest. A narrowed Look in rests on `sunken`. The live capsule keeps
-/// its opaque `sunken` well and only gains a `border` hairline on hover.
+/// A borderless composer control (composer spec 4.2, D41): no fill at rest with an `ink-2` glyph; a soft
+/// `sidebar-selection` fill fades in on hover or keyboard focus (110 ms in, 160 ms out) and the glyph steps to `ink`;
+/// the full fill at once on press. A control that is on (`narrowed`) rests on the soft fill. The live capsule keeps
+/// its opaque `sunken` well, because gold needs a known ground. Only Increase Contrast draws an edge.
 struct AskControlStyle: ButtonStyle {
     var appearance: AskAppearance
     var narrowed = false
@@ -20,6 +20,9 @@ private struct AskControlBody: View {
     let style: AskControlStyle
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.askFocused) private var isFocused
+
+    private var raised: Bool { isEnabled && (hovering || isFocused) }
 
     var body: some View {
         let shape = Capsule()
@@ -28,10 +31,11 @@ private struct AskControlBody: View {
             .background(shape.fill(fill.color.opacity(fillOpacity)))
             .overlay {
                 if let edge {
-                    shape.strokeBorder(edge.color, lineWidth: 1)
+                    shape.strokeBorder(edge.color, lineWidth: isFocused ? 2 : 1)
                 }
             }
             .contentShape(shape)
+            .pointerStyle(isEnabled ? .link : nil)
             .onHover { inside in
                 withAnimation(
                     style.appearance.animation(inside ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut)
@@ -43,30 +47,21 @@ private struct AskControlBody: View {
 
     private var foreground: ColorToken {
         if !isEnabled { return HaloTokens.Color.ink3 }
-        if style.live { return HaloTokens.Color.ink2 }
-        return hovering || configuration.isPressed || style.narrowed ? HaloTokens.Color.ink : HaloTokens.Color.ink2
+        return raised || configuration.isPressed || (style.narrowed && !style.live)
+            ? HaloTokens.Color.ink : HaloTokens.Color.ink2
     }
 
-    private var fill: ColorToken {
-        if style.live { return HaloTokens.Color.sunken }
-        if style.narrowed {
-            if configuration.isPressed { return HaloTokens.Color.sidebarSelection }
-            return hovering ? HaloTokens.Color.controlPressed : HaloTokens.Color.sunken
-        }
-        return configuration.isPressed ? HaloTokens.Color.controlPressed : HaloTokens.Color.sunken
-    }
+    private var fill: ColorToken { style.live ? HaloTokens.Color.sunken : HaloTokens.Color.sidebarSelection }
 
     private var fillOpacity: Double {
-        if style.live || style.narrowed || configuration.isPressed { return 1 }
-        return hovering ? 1 : 0
+        if style.live || configuration.isPressed { return AskWash.pressed }
+        if style.narrowed { return raised ? AskWash.pressed : AskWash.hover }
+        return raised ? AskWash.hover : 0
     }
 
     private var edge: ColorToken? {
-        if style.live {
-            return hovering
-                ? HaloTokens.Color.border : (style.appearance.increaseContrast ? AskAppearance.borderHC : nil)
-        }
-        return style.appearance.increaseContrast ? AskAppearance.borderHC : nil
+        guard style.appearance.increaseContrast else { return nil }
+        return isFocused ? HaloTokens.Color.graphite : AskAppearance.borderHC
     }
 }
 
@@ -85,6 +80,7 @@ private struct AskSendBody: View {
     let configuration: ButtonStyle.Configuration
     let style: AskSendStyle
     @State private var hovering = false
+    @Environment(\.askFocused) private var isFocused
 
     var body: some View {
         configuration.label
@@ -96,13 +92,18 @@ private struct AskSendBody: View {
                 }
             }
             .contentShape(Circle())
-            .onHover { hovering = $0 && style.enabled }
+            .pointerStyle(style.enabled ? .link : nil)
+            .onHover { inside in
+                withAnimation(
+                    style.appearance.animation(inside ? HaloTokens.Motion.hoverIn : HaloTokens.Motion.hoverOut)
+                ) { hovering = inside }
+            }
     }
 
     private var fill: ColorToken {
         guard style.enabled else { return HaloTokens.Color.sunken }
         if configuration.isPressed { return HaloTokens.Color.graphitePressed }
-        return hovering ? HaloTokens.Color.graphiteHover : HaloTokens.Color.graphite
+        return hovering || isFocused ? HaloTokens.Color.graphiteHover : HaloTokens.Color.graphite
     }
 }
 

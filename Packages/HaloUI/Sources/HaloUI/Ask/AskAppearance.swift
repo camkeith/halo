@@ -24,21 +24,11 @@ public struct AskAppearance: Equatable, Sendable {
         )
     }
 
-    /// How the composer card is filled (composer spec section 3 and 4.1).
-    public enum Fill: Equatable, Sendable {
-        /// Halo glass tinted with `surface` at this opacity.
-        case glass(tint: Double)
-        /// Opaque `surface`, the same shape.
-        case solid
-    }
-
-    public var composerFill: Fill { reduceTransparency ? .solid : .glass(tint: 0.92) }
-
-    /// The card's edge at rest: `rule`, or `border-hc` (the `border` token's high-contrast value) with Increase
-    /// Contrast. Focused: `graphite`, 1 pt, or 2 pt with Increase Contrast.
-    public func composerEdge(focused: Bool) -> (token: ColorToken, width: CGFloat) {
-        if focused { return (HaloTokens.Color.graphite, increaseContrast ? 2 : 1) }
-        return (increaseContrast ? Self.borderHC : HaloTokens.Color.rule, 1)
+    /// The card has no edge: its fill is the container and the caret shows focus (D41). Increase Contrast draws
+    /// `border-hc` (the `border` token's high-contrast value) at rest and 2 pt `graphite` while focused.
+    public func composerEdge(focused: Bool) -> (token: ColorToken, width: CGFloat)? {
+        guard increaseContrast else { return nil }
+        return focused ? (HaloTokens.Color.graphite, 2) : (Self.borderHC, 1)
     }
 
     /// `border-hc`: the `border` token as Increase Contrast draws it, in either appearance.

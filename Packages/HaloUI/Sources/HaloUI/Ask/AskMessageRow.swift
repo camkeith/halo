@@ -51,6 +51,7 @@ public enum AskMessageAction: String {
 struct AskVersions: View {
     var ordinal: Int
     var count: Int
+    var appearance: AskAppearance
     var step: (Int) -> Void
     var body: some View {
         if count > 1 {
@@ -65,7 +66,9 @@ struct AskVersions: View {
     private func arrow(_ delta: Int) -> some View {
         let title = delta < 0 ? "Previous version" : "Next version"
         return Button(title, systemImage: delta < 0 ? "chevron.left" : "chevron.right") { step(delta) }
-            .labelStyle(.iconOnly).askRowFocus().help(title).accessibilityValue("Version \(ordinal) of \(count)")
+            .labelStyle(.iconOnly).askControlStyle(AskPlainButtonStyle(appearance: appearance)).askRowFocus().help(
+                title
+            ).accessibilityValue("Version \(ordinal) of \(count)")
             .disabled(!(1...count).contains(ordinal + delta))
     }
 }
@@ -78,9 +81,10 @@ struct AskInlineButton: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
+        let button = AskWashButton(title: title, target: context.coordinator, action: #selector(Coordinator.press))
         button.bezelStyle = .inline
         button.controlSize = .small
+        button.washRadius = nil
         return button
     }
 
@@ -169,8 +173,11 @@ public struct AskMessageRow: View {
     }
 
     var edgeWidth: CGFloat { appearance.increaseContrast ? 1 : 0 }
-    /// The ring's 2 pt width plus its 2 pt gap from the bubble.
-    static let focusRingOutset: CGFloat = 4
+
+    /// Keyboard focus is one fill step deeper, never a ring (D41).
+    static func bubbleFill(focused: Bool) -> ColorToken {
+        focused ? HaloTokens.Color.sidebarSelection : HaloTokens.Color.sunken
+    }
 
     public var body: some View {
         AskBubbleLayout {
@@ -195,38 +202,41 @@ public struct AskMessageRow: View {
                                 .onSubmit { if canSend { perform(.send) } }
                                 .onExitCommand { perform(.cancel) }
                             HStack {
-                                if canAddFiles { AskInlineButton(title: "Add Files…") { perform(.addFiles) } }
+                                if canAddFiles {
+                                    Button("Add Files…") { perform(.addFiles) }.askControlStyle(plain)
+                                }
                                 Button(message.lookIn.label) {
                                     if let view = anchor.view {
                                         LookInMenu(input: message.lookIn.menu, onToggle: toggleLookIn).popUp(
                                             below: view)
                                     }
-                                }.background(AskMenuAnchorView(anchor: anchor)).accessibilityValue(
-                                    message.lookIn.fullLabel)
+                                }.askControlStyle(plain).background(AskMenuAnchorView(anchor: anchor))
+                                    .accessibilityValue(
+                                        message.lookIn.fullLabel)
                                 Spacer()
-                                Button("Cancel") { perform(.cancel) }
-                                Button("Send") { perform(.send) }.disabled(!canSend)
+                                Button("Cancel") { perform(.cancel) }.askControlStyle(plain)
+                                Button("Send") { perform(.send) }.askControlStyle(plain).disabled(!canSend)
                             }
+                            // The labels, not their hover fills, align with the text above.
+                            .padding(.horizontal, -HaloTokens.Spacing.sm)
                         }
                     } else {
                         Text(message.text).haloTextStyle(HaloTokens.Typography.readingHuman).textSelection(.enabled)
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
-                .background(HaloTokens.Color.sunken.color, in: RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble))
+                .background(
+                    Self.bubbleFill(focused: keyboardFocus && editing == nil).color,
+                    in: RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble)
+                )
                 .overlay {
                     #if DEBUG
                         AskBubbleGeometryMarker().allowsHitTesting(false).accessibilityHidden(true)
                     #endif
                     if edgeWidth > 0 {
                         RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble).strokeBorder(
-                            AskAppearance.borderHC.color, lineWidth: edgeWidth)
-                    }
-                    if keyboardFocus && editing == nil {
-                        // DESIGN.md focus-visible: a 2 pt ring at a 2 pt offset, concentric with the bubble.
-                        RoundedRectangle(cornerRadius: HaloTokens.Radius.bubble + Self.focusRingOutset)
-                            .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
-                            .padding(-Self.focusRingOutset).allowsHitTesting(false).accessibilityHidden(true)
+                            AskAppearance.borderHC.color,
+                            lineWidth: keyboardFocus && editing == nil ? 2 * edgeWidth : edgeWidth)
                     }
                 }
                 if message.queued {
@@ -257,10 +267,10 @@ public struct AskMessageRow: View {
                         ) { name in
                             if name == "Copy" { copy() } else { perform(.edit) }
                         }
-                        AskVersions(ordinal: message.ordinal, count: message.count) {
+                        AskVersions(ordinal: message.ordinal, count: message.count, appearance: appearance) {
                             perform($0 < 0 ? .previous : .next)
                         }
-                        Text(message.time).help(message.sentTooltip)
+                        Text(message.time).foregroundStyle(HaloTokens.Color.ink3.color).help(message.sentTooltip)
                     }.haloTextStyle(HaloTokens.Typography.monoMeta).frame(minHeight: 24)
                 }
             }
@@ -278,6 +288,8 @@ public struct AskMessageRow: View {
             .contextMenu { rowActions }
         }.transition(.opacity).askCopyFeedback($copyFeedback)
     }
+
+    private var plain: AskPlainButtonStyle { AskPlainButtonStyle(appearance: appearance) }
 
     private var actionItems: [AskRowActionStrip.Item] {
         var items: [AskRowActionStrip.Item] = []
@@ -343,11 +355,19 @@ struct AskRowFocusKey: PreferenceKey {
 }
 
 private struct AskRowFocus: ViewModifier {
+    let fills: Bool
     let keyboardChanged: ((Bool) -> Void)?
     @FocusState private var keyboard: Bool
     @AccessibilityFocusState private var accessibility: Bool
     func body(content: Content) -> some View {
         content.focused($keyboard).accessibilityFocused($accessibility)
+            .background {
+                if fills && keyboard {
+                    RoundedRectangle(cornerRadius: HaloTokens.Radius.lg)
+                        .fill(HaloTokens.Color.sidebarSelection.color.opacity(AskWash.hover))
+                        .padding(-HaloTokens.Spacing.xs)
+                }
+            }
             .transformPreference(AskRowFocusKey.self) { $0 = $0 || keyboard || accessibility }
             .onChange(of: keyboard) { _, now in keyboardChanged?(now) }
     }
@@ -355,8 +375,9 @@ private struct AskRowFocus: ViewModifier {
 
 extension View {
     /// `keyboardChanged` hears only this view's own keyboard focus, not its focusable children's.
-    func askRowFocus(keyboardChanged: ((Bool) -> Void)? = nil) -> some View {
-        modifier(AskRowFocus(keyboardChanged: keyboardChanged))
+    /// `fills` draws the soft focus fill for a system control that has no style of its own.
+    func askRowFocus(fills: Bool = false, keyboardChanged: ((Bool) -> Void)? = nil) -> some View {
+        modifier(AskRowFocus(fills: fills, keyboardChanged: keyboardChanged))
     }
 }
 
@@ -466,7 +487,7 @@ struct AskRowActionStrip: NSViewRepresentable {
     }
     @objc private func choose(_ item: NSMenuItem) { invoke?(item.title) }
 
-    final class ActionButton: NSButton {
+    final class ActionButton: AskWashButton {
         class Glyph: NSImageView {
             override func hitTest(_ point: NSPoint) -> NSView? { nil }
         }

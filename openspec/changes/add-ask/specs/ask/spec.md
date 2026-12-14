@@ -11,7 +11,7 @@ The main window SHALL show an Ask section in the sidebar after Home. Its root SH
 
 #### Scenario: Moving between Ask and Quick Ask
 - **WHEN** the owner switches between the main Ask composer and Quick Ask
-- **THEN** both use the same inset composer treatment, scope globe and plain model label. The panel retains its own growth limit and Open in Halo action
+- **THEN** both use the same composer: one borderless container, bare glyphs for attach, Look in, web search, the microphone and Send, and the model's name as plain text. The panel retains its own growth limit and Open in Halo action
 
 #### Scenario: Landing on a library with dictations
 - **WHEN** the owner opens Ask with dictations from yesterday in the library
@@ -128,11 +128,11 @@ Up and Down SHALL be ignored by history while the input method has marked text, 
 - **THEN** the field's history does not change
 
 ### Requirement: Look in is multi-select
-Look in SHALL be a checklist over the shipped kinds (Dictations, Chats as the owner's own messages, and Notes and Meetings once they ship) with an Everything choice. While Everything is on every kind row SHALL show checked; clicking a kind SHALL leave it out; choosing every kind again SHALL become Everything; clearing the last choice SHALL return to Everything. The chip label and the placeholder SHALL name the choice.
+Look in SHALL be a checklist over the shipped kinds (Dictations, Chats as the owner's own messages, and Notes and Meetings once they ship) with an Everything choice. While Everything is on every kind row SHALL show checked; clicking a kind SHALL leave it out; choosing every kind again SHALL become Everything; clearing the last choice SHALL return to Everything. The control's label and the placeholder SHALL name the choice; while Everything is on the placeholder SHALL read "Ask anything".
 
 #### Scenario: Leaving a kind out
 - **WHEN** Everything is on and the owner clicks Chats
-- **THEN** the chip reads "Dictations" and the placeholder reads "Ask about your dictations"
+- **THEN** the control is labelled "Dictations" and the placeholder reads "Ask about your dictations"
 
 #### Scenario: Collapse to Everything
 - **WHEN** the owner checks the last unchecked kind
@@ -232,12 +232,23 @@ Return SHALL send, or finish a dictation into the field without sending, or queu
 - **WHEN** the owner is dictating into the composer and presses Return
 - **THEN** the dictation finishes, its words land in the field, and nothing is sent
 
-### Requirement: Accessibility of the composer and thread
-Send and Stop SHALL be one accessibility element whose label changes, and so SHALL the microphone and the live capsule. With Increase Contrast the owner's bubbles SHALL gain a 1 pt `border-hc` edge, and with Reduce Transparency the composer SHALL use its solid fallback. Every control with visible text SHALL use that text as its label. Streaming tokens and timers SHALL never be announced; "Answer ready" SHALL be announced once. The field SHALL offer a Read Latest Answer action.
+### Requirement: No outlines in the composer or the thread
+The composer, message bubbles, replies, attachment and source cards, and every control in them SHALL have no outline, border or divider at rest. Hover, press and keyboard focus SHALL each show a soft neutral fill behind the glyph or label, deeper when pressed, fading with `hoverIn` and `hoverOut` and instant with Reduce Motion, in place of the system focus ring. Two exceptions draw an edge: Increase Contrast, and files dragged over the composer.
 
-#### Scenario: Increase Contrast
+#### Scenario: Increase Contrast keeps a boundary
 - **WHEN** Increase Contrast is on
-- **THEN** the owner's bubbles show a 1 pt `border-hc` edge
+- **THEN** the composer, its controls, the owner's bubbles and attachment cards have a 1 pt `border-hc` edge, 2 pt while focused
+
+#### Scenario: Focused field
+- **WHEN** the composer field has keyboard focus and Increase Contrast is off
+- **THEN** the caret shows it and the container draws no edge
+
+#### Scenario: Keyboard focus on a sent message
+- **WHEN** keyboard focus is on a sent message
+- **THEN** its bubble fills one step deeper and no ring is drawn
+
+### Requirement: Accessibility of the composer and thread
+Send and Stop SHALL be one accessibility element whose label changes, and so SHALL the microphone and the live capsule. Every control with visible text SHALL use that text as its label. Streaming tokens and timers SHALL never be announced; "Answer ready" SHALL be announced once. The field SHALL offer a Read Latest Answer action.
 
 #### Scenario: Send becomes Stop
 - **WHEN** VoiceOver focus is on Send and the owner sends

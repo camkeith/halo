@@ -179,6 +179,14 @@
                                 ]))
                     }
                 ),
+                (
+                    "ask-composer-web-query",
+                    { thread(nil, text: "What should the checklist cover?", web: web(reviewing: false)) }
+                ),
+                (
+                    "ask-composer-web-review",
+                    { thread(nil, text: "What should the checklist cover?", web: web(reviewing: true)) }
+                ),
                 ("ask-thread-jump-to-latest", { thread(reply(answer, result: generated), jump: true) }),
                 (
                     "ask-thread-history-hint",
@@ -383,18 +391,33 @@
             cards: [AskCardInput], lookIn: AskComposerState.LookIn?, mic: AskComposerState.Mic,
             micPopover: AskComposerState.MicPopover?, dropTarget: Bool, historyHint: String?,
             notice: AskComposerState.Notice?, appearance: AskAppearance, placeholder: String? = nil,
-            openInHalo: Bool = false
+            openInHalo: Bool = false, web: AskComposerState.Web? = nil
         ) -> AskComposerState {
             AskComposerState(
-                host: host, placeholder: placeholder ?? "Ask about everything",
-                shortPlaceholder: "Ask about everything", notice: notice, cards: cards, lookIn: lookIn ?? everything,
+                host: host, placeholder: placeholder ?? "Ask anything",
+                shortPlaceholder: "Ask anything", notice: notice, cards: cards, lookIn: lookIn ?? everything,
                 model: .init(
                     label: "Qwen3.5 9B", family: "Qwen3.5", tooltip: "Model (⇧⌘M)",
                     items: [.init(id: "9b", title: "Qwen3.5-9B-4bit", checked: true)]),
                 sendSlot: sendSlot, canSend: !text.isEmpty || !cards.isEmpty, mic: mic,
                 micTooltip: "Click or hold Fn to dictate", micPopover: micPopover, isDropTarget: dropTarget,
                 historyHint: historyHint, historyHintTooltip: historyHint.map { _ in "From “Release planning”" },
-                showsOpenInHalo: openInHalo, appearance: appearance)
+                showsOpenInHalo: openInHalo, appearance: appearance, web: web ?? webNotSetUp)
+        }
+
+        /// What a new library shows: no provider chosen, so the globe opens the setup (D27).
+        private static let webNotSetUp = AskComposerState.Web(
+            enabled: false, expanded: false, review: nil, canReview: false, invalidQuery: false, needsSetup: true)
+
+        /// The Web panel open on an empty public query, and on the exact query and recipient to approve.
+        private static func web(reviewing: Bool) -> AskComposerState.Web {
+            .init(
+                enabled: true, expanded: true,
+                review: reviewing
+                    ? .init(
+                        provider: "SearXNG", endpoint: URL(string: "https://search.example.org/search")!,
+                        query: "release checklist template") : nil,
+                canReview: true, invalidQuery: false)
         }
 
         private static func ownerRow(_ message: AskMessageInput, editing: Bool = false, appearance: AskAppearance)
@@ -418,14 +441,15 @@
             jump: Bool = false, text: String = "", historyHint: String? = nil,
             appearance: AskAppearance = .init(), dropTarget: Bool = false, mic: AskComposerState.Mic = .idle,
             micPopover: AskComposerState.MicPopover? = nil, lookIn: AskComposerState.LookIn? = nil,
-            notice: AskComposerState.Notice? = nil, width: CGFloat? = nil, earlier: Bool = false
+            notice: AskComposerState.Notice? = nil, width: CGFloat? = nil, earlier: Bool = false,
+            web: AskComposerState.Web? = nil
         ) -> NSWindow {
             var state = LibraryWindowState(registry: .shipping, ownedSections: [.ask])
             state.select(.section(.ask))
             let composer = composerState(
                 text: text, sendSlot: sendSlot, cards: composerCards, lookIn: lookIn, mic: mic,
                 micPopover: micPopover, dropTarget: dropTarget, historyHint: historyHint, notice: notice,
-                appearance: appearance)
+                appearance: appearance, web: web)
             let content = ZStack(alignment: .bottom) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
@@ -486,13 +510,8 @@
                 openInHalo: !chat)
             let body = VStack(spacing: 0) {
                 if chat {
-                    HStack {
-                        Text("Release planning").font(.headline)
-                        Spacer()
-                        Image(systemName: "arrow.up.forward.app").help("Open in Halo (⌘J)")
-                        Image(systemName: "square.and.pencil").help("New Chat (⌥⌘N)")
-                    }
-                    .padding(HaloTokens.Spacing.md)
+                    QuickAskHeader(
+                        title: "Release planning", canNewChat: true, close: {}, openInHalo: {}, newChat: {})
                     ScrollView {
                         VStack(alignment: .leading, spacing: HaloTokens.Layout.sectionGap) {
                             ownerRow(message(), appearance: appearance)

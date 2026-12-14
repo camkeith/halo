@@ -78,9 +78,6 @@ public struct PastedTextEditor: View {
                 .background(
                     RoundedRectangle(cornerRadius: HaloTokens.Radius.lg).fill(HaloTokens.Color.surface.color)
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: HaloTokens.Radius.lg).strokeBorder(HaloTokens.Color.rule.color)
-                )
                 .frame(minHeight: 200)
                 .accessibilityLabel("Pasted text")
             HStack {

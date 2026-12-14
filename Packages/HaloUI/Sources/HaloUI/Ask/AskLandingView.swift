@@ -153,7 +153,10 @@ public struct AskLandingView<Composer: View>: View {
                         .buttonStyle(HaloButtonStyle(.plain))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                        .overlay { AskPressControl(label: "Show All", activate: showAll) }
+                        .overlay {
+                            AskPressControl(
+                                label: "Show All", activate: showAll, washesHover: true, radius: HaloTokens.Radius.md)
+                        }
                 }
             }
         }
@@ -198,6 +201,11 @@ struct AskPressControl: NSViewRepresentable {
     var activateFrom: ((NSView) -> Void)? = nil
     var hint: String? = nil
     var activate: (() -> Void)? = nil
+    var tooltip: String? = nil
+    /// True where no SwiftUI label under the control fills on hover itself.
+    var washesHover = false
+    /// The wash's corner radius; nil is a capsule.
+    var radius: CGFloat? = HaloTokens.Radius.lg
 
     func makeNSView(context: Context) -> Control {
         let control = Control(title: "", target: nil, action: #selector(Control.press))
@@ -212,7 +220,9 @@ struct AskPressControl: NSViewRepresentable {
         control.setAccessibilityLabel(label)
         control.setAccessibilityValue(value)
         control.setAccessibilityHelp(hint)
-        control.toolTip = hint
+        control.toolTip = tooltip ?? hint
+        control.washesHover = washesHover
+        control.washRadius = radius
         control.activate = activate
         control.activateFrom = activateFrom
     }
@@ -222,7 +232,7 @@ struct AskPressControl: NSViewRepresentable {
         control.activateFrom = nil
     }
 
-    final class Control: NSButton {
+    final class Control: AskWashButton {
         var activate: (() -> Void)?
         var activateFrom: ((NSView) -> Void)?
         override var acceptsFirstResponder: Bool { activateFrom != nil || super.acceptsFirstResponder }
@@ -242,8 +252,6 @@ struct AskPressControl: NSViewRepresentable {
         }
 
         override func draw(_ dirtyRect: NSRect) {}
-        override func drawFocusRingMask() { bounds.fill() }
-        override var focusRingMaskBounds: NSRect { bounds }
     }
 }
 
@@ -287,10 +295,14 @@ private struct AskLandingShortcutRow: View {
             Button("Record Shortcut…", action: shortcut.record)
                 .buttonStyle(HaloButtonStyle(.plain))
             Button("Done") { shortcut.done(enabled) }
-                .buttonStyle(HaloButtonStyle(.secondary))
+                .buttonStyle(HaloButtonStyle(.plain))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-                .overlay { AskPressControl(label: "Done", activate: { shortcut.done(enabled) }) }
+                .overlay {
+                    AskPressControl(
+                        label: "Done", activate: { shortcut.done(enabled) }, washesHover: true,
+                        radius: HaloTokens.Radius.md)
+                }
         }
     }
 }

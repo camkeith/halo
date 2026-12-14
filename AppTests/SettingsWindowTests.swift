@@ -48,8 +48,7 @@ import Testing
         try #require(labels[selected] == "Ask")
         #expect(
             labels == [
-                "General", "Dictation", "Dictionary", "Snippets", "Always-on", "Ask", "Models", "Privacy", "Advanced",
-                "About",
+                "General", "Dictation", "Dictionary", "Snippets", "Ask", "Models", "Privacy", "Advanced", "About",
             ])
         let pane = try #require(tabs.tabViewItems[selected].viewController?.view)
         let deadline = ContinuousClock.now + .seconds(4)

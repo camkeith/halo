@@ -214,6 +214,7 @@ private struct VersionReplyView: View {
     @State private var copyFeedback = AskCopyFeedback()
     @State private var moreAnchor = AskMenuAnchor()
     @State private var focused = false
+    @State private var keyboardFocus = false
     @Environment(\.colorScheme) private var scheme
 
     public init(
@@ -239,14 +240,17 @@ private struct VersionReplyView: View {
             DisclosureGroup(reply.workLine, isExpanded: $expanded) {
                 ForEach(reply.evidence.indices, id: \.self) { Text(reply.evidence[$0]) }
                     .haloTextStyle(HaloTokens.Typography.monoMeta)
-            }.askRowFocus().font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink3.color)
+            }.askRowFocus(fills: true).font(.system(size: 12)).foregroundStyle(HaloTokens.Color.ink3.color)
             if reply.canCancelWait {
                 let title = AskReplyRecovery.cancelWait.title
                 Text(title)
                     .padding(.horizontal, HaloTokens.Spacing.sm)
                     .frame(minHeight: 32)
                     .accessibilityHidden(true)
-                    .overlay { AskPressControl(label: title, value: "", activate: { recover(.cancelWait) }) }
+                    .overlay {
+                        AskPressControl(
+                            label: title, value: "", activate: { recover(.cancelWait) }, washesHover: true)
+                    }
                     .askRowFocus()
             }
             VStack(alignment: .leading, spacing: 16) {
@@ -255,7 +259,12 @@ private struct VersionReplyView: View {
             }
             if let notice = reply.result.notice {
                 Text(notice.message)
-                if let recovery = notice.recovery { Button(recovery.title) { recover(recovery) }.askRowFocus() }
+                if let recovery = notice.recovery {
+                    Button(recovery.title) { recover(recovery) }
+                        .askControlStyle(AskPlainButtonStyle(appearance: appearance))
+                        .padding(.leading, -HaloTokens.Spacing.sm)
+                        .askRowFocus()
+                }
             }
             if !reply.sources.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 216))], alignment: .leading) {
@@ -269,14 +278,18 @@ private struct VersionReplyView: View {
                                     Text(source.title).font(.system(size: 13))
                                 }
                                 Text(source.time).haloTextStyle(HaloTokens.Typography.monoMeta)
+                                    .foregroundStyle(HaloTokens.Color.ink3.color)
                             }
                             Spacer(minLength: 0)
                         }.padding(8).frame(maxWidth: 216).frame(height: 64)
                             .background(HaloTokens.Color.surface.color, in: RoundedRectangle(cornerRadius: 12))
                             .accessibilityHidden(true)
                             .overlay {
-                                AskSourceControl(versionID: reply.versionID, source: source, activate: citation)
-                                    .askRowFocus()
+                                AskSourceControl(
+                                    versionID: reply.versionID, source: source, radius: HaloTokens.Radius.xl,
+                                    activate: citation
+                                )
+                                .askRowFocus()
                             }
                     }
                 }
@@ -302,10 +315,11 @@ private struct VersionReplyView: View {
                         invoke: invokeNamed
                     )
                     .background(AskMenuAnchorView(anchor: moreAnchor))
-                    AskVersions(ordinal: reply.ordinal, count: reply.count, step: selectVersion)
+                    AskVersions(
+                        ordinal: reply.ordinal, count: reply.count, appearance: appearance, step: selectVersion)
                 }
                 HStack(spacing: 6) {
-                    Text(reply.timeLabel).help(reply.timeTooltip)
+                    Text(reply.timeLabel).foregroundStyle(HaloTokens.Color.ink3.color).help(reply.timeTooltip)
                     if let provenance = reply.result.provenance {
                         HStack(spacing: 6) {
                             if case .generated = reply.result, let mark = HaloBrand.smallMark(dark: scheme == .dark) {
@@ -325,8 +339,15 @@ private struct VersionReplyView: View {
             }
             .haloTextStyle(HaloTokens.Typography.monoMeta)
         }
-        .buttonStyle(.plain).focusable().askRowFocus().onPreferenceChange(AskRowFocusKey.self) { focused = $0 }.onHover
-        { hover = $0 }
+        .background {
+            // Keyboard focus on the whole reply: a soft fill behind it, outside its layout, never a ring (D41).
+            if keyboardFocus {
+                RoundedRectangle(cornerRadius: HaloTokens.Radius.xl).fill(HaloTokens.Color.sunken.color)
+                    .padding(-HaloTokens.Spacing.sm)
+            }
+        }
+        .buttonStyle(.plain).focusable().focusEffectDisabled().askRowFocus { keyboardFocus = $0 }
+        .onPreferenceChange(AskRowFocusKey.self) { focused = $0 }.onHover { hover = $0 }
         .accessibilityElement(children: .contain).accessibilityLabel(reply.spokenText).accessibilityValue(
             reply.spokenValue
         )
@@ -357,7 +378,7 @@ private struct VersionReplyView: View {
                 .overlay {
                     AskPressControl(
                         label: "Open \(source.title) in Browser", value: source.host ?? "",
-                        activate: { openWebCitation(index) }
+                        activate: { openWebCitation(index) }, washesHover: true
                     )
                     .askRowFocus()
                 }
@@ -515,12 +536,13 @@ private struct AskSourceControl: View {
     let versionID: String
     let source: AskSourceInput
     var previewsOnHover = false
+    var radius = HaloTokens.Radius.sm
     let activate: (Int, NSView) -> Void
     @State private var focused = false
 
     var body: some View {
         NativeSourceControl(
-            versionID: versionID, source: source, previewsOnHover: previewsOnHover,
+            versionID: versionID, source: source, previewsOnHover: previewsOnHover, radius: radius,
             focusChanged: { focused = $0 }, activate: activate
         )
         .preference(key: AskRowFocusKey.self, value: focused)
@@ -531,6 +553,7 @@ private struct NativeSourceControl: NSViewRepresentable {
     let versionID: String
     let source: AskSourceInput
     let previewsOnHover: Bool
+    let radius: CGFloat
     let focusChanged: (Bool) -> Void
     let activate: (Int, NSView) -> Void
 
@@ -550,6 +573,7 @@ private struct NativeSourceControl: NSViewRepresentable {
     func updateNSView(_ control: AskSourceButton, context: Context) {
         control.updateIdentity(version: versionID, source: source)
         control.previewsOnHover = previewsOnHover
+        control.washRadius = radius
         control.focusChanged = focusChanged
         control.toolTip = source.excerpt.isEmpty ? source.label : "\(source.label)\n\(source.excerpt)"
         control.setAccessibilityLabel(source.label)
@@ -559,7 +583,7 @@ private struct NativeSourceControl: NSViewRepresentable {
     }
 }
 
-@MainActor final class AskSourceButton: NSButton {
+@MainActor final class AskSourceButton: AskWashButton {
     var open: (() -> Void)?
     var focusChanged: ((Bool) -> Void)?
     private var voiceOverFocused = false
@@ -568,7 +592,6 @@ private struct NativeSourceControl: NSViewRepresentable {
     weak var presenter: AskCitationPresenter?
     var previewsOnHover = false
     private var restoringFocus = false
-    private var hoverArea: NSTrackingArea?
     private var hoverTask: Task<Void, Never>?
 
     func updateIdentity(version: String, source: AskSourceInput) {
@@ -602,8 +625,6 @@ private struct NativeSourceControl: NSViewRepresentable {
         open?()
     }
     override func draw(_ dirtyRect: NSRect) {}
-    override func drawFocusRingMask() { bounds.fill() }
-    override var focusRingMaskBounds: NSRect { bounds }
 
     func restoreAfterPreview() {
         restoringFocus = true
@@ -635,17 +656,10 @@ private struct NativeSourceControl: NSViewRepresentable {
         focusChanged?(value || window?.firstResponder === self)
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(
-            rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited],
-            owner: self, userInfo: nil)
-        hoverArea = area
-        addTrackingArea(area)
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        scheduleHover()
     }
-
-    override func mouseEntered(with event: NSEvent) { scheduleHover() }
 
     func scheduleHover() {
         guard previewsOnHover else { return }
@@ -657,5 +671,8 @@ private struct NativeSourceControl: NSViewRepresentable {
         }
     }
 
-    override func mouseExited(with event: NSEvent) { hoverTask?.cancel() }
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        hoverTask?.cancel()
+    }
 }

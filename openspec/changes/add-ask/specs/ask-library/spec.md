@@ -10,7 +10,7 @@ Defines how Ask chats are kept in the encrypted library: the conversation tree, 
 Ask SHALL store each chat in the encrypted library as conversations, turns, versions and replies, where a turn follows a specific version of the previous turn and each version has exactly one selected sibling per turn. The schema SHALL be added by a new migration whose SHA-256 is pinned, and no existing migration SHALL change.
 
 #### Scenario: Migration
-- **WHEN** a library at `v5-personalization` opens with this build
+- **WHEN** a library at `v6-retry-previous` opens with this build
 - **THEN** the Ask migration runs once, its identifier is recorded, and existing dictations, notes and dictionary rows are unchanged
 
 #### Scenario: Selected path

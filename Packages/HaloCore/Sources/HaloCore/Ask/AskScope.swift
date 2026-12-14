@@ -159,7 +159,7 @@ public struct AskScope: Codable, Hashable, Sendable {
 
     /// The composer placeholder. The short form is used under 440 pt of composer width.
     public func placeholder(short: Bool) -> String {
-        if isEverything { return "Ask about everything" }
+        if isEverything { return "Ask anything" }
         let count = kinds.count + items.count
         if short, count > 1 { return "Ask about \(count) sources" }
         return "Ask about " + Self.phrase(kinds: orderedKinds, items: items)

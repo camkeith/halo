@@ -14,8 +14,8 @@ import Testing
         #expect(scope.shipped == [.meetings, .notes, .dictations, .chats])
         #expect(AskScope.Kind.allCases.allSatisfy { scope.isChecked(.kind($0)) })
         #expect(scope.label == "Everything")
-        #expect(scope.placeholder(short: false) == "Ask about everything")
-        #expect(scope.placeholder(short: true) == "Ask about everything")
+        #expect(scope.placeholder(short: false) == "Ask anything")
+        #expect(scope.placeholder(short: true) == "Ask anything")
     }
 
     @Test func rule1EverythingRestoresKindsAndDropsItems() {

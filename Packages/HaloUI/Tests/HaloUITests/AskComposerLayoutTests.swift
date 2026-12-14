@@ -17,7 +17,7 @@ import Testing
     ) -> AskComposerState {
         AskComposerState(
             placeholder: "Ask about your dictations",
-            shortPlaceholder: "Ask about everything",
+            shortPlaceholder: "Ask anything",
             cards: cards,
             lookIn: .init(
                 label: lookInLabel, symbol: "square.stack", narrowed: lookInLabel != "Everything",
@@ -209,13 +209,13 @@ import Testing
         #expect(host.frames().keys.filter { $0 == "send" }.count == 1)
     }
 
-    @Test func reduceTransparencyGivesTheSolidFill() {
-        #expect(AskAppearance().composerFill == .glass(tint: 0.92))
-        #expect(AskAppearance(reduceTransparency: true).composerFill == .solid)
+    @Test func onlyIncreaseContrastDrawsTheComposerEdge() {
         let contrast = AskAppearance(increaseContrast: true)
-        #expect(contrast.composerEdge(focused: false).token == AskAppearance.borderHC)
-        #expect(contrast.composerEdge(focused: true).width == 2)
-        #expect(AskAppearance().composerEdge(focused: false).token == HaloTokens.Color.rule)
-        #expect(AskAppearance().composerEdge(focused: true).token == HaloTokens.Color.graphite)
+        #expect(contrast.composerEdge(focused: false)?.token == AskAppearance.borderHC)
+        #expect(contrast.composerEdge(focused: true)?.token == HaloTokens.Color.graphite)
+        #expect(contrast.composerEdge(focused: true)?.width == 2)
+        // No outline at rest or focused (CLEAN COMPOSER, D41).
+        #expect(AskAppearance().composerEdge(focused: false) == nil)
+        #expect(AskAppearance().composerEdge(focused: true) == nil)
     }
 }

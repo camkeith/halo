@@ -797,16 +797,20 @@ COMPONENT_USES = {
     },
     "transcript-timestamp": {"textColor": ("text", "ink-3", "surface")},
     "transcript-speaker": {"textColor": ("text", "ink-2", "surface")},
-    # Ask (add-ask): the composer's container edge is a hairline (`rule`, decorative; the fill carries the shape)
-    # and its focus edge is `border`; Ask's own Increase Contrast edges read `border`, drawn at its HC value.
+    # Ask (add-ask D41): fills carry every shape, with no edge at rest. Ask's Increase Contrast edges read `border`,
+    # drawn at its HC value. The hover fill is `sidebar-selection` at 60 percent, checked at full strength.
     "chat-composer": {
-        "backgroundColor": ("text-fill", "surface"), "borderColor": ("decorative", "rule"),
-        "focusBorderColor": ("nontext", "border", "surface"), "placeholderColor": ("text", "ink-2"),
+        "backgroundColor": ("text-fill", "selection"), "placeholderColor": ("text", "ink-2"),
+        "increaseContrastBorderColor": ("nontext", "border", "ground", "surface"),
     },
-    "composer-control": {"textColor": ("text", "ink-2", "surface")},
-    "composer-control-hover": {"backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "ink")},
-    "composer-control-pressed": {"backgroundColor": ("text-fill", "control-pressed"), "textColor": ("text", "ink")},
-    "composer-control-disabled": {"textColor": ("text", "ink-3", "surface")},
+    "composer-control": {"textColor": ("text", "ink-2", "selection")},
+    "composer-control-hover": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+    },
+    "composer-control-pressed": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+    },
+    "composer-control-disabled": {"textColor": ("text", "ink-3", "selection")},
     "composer-send": {"backgroundColor": ("text-fill", "graphite"), "textColor": ("text", "on-graphite")},
     "composer-send-hover": {"backgroundColor": ("text-fill", "graphite-hover")},
     "composer-send-pressed": {"backgroundColor": ("text-fill", "graphite-pressed")},
@@ -815,19 +819,24 @@ COMPONENT_USES = {
         "backgroundColor": ("nontext", "sunken"),
         "fillTop": ("nontext", "mark-light", "sunken"), "fillBottom": ("nontext", "mark-shadow", "sunken"),
     },
-    "composer-notice": {"textColor": ("text", "ink", "surface")},
+    "composer-notice": {"textColor": ("text", "ink", "selection")},
     "quick-ask-panel": {"backgroundColor": ("text-fill", "surface")},
     "chat-bubble": {
         "backgroundColor": ("text-fill", "sunken"), "textColor": ("text", "ink"),
         "increaseContrastBorderColor": ("nontext", "border", "sunken"),
     },
+    "chat-bubble-focused": {
+        "backgroundColor": ("text-fill", "sidebar-selection"), "textColor": ("text", "ink"),
+    },
     "message-meta": {
         "textColor": ("text", "ink-3", "ground", "surface"), "hallmarkColor": ("text", "gold-ink", "ground", "surface"),
     },
-    "preview-card": {"backgroundColor": ("text-fill", "surface"), "borderColor": ("decorative", "rule")},
+    "preview-card": {
+        "backgroundColor": ("text-fill", "surface"), "increaseContrastBorderColor": ("nontext", "border", "surface"),
+    },
     "preview-card-hover": {"backgroundColor": ("text-fill", "sunken")},
     "cite-card": {
-        "backgroundColor": ("text-fill", "surface"), "borderColor": ("decorative", "rule"),
+        "backgroundColor": ("text-fill", "surface"),
         "numberColor": ("text", "gold-ink"), "timeColor": ("text", "ink-3"),
     },
     "island-ask-ring": {"color": ("nontext", "ink-2", "island-hull"), "countColor": ("text", "ink-2", "island-hull")},

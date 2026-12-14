@@ -283,7 +283,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             Tab(label: "About", symbol: "info.circle", view: AnyView(AboutHost(sources: sources, live: live))),
         ]
         if let ask = sources.ask {
-            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(AskSettingsHost(sources: ask))), at: 5)
+            panes.insert(Tab(label: "Ask", symbol: "bubble.left", view: AnyView(AskSettingsHost(sources: ask))), at: 4)
         }
         let window = Self.makeWindow(tabs: panes, delegate: self)
         window.center()

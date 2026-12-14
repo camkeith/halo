@@ -63,8 +63,8 @@
                 .init(label: "Advanced", symbol: "slider.horizontal.3", view: AnyView(advanced)),
                 .init(label: "About", symbol: "info.circle", view: AnyView(about)),
             ]
-            if let ask { panes.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 5) }
-            let window = SettingsWindowController.makeWindow(tabs: panes, selectedIndex: ask == nil ? 1 : 5)
+            if let ask { panes.insert(.init(label: "Ask", symbol: "bubble.left", view: AnyView(ask)), at: 4) }
+            let window = SettingsWindowController.makeWindow(tabs: panes, selectedIndex: ask == nil ? 1 : 4)
             if startsAtBottom { scrollToEnd(window) }
             if let offset { scroll(window, to: offset) }
             return window
