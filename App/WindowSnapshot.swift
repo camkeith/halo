@@ -286,6 +286,7 @@
             case missingPNG
             case emptyFilter
             case noMatchingEntry
+            case attachedWindowClosed
         }
 
         /// One appearance of one entry whose capture still failed after every retry (issue #170).
@@ -323,10 +324,12 @@
         }
 
         /// Runs `attempt`; after a failure calls `beforeRetry` with the number of the attempt about to run and the
-        /// error, waits the next delay and tries again. Throws the last error once the delays are used up.
+        /// error, waits the next delay and tries again. Throws the last error once the delays are used up, or at once
+        /// for an error `isFinal` accepts.
         static func retrying<Value>(
             delays: [Duration],
             sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+            isFinal: (any Error) -> Bool = { _ in false },
             beforeRetry: (_ attempt: Int, _ error: any Error) -> Void,
             attempt: () async throws -> Value
         ) async throws -> Value {
@@ -336,7 +339,7 @@
                 do {
                     return try await attempt()
                 } catch {
-                    guard let delay = retries.next() else { throw error }
+                    guard !isFinal(error), let delay = retries.next() else { throw error }
                     number += 1
                     beforeRetry(number, error)
                     try await sleep(delay)
@@ -455,22 +458,7 @@
                     // Lets the glass and the toolbar settle (D6, K2).
                     try await Task.sleep(for: .seconds(1.5))
                     let file = "\(entry.name)-\(label).png"
-                    let captured: (key: String, image: CGImage)
-                    do {
-                        captured = try await retrying(
-                            delays: captureRetryDelays,
-                            beforeRetry: { attempt, error in
-                                let line = "snapshot retry \(file) attempt=\(attempt) error=\(describe(error))"
-                                HaloLog.ui.notice("\(line, privacy: .public)")
-                                print(line)
-                                reshow(window)
-                            },
-                            attempt: { (keyState(window), try await capture(window)) }
-                        )
-                    } catch {
-                        throw CaptureFailure(file: file, attempts: captureRetryDelays.count + 1, underlying: error)
-                    }
-                    let (key, image) = captured
+                    let (key, image) = try await captureAppearance(window, file: file)
                     guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
                     else { throw SnapshotError.missingPNG }
                     try png.write(to: directory.appending(path: file))
@@ -480,6 +468,45 @@
                     print(line)
                     dismiss(window)
                 }
+            }
+        }
+
+        /// Captures one appearance, retrying a failed capture after `captureRetryDelays`. The sheet, popover and
+        /// child windows open at the first attempt are what the entry shows: a retry that finds one of them gone (a
+        /// transient popover closes when Halo loses focus) fails the entry instead of capturing the window without it.
+        static func captureAppearance(
+            _ window: NSWindow,
+            file: String,
+            capture: @MainActor (NSWindow) async throws -> CGImage = WindowSnapshot.capture,
+            reshow: @MainActor (NSWindow) -> Void = WindowSnapshot.reshow,
+            sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        ) async throws -> (key: String, image: CGImage) {
+            let expected = attachedWindows(window)
+            let wasVisible = expected.filter(\.isVisible)
+            var attempts = 0
+            do {
+                return try await retrying(
+                    delays: captureRetryDelays,
+                    sleep: sleep,
+                    isFinal: { ($0 as? SnapshotError) == .attachedWindowClosed },
+                    beforeRetry: { attempt, error in
+                        let line = "snapshot retry \(file) attempt=\(attempt) error=\(describe(error))"
+                        HaloLog.ui.notice("\(line, privacy: .public)")
+                        print(line)
+                        reshow(window)
+                    },
+                    attempt: {
+                        attempts += 1
+                        let current = attachedWindows(window)
+                        let lost =
+                            expected.contains { old in !current.contains { $0 === old } }
+                            || wasVisible.contains { !$0.isVisible }
+                        guard !lost else { throw SnapshotError.attachedWindowClosed }
+                        return (keyState(window), try await capture(window))
+                    }
+                )
+            } catch {
+                throw CaptureFailure(file: file, attempts: attempts, underlying: error)
             }
         }
 
@@ -501,7 +528,7 @@
 
         /// Before a retry: brings Halo and the window back to the front, re-keying the window only when neither it
         /// nor its sheet or popover is key, so an open popover or sheet stays as it is.
-        private static func reshow(_ window: NSWindow) {
+        static func reshow(_ window: NSWindow) {
             if !NSApp.isActive { NSApp.activate() }
             let isKey = window.isKeyWindow || attachedWindows(window).contains(where: \.isKeyWindow)
             if !window.isVisible || (!isKey && !isGuide(window)) {

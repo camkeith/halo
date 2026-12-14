@@ -108,6 +108,101 @@
             #expect(calls >= 3)
         }
 
+        @Test func finalErrorIsNotRetried() async {
+            var calls = 0
+            await #expect(throws: WindowSnapshot.SnapshotError.attachedWindowClosed) {
+                try await WindowSnapshot.retrying(
+                    delays: WindowSnapshot.captureRetryDelays,
+                    sleep: { _ in },
+                    isFinal: { ($0 as? WindowSnapshot.SnapshotError) == .attachedWindowClosed },
+                    beforeRetry: { _, _ in },
+                    attempt: { () async throws -> Int in
+                        calls += 1
+                        throw WindowSnapshot.SnapshotError.attachedWindowClosed
+                    }
+                )
+            }
+            #expect(calls == 1)
+        }
+
+        /// A parent with one child window standing in for an entry's popover, never ordered on screen.
+        private func windowWithPopover() throws -> (parent: NSWindow, popover: NSWindow) {
+            let parent = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [], backing: .buffered, defer: true
+            )
+            let popover = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: [], backing: .buffered, defer: true)
+            parent.addChildWindow(popover, ordered: .above)
+            try #require(parent.childWindows?.contains { $0 === popover } == true)
+            return (parent, popover)
+        }
+
+        private static func image() throws -> CGImage {
+            let context = try #require(
+                CGContext(
+                    data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+            )
+            return try #require(context.makeImage())
+        }
+
+        /// Issue #170 review: a transient popover that closed during a failed capture is not captured without it.
+        @Test func retryFailsTheEntryWhenItsPopoverClosed() async throws {
+            let (parent, popover) = try windowWithPopover()
+            let image = try Self.image()
+            var captures = 0
+            var reshows = 0
+            do {
+                _ = try await WindowSnapshot.captureAppearance(
+                    parent,
+                    file: "dictations-replacement-popover-light.png",
+                    capture: { _ in
+                        captures += 1
+                        if captures == 1 {
+                            // Halo lost focus during the capture, so the transient popover closed.
+                            parent.removeChildWindow(popover)
+                            throw Self.internalError
+                        }
+                        return image
+                    },
+                    reshow: { _ in reshows += 1 },
+                    sleep: { _ in }
+                )
+                Issue.record("the retry captured the window without its popover")
+            } catch let failure as WindowSnapshot.CaptureFailure {
+                #expect(failure.file == "dictations-replacement-popover-light.png")
+                #expect(failure.attempts == 2)
+                #expect((failure.underlying as? WindowSnapshot.SnapshotError) == .attachedWindowClosed)
+                #expect(
+                    WindowSnapshot.describe(failure)
+                        == "dictations-replacement-popover-light.png: SnapshotError.attachedWindowClosed after 2 attempts"
+                )
+            }
+            #expect(captures == 1)
+            #expect(reshows == 1)
+        }
+
+        @Test func retryWithThePopoverStillOpenCaptures() async throws {
+            let (parent, _) = try windowWithPopover()
+            let image = try Self.image()
+            var captures = 0
+            let captured = try await WindowSnapshot.captureAppearance(
+                parent,
+                file: "dictations-replacement-popover-dark.png",
+                capture: { _ in
+                    captures += 1
+                    if captures == 1 { throw Self.internalError }
+                    return image
+                },
+                reshow: { _ in },
+                sleep: { _ in }
+            )
+            #expect(captures == 2)
+            #expect(captured.image.width == 1)
+        }
+
         @Test func failureLineNamesTheEntryAndTheError() {
             let failure = WindowSnapshot.CaptureFailure(
                 file: "library-shipping-loading-light.png",
