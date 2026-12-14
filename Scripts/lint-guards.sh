@@ -155,6 +155,18 @@ report noInstallTap "$(
         | xargs -0 grep -HnE 'install(Audio)?Tap\(' | sed 's|^\./||'
 )"
 
+# 15. Clock times follow the Mac (owner rule CLOCK TIMES): no hard-coded "HH:mm", "H:mm", "hh:mm" or "h:mm"
+#     pattern and no two-digit or 24-hour hour field in App or HaloUI sources; times use a `jmm` template
+#     (`LibraryFormat.clockTime`) or a locale-aware style. Durations are not clock times and are not matched.
+#     Dates follow the Mac's locale too: no `dateFormat = "<literal>"` and no `VerbatimFormatStyle` there (use a
+#     template, `Date.FormatStyle` or `LibraryFormat`).
+report clockTimes "$(
+    grep -rnE --include='*.swift' \
+        -e '"([^"]*[^A-Za-z"])?(HH|hh|H|h):mm' -e 'hour(:[[:space:]]*|\([[:space:]]*)\.twoDigits' -e '\.twentyFourHour' \
+        -e '\.dateFormat[[:space:]]*=[[:space:]]*"' -e 'VerbatimFormatStyle' \
+        App Packages/HaloUI/Sources
+)"
+
 # 14. No benchmark audio or Parquet in git, and the vendored leaderboard normalizer stays byte-identical to the
 #     SHA-256 values in its NOTICE.md (add-asr-benchmarks D3, D6).
 bench_vendor=Evals/asr-bench/vendor/open_asr_leaderboard

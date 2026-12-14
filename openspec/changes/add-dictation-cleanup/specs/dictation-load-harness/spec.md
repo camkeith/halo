@@ -13,6 +13,10 @@ A Debug-only launch argument `-HaloG0 <plan>` SHALL drive dictations from 16 kHz
 - **WHEN** the feed plays a 3 s fixture
 - **THEN** the controller transcribes, cleans and inserts it into the target window and the trial records the outcome and the end-of-speech-to-inserted milliseconds from the controller's settled signal
 
+#### Scenario: Halo is not frontmost
+- **WHEN** macOS refuses Halo's activation, or another window or app takes focus, so that at a trial's key press or key release Halo is not the frontmost app, the G0 Target window is not its key window, or its text view does not have focus
+- **THEN** the feed does not press or release the key for that trial, prints `g0 failed: target not frontmost: <reason>` and exits with a failure, and no trial's words reach any app
+
 ### Requirement: Paired interleaved conditions
 The runner SHALL run trials in interleaved pairs (idle then load, load then idle, alternating), at least 200 pairs per condition by default, with a pluggable load that can start, stop and report its background step durations. This change SHALL ship an idle condition and one CPU load.
 

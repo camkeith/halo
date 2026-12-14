@@ -227,6 +227,17 @@
             return paneWindow(5, models: state, down: installed ? 380 : 300)
         }
 
+        /// Models with Parakeet Ultra failing its check and the English fallback paused on a nearly full disk, each
+        /// row saying what happened with its repair buttons (QA MODELS-2).
+        static func modelsRepairWindow() -> NSWindow {
+            var input = modelsInput(boosting: boostingModel(phase: .missing))
+            input.freeBytes = 200_000_000
+            input.models[0].phase = .failed(ModelStoreFailure.integrity(.checksumMismatch(path: "model")).sentence)
+            input.models[1].phase = .partial(stagedBytes: 300_000_000)
+            input.models[1].checked = true
+            return paneWindow(5, models: ModelsSettingsViewState.make(input), down: 120)
+        }
+
         static func privacyBottomWindow() -> NSWindow { paneWindow(6, startsAtBottom: true) }
         static func aboutBottomWindow() -> NSWindow { paneWindow(8, startsAtBottom: true) }
 

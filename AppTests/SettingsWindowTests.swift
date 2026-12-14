@@ -23,6 +23,7 @@ import Testing
         var captures: [OnboardingModelTests.FakeCapture] = []
         var healthRefreshes = 0
         var downloads: [String] = []
+        var removals: [String] = []
         var browserURLs: [URL] = []
     }
 
@@ -58,6 +59,7 @@ import Testing
             showDiagnostics: {},
             downloadModels: {},
             downloadModel: { world.downloads.append($0) },
+            removeModels: { world.removals.append(contentsOf: $0) },
             downloadChoice: DownloadChoice(
                 progress: OnboardingProgress(defaults: UserDefaults(suiteName: "halo.settings.choice.\(UUID())")!),
                 memoryBytes: 16 * HardwareModelTiers.gibibyte),
@@ -259,6 +261,23 @@ import Testing
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 
+    /// The window is named for the selected pane, so VoiceOver, the Window menu and Mission Control can tell it apart.
+    @Test func theWindowIsNamedForTheSelectedPane() throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(window.title == "Dictation")
+        tabs.selectedTabViewItemIndex = 6
+        #expect(window.title == "Privacy")
+    }
+
+    /// An unselected tab under the pointer takes the hover fill; the selected tab keeps the system pill alone.
+    @Test func onlyAnUnselectedTabShowsTheHoverFill() {
+        #expect(SettingsTab.showsHoverFill(hovering: true, selected: false))
+        #expect(!SettingsTab.showsHoverFill(hovering: true, selected: true))
+        #expect(!SettingsTab.showsHoverFill(hovering: false, selected: false))
+    }
+
     /// Nine tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16).
     @Test func everyTabIsVisibleInTheToolbar() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
@@ -451,6 +470,23 @@ import Testing
             return try #require(matched, "Unexpected mounted state for \(name)")
         }
 
+        /// A checklist row is one checkbox named for the model, its role and its size (QA MODELS-9).
+        func checkbox(_ spec: ModelSpec, role: String, checked: Bool) async throws -> AXUIElement {
+            let name = ModelDownloadCopy.checkLabel(
+                name: spec.displayName, detail: "\(role) · \(ModelDownloadCopy.size(spec.totalBytes))")
+            let found = try await find(kAXCheckBoxRole, name)
+            try #require(found != nil, "Missing mounted checkbox: \(name)")
+            var matched: AXUIElement?
+            try await waitUntil {
+                guard let element = namedAXElement(in: windowAX, role: kAXCheckBoxRole, name: name),
+                    (axAttribute(element, kAXValueAttribute) as? NSNumber)?.boolValue == checked
+                else { return false }
+                matched = element
+                return true
+            }
+            return try #require(matched, "Unexpected mounted state for \(name)")
+        }
+
         let initial = ModelDownloadCopy.title(count: 1, bytes: speech.totalBytes)
         let edited = ModelDownloadCopy.title(count: 1, bytes: cleanup.totalBytes)
         _ = try await button(initial, enabled: true)
@@ -460,12 +496,12 @@ import Testing
         _ = try await button(initial, enabled: false)
         let notice = try await find(kAXStaticTextRole, ModelDownloadCopy.offlineLine)
         try #require(notice != nil)
-        let uncheck = try await button(speech.displayName, enabled: true, value: "Checked")
+        let uncheck = try await checkbox(speech, role: "Dictation", checked: true)
         try #require(AXUIElementPerformAction(uncheck, kAXPressAction as CFString) == .success)
-        _ = try await button(speech.displayName, enabled: true, value: "Not checked")
-        let check = try await button(cleanup.displayName, enabled: true, value: "Not checked")
+        _ = try await checkbox(speech, role: "Dictation", checked: false)
+        let check = try await checkbox(cleanup, role: "Cleanup", checked: false)
         try #require(AXUIElementPerformAction(check, kAXPressAction as CFString) == .success)
-        _ = try await button(cleanup.displayName, enabled: true, value: "Checked")
+        _ = try await checkbox(cleanup, role: "Cleanup", checked: true)
         _ = try await button(edited, enabled: false)
 
         network.setOffline(false)

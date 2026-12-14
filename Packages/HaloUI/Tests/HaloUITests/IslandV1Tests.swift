@@ -106,6 +106,59 @@ import Testing
         #expect(away.token == .quick)
     }
 
+    /// A dictation that ends while Hide Halo is on is not revived by Show Halo (review of #179).
+    @Test func showHaloAfterTheDictationEndedWhileHiddenReturnsToRest() {
+        for end: [IslandEvent] in [
+            [.cancel], [.ended], [.release(over150ms: true), .pasteDispatched(appName: "Notes")],
+            [.release(over150ms: false)],
+        ] {
+            var machine = listening()
+            _ = machine.handle(.hide)
+            for event in end {
+                let step = machine.handle(event)
+                #expect(step.capture == .hidden, "\(event) drew while hidden")
+                #expect(step.leading == 0)
+            }
+            #expect(machine.tracked == .rest, "\(end)")
+            let shown = machine.handle(.show)
+            #expect(shown.capture == .rest, "\(end)")
+            #expect(shown.leading == 0)
+        }
+    }
+
+    /// While hidden the kept capture follows the dictation, so Show Halo shows where it is now.
+    @Test func showHaloFollowsADictationThatMovedWhileHidden() {
+        var paused = listening()
+        _ = paused.handle(.hide)
+        _ = paused.handle(.pause)
+        #expect(paused.capture == .hidden)
+        #expect(paused.handle(.show).capture == .paused)
+
+        var started = IslandMachine()
+        _ = started.handle(.hide)
+        let hotkey = started.handle(.hotkey(modelCold: false, microphoneReady: true, appName: "Notes"))
+        #expect(hotkey.capture == .hidden)
+        #expect(started.tracked == .listening)
+        _ = started.handle(.tick(elapsed: 12))
+        let shown = started.handle(.show)
+        #expect(shown.capture == .listening)
+        #expect(shown.leading == 56)
+        #expect(started.elapsed == 12)
+
+        var holding = listening()
+        _ = holding.handle(.release(over150ms: false))
+        _ = holding.handle(.hide)
+        #expect(holding.tracked == .ready)
+        _ = holding.handle(.holdFinished)
+        #expect(holding.handle(.show).capture == .rest)
+
+        var refused = IslandMachine()
+        _ = refused.handle(.hide)
+        let noMicrophone = refused.handle(.hotkey(modelCold: false, microphoneReady: false, appName: nil))
+        #expect(noMicrophone.notice != nil)
+        #expect(refused.tracked == .rest)
+    }
+
     @Test func widthStaysWhileSpeakingExceptTheHourStep() {
         var machine = listening()
         let before = machine.handle(.levels)

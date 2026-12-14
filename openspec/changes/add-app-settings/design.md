@@ -13,7 +13,7 @@ The models design (`scratchpad/models/design.md`, section 3.2) describes the ful
 - A This Mac line: chip name, marketed memory (physical bytes rounded to the nearest gibibyte, labelled GB, as About This Mac does) and free disk in decimal GB (1 GB = 1,000,000,000 bytes).
 - Speech: Automatic or a pin. Parakeet Ultra (required), Parakeet TDT v2 (optional English fallback) and the Apple languages already installed.
 - Cleanup: S1-mini, required, with the sentence "Cleans up dictation once that step ships." There is no Rules-only switch, because cleanup does not run yet.
-- Each row: size, short revision, SHA-256 hallmark only when the install is verified (the same "on this Mac · SHA-256" text as the ledger), Verify Now, Download / Resume / Re-download, Show in Finder, Remove. Remove is disabled for Parakeet Ultra and S1-mini.
+- Each row: size, short revision, SHA-256 hallmark only when the install is verified (the same "on this Mac · SHA-256" text as the ledger), Verify Now, Download / Resume / Re-download, Show in Finder, Remove. Parakeet Ultra and S1-mini have no Remove or Discard button; their rows keep the sentence that says why Halo needs them. A Remove in Settings keeps that model out of the next launch's download resume until a Download asks for it again.
 - Storage totals the bytes on disk.
 - Fit in words: "Fits this Mac. It runs on this Mac's processors." for speech, the cleanup sentence above, or a disk sentence when free space is short.
 - One footer: "Downloads leave this Mac: huggingface.co." Gold is only the hallmark.
@@ -36,7 +36,7 @@ Settings, Help and Welcome open that text inside this build, so it states what t
 
 ### D6. Reset
 
-Run Setup Again clears onboarding completion, the saved step and skipped steps, then shows Welcome. Models and dictation settings stay. Reset Settings and Reset All Settings call `DictationSettings.resetDictation()` (language, key, microphone, speech pin). The login item registration is left alone. Delete Downloaded Models removes every registry install and its staging. The UI confirms each destructive action.
+Run Setup Again clears onboarding completion, the saved step and skipped steps, then shows Welcome. Models and dictation settings stay. Reset Settings (Privacy and Advanced share the name and the question) calls `DictationSettings.resetDictation()` (language, key, microphone, speech pin) and `LiveShortcuts.resetToDefaults()` (every recorded shortcut back to its default; Pause stays disabled for Halo's own registration), then refreshes every surface that shows a chord, the open Keyboard Shortcuts window included. The login item registration is left alone. Delete Downloaded Models removes every registry install and its staging. The UI confirms each destructive action.
 
 ### D7. Windows
 
