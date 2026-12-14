@@ -232,11 +232,13 @@ struct TimelineRowView: View {
 
     private var titleStack: some View {
         VStack(alignment: .leading, spacing: HaloTokens.Spacing.xxs) {
+            // A rail row wraps its title in full (owner: no truncation where space allows); other lists keep one line.
             Text(onSelection(title))
                 .haloTextStyle(titleStyle)
                 .foregroundStyle(RowInk(token: titleInk))
-                .lineLimit(excerptTitle ? 2 : 1)
+                .lineLimit(rail != nil ? nil : excerptTitle ? 2 : 1)
                 .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: rail != nil)
             switch caption {
             case .text(let text):
                 Text(text)

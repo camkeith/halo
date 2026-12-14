@@ -322,6 +322,18 @@ A library item of any kind SHALL join the rail by being in the window's snapshot
 - **WHEN** the snapshot holds a meeting item and its kind is visible on Home
 - **THEN** its row is placed on the rail in time order with a ring mark and no new view code
 
+### Requirement: Rail titles wrap in full
+
+A rail row's title SHALL wrap over as many lines as it needs and SHALL NOT be truncated; the time and the mark SHALL stay on the title's first line. Ledger rows drawn without a rail cell SHALL keep their existing line limits.
+
+#### Scenario: A long dictation on the rail
+- **WHEN** a dictation's title is longer than the title column on the rail
+- **THEN** the whole title is shown over several lines and the row grows to fit it
+
+#### Scenario: Dictations list keeps one line
+- **WHEN** the same dictation is shown in the Dictations list
+- **THEN** its title stays on one line, as before
+
 ### Requirement: Rail performance budget
 
 On 10,000 items, a cold rail build at the default page SHALL take under 12 ms at p95, and a rebuild with formatted rows already cached at a limit of 10,000 SHALL take under 16 ms at p95. The checks SHALL be an opt-in suite that runs only with `HALO_PERF_TESTS=1` and never in CI, and the same suite SHALL record the snapshot load time of 10,000 library rows.

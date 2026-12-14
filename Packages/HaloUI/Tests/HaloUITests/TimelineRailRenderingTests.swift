@@ -38,6 +38,25 @@ import Testing
         }
     }
 
+    /// A rail row wraps a long title in full instead of cutting it; a plain ledger row keeps one line.
+    @Test func railTitlesWrapInFull() throws {
+        try HaloFonts.registerBundledFonts()
+        let long =
+            "Lunch ran long, so the release review starts at one instead; move the pricing walkthrough "
+            + "to Thursday morning and ask Ana to send the updated deck to the whole team before then."
+        func row(_ title: String, rail: Bool) -> TimelineRowView {
+            let cell = RailCell(mark: .dot, linksAbove: false, linksBelow: false)
+            return TimelineRowView(
+                time: "12:30 PM", title: AttributedString(title), caption: nil, copied: false, label: title,
+                rail: rail ? cell : nil, reduceMotion: true)
+        }
+        let short = try render(row("Short", rail: true), scheme: .light).pixelsHigh
+        let wrapped = try render(row(long, rail: true), scheme: .light).pixelsHigh
+        let plain = try render(row(long, rail: false), scheme: .light).pixelsHigh
+        #expect(wrapped >= short + 2 * 30, "a 320 pt rail row should take at least three title lines")
+        #expect(plain == short)
+    }
+
     private func render(_ view: some View, scheme: ColorScheme) throws -> NSBitmapImageRep {
         let renderer = ImageRenderer(
             content: view.frame(width: 320).background(HaloTokens.Color.ground.color).environment(\.colorScheme, scheme)

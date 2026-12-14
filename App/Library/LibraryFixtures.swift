@@ -277,8 +277,10 @@
                 dictations: [
                     railDictation("gap-1", "Push the release review to after lunch.", day: 0, hour: 9, minute: 0),
                     railDictation(
-                        "gap-2", "Lunch ran long; the release review starts at one instead.", day: 0, hour: 12,
-                        minute: 30),
+                        "gap-2",
+                        "Lunch ran long, so the release review starts at one instead; move the pricing walkthrough to "
+                            + "Thursday morning and ask Ana to send the updated deck to the whole team before then.",
+                        day: 0, hour: 12, minute: 30),
                 ])
         }
 

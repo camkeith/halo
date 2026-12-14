@@ -174,6 +174,12 @@ The owner asked "should i put the toggle right of the title on the calendar page
 - **DESIGN.md:** "Meeting list: the day ledger on the time ribbon" gains the rail paragraph (column, marks by kind, links, gaps, pinned day, the now line ink-2 at rest with the rule through the gutter, Home's header above the Lens bar); "Motion" gains the rail bullet (arrival, draw-in on a visit, Reduce Motion); the Calendar header wording follows D12; a decisions log row dated 2026-12-07.
 - **Synthesis:** section 5.3's Timeline row reads "chronological rail, older above, opening on the now line (ink-2 at rest, gold-ink only while listening or recording)"; row 15 gains a note naming this change; row 16a's "Home's now divider" is marked as shipped by `improve-timeline` (the live row stays 16a).
 
+### D17. Wave 1 integration (2026-12-13)
+
+- **One x from the row itself.** Develop's ledger row now carries its 20 pt content inset inside the row (for its hover fill and one-click Open) with zero list insets. `RailNowRow` does the same, so the item rows and the now row draw the time gutter and the rail from one x both in the `List` and in an `ImageRenderer` test. Rationale: the alignment no longer depends on two different inset mechanisms agreeing.
+- **Rail titles wrap in full.** The owner's no-truncation rule (lead notes, 2026-12-07) names the Timeline. Rail rows lift the title's line limit; the Dictations list and search results keep theirs (D6's opt-in rail parameter). Rationale: the rail has the width and a reading of time should not hide words.
+- **Calendar Week and Month truncation is left to `add-calendar-views`.** The same rule names the calendar views, but `add-calendar-views` (w1-calendar, waiting on this change) replaces the Week columns with an hour grid and already lists the mid-word cuts as a defect to fix. Changing `CalendarView` here would collide with that rewrite. Rationale: one owner for the calendar body; this change keeps only the header (D12).
+
 ## Dependency pins
 
 None added. No package, tool or model version changes. Checked 2026-12-06: the change uses SwiftUI, AppKit and `Synchronization` (`Mutex`, macOS 15 and later) from the pinned Xcode 26.0.1 SDK (`.xcode-version`) and the existing `HaloUI` tokens; `Package.resolved` is unchanged.
