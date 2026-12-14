@@ -56,19 +56,19 @@ Conventions for every task:
 
 ## A7. Snapshots and design record (D15, D17)
 
-- [ ] A7.1 Register the D17 entries in `App/WindowSnapshot.swift` from `DictationsFixtures` with a synthetic envelope and timeline (no audio files), including the speed popover at rest and mid-drag (each also with Increase Contrast), the 3 s and 45 minute dictations, the player fixture with synthetic chapters and marks, and the engage, timeline-arrival, end-of-playback and 3× stills. Run `halo-slot.sh gui make -C <worktree> snapshots`, review every new PNG in light and dark against `Design/System/screens/light-07-window.png` and `dark-07-window.png`, and record the review (truncation, outlines, gold, band under the toolbar, sticky row, a readable contour at both 3 s and 45 minutes, chapter gaps) under design.md "Snapshot review". Verify: `make snapshots` exits 0 and every new entry has a light and a dark PNG in `build/snapshots/`.
+- [x] A7.1 Register the D17 entries in `App/WindowSnapshot.swift` from `DictationsFixtures` with a synthetic envelope and timeline (no audio files), including the speed popover at rest and mid-drag (each also with Increase Contrast), the 3 s and 45 minute dictations, the player fixture with synthetic chapters and marks, and the engage, timeline-arrival, end-of-playback and 3× stills. Run `halo-slot.sh gui make -C <worktree> snapshots`, review every new PNG in light and dark against `Design/System/screens/light-07-window.png` and `dark-07-window.png`, and record the review (truncation, outlines, gold, band under the toolbar, sticky row, a readable contour at both 3 s and 45 minutes, chapter gaps) under design.md "Snapshot review". Verify: `make snapshots` exits 0 and every new entry has a light and a dark PNG in `build/snapshots/`.
 - [x] A7.2 DESIGN.md: amend the two waveform lines, add the "Transcript player" subsection and the 2026-12-13 Decisions Log entry (D15). Verify: `grep -q 'Transcript player' DESIGN.md && grep -q '2026-12-13' DESIGN.md && make lint` passes.
 - [ ] A7.3 Commit section A7. Verify: as A2.4 for `App DESIGN.md openspec`.
 
 ## A8. Documentation
 
 - [x] A8.1 Update `README.md` and `CLAUDE.md` (Status entry for the player, the architecture rows for ASR and Storage, the logging list with `history timing` and the `wordTiming` signpost, UI review counts), `Packages/HaloCore/CLAUDE.md` (Playback types, contract fields), `Packages/HaloUI/CLAUDE.md` (Player views), `Packages/HaloML/CLAUDE.md` (timing pass). Verify: `make docs-check` passes.
-- [ ] A8.2 Commit section A8. Verify: as A2.4 for the docs.
+- [x] A8.2 Commit section A8. Verify: as A2.4 for the docs.
 
 ## A9. Acceptance
 
-- [ ] A9.1 Full gate: `make lint`, `make build`, `make smoke`, slot `make test`, `make docs-check` all pass. Verify: each exits 0 and the xcresult summary is `Passed`.
-- [ ] A9.2 First-time-user review (INTUITIVE, MAGIC): from the snapshots, a new user can play, pause, seek, change speed, click a word and come back with Jump to Playing without docs; record the five magic tests' findings under design.md "Review decisions". Verify: the record exists with one line per test.
+- [x] A9.1 Full gate: `make lint`, `make build`, `make smoke`, slot `make test`, `make docs-check` all pass. Verify: each exits 0 and the xcresult summary is `Passed`.
+- [x] A9.2 First-time-user review (INTUITIVE, MAGIC): from the snapshots, a new user can play, pause, seek, change speed, click a word and come back with Jump to Playing without docs; record the five magic tests' findings under design.md "Review decisions". Verify: the record exists with one line per test.
 - [x] A9.3 Opt-in real-model check of the finished pipeline (A1.4 measured the decode alone): with `TEST_RUNNER_HALO_MODEL_TESTS=1` in a slot, a `say` recording of about 60 s generated into `build/transcript-player/` at test time (never committed, deleted after) gets a timing pass under 1 s with Ultra and a timeline coverage of at least 0.9 against the batch text. Record the numbers under design.md "Records". Verify: the test passes and `git ls-files build | wc -l` prints 0 (no audio is tracked).
 - [ ] A9.4 Opt-in real-audio position check (lead-scheduled idle-Mac run): play the same recording at 1× and 3× and record the measured lead of the reported position over the heard audio (R2). Verify: the record exists; if the lead exceeds 80 ms, a fixed offset is added and the record repeats.
 - [ ] A9.5 Dictation during a timing pass (lead-scheduled idle-Mac run): start a dictation while a timing pass of a 10 minute recording runs and record its end-of-speech to inserted latency against the idle baseline (R3). Verify: the record exists and the latency is inside the dictation budget.
