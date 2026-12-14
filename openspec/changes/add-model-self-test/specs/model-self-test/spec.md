@@ -75,6 +75,10 @@ The speech sample SHALL be produced at run time by `SelfTestSpeechSample` with `
 - **WHEN** no system voice with an English language exists and the engine is ready
 - **THEN** the check passes with no time for this launch and begins no session, the row reads `ready` without a time, nothing is stored, and the log line `selfTest sample=unavailable` is written
 
+#### Scenario: The sample keeps failing
+- **WHEN** the engine is ready and the synthesizer times out or delivers no audio three times in a row
+- **THEN** the row is queued between the attempts (5 s, then 10 s), and after the third failure the check passes with no time for this launch, begins no session, stores nothing, and writes `selfTest sample=unavailable`, so Try it does not wait on it
+
 #### Scenario: Callback off the main thread
 - **WHEN** the synthesizer delivers its buffers, and a second end-of-stream buffer, on a background thread
 - **THEN** the sample is complete and the waiting call resumes exactly once
@@ -231,11 +235,15 @@ While S1-mini's latest check is failed, the app's `DictationCleaner` SHALL answe
 - **THEN** no cleanup request reaches the service and the dictation's cleanup reason is `modelNotReady`
 
 ### Requirement: Attention after onboarding
-After onboarding is complete, a failed check of a selected model SHALL raise the status item's "Halo Needs Attention" item.
+After onboarding is complete, a check of a selected model that ends in a stored failure SHALL show one in-app notice on the bar or the island (whichever Show Halo in picks) with a Settings action that opens Settings › Models; Halo SHALL NOT notify through a status menu row. The failed check SHALL also keep the status item's "Halo Needs Attention" item as the lasting state.
 
 #### Scenario: Ultra failed after an OS update
-- **WHEN** onboarding is complete and Ultra's re-run after an OS update failed
-- **THEN** `needsAttention` is true and the item opens Settings › Models
+- **WHEN** onboarding is complete and Ultra's re-run after an OS update failed with a transcript mismatch
+- **THEN** the bar or the island shows "Parakeet Ultra didn't pass its check on this Mac." with Settings, which opens Settings › Models, and `needsAttention` is true
+
+#### Scenario: A transient failure shows no notice
+- **WHEN** a check ends with `connection` or `loadTimedOut`
+- **THEN** no notice shows, and the next launch checks again
 
 ### Requirement: Settings keeps a failed model honestly
 When Parakeet Ultra's or S1-mini's check failed, its Settings › Models row SHALL say Halo keeps it so Check Again can try it, rather than that dictation needs it.
