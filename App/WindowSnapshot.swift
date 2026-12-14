@@ -283,6 +283,7 @@
             ("settings-privacy-personalization", { S.privacyBottomWindow() }),
             ("settings-models-boosting", { S.modelsBoostingWindow(installed: false) }),
             ("settings-models-boosting-installed", { S.modelsBoostingWindow(installed: true) }),
+            ("settings-models-repair", { S.modelsRepairWindow() }),
             ("settings-about-attribution", { S.aboutBottomWindow() }),
             ("dictations-replacements", { D.window(.replacements) }),
             ("dictations-changes", { D.window(.changes) }),
