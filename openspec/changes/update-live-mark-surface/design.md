@@ -1,32 +1,38 @@
 ## Context
 
-The live mark's Listening state fills the thick ribbon from the bottom with the capture's smoothed loudness (DESIGN.md "Live mark: the state is the animation"; `add-floating-bar`, "Listening fills from the bottom"). `HourglassMarkView` draws it: `goldWindow` holds the gold ribbon and is masked by `levelMask`, a plain `CALayer` rectangle whose height `setFill` sets from `FloatingBarReducer.fillFraction` (0 at -60 dBFS, 1 at 0 dBFS). `setFillFromLevel` runs in the view's `CADisplayLink` tick, which runs only while listening and not holding, and does not fire while the view is hidden or off a display. The same view draws the onboarding plate's 75 pt mark through `LiveMarkView` (`onboarding-live-mark`). The notch island draws its own meter in `MeterRibbon` (waist outward, upper lobe from the low band, lower lobe from the high band, through two `MeterFollower`s in `IslandHost.tickMeter`).
+The live mark's Listening state fills the thick ribbon from the bottom with the capture's smoothed loudness (DESIGN.md "Live mark: the state is the animation"; `add-floating-bar`, "Listening fills from the bottom"). `HourglassMarkView` draws it: `goldWindow` holds the gold ribbon and is masked by `levelMask`, a plain `CALayer` rectangle whose height `setFill` sets from `FloatingBarReducer.fillFraction` (0 at -60 dBFS, 1 at 0 dBFS). `setFillFromLevel` runs in the view's `CADisplayLink` tick, which runs only while listening and not holding, and does not fire while the view is hidden or off a display. The same view draws the onboarding plate's 75 pt mark through `LiveMarkView` (`onboarding-live-mark`). The notch's leading wing hosts the same `HourglassMarkView` through `NotchWingMark` and `HourglassMark` (`improve-notch-island` D11), over a 45 percent ghost, and pauses its link after 300 ms below the capture gate.
 
 The owner asked on 2026-12-13 for a liquid top edge. The lead's decision (common rules, "LIVE MARK WATER SURFACE") fixes the look and the constraints: amplitude follows the change in smoothed loudness; silence settles flat within about 300 ms; no idle wobble and no self-running loop; about 1 to 1.5 pt at bar size, scaled with the mark; one to two soft crests drifting slowly sideways; clipped by the ribbon so it narrows at the waist; crisp edge, same matte two-stop gold, no foam, highlight line, glow, shimmer or extra gradient; Reduce Motion flat as today; the existing `levelMask` becomes a shaped mask rebuilt in the existing display-link tick; bar and island; website parity in this change or the next. This design follows it and decides the numbers.
 
-Sequencing: implementation starts only after #71 (toasts) and #43 (onboarding shortcuts) merge, because both edit `HourglassMarkView.swift`. This branch adds only the proposal and DESIGN.md.
+Sequencing: this change waited for #71 (toasts and notch v2) and #43 (onboarding shortcuts), which both edited `HourglassMarkView.swift`. Both are merged.
+
+**Re-checked against develop on 2026-12-14.** What moved since the proposal:
+
+- Notch v2 removed `MeterRibbon`, `IslandHost.tickMeter` and the waist-outward two-band meter (owner decision O4). The notch now fills from the bottom with the bar's own view, so it needs no second surface (D9).
+- `HourglassMarkView` gained the notch's warmup draw-on (an animation on the mask's bounds), the rehearsal palette and `SilencePause`. D4 and D7 cover them.
+- The capture hub steps the smoothed level once per audio cycle, not continuously. A frame-to-frame difference sees those steps as bursts, so D1 measures the rate over a short window.
 
 ## Goals and non-goals
 
 Goals: a liquid edge that exists only while the voice changes; identical behaviour at every ribbon height; no new timer, no new idle work, no new color.
 
-Non-goals: changing the loudness mapping, the capture smoother, any other state's motion, the island's processing chamber, or the website in this change.
+Non-goals: changing the loudness mapping, the capture smoother, any other state's motion, or the website in this change.
 
 ## Decisions
 
 ### D1. Amplitude follows the rate of change of the fill
 
-One pure value type, `LiquidSurface` (HaloUI, `FloatingBar/LiquidSurface.swift`), holds `amplitude` (points), `phase` (radians) and the previous fill. Each display-link tick calls `step(fill:dt:maxAmplitude:reduceMotion:)`:
+One pure value type, `LiquidSurface` (HaloUI, `FloatingBar/LiquidSurface.swift`), holds the wave's height as a fraction of the maximum, the phase, a short follower of the fill and the last frame's time. Each display-link tick calls `step(fill:at:)`:
 
-- `fill` is `FloatingBarReducer.fillFraction(reading)` for the tick's smoothed dBFS sample, the value `setFillFromLevel` already computes. No second smoother (the capture's 15 ms attack and 120 ms release stay the only one).
-- `dt` is the time since the previous tick from the link's timestamps, clamped to 1/240 s ... 1/30 s, so a dropped frame or a 60 Hz Low Power Mode link changes nothing but the step size. The first tick of a session only records the fill (no rate).
-- Rate `r = |fill - previousFill| / dt`, in ribbon heights per second.
-- Excitation `e = clamp((r - 1.2) / (4.0 - 1.2), 0, 1)`. Below 1.2 per second (a dead zone) nothing moves, so room-noise flutter and a held vowel never wobble the edge; 4.0 per second or faster is full height.
-- Target `T = e * maxAmplitude`. Rising toward `T` uses a 30 ms time constant (`A += (T - A) * (1 - exp(-dt / 0.030))`); falling uses 60 ms (`A = T + (A - T) * exp(-dt / 0.060)`).
-- Drawn amplitude is `A` when `A >= maxAmplitude / 8`, otherwise 0, and `A` itself is set to 0 when both `A` and `T` are below that threshold. At the bar that threshold is 0.16 pt (0.3 px at 2x), so the edge is either visibly moving or exactly flat.
-- The drawn amplitude is then limited to `min(A, waterline, ribbonHeight - waterline)`, so an empty ribbon stays empty and a full one stays full.
+- `fill` is `FloatingBarReducer.fillFraction(reading)` for the tick's smoothed dBFS sample, the value `setFillFromLevel` already computes. The fill itself gets no second smoother (the capture's 15 ms attack and 120 ms release stay the only one).
+- `dt` is the time since the previous tick from the link's timestamps, clamped to 1/240 s ... 1/30 s, so a dropped frame or a 60 Hz Low Power Mode link changes nothing but the step size. The first tick after a reset only records the fill (no rate).
+- **Rate** `r` is how fast a 30 ms one-pole follower of the fill moves, in ribbon heights per second. The proposal compared one tick's fill with the next. Simulated with the hub's real cadence (one level per 512 or 1,024 frame audio cycle, sampled at 60 or 120 Hz), that version drew a wave for up to 24 percent of the time in plain room noise around -50 dBFS (3 dB standard deviation between cycles) and took up to 343 ms to settle, because a level step inside one frame reads as a burst. The follower makes the result the same at either cycle size and display rate, and its only output is the wave: it never delays the fill.
+- Excitation `e = clamp((r - 1.4) / (4.0 - 1.4), 0, 1)`. Below 1.4 per second (a dead zone) nothing moves, so room noise and a held vowel never wobble the edge; 4.0 per second or faster is full height.
+- The height rises toward `e` with a 30 ms time constant and falls with 45 ms, as exact exponentials of `dt`.
+- The edge is drawn flat while the height is below one eighth of the maximum, and the height is set to 0 when `e` is below it too. At the bar that threshold is 0.16 pt (0.3 px at 2x), so the edge is either visibly moving or exactly flat.
+- `amplitude(waterline:ribbonHeight:)` turns the fraction into points and limits it to `min(height, waterline, ribbonHeight - waterline)`, so an empty ribbon stays empty and a full one stays full.
 
-Settling: from full height with a zero target the amplitude falls below the threshold in `0.060 * ln 8`, about 125 ms. After speech stops, the capture's 120 ms release keeps the fill falling, so the excitation itself tails off; in a simulation of 5 Hz syllables between -15 and -35 dBFS followed by silence at -50 or -70 dBFS, at 120 Hz and 60 Hz, the edge was flat 135 to 170 ms after the voice stopped, and random plus or minus 2 dB per-frame flutter around -50 dBFS never drew a wave. The requirement bound is 300 ms; the constants leave margin for the lead's tuning (D11).
+Settling: after speech stops, the capture's 120 ms release keeps the fill falling, so the excitation tails off with it. The worst case over voices from 0 to -30 dBFS, silence from -50 to -100 dBFS, both cycle sizes and both display rates is 284 ms in simulation, inside the 300 ms bound, and `LiquidSurfaceTests` checks the whole grid. Room noise at -50 dBFS drew no wave in 20 s at either rate.
 
 Why the rate and not the level: the level already sets the height. A wave tied to the level would ripple through a steady loud vowel, which is the idle wobble the lead ruled out. The rate gives "speech laps, silence settles".
 
@@ -40,20 +46,21 @@ One sine, not a sum: it is the simplest shape that gives one to two soft crests;
 
 ### D3. Amplitude scales with the ribbon
 
-`maxAmplitude = 1.25 pt * ribbonHeight / 18`. That is 1.25 pt on the bar's 18 pt ribbon (2.5 px at 2x), within the lead's 1 to 1.5 pt, and 5.2 pt on the plate's 75 pt ribbon, the same 7 percent of the mark. Rate, time constants, crest count and drift speed are in ribbon units or seconds, so the motion is identical at every size, as `onboarding-live-mark` already requires for the other timings. The island uses 1.25 pt in its 18 pt meter box.
+`1.25 pt * ribbonHeight / 18`. That is 1.25 pt on the bar's 18 pt ribbon (2.5 px at 2x), within the lead's 1 to 1.5 pt, and 5.2 pt on the plate's 75 pt ribbon, the same 7 percent of the mark. Rates, time constants, crest count and drift speed are in ribbon units or seconds, so the motion is identical at every size, as `onboarding-live-mark` already requires for the other timings. The notch's wing mark is 18 pt, so it is the bar's.
 
 ### D4. The mask path
 
-`levelMask` becomes a `CAShapeLayer` (black fill, no stroke, `fillRule .nonZero`, actions disabled through the existing `CATransaction` block). Its bounds become the whole ribbon box, always; the waterline lives in the path. This avoids depending on a mask drawing outside its own bounds when a crest rises above the mean waterline. The view keeps the mean waterline as an internal `fillHeight` that `LiveMarkTests` reads in place of `levelMask.bounds.height`.
+`levelMask` becomes a `CAShapeLayer` (black fill, no stroke, actions disabled through the existing `CATransaction` block). Its bounds are the whole ribbon box, always, placed with the other layers in `layoutLayers`; the waterline lives in the path. This avoids depending on a mask drawing outside its own bounds when a crest rises above the mean waterline. The view exposes the mean waterline as `fillHeight`, which the tests read in place of `levelMask.bounds.height`.
 
-- Flat edge: the path is the rectangle from the bottom of the box to the waterline, padded 1 pt outside the box at the sides and bottom so antialiasing never shows a seam at the ribbon's edge.
-- Wavy edge: one closed polygon: bottom-left, up to the first surface sample, 33 surface samples at `x = W * i / 32` (`i = 0 ... 32`), down to bottom-right, close. With 21 samples per wavelength, a straight segment departs from the sine by at most about 1.1 percent of the amplitude (0.06 pt at the plate), so lines are enough; no curves.
-- Allocation: the 33 sample points live in a buffer owned by the view, allocated once and overwritten each tick. The only per-frame allocation is the one `CGMutablePath` assigned to `levelMask.path`, and only on frames where the drawn amplitude is above zero or the waterline changed. A flat, unchanged edge writes nothing to the layer.
-- Geometry is a pure static function `LiquidSurface.path(width:boxHeight:waterline:amplitude:phase:into:)` so tests check it without a view.
+- Flat edge: the path is the rectangle from the bottom of the box to the waterline, 1 pt past the box at the sides, the bottom and (when full) the top, so the ribbon alone clips the gold and antialiasing never shows a seam. An empty fill is an empty path.
+- Wavy edge: one closed polygon whose top is 33 surface samples at `x = W * i / 32`. With 21 samples per wavelength, a straight segment departs from the sine by at most about 1.1 percent of the amplitude (0.06 pt at the plate), so lines are enough; no curves.
+- Allocation: the points live in a buffer owned by the view, allocated once and overwritten each tick. The only per-frame allocation is the one path assigned to `levelMask.path`, and only on frames where the edge is a wave or the waterline changed. A flat, unchanged edge writes nothing to the layer.
+- Geometry is a pure static function, `LiquidSurface.path(side:waterline:amplitude:phase:samples:)`, so tests check it without a view.
+- Warming up animates the same mask. The draw-on moves from the mask's `bounds` to its `path`: from a 3 pt band at the waist to the whole box, with the same start, duration and fill mode. Both ends are rectangles, so the interpolation is the old one.
 
 ### D5. Reduce Motion
 
-With Reduce Motion on (the system setting or the model's flag), `step` returns a drawn amplitude of 0 and does not advance the phase. At the bar's 18 pt the bar shows its glyph stills as today. At other heights listening steps with the level, as today, with a flat edge.
+With Reduce Motion on (the system setting or the model's flag), the view never calls `step`, so the surface stays flat and its phase at 0. At the bar's 18 pt the bar shows its glyph stills as today. At other heights listening steps with the level, as today, with a flat edge.
 
 ### D6. Increase Contrast
 
@@ -61,49 +68,55 @@ The surface is a shape, not a color. Increase Contrast keeps the wave and uses w
 
 ### D7. Every still is flat
 
-The edge is flat in every frame the link does not drive: a new session's first frame, the 150 ms release hold (`holdingFill`), Writing, Ready, Paused, any state after the view leaves its window, Reduce Motion, and every snapshot. Entering any of them draws the flat rectangle at the same waterline and resets the amplitude and phase. The jump is at most `maxAmplitude` and lands on a frame where the state is already changing, so it reads as part of that change. A frozen mid-wave edge in Paused or in a snapshot would read as a rendering fault.
+The edge is flat in every frame the link does not drive: a new session's first frame, the 150 ms release hold (`holdingFill`), Writing, Ready, Paused, notices, warming up, any state after the view leaves its window, the notch's silence pause, Reduce Motion, and every snapshot. `stopLink()` and `setFill(_:)` both reset the surface and redraw the flat rectangle at the same waterline, so no state has its own rule. The jump is at most 1.25 pt at the bar and lands on a frame where the state is already changing, so it reads as part of that change. A frozen mid-wave edge in Paused or in a snapshot would read as a rendering fault.
+
+Two frames the link does drive also need care. A layout pass while listening redraws the fill without stepping the surface, so a resize never adds a step. And a meter that stops while the link still runs (`stop()` assigns the floor, and the view keeps the last fill) still steps the surface on the held fill, so a wave never freezes there.
+
+Rehearsal (the onboarding demo and practice) draws the same surface in graphite: it is the same motion in another palette, as `add-onboarding-shortcuts` D6 decided.
 
 ### D8. Energy
 
-No new timer, link or animation. The existing link still runs only while listening, and stops when hidden, off a display, holding or out of Listening. Per tick: one rate, two exponentials, and, only while the drawn amplitude is above zero, 33 sines and one path. The budget stays the DESIGN.md live-mark budget (at or below the measured `CALayer` baseline, about 1 to 2 percent CPU at 120 Hz); task 4.3 measures it against the pre-change build.
+No new timer, link or animation. The existing link still runs only while listening, and stops when hidden, off a display, holding or out of Listening. Per tick: two exponentials, and, only while the edge is a wave, 33 sines and one path. The budget stays the DESIGN.md live-mark budget (about 1 to 2 percent CPU at 120 Hz) and the notch's 2 percent of a core while voiced. Task 4.3 records the app's own cost per frame; the whole-process figure while dictating needs an idle Mac.
 
-### D9. The notch island
+### D9. The notch has one surface, on top
 
-The island keeps its own renderer and its design (waist outward; upper lobe from the low band, lower lobe from the high band). Each lobe gets its own `LiquidSurface`, stepped in `IslandHost.tickMeter` with that lobe's follower value and the frame's `dt`. The leading edge of each lobe (the upper lobe's top edge, the lower lobe's bottom edge) is the wave; the clip in `MeterRibbon.drawLobe` becomes the same polygon, measured from the waist, with the amplitude limited by the lobe's reach and the span left. `MeterRibbon.image` gains the two surfaces as parameters (defaulting flat), so the island fixtures and the live-mark family snapshot still render flat.
+**Lead decision (2026-12-14): only the upper lobe gets the liquid edge; the lower lobe keeps a flat edge.**
 
-Redraw: the island already redraws only while input is above the gate, and a follower change below 0.5 percent is skipped. It now also redraws while either drawn amplitude is above zero. Before the meter stops redrawing on silence (300 ms below the gate), it draws one frame with both edges flat; because the amplitude settles within about 170 ms of the levels settling, that frame is usually identical and costs one image. Reduce Motion keeps the island meter live and flat. Low Power Mode's 60 Hz cap only changes `dt`.
+The question came from the v1 island, whose meter grew from the waist in both directions, so its lower lobe had a leading edge pointing down. A wave there would be a liquid surface hanging upside down. Notch v2 removed that renderer before this change was implemented: the notch draws the bar's `HourglassMarkView`, whose fill has one edge, its top, and rises through the lower lobe into the upper one.
 
-Open question for the lead: a downward-growing lower lobe with a wavy leading edge is a liquid analogy only loosely. The alternative is a wave on the upper lobe only. This design applies it to both so the two lobes stay one family; the lead's motion review (task 5.2) decides.
+So the decision holds as follows, on the bar, the plate and the notch alike:
+
+- The one liquid edge is the fill's upper edge. No downward-facing edge exists, and none may be added: the bottom of the fill is the ribbon's own outline.
+- The edge stays liquid while quiet speech keeps it below the waist. Read literally against the new renderer, "the lower lobe keeps a flat edge" would switch the wave off and on as the same surface crosses the waist, would make the notch differ from the bar (against NOTCH PARITY), and would leave quiet speech with the ruler line the owner asked to replace. The owner's rule also asks for a wave that "narrows at the waist", which needs it on both sides.
+- Ready, the state that fills exactly the lower lobe, is a still and has a flat edge.
+
+Before the notch pauses its link (300 ms below the gate) the view draws one flat frame and resets the surface, and waking starts from a flat edge. The surface has normally settled by then, so that frame is identical and writes nothing. Reduce Motion in the notch shows the bar's glyph stills, which are flat.
 
 ### D10. Website parity is the next change
 
-The website's live-mark demo (`Design/Brand/Glyphs/halo-live.json`, a React island animated by Motion with a scripted level) is a different stack with its own checks (`make site-check`, the 110 KB JavaScript budget, the CSP hash file) and a lead-only deploy. Mixing it into this change would put a native motion review and a website review into one pull request. Parity is the named follow-up `update-website-live-mark-surface`, proposed right after this change merges. To keep the two from drifting, this change adds the surface constants to `Design/System/tokens.json` under `motion.live.surface` (`maxAmplitudeRatio` 1.25 / 18, `deadRate` 1.2, `fullRate` 4.0, `attackMs` 30, `decayMs` 60, `flatRatio` 0.125, `cycles` 1.5, `driftWidthsPerSecond` 0.3), generated by `make design` into `HaloTokens.Motion` and `tokens.css`, and `LiquidSurface` reads them. The website requirement ("a gold level rising from the bottom while Listening") stays true until then and is not modified here.
+The website's live-mark demo (`Design/Brand/Glyphs/halo-live.json`, a React island animated by Motion with a scripted level) is a different stack with its own checks (`make site-check`, the 110 KB JavaScript budget, the CSP hash file) and a lead-only deploy. Mixing it into this change would put a native motion review and a website review into one pull request. Parity is the named follow-up `update-website-live-mark-surface`, proposed on this branch. To keep the two from drifting, this change adds the surface constants to `Design/System/tokens.json` under `motion.live.surface` (`maxAmplitude` 1.25 pt at 18 pt, `rateWindowMs` 30, `deadRate` 1.4, `fullRate` 4.0, `attackMs` 30, `decayMs` 45, `flatRatio` 0.125, `cycles` 1.5, `driftWidthsPerSecond` 0.3), generated by `make design` into `HaloTokens.LiveSurface` and `tokens.css` (`--live-surface-*`), and `LiquidSurface` reads them. The website requirement ("a gold level rising from the bottom while Listening") stays true until then and is not modified here.
 
 ### D11. Tuning bounds
 
-The constants are the starting point. The lead may tune them after the motion review within these bounds without a new proposal: bar maximum 1.0 to 1.5 pt; flat within 300 ms of the level settling; crests one to two; drift no faster than 0.5 box widths per second; no wave on a steady level. Any value outside them is a spec change.
+The constants were tuned once, against the simulation and the rendered frame sequences (task 5.2). The lead may tune them again within these bounds without a new proposal: bar maximum 1.0 to 1.5 pt; flat within 300 ms of the level settling; crests one to two; drift no faster than 0.5 box widths per second; no wave on a steady level. Any value outside them is a spec change.
 
 ## Tests
 
-- Pure Swift Testing suite `LiquidSurfaceTests` in `HaloUITests`, no view and no display link:
-  - a constant fill for 2 s at 120 Hz and 60 Hz draws amplitude 0 and never advances the phase;
-  - a step from fill 0.3 to 0.6 draws an amplitude above zero on the next tick and never above `maxAmplitude`;
-  - a synthetic one-pole fall (120 ms) from -20 dBFS toward -50 dBFS and toward -70 dBFS draws 0 within 300 ms, at 120 Hz and at 60 Hz;
-  - random flutter of plus or minus 2 dB around -50 dBFS (fixed seed) draws 0 on every tick;
-  - Reduce Motion draws 0 and keeps the phase for any input;
-  - `dt` outside 1/240 ... 1/30 s is clamped;
-  - the drawn amplitude is 0 at waterline 0 and at waterline equal to the ribbon height;
-  - `maxAmplitude` is 1.25 pt at 18 pt and 1.25 * 75 / 18 pt at 75 pt.
-- Path geometry: a flat path's bounding box is the padded rectangle up to the waterline; a wavy path has 33 surface samples, all within `amplitude` of the waterline, at least one within 1 percent of `waterline + amplitude` for phase 0, and x from 0 to W; the island lobe polygon mirrors for the lower lobe.
-- `LiveMarkTests`: existing assertions read `fillHeight` instead of `levelMask.bounds.height`; new cases: the mask's bounds are the whole box at every height; after hold, Paused, Writing and Ready the mask path is the flat rectangle; no animation keys on the mask.
-- Snapshots: no new entry. `make snapshots` must render `floating-bar-listening`, the onboarding listening entries, the live-mark family and the island entries flat, identical to their pre-change PNGs.
-- Motion: the lead records a short screen recording of the bar, the plate and the island while speaking, pausing mid-word and going silent, in light and dark, and reviews it (task 5.2). No automated test judges the look.
+- `LiquidSurfaceTests` (pure, no view and no display link). A `Feed` drives the surface the way the app does: one raw level per audio cycle, the capture's one-pole smoother, one `step` per display frame.
+  - a constant fill for 2 s at 120 Hz and 60 Hz stays flat and never advances the phase;
+  - a jump from 0.3 to 0.6 draws a wave on the next tick, never above the maximum; 4 Hz syllables lap for more than half the frames at both rates;
+  - every voice (0 to -30 dBFS) to every silence (-50 to -100 dBFS), at both rates and both cycle sizes, is flat within 300 ms;
+  - 20 s of room noise around -50 dBFS (3 dB standard deviation, fixed seed) never draws a wave;
+  - a frame time outside 1/240 ... 1/30 s is clamped; the wave is 0 on an empty and a full ribbon; it scales by 75/18 at the plate on every frame.
+- Path geometry: the flat path is the rectangle up to the waterline, an empty fill is empty, and the wavy path has 33 surface samples within the amplitude of the waterline with two crests at phase 0 that drift rightward.
+- `LiquidSurfaceMarkTests` (the view): the mask covers the whole box at 18, 24 and 75 pt; the release hold, Writing, Ready, Paused, a notice, hiding, Reduce Motion, a new session, a stopped meter and the notch's silence pause are all flat; a settled edge writes no path; the warmup draws on from the waist.
+- `LiveMarkTests` and `FloatingBarTests` read `fillHeight` instead of the mask's bounds.
+- Snapshots: no new entry. The listening entries hold a constant level, so they render flat.
+- Motion: frame sequences rendered from the real view at fixed time steps (task 5.2). No automated test judges the look.
 
 ## Risks
 
-- **It looks like a gimmick.** A visible wave on a calm mark can read as decoration, against DESIGN.md's "Motion explains state and never decorates". Mitigation: amplitude exists only while the level changes, is small, and settles fast; the lead's recording review gates the merge, and D11 bounds let the lead turn it down without a new proposal.
+- **It looks like a gimmick.** A visible wave on a calm mark can read as decoration, against DESIGN.md's "Motion explains state and never decorates". Mitigation: amplitude exists only while the level changes, is small, and settles fast; the rendered sequences were reviewed (task 5.2), and D11 bounds let the lead turn it down without a new proposal.
 - **Shape-layer mask cost at 120 Hz.** A path change re-rasterises the mask. The mask is at most 75 pt square and changes only while the voice moves; task 4.3 measures it, and if it exceeds the budget the fallback is to rebuild the path at most every other tick while keeping the link rate.
-- **Conflicts with #71 and #43.** Both edit `HourglassMarkView.swift`. Implementation starts after both merge, on a fresh branch from `develop`.
-- **Archive order.** The deltas modify requirements in `add-floating-bar`, `onboarding-live-mark` and `add-notch-island`, which are not archived yet. This change archives after them.
-- **Island lower-lobe analogy.** D9's open question.
+- **Archive order.** The deltas modify requirements in `add-floating-bar`, `onboarding-live-mark`, `add-notch-island` and `improve-notch-island`, which are not archived yet. This change archives after them.
 - **Website drift until the follow-up lands.** The site shows a flat edge for one change; the shared tokens keep the numbers in one place.
