@@ -205,6 +205,14 @@ import Testing
         #expect(FloatingBarNotice.teachHaloFailed.message == "Couldn't add that word to your dictionary.")
         #expect(FloatingBarNotice.teachHaloLocked.status == .attention)
         #expect(FloatingBarNotice.teachHaloFailed.status == .problem)
+        // QA RES-2: a dictation whose words could not be written says so, and how to get them.
+        #expect(
+            FloatingBarNotice.notSaved(outOfSpace: true).message == "Your Mac is out of space. Not saved to Dictations."
+        )
+        #expect(FloatingBarNotice.notSaved(outOfSpace: false).message == "Couldn't save to Dictations.")
+        #expect(FloatingBarNotice.notSaved(outOfSpace: true).detail == "Use Paste Last Transcript.")
+        #expect(FloatingBarNotice.notSaved(outOfSpace: true).status == .problem)
+        #expect(FloatingBarNotice.notSaved(outOfSpace: true).actionTitle == nil)
         for notice in [FloatingBarNotice.teachHaloKnown(term: "Siobhan"), .teachHaloLocked, .teachHaloFailed] {
             #expect(notice.actionTitle == nil)
             #expect(notice.cancelTitle == nil)
