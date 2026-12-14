@@ -33,8 +33,10 @@ FORBIDDEN = {
 AUDIO_INPUT = "com.apple.security.device.audio-input"
 PAYLOAD_MANIFEST = Path(__file__).with_name("release_export_payload.txt")
 ROOT = Path(__file__).resolve().parents[1]
+THIRD_PARTY_NOTICES = "Contents/Resources/ThirdPartyNotices.txt"
 BUNDLED_NOTICES = {
     "Contents/Resources/Sparkle-LICENSE.txt": "docs/third-party/Sparkle-LICENSE.txt",
+    THIRD_PARTY_NOTICES: "App/Resources/Legal/ThirdPartyNotices.txt",
     **{f"Contents/Resources/HaloUI_HaloUI.bundle/Contents/Resources/Fonts/{name}":
        f"Packages/HaloUI/Sources/HaloUI/Resources/Fonts/{name}"
        for name in ("OFL-Archivo.txt", "OFL-MartianMono.txt")},
@@ -142,9 +144,13 @@ def check_halo_signatures(app, team, tool):
                         is_app=not location, is_sparkle=False)
 
 
-def check_local_release(app, team, *, inspect=inspect_lane, tool=tool_output):
-    """Check a Developer ID signed ad hoc Release build (`make release-local`, design D10): no Sparkle, no feed."""
+def check_local_release(app, team, notices, *, inspect=inspect_lane, tool=tool_output):
+    """Check a Developer ID signed ad hoc Release build (`make release-local`, design D10): no Sparkle, no feed, and
+    the same third-party notices inside the app as the image carries beside it."""
     check_team(team)
+    bundled = app / THIRD_PARTY_NOTICES
+    if bundled.is_symlink() or not bundled.is_file() or bundled.read_bytes() != notices.read_bytes():
+        raise ValueError("Release layout: the app's third-party notices are missing or differ from the image's")
     layout = inspect(app)
     problems = lane_problems("Release", *layout)
     if problems:

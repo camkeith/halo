@@ -31,7 +31,7 @@ ASTRO = ASTRO_TELEMETRY_DISABLED=1 SITE_URL=$(SITE_URL) node_modules/.bin/astro
 	release-fixtures release-fixtures-ci release-lane-archive release-preflight release-offline \
 	release-stage-pins release-app-notary release-dmg release-verify release-acceptance release-verify-approval \
 	release-promote release-feed-draft release-plan release-lane-evidence release-lane-build \
-	release-notices release-dmg-rehearsal \
+	notices notices-check release-notices release-dmg-rehearsal \
 	release-archive release-export release-local
 
 bootstrap:
@@ -122,7 +122,9 @@ release-preflight release-offline:
 
 # Credential-free rehearsals (never promotable): a third-party notices draft from Package.resolved and the
 # bundled sources for counsel, and an unsigned UDZO image of RELEASE_APP read back mounted into REHEARSAL_DIR.
-release-notices release-dmg-rehearsal:
+# notices writes the copy every build bundles (App/Resources/Legal/ThirdPartyNotices.txt, About opens it) and
+# notices-check compares it with the locked sources. Both read the package checkouts that a build resolved.
+notices notices-check release-notices release-dmg-rehearsal:
 	$(PYTHON) -I -B Scripts/release_rehearsal.py $@
 
 # Owner-authorized packaging of a signed export only. No publication.
@@ -361,6 +363,7 @@ lint:
 	Scripts/lint-guards.sh || status=1; \
 	$(PYTHON) -I Scripts/release_storage_lint.py || status=1; \
 	$(PYTHON) -I Scripts/catalog-lint.py App/Resources/ModelCatalog.json || status=1; \
+	$(PYTHON) -I -B Scripts/release_rehearsal.py notices-lint || status=1; \
 	exit $$status
 
 format:

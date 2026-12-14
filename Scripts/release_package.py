@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,6 +40,7 @@ SHA256 = r"[0-9a-f]{64}"
 JOB_ID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 ROOT = Path(__file__).resolve().parent.parent
 LEGAL_PATHS = ("privacy.md", "terms.md")
+DETACH_WAIT = 5  # seconds before a held volume is ejected by force
 
 
 def sha256(path):
@@ -367,6 +369,17 @@ class PackageRelease:
         if not re.search(r"^Timestamp=\S", display, re.MULTILINE):
             raise ValueError("DMG signature is missing a secure timestamp")
 
+    def detach(self, mount):
+        """Gatekeeper or Spotlight may still hold a fresh volume: wait once, then eject it by force."""
+        try:
+            self.run(HDIUTIL, "detach", mount)
+        except ValueError:
+            time.sleep(DETACH_WAIT)
+            try:
+                self.run(HDIUTIL, "detach", "-force", mount)
+            except ValueError as error:
+                raise ValueError(f"{error}; eject the volume at {mount} by hand") from error
+
     def readback(self, image, app_sha256, notices_sha256, *, canonical_legal=None):
         scratch = Path(tempfile.gettempdir()).resolve()
         if scratch == self.directory or self.directory in scratch.parents:
@@ -374,9 +387,10 @@ class PackageRelease:
         self.check_signed_dmg(image)
         self.run(XCRUN, "stapler", "validate", image)
         self.run(HDIUTIL, "verify", image)
-        with tempfile.TemporaryDirectory(prefix="halo-release-mount-", dir=scratch) as temporary:
-            mount = Path(temporary) / "mount"
-            mount.mkdir()
+        temporary = Path(tempfile.mkdtemp(prefix="halo-release-mount-", dir=scratch))
+        mount = temporary / "mount"
+        mount.mkdir()
+        try:
             self.run(HDIUTIL, "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image)
             try:
                 expected = {"Halo.app", "Applications", NOTICES}
@@ -395,7 +409,11 @@ class PackageRelease:
                 if canonical_legal is not None:
                     return mounted_legal_hashes(app, canonical_legal)
             finally:
-                self.run(HDIUTIL, "detach", mount)
+                self.detach(mount)
+        finally:
+            # Never clean up inside a volume that is still mounted: that fails and hides the real error.
+            if not os.path.ismount(mount):
+                shutil.rmtree(temporary)
 
     def package_dmg(self):
         if not self.profile or not self.identity or self.identity == "-":
@@ -502,7 +520,7 @@ def local_release(directory, team, profile, identity, *, tool=tool_output, check
     its output. Run again in the same directory, it resumes after an accepted submission instead of repeating it.
     """
     release = PackageRelease(directory, team, feed_url=None, public_key=None, profile=profile, identity=identity,
-                             tool=tool, check_app=lambda app, expected, **_: check_app(app, expected))
+                             tool=tool, check_app=lambda app, expected, **_: check_app(app, expected, release.notices))
     version = read_object(release.app / "Contents/Info.plist", plistlib.loads)[0].get("CFBundleShortVersionString")
     if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Halo.app has no MAJOR.MINOR.PATCH version")

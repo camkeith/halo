@@ -755,7 +755,10 @@ struct AboutHost: View {
             openIssues: { sources.openBrowser(Self.issues) },
             openLicense: { sources.openBrowser(Self.license) },
             openLicensing: { sources.openBrowser(Self.licensing) },
-            openSparkleNotice: AboutPaneBuilder.sparkleNoticeAction { notice in
+            openThirdPartyNotices: AboutPaneBuilder.noticeAction("ThirdPartyNotices") { notices in
+                LegalWindowController.shared.showThirdPartyNotices(notices)
+            },
+            openSparkleNotice: AboutPaneBuilder.noticeAction("Sparkle-LICENSE") { notice in
                 LegalWindowController.shared.showSparkleNotice(notice)
             })
     }

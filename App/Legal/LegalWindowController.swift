@@ -23,6 +23,7 @@ final class LegalWindowController {
 
     private var windows: [Document: NSWindow] = [:]
     private var sparkleNoticeWindow: NSWindow?
+    private var thirdPartyNoticesWindow: NSWindow?
 
     func show(_ document: Document) {
         let window = windows[document] ?? make(document)
@@ -36,6 +37,20 @@ final class LegalWindowController {
         sparkleNoticeWindow = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+    }
+
+    func showThirdPartyNotices(_ notices: String) {
+        let window = thirdPartyNoticesWindow ?? Self.makeThirdPartyNoticesWindow(notices)
+        thirdPartyNoticesWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    static func makeThirdPartyNoticesWindow(_ notices: String) -> NSWindow {
+        window(
+            title: AboutSettingsView.thirdPartyNoticesTitle,
+            content: PlainTextView(text: notices, label: AboutSettingsView.thirdPartyNoticesTitle)
+                .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all))
     }
 
     static func makeSparkleNoticeWindow(_ notice: String) -> NSWindow {
@@ -109,6 +124,31 @@ final class LegalWindowController {
         window.center()
         return window
     }
+}
+
+/// Long read-only text. The license texts run to thousands of lines, more than one SwiftUI `Text` can draw; a text view
+/// lays out only what is on screen.
+private struct PlainTextView: NSViewRepresentable {
+    let text: String
+    let label: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        if let view = scroll.documentView as? NSTextView {
+            view.isRichText = false
+            view.isEditable = false
+            view.drawsBackground = false
+            view.font = .systemFont(ofSize: HaloTokens.Typography.body.size)
+            view.textColor = HaloTokens.Color.ink.nsColor
+            view.textContainerInset = NSSize(width: HaloTokens.Spacing.xl2, height: HaloTokens.Spacing.xl2)
+            view.setAccessibilityLabel(label)
+            view.string = text
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {}
 }
 
 enum LegalBundle {

@@ -1479,6 +1479,8 @@ class ExportTests(unittest.TestCase):
             write(f"{fonts}/{notice}", source.read_bytes())
         speech_license = "Contents/XPCServices/HaloSpeech.xpc/Contents/Resources/LICENSE"
         write(speech_license, (ROOT / "Packages/HaloML/Vendor/LlamaCPU/LICENSE").read_bytes())
+        write("Contents/Resources/ThirdPartyNotices.txt",
+              (ROOT / "App/Resources/Legal/ThirdPartyNotices.txt").read_bytes())
         sparkle_license = "Contents/Resources/Sparkle-LICENSE.txt"
         sparkle_source = ROOT / "docs/third-party/Sparkle-LICENSE.txt"
         write(sparkle_license, sparkle_source.read_bytes())
@@ -1586,10 +1588,33 @@ class ExportTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("failed to satisfy specified code requirement", result.stderr)
 
+    def local_release_app(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        notices = Path(temporary.name) / "ThirdPartyNotices.txt"
+        notices.write_bytes(b"licenses")
+        app = Path(temporary.name) / "Halo.app"
+        (app / "Contents/Resources").mkdir(parents=True)
+        shutil.copyfile(notices, app / "Contents/Resources/ThirdPartyNotices.txt")
+        return app, notices
+
+    def test_local_release_check_requires_the_notices_inside_the_app(self):
+        from release_export import check_local_release
+
+        for change in ("missing", "stale"):
+            app, notices = self.local_release_app()
+            bundled = app / "Contents/Resources/ThirdPartyNotices.txt"
+            if change == "missing":
+                bundled.unlink()
+            else:
+                bundled.write_bytes(b"other licenses")
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "third-party notices are missing or differ"):
+                check_local_release(app, self.TEAM, notices, inspect=lambda _: self.fail("layout ran first"))
+
     def test_local_release_check_accepts_only_the_signed_release_lane(self):
         from release_export import check_local_release
 
-        app = Path("/fixture/Halo.app")
+        app, notices = self.local_release_app()
         calls = []
 
         def tool(executable, *args):
@@ -1601,7 +1626,7 @@ class ExportTests(unittest.TestCase):
             return f"TeamIdentifier={self.TEAM}\nCodeDirectory v=20500 flags=0x10000(runtime)\nTimestamp=fixture\n"
 
         def check(layout):
-            check_local_release(app, self.TEAM, inspect=lambda _: layout, tool=tool)
+            check_local_release(app, self.TEAM, notices, inspect=lambda _: layout, tool=tool)
 
         check(LanePolicyTests().fixture("Release"))
         self.assertEqual([call[-1].name for call in calls if "-R" in call], ["Halo.app", "HaloSpeech.xpc", "HaloLLM.xpc"])
@@ -2040,7 +2065,7 @@ class PackageTests(unittest.TestCase):
         from release_package import local_release
 
         return local_release(path, "ABCDE12345", "fixture-profile", "fixture-identity", tool=release.tool,
-                             check_app=lambda app, team: release.check_app(app, team))
+                             check_app=lambda app, team, notices: release.check_app(app, team))
 
     def test_local_release_packages_the_release_lane_and_resumes_without_resubmitting_the_app(self):
         for failure, submissions in ((None, [".zip", ".dmg"]), (("rejected", self.DMG_ID), [".zip", ".dmg", ".dmg"])):
@@ -2290,6 +2315,52 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(release.dmg.stat().st_ino, inode)
         self.assertFalse(release.dmg_receipt.exists())
         self.assertFalse(any(call[1:2] == ("notarytool",) for call in calls))
+
+    def hold_the_mounted_volume(self, release):
+        """Keep a file open on each volume the release mounts, as Gatekeeper or Spotlight can."""
+        tool = release.tool
+        mounts = []
+
+        def holding(*args):
+            output = tool(*args)
+            if args[:2] == ("/usr/bin/hdiutil", "attach"):
+                mounts.append(args[args.index("-mountpoint") + 1])
+                held = (mounts[-1] / "ThirdPartyNotices.txt").open("rb")
+                self.addCleanup(held.close)
+            return output
+
+        release.tool = holding
+        return mounts
+
+    def test_native_readback_ejects_a_volume_that_is_still_in_use(self):
+        release, _, calls = self.fixture(native_image=True)
+        release.notarize_app()
+        mounts = self.hold_the_mounted_volume(release)
+        with patch("release_package.DETACH_WAIT", 0):
+            release.package_dmg()
+        self.assertEqual([call[2:] for call in calls if call[:2] == ("/usr/bin/hdiutil", "detach")],
+                         [(mounts[0],), ("-force", mounts[0])])
+        self.assertFalse(mounts[0].parent.exists())
+        self.assertTrue(release.dmg_receipt.is_file())
+
+    def test_native_readback_names_a_volume_it_cannot_eject(self):
+        release, _, _ = self.fixture(native_image=True)
+        release.notarize_app()
+        mounts = self.hold_the_mounted_volume(release)
+        tool = release.tool
+
+        def stuck(*args):
+            if args[:2] == ("/usr/bin/hdiutil", "detach"):
+                raise subprocess.CalledProcessError(16, args)
+            return tool(*args)
+
+        release.tool = stuck
+        with patch("release_package.DETACH_WAIT", 0), \
+                self.assertRaisesRegex(ValueError, "hdiutil detach failed; eject the volume at .*/mount by hand"):
+            release.package_dmg()
+        self.assertTrue(os.path.ismount(mounts[0]))
+        subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", mounts[0]], check=True)
+        shutil.rmtree(mounts[0].parent)
 
     def test_native_readback_rejects_bytes_changed_in_the_image_stage(self):
         release, _, calls = self.fixture("changed image stage", native_image=True)

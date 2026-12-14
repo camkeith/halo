@@ -41,9 +41,11 @@ mkdir -p "$(dirname "$OUT")"
 mkdir -m 700 "$OUT" # packaging requires a private directory
 OUT=$(cd "$OUT" && pwd -P)
 APP=$OUT/Halo.app
-# Before signing, so a missing license stops the run early. The image carries these notices beside the app.
+# Before signing, so a missing license stops the run early. The app carries these notices and so does the image.
 NOTICES_LANE=Release NOTICES_OUT=$OUT/ThirdPartyNotices.txt \
     /usr/bin/python3 -I -B "$ROOT/Scripts/release_rehearsal.py" release-notices
+cmp -s "$OUT/ThirdPartyNotices.txt" "$SOURCE_APP/Contents/Resources/ThirdPartyNotices.txt" ||
+    die "Halo.app's third-party notices are missing or stale; run make notices, commit the file and build again"
 step "staging Halo $VERSION ($BUILD) in $OUT"
 /usr/bin/ditto "$SOURCE_APP" "$APP"
 # Extended attributes (Finder info, quarantine) break the signature seal.

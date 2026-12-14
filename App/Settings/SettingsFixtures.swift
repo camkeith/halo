@@ -51,7 +51,7 @@
             let privacy = PrivacySettingsView(
                 state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
-            var aboutActions = AboutSettingsActions()
+            var aboutActions = AboutSettingsActions(openThirdPartyNotices: {})
             if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
             let about = AboutSettingsView(
                 state: aboutState, actions: aboutActions, acknowledgementsRequest: acknowledgementsRequest)

@@ -76,7 +76,7 @@ Components from other projects keep their own licenses. Models are downloaded on
 
 The website's lock file pins 477 packages in all, by license: MIT 398, Apache-2.0 17, ISC 14, MPL-2.0 12, LGPL-3.0-or-later 10, BSD-2-Clause 9, BSD-3-Clause 7, Apache-2.0 AND LGPL-3.0-or-later 3, BlueOak-1.0.0 3, CC0-1.0 2, Apache-2.0 AND LGPL-3.0-or-later AND MIT 1, 0BSD 1. The LGPL entries are the image tool's (sharp's) libvips platform binaries and the MPL entries are the CSS tool lightningcss and its platform binaries; both are used only to build the site and never shipped. The full list is in `website/package-lock.json`.
 
-Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) and one consolidated set of third-party notices come with the release pipeline change.
+Code nested inside a listed component is covered by that component's own notices: FluidAudio's `ThirdPartyLicenses/` folder and mlx-swift's `ACKNOWLEDGMENTS.md`, for example. The full license and notice texts of everything in the app are in [App/Resources/Legal/ThirdPartyNotices.txt](App/Resources/Legal/ThirdPartyNotices.txt), which ships in every build (Settings › About › Third-Party Licenses) and in the disk image. Build-only tools (XcodeGen, Terraform and its AWS provider, the GitHub Actions) are not listed there.
 
 Apple's frameworks that Halo uses, such as `SpeechTranscriber` and Core ML, are part of macOS.
 

@@ -196,6 +196,17 @@ Assets SHALL be immutable and verified by readback before feed promotion. The pu
 - **WHEN** row 25, any applicable canonical product G0 cell, updater noninterference, base-chip evidence, feature QA or approved legal/copy evidence is missing
 - **THEN** no public release or download claim is promoted; a policy-forbidden hardware cell is recorded as inapplicable, not passed.
 
+### Requirement: Third-party notices in the app and the image
+The full third-party license texts SHALL be inside the app, opened from About without a network request, as well as in the disk image. They SHALL match the locked sources, and a build whose copy is missing or stale SHALL NOT be signed for release.
+
+#### Scenario: The disk image is ejected
+- **WHEN** a user has copied Halo to Applications and ejected the image
+- **THEN** Settings › About › Third-Party Licenses still shows the full texts.
+
+#### Scenario: A dependency changes after the notices were written
+- **WHEN** a package pin or a vendored license no longer matches the bundled third-party notices
+- **THEN** the project checks fail and name the entry, and the local release command stops before signing.
+
 ### Requirement: Licensing and truthful release copy
 The candidate SHALL include the owner-approved root license and applicable notices with offline access from About and the DMG. Canonical legal documents, mounted app copies and rendered website SHALL describe only verified available behavior, update network details, storage and recovery accurately. If meetings ship, release copy SHALL match the approved candidate's retention and speaker-separation notice and SHALL NOT reset saved user choices.
 

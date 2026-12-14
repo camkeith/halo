@@ -1,7 +1,8 @@
-"""Credential-free release rehearsals: a third-party notices draft and an unsigned DMG.
+"""The third-party notices, and a credential-free rehearsal of an unsigned DMG.
 
-Neither output is promotable. The notices draft is the input that counsel reviews before 7.3 (OD4); the unsigned
-image only proves the drag-install layout and mounted readback. Nothing here signs, notarizes or publishes.
+`notices` writes the copy that every build bundles and About opens; `notices-lint` and `notices-check` keep it current.
+`release-notices` writes either lane's text for an image or for counsel (OD4). The unsigned image is never promotable: it
+only proves the drag-install layout and mounted readback. Nothing here signs, notarizes or publishes.
 """
 
 import argparse
@@ -18,8 +19,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 RESOLVED = ROOT / "Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 DITTO = "/usr/bin/ditto"
+GIT = "/usr/bin/git"
 HDIUTIL = "/usr/bin/hdiutil"
 NOTICES = "ThirdPartyNotices.txt"
+# The Release lane's notices as every build bundles them. A Distribution app adds Sparkle's own file beside it.
+BUNDLED_NOTICES = ROOT / "App/Resources/Legal" / NOTICES
 IMAGE = "Halo-unsigned.dmg"
 LICENSE_NAMES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "LICENCE")
 # Macro and build tooling that never ships in a bundle (D8: build-only tools are tracked separately).
@@ -71,38 +75,58 @@ def checkout_for(checkouts, location):
     return path if path.is_dir() else None
 
 
-def notices(resolved, checkouts, root=ROOT, lane="Distribution"):
-    """Return the notices text. Every shipping pin needs a license; a missing one fails closed."""
-    pins = json.loads(resolved.read_bytes())["pins"]
+def read_pins(resolved):
+    return sorted(json.loads(resolved.read_bytes())["pins"], key=lambda pin: pin["identity"])
+
+
+def shipping_pins(resolved, lane):
     if lane not in INTRODUCTIONS:
         raise ValueError("NOTICES_LANE must be Distribution or Release")
     skipped = BUILD_ONLY | (DISTRIBUTION_ONLY if lane == "Release" else set())
-    sections, missing = [], []
-    for pin in sorted(pins, key=lambda pin: pin["identity"]):
+    return [pin for pin in read_pins(resolved) if pin["identity"] not in skipped]
+
+
+def pin_heading(pin):
+    state = pin["state"]
+    return f"{pin['identity']} {state.get('version', '')} ({state['revision']}) {pin['location']}"
+
+
+def at_revision(checkout, pin):
+    """Whether the checkout's HEAD is the locked revision. A folder that is not its own repository never matches."""
+    head = subprocess.run([GIT, "--no-replace-objects", "-C", checkout, "rev-parse", "--show-prefix", "HEAD"],
+                          capture_output=True, text=True)
+    return head.returncode == 0 and head.stdout == f"\n{pin['state']['revision']}\n"
+
+
+def notices(resolved, checkouts, root=ROOT, lane="Distribution"):
+    """Return the notices text. Every shipping pin needs a license at its locked revision; a missing one fails closed."""
+    sections, missing, stale = [], [], []
+    for pin in shipping_pins(resolved, lane):
         identity = pin["identity"]
-        if identity in skipped:
-            continue
-        state = pin["state"]
         extras = []
         if identity in PINNED_LICENSES:
             source = root / PINNED_LICENSES[identity]
         else:
             checkout = checkout_for(checkouts, pin["location"])
+            if checkout and not at_revision(checkout, pin):
+                stale.append(identity)
+                continue
             source = license_file(checkout) if checkout else None
             extras = extra_notices(checkout, identity) if checkout else None
         if source is None or not source.is_file() or extras is None:
             missing.append(identity)
             continue
-        heading = f"{identity} {state.get('version', '')} ({state['revision']}) {pin['location']}"
         texts = [source.read_text(encoding="utf-8")]
         texts += [f"--- {path.relative_to(checkout)} ---\n\n{path.read_text(encoding='utf-8')}" for path in extras]
-        sections.append((heading, "\n\n".join(text.rstrip() for text in texts)))
+        sections.append((pin_heading(pin), "\n\n".join(text.rstrip() for text in texts)))
     for name, relative in VENDORED:
         source = root / relative
         if not source.is_file():
             missing.append(name)
             continue
         sections.append((f"{name} ({relative})", source.read_text(encoding="utf-8")))
+    if stale:
+        raise ValueError("checkout is not at the locked revision: " + ", ".join(stale))
     if missing:
         raise ValueError("missing license for: " + ", ".join(missing))
     rule = "=" * 78
@@ -112,13 +136,30 @@ def notices(resolved, checkouts, root=ROOT, lane="Distribution"):
     return "\n".join(parts) + "\n"
 
 
-def default_checkouts():
-    candidates = sorted(ROOT.glob("build/.halo-mlx/*/SourcePackages/checkouts")) + [
-        ROOT / "build/DerivedData/SourcePackages/checkouts"]
+def notices_lint(resolved, bundled, root=ROOT):
+    """Problems found without package checkouts: a pin or a vendored license that the bundled notices do not carry."""
+    text = bundled.read_text(encoding="utf-8")
+    rule = "=" * 78
+    found = text.split(f"\n{rule}\n")[1::2]
+    expected = [pin_heading(pin) for pin in shipping_pins(resolved, "Release")]
+    expected += [f"{name} ({relative})" for name, relative in VENDORED]
+    problems = [f"missing: {heading}" for heading in expected if heading not in found]
+    problems += [f"not shipped: {heading}" for heading in found if heading not in expected]
+    problems += [f"differs: {relative}" for _, relative in VENDORED
+                 if (root / relative).read_text(encoding="utf-8").rstrip() not in text]
+    return problems
+
+
+def default_checkouts(resolved=RESOLVED, root=ROOT):
+    """The package checkouts for the current lock. `build/.halo-mlx` keeps one folder per earlier lock as well."""
+    candidates = sorted(root.glob("build/.halo-mlx/*/SourcePackages/checkouts")) + [
+        root / "build/DerivedData/SourcePackages/checkouts"]
+    pins = read_pins(resolved)
     for candidate in candidates:
-        if candidate.is_dir():
+        checkouts = [(checkout_for(candidate, pin["location"]), pin) for pin in pins]
+        if all(checkout and at_revision(checkout, pin) for checkout, pin in checkouts):
             return candidate
-    raise ValueError("no resolved package checkouts; run make resolve or make build first")
+    raise ValueError("no package checkouts at the locked revisions; run make build first")
 
 
 def write_new(path, data):
@@ -176,12 +217,28 @@ def unsigned_dmg(app, notices_file, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("release-notices", "release-dmg-rehearsal"))
+    parser.add_argument("stage", choices=("notices", "notices-lint", "notices-check", "release-notices",
+                                          "release-dmg-rehearsal"))
     args = parser.parse_args()
     try:
-        if args.stage == "release-notices":
-            out = Path(os.environ.get("NOTICES_OUT") or ROOT / "build/release-notices" / NOTICES)
+        if args.stage == "notices-lint":
+            problems = notices_lint(RESOLVED, BUNDLED_NOTICES)
+            if problems:
+                raise ValueError("\n  ".join([f"{BUNDLED_NOTICES.relative_to(ROOT)} is stale; run make build, then make "
+                                              "notices", *problems]))
+            print("ok notices-lint: the bundled notices name every shipping pin and vendored license")
+            return
+        if args.stage != "release-dmg-rehearsal":
             checkouts = Path(os.environ["SOURCE_PACKAGES"]) if os.environ.get("SOURCE_PACKAGES") else default_checkouts()
+        if args.stage == "notices":
+            BUNDLED_NOTICES.write_text(notices(RESOLVED, checkouts, lane="Release"), encoding="utf-8")
+            print(f"ok notices: wrote {BUNDLED_NOTICES.relative_to(ROOT)}")
+        elif args.stage == "notices-check":
+            if BUNDLED_NOTICES.read_text(encoding="utf-8") != notices(RESOLVED, checkouts, lane="Release"):
+                raise ValueError(f"{BUNDLED_NOTICES.relative_to(ROOT)} differs from the locked sources; run make notices")
+            print("ok notices-check: the bundled notices match the locked sources")
+        elif args.stage == "release-notices":
+            out = Path(os.environ.get("NOTICES_OUT") or ROOT / "build/release-notices" / NOTICES)
             lane = os.environ.get("NOTICES_LANE") or "Distribution"
             text = notices(RESOLVED, checkouts, lane=lane)
             out.parent.mkdir(parents=True, exist_ok=True)

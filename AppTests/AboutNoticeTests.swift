@@ -20,7 +20,7 @@ import Testing
         let bundle = try #require(Bundle(url: app))
 
         var displayed: String?
-        let open = try #require(AboutPaneBuilder.sparkleNoticeAction(in: bundle) { displayed = $0 })
+        let open = try #require(AboutPaneBuilder.noticeAction("Sparkle-LICENSE", in: bundle) { displayed = $0 })
         #expect(displayed == nil)
         open()
         #expect(displayed.map { Data($0.utf8) } == bytes)
@@ -28,9 +28,24 @@ import Testing
 
     @Test func debugAboutOmitsTheUnbundledSparkleNotice() {
         #expect(Bundle.main.url(forResource: "Sparkle-LICENSE", withExtension: "txt") == nil)
-        let action = AboutPaneBuilder.sparkleNoticeAction { _ in
+        let action = AboutPaneBuilder.noticeAction("Sparkle-LICENSE") { _ in
             Issue.record("Unexpected notice in the Debug host")
         }
         #expect(action == nil)
+    }
+
+    /// Every build carries the full license texts, and About opens them (add-release-pipeline D10).
+    @Test func aboutOpensTheBundledThirdPartyLicenses() throws {
+        var displayed = ""
+        let open = try #require(AboutPaneBuilder.noticeAction("ThirdPartyNotices") { displayed = $0 })
+        open()
+        for component in ["fluidaudio ", "mlx-swift ", "swift-crypto ", "keyboardshortcuts ", "SQLCipher", "GRDB"] {
+            #expect(displayed.contains(component))
+        }
+        let window = LegalWindowController.makeThirdPartyNoticesWindow(displayed)
+        #expect(window.title == "Third-Party Licenses")
+        #expect(!window.isReleasedWhenClosed)
+        let sources = SettingsWindowTests.sources(SettingsWindowTests.FakeWorld())
+        #expect(AboutHost(sources: sources).actions.openThirdPartyNotices != nil)
     }
 }
