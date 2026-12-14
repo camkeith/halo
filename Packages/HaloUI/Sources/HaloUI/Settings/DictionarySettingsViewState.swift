@@ -169,8 +169,6 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public var duplicate: Row?
     /// The import waiting for its confirmation.
     public var pendingImport: ImportSummary?
-    /// A refused import's message.
-    public var importRefusal: ImportRefusal?
     /// A write that failed, in words.
     public var failure: String?
     /// For the Learned filter's dates.
@@ -182,7 +180,7 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
     public init(
         rows: [Row] = [], suggestions: [Suggestion] = [], filter: Filter = .all, search: String = "",
         searchKey: String = "", boosting: Boosting = .missing, boostingBytes: Int64 = 102_802_455,
-        duplicate: Row? = nil, pendingImport: ImportSummary? = nil, importRefusal: ImportRefusal? = nil,
+        duplicate: Row? = nil, pendingImport: ImportSummary? = nil,
         failure: String? = nil, now: Date = Date(), calendar: Calendar = .current, locked: Bool = false
     ) {
         self.rows = rows
@@ -194,7 +192,6 @@ public struct DictionarySettingsViewState: Sendable, Equatable {
         self.boostingBytes = boostingBytes
         self.duplicate = duplicate
         self.pendingImport = pendingImport
-        self.importRefusal = importRefusal
         self.failure = failure
         self.now = now
         self.calendar = calendar
@@ -449,8 +446,8 @@ public struct ImportSummary: Sendable, Equatable {
         case words, snippets
     }
 
-    /// Identifies the pending rows even when two previews have identical counts.
-    public let confirmationID = UUID()
+    /// Binds the presented confirmation to this preview, including when two files have identical counts.
+    public let confirmationID: UUID
     public var kind: Kind
     /// The words or snippets Import adds.
     public var adding: Int
@@ -468,6 +465,7 @@ public struct ImportSummary: Sendable, Equatable {
         kind: Kind, adding: Int, spellings: Int = 0, duplicates: Int = 0, tooLong: Int = 0, empty: Int = 0,
         typedShortcuts: Int = 0, overLimit: Int = 0
     ) {
+        confirmationID = UUID()
         self.kind = kind
         self.adding = adding
         self.spellings = spellings
@@ -540,34 +538,26 @@ public struct ImportSummary: Sendable, Equatable {
     }
 }
 
-/// Identifies each refusal separately, including repeated errors with the same message.
-public struct ImportRefusal: Sendable, Equatable {
-    public let id = UUID()
-    public let message: String
-
-    public init(message: String) {
-        self.message = message
-    }
-}
-
 /// The Dictionary pane's actions; defaults do nothing, for fixtures. Each write is one journaled change set that the
 /// App registers with the window's undo manager.
 public struct DictionarySettingsActions: Sendable {
     /// Adds a word with its sounds-like spellings; true when it was written, false for a duplicate or a failure.
-    public var add: @MainActor @Sendable (_ word: String, _ aliases: [String]) async -> Bool
+    public var add:
+        @MainActor @Sendable (_ word: String, _ aliases: [String], _ editorIsOpen: @MainActor () -> Bool) async -> Bool
     /// Changes an entry's word and sounds-like spellings; true when it was written or nothing changed.
-    public var edit: @MainActor @Sendable (_ id: String, _ word: String, _ aliases: [String]) async -> Bool
+    public var edit:
+        @MainActor @Sendable (_ id: String, _ word: String, _ aliases: [String], _ editorIsOpen: @MainActor () -> Bool)
+            async -> Bool
     public var setStarred: @MainActor @Sendable (_ id: String, _ starred: Bool) -> Void
     public var remove: @MainActor @Sendable (_ ids: [String]) -> Void
     public var setFilter: @MainActor @Sendable (DictionarySettingsViewState.Filter) -> Void
     public var setSearch: @MainActor @Sendable (String) -> Void
     /// Clears the duplicate message (the new row was cancelled or changed).
     public var clearDuplicate: @MainActor @Sendable () -> Void
-    /// Opens the file panel; the App parses the file and sets `pendingImport` or `importRefusal`.
+    /// Opens the file panel; the App parses the file and retains a positive preview until confirmed.
     public var chooseImport: @MainActor @Sendable () -> Void
     public var confirmImport: @MainActor @Sendable (UUID) -> Void
     public var cancelImport: @MainActor @Sendable (UUID) -> Void
-    public var dismissImportRefusal: @MainActor @Sendable (UUID) -> Void
     public var clearLearned: @MainActor @Sendable () -> Void
     public var deleteAll: @MainActor @Sendable () -> Void
     public var addSuggestion: @MainActor @Sendable (String) -> Void
@@ -577,8 +567,11 @@ public struct DictionarySettingsActions: Sendable {
     public var dismissFailure: @MainActor @Sendable () -> Void
 
     public init(
-        add: @escaping @MainActor @Sendable (String, [String]) async -> Bool = { _, _ in true },
-        edit: @escaping @MainActor @Sendable (String, String, [String]) async -> Bool = { _, _, _ in true },
+        add: @escaping @MainActor @Sendable (String, [String], @MainActor () -> Bool) async -> Bool = { _, _, _ in true
+        },
+        edit: @escaping @MainActor @Sendable (String, String, [String], @MainActor () -> Bool) async -> Bool = {
+            _, _, _, _ in true
+        },
         setStarred: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in },
         remove: @escaping @MainActor @Sendable ([String]) -> Void = { _ in },
         setFilter: @escaping @MainActor @Sendable (DictionarySettingsViewState.Filter) -> Void = { _ in },
@@ -587,7 +580,6 @@ public struct DictionarySettingsActions: Sendable {
         chooseImport: @escaping @MainActor @Sendable () -> Void = {},
         confirmImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         cancelImport: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
-        dismissImportRefusal: @escaping @MainActor @Sendable (UUID) -> Void = { _ in },
         clearLearned: @escaping @MainActor @Sendable () -> Void = {},
         deleteAll: @escaping @MainActor @Sendable () -> Void = {},
         addSuggestion: @escaping @MainActor @Sendable (String) -> Void = { _ in },
@@ -606,7 +598,6 @@ public struct DictionarySettingsActions: Sendable {
         self.chooseImport = chooseImport
         self.confirmImport = confirmImport
         self.cancelImport = cancelImport
-        self.dismissImportRefusal = dismissImportRefusal
         self.clearLearned = clearLearned
         self.deleteAll = deleteAll
         self.addSuggestion = addSuggestion

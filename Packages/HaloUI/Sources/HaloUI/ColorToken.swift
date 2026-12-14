@@ -36,4 +36,10 @@ public struct ColorToken: Sendable, Equatable {
     }
 
     public var color: Color { Color(nsColor: nsColor) }
+
+    /// The High Contrast value in every appearance: the notch's focus ring and Increase Contrast strokes are
+    /// `border-hc` whatever the system setting (improve-notch-island D10, D17).
+    public var highContrast: ColorToken {
+        ColorToken(light: lightHC ?? light, dark: darkHC ?? dark, lightHC: nil, darkHC: nil)
+    }
 }

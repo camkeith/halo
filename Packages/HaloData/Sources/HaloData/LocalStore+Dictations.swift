@@ -134,6 +134,7 @@ extension LocalStore {
               (cleaned_text IS NOT NULL AND cleaned_text != raw_text
                 AND trim(cleaned_text, \(LibrarySearch.spacesAndLines)) != '') AS cleaned_differs,
               substr(\(shown), 1, 200) AS preview,
+              (\(shown) != '') AS has_copy_text,
               (\(shown) = raw_text) AS shown_equals_raw,
               EXISTS (
                 SELECT 1 FROM recording
@@ -164,13 +165,14 @@ extension LocalStore {
             let differs: Int = row["cleaned_differs"]
             let undone: Int = row["ai_edit_undone"]
             let corrected: Int = row["corrected"]
+            let hasCopyText: Int = row["has_copy_text"]
             return DictationSummary(
                 id: row["id"], createdAt: createdAt, preview: row["preview"], appName: row["app_name"],
                 audioMilliseconds: row["audio_ms"], state: DictationState(rawValue: state) ?? .done,
                 outcome: outcome.flatMap(DictationOutcomeCode.init(rawValue:)), recovered: recovered == 1,
                 shownEqualsRaw: equal == 1, language: row["language"], engine: row["engine"],
                 hasAudio: audio == 1, cleanedDiffers: differs == 1, aiEditUndone: undone == 1,
-                corrected: corrected == 1)
+                corrected: corrected == 1, hasCopyText: hasCopyText == 1)
         }
     }
 
@@ -523,23 +525,29 @@ extension LocalStore {
             arguments: [pair.spanFold, pair.termFold]) ?? false
     }
 
-    /// Deletes every dictation and its audio except a live `recording` journal.
-    public func deleteAllDictations() async throws {
+    /// Deletes every dictation and its audio except a live `recording` journal. Publishes the exact committed IDs
+    /// before cleanup, even if a later checkpoint or unlink throws.
+    @discardableResult public func deleteAllDictations(
+        onCommit: (@MainActor @Sendable (Set<String>) -> Void)? = nil
+    ) async throws -> Set<String> {
         try await exclusive {
             let live = self.liveJournalIDs
             let recordings = Self.notLive("subject_id", live)
             let dictations = Self.notLive("id", live)
-            try await self.shred(
+            return try await self.shred(
                 pathsSQL: """
                     SELECT relative_path FROM recording
                     WHERE subject_kind = 'dictation' AND \(recordings)
                     """,
-                arguments: StatementArguments(live)
+                arguments: StatementArguments(live), onCommit: onCommit
             ) { db in
                 try db.execute(
                     sql: "DELETE FROM recording WHERE subject_kind = 'dictation' AND \(recordings)",
                     arguments: StatementArguments(live))
-                try db.execute(sql: "DELETE FROM dictation WHERE \(dictations)", arguments: StatementArguments(live))
+                let ids = try String.fetchAll(
+                    db, sql: "DELETE FROM dictation WHERE \(dictations) RETURNING id",
+                    arguments: StatementArguments(live))
+                return Set(ids)
             }
         }
     }

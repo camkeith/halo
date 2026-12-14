@@ -156,7 +156,7 @@ public enum AnywhereMessage: Sendable, Equatable {
         case .focusChanged: "Not inserted: you switched apps. Use Paste Last Transcript."
         case .pausedTooLong: "Paused too long, so not inserted. Use Paste Last Transcript."
         case .interrupted: "Interrupted by sleep. Use Paste Last Transcript."
-        case .pasteboardRejected: FloatingBarNotice.pasteboardRejected.message
+        case .pasteboardRejected: "Couldn't write to the clipboard. Use Paste Last Transcript."
         case .microphoneUnavailable: "Microphone unavailable."
         case .noEngine: "The speech model isn't ready yet."
         }

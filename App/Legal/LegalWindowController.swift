@@ -91,12 +91,13 @@ final class LegalWindowController {
     private static func window(title: String, content: some View) -> NSWindow {
         let width = HaloTokens.Layout.readingMeasure + HaloTokens.Spacing.xl2 * 2
         let size = NSSize(width: width, height: 640)
-        let hosting = NSHostingController(rootView: content)
-        hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = ToastContentWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
+        let hosting = NSHostingController(
+            rootView: window.contentWithToast(content))
+        hosting.sizingOptions = []
         window.title = title
         window.contentViewController = hosting
         window.setContentSize(size)
