@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quiet: QuietGate(isHeld: { coordinator.isGuardHeld }, heldChanges: coordinator.guardChanges()),
             speechPin: { [settings = wiring.settings] in settings.speechPin },
             cleanupGate: cleanupGate)
+        selfTests.onFailure = { [weak self] _ in self?.announceFailedChecks() }
         self.selfTests = selfTests
         if let retry {
             makeDictations(wiring: wiring, monitor: monitor, history: history, retry: retry, player: player)
@@ -361,6 +362,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let notice = DamagedModels.notice(for: ids, offline: offline) else { return }
         guard !offline else { return showPersonal(PersonalNotice(notice)) }
         showPersonal(PersonalNotice(notice) { [weak coordinator] in for id in ids { coordinator?.install(id) } })
+    }
+
+    /// One in-app notice, on the bar or the island, when a selected model fails its check after onboarding; Settings
+    /// opens Settings › Models. The status item's attention item stays as the lasting state (add-model-self-test D11).
+    private func announceFailedChecks() {
+        guard progress.completed, let selfTests else { return }
+        let ids = FailedChecks.ids(selected: downloadChoice.installOrder, checks: selfTests.checks)
+        guard let notice = FailedChecks.notice(for: ids) else { return }
+        showPersonal(PersonalNotice(notice) { [weak self] in self?.showSettings(tab: "Models") })
     }
 
     /// What Halo learned, with Undo of that change set (D12, D13).

@@ -89,6 +89,10 @@ public enum FloatingBarNotice: Equatable, Sendable {
     /// Installed models whose files failed their SHA-256 at launch (add-model-self-test D17, magic audit T25):
     /// `names` in registry order, `bytes` the download Repair would make. Offline offers no Repair.
     case modelDamaged(names: [String], bytes: Int64, offline: Bool)
+    /// Selected models whose check on this Mac failed after onboarding, in the order the user chose them
+    /// (add-model-self-test D11). Settings opens Settings › Models, where the failure, Check Again and the way around
+    /// it are.
+    case modelCheckFailed(names: [String])
 
     public var message: String {
         switch self {
@@ -140,6 +144,10 @@ public enum FloatingBarNotice: Equatable, Sendable {
             "Couldn't add that word to your dictionary."
         case .modelDamaged(let names, _, let offline):
             Self.damaged(names) + (offline ? " Turn off Offline to repair it." : "")
+        case .modelCheckFailed(let names):
+            names.count == 1
+                ? "\(names[0]) didn't pass its check on this Mac."
+                : "\(names.count) models didn't pass their check on this Mac."
         }
     }
 
@@ -167,7 +175,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
     }
 
     /// The notice's one action: "Open" when it leads to Dictations, "Undo" for what Halo learned, "Add" for a
-    /// confirmation; nil for the rest.
+    /// confirmation, "Repair" for a damaged model, "Settings" for a failed model check; nil for the rest.
     public var actionTitle: String? {
         switch self {
         case .noTextField(let saved): saved ? "Open" : nil
@@ -175,6 +183,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .learned: "Undo"
         case .teachHaloConfirm: "Add"
         case .modelDamaged(_, _, let offline): offline ? nil : "Repair"
+        case .modelCheckFailed: "Settings"
         default: nil
         }
     }
@@ -186,6 +195,7 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .learned: "Undoes this change to your dictionary"
         case .teachHaloConfirm: "Adds it to your dictionary"
         case .modelDamaged(_, _, false): "Downloads the model again from huggingface.co"
+        case .modelCheckFailed: "Opens Settings, Models"
         default: nil
         }
     }
@@ -209,7 +219,9 @@ public enum FloatingBarNotice: Equatable, Sendable {
         case .noTextField, .interrupted, .recovered, .learned, .teachHaloConfirm, .teachHaloNeedsSelection,
             .teachHaloNeedsCopy, .teachHaloTooLong, .teachHaloKnown:
             .info
-        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed, .modelDamaged: .problem
+        case .microphoneUnavailable, .noSpeechEngine, .transcriptionFailed, .teachHaloFailed, .modelDamaged,
+            .modelCheckFailed:
+            .problem
         case .copiedInstead, .focusChanged, .pausedTooLong, .secureField, .pasteboardRejected, .teachHaloLocked:
             .attention
         }

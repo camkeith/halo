@@ -34,6 +34,10 @@
                 ?? .modelDamaged(names: [], bytes: 0, offline: offline)
         }
 
+        /// Parakeet Ultra failed its check after onboarding (add-model-self-test D11).
+        static let checkFailed: FloatingBarNotice =
+            FailedChecks.notice(for: [ModelRegistry.parakeetUltra.id]) ?? .modelCheckFailed(names: [])
+
         static func window(_ sample: Sample) -> NSWindow {
             let model = model(sample)
             let view = FloatingBarView(model: model, level: { level(sample) }, pause: {}, hide: {})

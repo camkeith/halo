@@ -270,6 +270,8 @@
             ("floating-bar-model-damaged-offline", { B.window(.personal(B.damaged(offline: true))) }),
             ("island-model-damaged", { IslandFixtures.window(B.damaged(offline: false)) }),
             ("island-model-damaged-offline", { IslandFixtures.window(B.damaged(offline: true)) }),
+            ("floating-bar-model-check-failed", { B.window(.personal(B.checkFailed)) }),
+            ("island-model-check-failed", { IslandFixtures.window(B.checkFailed) }),
         ]
 
         private static func legal(_ name: String) -> String {
