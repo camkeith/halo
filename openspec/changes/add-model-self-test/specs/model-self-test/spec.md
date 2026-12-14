@@ -289,7 +289,7 @@ A model whose files fail their SHA-256 at launch SHALL NOT be downloaded again w
 
 #### Scenario: Parakeet Ultra is damaged at launch
 - **WHEN** Parakeet Ultra's files fail their SHA-256 at launch and onboarding consent was given
-- **THEN** no download starts, and the notice reads "Parakeet Ultra is damaged." with "Repair: 484.1 MB from huggingface.co", Repair and Not Now
+- **THEN** no download starts, and the notice reads "Parakeet Ultra is damaged." with "Repair: 632.2 MB from huggingface.co", Repair and Not Now
 
 #### Scenario: Repair
 - **WHEN** the user chooses Repair
