@@ -171,6 +171,7 @@ Pause applies to locked sessions only: in push-to-talk the pause chord is not re
 
 | Condition, in order | Route |
 |---|---|
+| the target is Halo's own process (D20) | `ownWindow`: `OwnWindowText` inserts at the key window's text view selection on the main actor, whatever the scope; a password field refuses, no editable text view copies (`noTextField`) |
 | focused subrole `AXSecureTextField` at insertion time | `refused` (`notInserted(.secureField)`, nothing copied) |
 | scope `notGranted` | `clipboardOnly(.typingOff)` |
 | scope `chosenAppsOnly` and `ControlPermission.trusted(forBundleID:)` false (through the `dlsym`-resolved `ControlPermission.targetKey`, never the constant as a symbol, which the macOS 26.0 SDK does not declare), or any AX call returns `kAXErrorAPIDisabled` | `clipboardOnly(.appNotAllowed)` (no retry loop, [gap-macos-27-3 section 12.2 item 4]) |
