@@ -2,7 +2,7 @@ import Foundation
 
 /// Wing timer and latency figure formatters (design.md 6.1, T29).
 public enum TimerFormat {
-    /// Dictation wing `mm:ss` (zero-padded minutes), then `h:mm:ss` from an hour, when the wings widen for it.
+    /// Dictation wing `mm:ss` (zero-padded minutes), then `h:mm:ss` from an hour (it fits the capturing wing).
     public static func dictation(_ seconds: Int) -> String {
         let s = max(0, seconds)
         if s >= 3_600 { return meeting(s) }

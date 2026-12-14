@@ -10,6 +10,8 @@ enum DiagnosticsFix: Equatable {
     case open(SystemSettingsPane)
     case quitAndReopen
     case install(ModelSpec.ID)
+    /// System Settings › Menu Bar, for Halo's icon parked behind the camera (improve-notch-island D7).
+    case openMenuBar
 
     var id: String {
         switch self {
@@ -17,6 +19,7 @@ enum DiagnosticsFix: Equatable {
         case .open(let pane): "open.\(pane.rawValue)"
         case .quitAndReopen: "quitAndReopen"
         case .install(let model): "install.\(model)"
+        case .openMenuBar: "openMenuBar"
         }
     }
 
@@ -25,6 +28,8 @@ enum DiagnosticsFix: Equatable {
             self = .requestMicrophone
         } else if id == "quitAndReopen" {
             self = .quitAndReopen
+        } else if id == "openMenuBar" {
+            self = .openMenuBar
         } else if id.hasPrefix("open."), let pane = SystemSettingsPane(rawValue: String(id.dropFirst(5))) {
             self = .open(pane)
         } else if id.hasPrefix("install.") {
@@ -48,10 +53,12 @@ struct DiagnosticsInputs: Equatable {
     /// hotkey only, offered Quit and Reopen.
     var stale: Set<SystemSettingsPane> = []
     var checkedAt: Date
-    /// The configured dictation key, named in the Secure input row (add-dictation D13).
-    var key: DictationKey = .fn
+    /// The available key, named in the hotkey and Secure Input rows. Nil means VoiceOver reserves the selected chord.
+    var key: DictationKey? = .fn
     /// The key listener's own state (add-dictation D13).
     var listener: ListenerState = .off
+    /// Halo's status item is parked behind the camera housing (improve-notch-island D7).
+    var menuBarIconHidden = false
 
     // MARK: View state
 
@@ -65,7 +72,12 @@ struct DiagnosticsInputs: Equatable {
                     rows: [inputs.microphoneRow, inputs.typingRow, inputs.hotkeyRow]),
                 Section(title: titles[1], rows: [inputs.globeRow, inputs.secureInputRow]),
                 Section(title: titles[2], rows: ModelRegistry.onboarding.map(inputs.modelRow) + [inputs.speechRow]),
-                Section(title: titles[3], rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]),
+                Section(
+                    title: titles[3],
+                    rows: [inputs.macOSRow, inputs.clipboardRow, inputs.signatureRow]
+                        + [inputs.menuBarRow].compactMap {
+                            $0
+                        }),
             ],
             checkedAt: inputs.checkedAt
         )
@@ -124,29 +136,50 @@ struct DiagnosticsInputs: Equatable {
             consequence: "Halo copies your words; you press ⌘V.", fix: settingsFix(.typing))
     }
 
+    /// "Fn key listening", "Right Option key listening" or "Control and Option keys listening" (D19).
+    private var hotkeyName: String {
+        guard let key else { return "Dictation shortcut listener" }
+        return key == .controlOption ? "\(key.displayName) keys listening" : "\(key.displayName) key listening"
+    }
+
+    private var shortcutConflict: String? {
+        guard key == nil else { return nil }
+        return "VoiceOver uses Control and Option. Choose another key in Halo Settings › Dictation."
+    }
+
     /// The permission, then the listener's own state: listening, off, or a tap macOS refused while the permission
     /// reads granted (add-dictation D13), which a relaunch retries.
     private var hotkeyRow: Row {
         guard !report.hotkeyReady else {
             let source = report.inputMonitoring ? "Input Monitoring" : report.regime.typingListName
+            let status: HealthStatus = key == nil ? .attention : .ready
             switch listener {
             case .listening:
                 return Row(
-                    id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source) · Listening")
+                    id: "hotkey", name: hotkeyName, status: status, words: "Ready · \(source) · Listening",
+                    consequence: shortcutConflict)
             case .off:
-                return Row(id: "hotkey", name: "Fn key listening", status: .ready, words: "Ready · \(source) · Off")
+                return Row(
+                    id: "hotkey", name: hotkeyName, status: status, words: "Ready · \(source) · Off",
+                    consequence: shortcutConflict)
             case .failed:
                 return Row(
-                    id: "hotkey", name: "Fn key listening", status: .problem, words: "Ready · \(source)",
-                    consequence: "Halo couldn't start its key listener.",
+                    id: "hotkey", name: hotkeyName, status: .problem, words: "Ready · \(source)",
+                    consequence: ["Halo couldn't start its key listener.", shortcutConflict].compactMap { $0 }
+                        .joined(separator: " "),
                     fix: Self.fix(.quitAndReopen, "Quit and Reopen"))
             }
         }
+        let consequence =
+            key.map { "Holding \($0.displayName) in other apps won't start dictation." }
+            ?? shortcutConflict
         return Row(
-            id: "hotkey", name: "Fn key listening", status: .attention, words: "Off",
-            consequence: "Holding Fn in other apps won't start dictation.", fix: settingsFix(.inputMonitoring))
+            id: "hotkey", name: hotkeyName, status: .attention, words: "Off", consequence: consequence,
+            fix: settingsFix(.inputMonitoring))
     }
 
+    /// Needs attention only while the key Halo tells the user to press is Fn (D19); with another key the Globe key
+    /// is not Halo's.
     private var globeRow: Row {
         let words =
             switch report.globe {
@@ -156,6 +189,9 @@ struct DiagnosticsInputs: Equatable {
             case .startDictation: "Start Dictation"
             case .systemDefault: "System default"
             }
+        guard key == .fn else {
+            return Row(id: "globe", name: "Globe key", status: .ready, words: "\(words) · Not used by Halo")
+        }
         guard report.globe != .doNothing else {
             return Row(id: "globe", name: "Globe key", status: .ready, words: words)
         }
@@ -173,10 +209,10 @@ struct DiagnosticsInputs: Equatable {
         // Holding the key still works under Secure Input: it is a modifier change, and the session keys are Carbon
         // hotkeys. Only the focused password field is refused (add-dictation D13).
         let holder = report.secureInputApp ?? "An app"
+        let holding = key.map { "Holding \($0.displayName) still works; " } ?? ""
         return Row(
             id: "secureInput", name: "Secure input", status: .attention, words: "On",
-            consequence: "\(holder) has secure input on. Holding \(key.displayName) still works; "
-                + "Halo won't type into password fields.")
+            consequence: "\(holder) has secure input on. \(holding)Halo won't type into password fields.")
     }
 
     private func modelRow(_ spec: ModelSpec) -> Row {
@@ -248,6 +284,17 @@ struct DiagnosticsInputs: Equatable {
 
     private var macOSRow: Row {
         Row(id: "macos", name: "macOS", status: .info, words: "\(report.osVersion) · \(report.regime.typingListName)")
+    }
+
+    /// Only while the status item is hidden behind the camera (D7 (3)).
+    private var menuBarRow: Row? {
+        guard menuBarIconHidden else { return nil }
+        return Row(
+            id: "menuBarIcon", name: "Menu bar icon", status: .attention, words: "Hidden",
+            consequence: StatusItemPlacement.hiddenLine,
+            fix: .init(
+                id: DiagnosticsFix.openMenuBar.id, title: StatusItemPlacement.linkTitle,
+                symbol: StatusItemPlacement.linkSymbol))
     }
 
     private var clipboardRow: Row {

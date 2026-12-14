@@ -17,6 +17,10 @@ public struct ImportResult: Sendable, Equatable {
         case tooLong
         /// No text, or no letter or digit.
         case empty
+        /// A snippet trigger that starts or ends with punctuation, like a typed Text Replacements shortcut
+        /// (";email", "@thanks", "C++"). Halo matches spoken words, which drop that punctuation, so the trigger would
+        /// fire on the bare word.
+        case typedShortcut
     }
 
     public enum Refusal: Error, Sendable, Equatable {
@@ -40,8 +44,18 @@ public struct ImportResult: Sendable, Equatable {
     public var overLimit = 0
     /// Set when the whole file is refused; then there are no rows.
     public var refusal: Refusal?
+    /// Dictionary rows that add a word the library and the earlier rows do not have; a "sounds like" row for a new
+    /// word adds that word too.
+    public var newWords = 0
 
     public var skippedCount: Int { skipped.values.reduce(0, +) }
+
+    /// Dictionary rows that add a "sounds like" spelling.
+    public var spellings: Int {
+        rows.count(where: {
+            if case .alias = $0 { true } else { false }
+        })
+    }
 }
 
 /// Parses dictionary and snippet imports: plain text, CSV (RFC 4180 quoting) or TSV, UTF-8 with or without a BOM or
@@ -49,6 +63,24 @@ public struct ImportResult: Sendable, Equatable {
 public enum VocabularyImport {
     public enum Kind: Sendable {
         case dictionary, snippets
+    }
+
+    /// How a text file's rows are split (D15).
+    public enum Format: Sendable, Equatable {
+        /// One dictionary entry per line, commas included; a line with a tab is two columns. Snippets need two
+        /// columns, so a plain text snippet file is read as CSV.
+        case plainText
+        case csv
+        case tsv
+
+        /// `csv`, `tsv` or `tab` by the file's extension, any other extension plain text.
+        public init(fileExtension: String) {
+            switch fileExtension.lowercased() {
+            case "csv": self = .csv
+            case "tsv", "tab": self = .tsv
+            default: self = .plainText
+            }
+        }
     }
 
     public static let maximumBytes = 3 * 1_024 * 1_024
@@ -92,9 +124,11 @@ public enum VocabularyImport {
         }
     }
 
-    /// `existing` holds the library's keys (`TermFold.key` of entries, or `SnippetFold.key` of triggers), so rows
-    /// already there are skipped as duplicates.
-    public static func parse(data: Data, kind: Kind, existing: Set<String> = []) -> ImportResult {
+    /// `existing` holds the library's keys (`TermFold.key` of entries and `aliasKey` of their spellings, or
+    /// `SnippetFold.key` of triggers), so rows already there are skipped as duplicates. `format` comes from the file's
+    /// extension; without one a file with a tab is TSV and any other CSV.
+    public static func parse(data: Data, kind: Kind, existing: Set<String> = [], format: Format? = nil) -> ImportResult
+    {
         guard data.count <= maximumBytes else { return ImportResult(refusal: .tooLarge) }
         let records: [[String]]
         if let plist = textReplacements(data) {
@@ -104,7 +138,13 @@ public enum VocabularyImport {
             guard let text = decode(data), !text.contains("\0") else {
                 return ImportResult(refusal: .unsupportedFormat)
             }
-            var table = parseDelimited(text, delimiter: text.contains("\t") ? "\t" : ",")
+            var table: [[String]]
+            switch format {
+            case .csv: table = parseDelimited(text, delimiter: ",")
+            case .tsv: table = parseDelimited(text, delimiter: "\t")
+            case .plainText where kind == .dictionary && !text.contains("\t"): table = lines(text)
+            case .plainText, nil: table = parseDelimited(text, delimiter: text.contains("\t") ? "\t" : ",")
+            }
             let headers = kind == .dictionary ? dictionaryHeaders : snippetHeaders
             if let first = table.first?.first, headers.contains(first.lowercased()) { table.removeFirst() }
             records = table
@@ -122,6 +162,11 @@ public enum VocabularyImport {
                 }
                 if result.rows.count < maximumRows {
                     result.rows.append(row)
+                    switch row {
+                    case .term: result.newWords += 1
+                    case .alias(_, let right): if seen.insert(TermFold.key(right)).inserted { result.newWords += 1 }
+                    case .snippet: break
+                    }
                 } else {
                     result.overLimit += 1
                 }
@@ -160,6 +205,7 @@ public enum VocabularyImport {
             guard first.count <= maximumTermLength, second.count <= maximumExpansionLength else {
                 return .failure(SkipError(reason: .tooLong))
             }
+            guard !SnippetFold.hasEdgePunctuation(first) else { return .failure(SkipError(reason: .typedShortcut)) }
             return .success(.snippet(trigger: first, expansion: second))
         }
     }
@@ -171,12 +217,17 @@ public enum VocabularyImport {
     }
 
     /// The duplicate key: a term's key, an alias's (wrong, right) keys, or a trigger's key.
-    private static func key(of row: ImportResult.Row) -> String {
+    public static func key(of row: ImportResult.Row) -> String {
         switch row {
         case .term(let text): TermFold.key(text)
-        case .alias(let wrong, let right): "\(TermFold.key(wrong))\u{1F}\(TermFold.key(right))"
+        case .alias(let wrong, let right): aliasKey(wrong: wrong, right: right)
         case .snippet(let trigger, _): SnippetFold.key(trigger)
         }
+    }
+
+    /// The duplicate key of a "sounds like" spelling `wrong` of the word `right`, for `parse`'s `existing`.
+    public static func aliasKey(wrong: String, right: String) -> String {
+        "\(TermFold.key(wrong))\u{1F}\(TermFold.key(right))"
     }
 
     // MARK: Formats
@@ -207,6 +258,12 @@ public enum VocabularyImport {
                 (item["phrase"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             ]
         }
+    }
+
+    /// One single-cell record per non-blank line, trimmed.
+    static func lines(_ text: String) -> [[String]] {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            .map { [$0] }
     }
 
     /// RFC 4180 records: quoted fields may hold the delimiter, line breaks and doubled quotes; cells are trimmed and

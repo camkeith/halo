@@ -69,7 +69,7 @@ public struct MainWindowView: View {
         ) { alert in
             let copy = state.copy(for: alert)
             Button(copy.confirm, role: copy.isDestructive ? .destructive : nil) { confirm(alert) }
-            if !alert.isNotice { Button("Cancel", role: .cancel) {} }
+            Button("Cancel", role: .cancel) {}
         } message: { alert in
             if let message = state.copy(for: alert).message { Text(message) }
         }
@@ -171,8 +171,6 @@ public struct MainWindowView: View {
         case .emptyTrash:
             state.selection = []
             actions.emptyTrash()
-        case .undoUnavailable, .undoKeptLaterChange, .revertFailed, .changeNotMade:
-            break
         }
     }
 }
@@ -204,8 +202,10 @@ private struct LibraryDetailRoot: View {
                 }
             }
             .toolbar {
+                // The section title leads the toolbar; the view-mode picker follows it with the trailing items, as
+                // in Finder, Mail and Notes (owner 2026-12-13).
                 if !state.isSearching && state.availableModes.count > 1 && hasCollection {
-                    ToolbarItem(placement: .navigation) {
+                    ToolbarItem(placement: .primaryAction) {
                         ViewModePicker(state: $state)
                     }
                 }
