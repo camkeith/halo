@@ -22,6 +22,12 @@ actor DictationRetry {
     private var cached: SpeechServiceStatus?
     /// The pass in flight; the next one awaits it.
     private var tail: Task<Void, Never>?
+    /// Tests: each timing window as it reads after it was sent and zeroed (add-transcript-player D9).
+    private var sentWindow: (@Sendable (UnsafeBufferPointer<Float>) -> Void)?
+
+    func observeSentWindows(_ observe: @escaping @Sendable (UnsafeBufferPointer<Float>) -> Void) {
+        sentWindow = observe
+    }
 
     init(speech: DictationTranscriber, status: @escaping @Sendable () async -> SpeechServiceStatus?) {
         self.speech = speech
@@ -81,20 +87,37 @@ actor DictationRetry {
     func transcribe(
         samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
     ) async -> Result<Transcript, Failure> {
+        await queued(frameCount: samples.count, window: { Array(samples[$0]) }, language: language, engine: engine)
+    }
+
+    /// Transcribes the recording the detail already holds, lending its windows instead of reading the store again
+    /// (add-transcript-player D9). Nil windows (the audio was unloaded meanwhile) end the pass as `noAudio`.
+    func transcribe(
+        audio: DecryptedAudio, language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> Result<Transcript, Failure> {
+        await queued(
+            frameCount: audio.frameCount, window: { range in audio.withSamples(in: range) { Array($0) } },
+            language: language, engine: engine)
+    }
+
+    private func queued(
+        frameCount: Int, window: @escaping @Sendable (Range<Int>) -> [Float]?, language: DictationLanguage,
+        engine: SpeechEngineID?
+    ) async -> Result<Transcript, Failure> {
         let previous = tail
         let pass = Task { () -> Result<Transcript, Failure> in
             await previous?.value
-            return await self.run(samples: samples, language: language, engine: engine)
+            return await self.run(frameCount: frameCount, window: window, language: language, engine: engine)
         }
         tail = Task { _ = await pass.value }
         return await pass.value
     }
 
     private func run(
-        samples: [Float], language: DictationLanguage, engine: SpeechEngineID?
+        frameCount: Int, window: (Range<Int>) -> [Float]?, language: DictationLanguage, engine: SpeechEngineID?
     ) async -> Result<Transcript, Failure> {
         let label = engine?.rawValue ?? "auto"
-        guard !samples.isEmpty else { return failed(.noAudio, engine: label) }
+        guard frameCount > 0 else { return failed(.noAudio, engine: label) }
         let sessionID = UUID()
         do {
             let started = try await speech.begin(
@@ -108,9 +131,14 @@ actor DictationRetry {
             return failed(Self.failure(error), engine: label)
         }
         var start = 0
-        while start < samples.count {
-            let end = min(start + Self.chunkSamples, samples.count)
-            await speech.append(sessionID, Array(samples[start..<end]))
+        while start < frameCount {
+            let end = min(start + Self.chunkSamples, frameCount)
+            guard var chunk = window(start..<end) else {
+                await speech.cancel(sessionID)
+                return failed(.noAudio, engine: label)
+            }
+            await speech.append(sessionID, chunk)
+            chunk.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
             start = end
         }
         do {
@@ -155,6 +183,7 @@ actor DictationRetry {
             return nil
         }
         let speech = speech
+        let sentWindow = sentWindow
         return await withTaskCancellationHandler {
             var start = 0
             while start < audio.frameCount {
@@ -163,11 +192,14 @@ actor DictationRetry {
                     return nil
                 }
                 let end = min(start + Self.chunkSamples, audio.frameCount)
-                guard let chunk = audio.withSamples(in: start..<end, { Array($0) }) else {
+                guard var chunk = audio.withSamples(in: start..<end, { Array($0) }) else {
                     await speech.cancel(sessionID)
                     return nil
                 }
                 await speech.append(sessionID, chunk)
+                // The client has encoded the window; this copy of decrypted audio is zeroed before it is freed.
+                chunk.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+                chunk.withUnsafeBufferPointer { sentWindow?($0) }
                 start = end
             }
             guard !Task.isCancelled else {
