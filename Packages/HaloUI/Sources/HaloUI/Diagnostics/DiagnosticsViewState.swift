@@ -72,15 +72,17 @@ public struct DiagnosticsViewState: Sendable, Equatable {
 
     public static let sectionTitles = ["Permissions", "Keyboard", "Models and speech", "System"]
 
-    /// "Checked at 14:02:31", 24-hour, in the Mac's time zone.
-    public var checkedAtText: String {
-        let style = Date.VerbatimFormatStyle(
-            format:
-                "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
-            timeZone: .current,
-            calendar: Calendar(identifier: .gregorian)
-        )
-        return "Checked at \(checkedAt.formatted(style))"
+    /// "Checked at 2:02:31 PM" on a 12-hour Mac, "Checked at 14:02:31" on a 24-hour one, in the Mac's time zone.
+    public var checkedAtText: String { checkedAtText(locale: .autoupdatingCurrent, timeZone: .current) }
+
+    /// The footer in `locale`'s hour cycle (and the Mac's 24-hour setting, which the current locale carries).
+    public func checkedAtText(locale: Locale, timeZone: TimeZone) -> String {
+        var style = Date.FormatStyle().hour(.defaultDigits(amPM: .abbreviated)).minute(.twoDigits).second(.twoDigits)
+        style.locale = locale
+        style.timeZone = timeZone
+        // ICU puts a narrow no-break space before the day period; the footer reads a plain space.
+        let time = checkedAt.formatted(style).replacingOccurrences(of: "\u{202F}", with: " ")
+        return "Checked at \(time)"
     }
 
     public var copyReportTitle: String { "Copy Report" }
