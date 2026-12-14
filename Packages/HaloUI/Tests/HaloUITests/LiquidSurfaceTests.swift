@@ -80,12 +80,14 @@ import Testing
         var tallest: CGFloat = 0
         var moving = 0
         var frames = 0
-        feed.run(for: 2, raw: { ($0 * 4).truncatingRemainder(dividingBy: 1) < 0.5 ? -12 : -40 }) { _, fill, surface in
-            let drawn = height(surface, fill: fill)
-            tallest = max(tallest, drawn)
-            frames += 1
-            if drawn > 0 { moving += 1 }
-        }
+        feed.run(
+            for: 2, raw: { ($0 * 4).truncatingRemainder(dividingBy: 1) < 0.5 ? -12 : -40 },
+            each: { _, fill, surface in
+                let drawn = height(surface, fill: fill)
+                tallest = max(tallest, drawn)
+                frames += 1
+                if drawn > 0 { moving += 1 }
+            })
         #expect(tallest > 0.8)
         #expect(tallest <= 1.25)
         #expect(Double(moving) > 0.5 * Double(frames))
@@ -100,9 +102,8 @@ import Testing
                 feed.run(for: 0.5, raw: { _ in voice }, each: { _, _, _ in })
                 let stopped = feed.time
                 var lastWave = stopped
-                feed.run(for: 1, raw: { _ in quiet }) { time, _, surface in
-                    if !surface.isFlat { lastWave = time }
-                }
+                feed.run(
+                    for: 1, raw: { _ in quiet }, each: { time, _, surface in if !surface.isFlat { lastWave = time } })
                 #expect(lastWave - stopped <= 0.3, "\(voice) to \(quiet): \(lastWave - stopped)")
             }
         }
@@ -120,10 +121,7 @@ import Testing
                 // Twelve uniforms make a good enough normal.
                 let sum = (0..<12).reduce(0.0) { total, _ in total + Double.random(in: 0...1, using: &random) }
                 return -50 + 3 * (sum - 6)
-            }
-        ) { _, _, surface in
-            if !surface.isFlat { waves += 1 }
-        }
+            }, each: { _, _, surface in if !surface.isFlat { waves += 1 } })
         #expect(waves == 0)
     }
 

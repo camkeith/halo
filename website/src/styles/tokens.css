@@ -142,8 +142,8 @@
   --live-release: 120ms;
   --live-surface-attack: 30ms;
   --live-surface-cycles: 1.5;
-  --live-surface-dead-rate: 1.2;
-  --live-surface-decay: 50ms;
+  --live-surface-dead-rate: 1.4;
+  --live-surface-decay: 45ms;
   --live-surface-drift-widths-per-second: 0.3;
   --live-surface-flat-ratio: 0.125;
   --live-surface-full-rate: 4;

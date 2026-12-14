@@ -14,7 +14,7 @@ struct LiquidSurface: Equatable {
 
     /// The wave's height as a fraction of the maximum, before the flat threshold.
     private var swell: CGFloat = 0
-    /// The fill, followed over `rateWindow`. The gap between the two is the rate of change. Comparing one frame with
+    /// The fill, followed over `rateWindow`. How fast it moves is the rate of change. Comparing one frame's fill with
     /// the next would not do: the level steps once per audio cycle, so a step inside one frame reads as a burst.
     private var followed: CGFloat?
     private var lastFrame: TimeInterval = 0
@@ -38,7 +38,7 @@ struct LiquidSurface: Equatable {
         lastFrame = time
         let next = previous + (fill - previous) * (1 - exp(-dt / Token.rateWindow))
         followed = next
-        let rate = abs(fill - next) / Token.rateWindow
+        let rate = abs(next - previous) / dt
         let target = min(max((rate - Token.deadRate) / (Token.fullRate - Token.deadRate), 0), 1)
         let tau = target > swell ? Token.attack : Token.decay
         swell += (target - swell) * (1 - exp(-dt / tau))

@@ -128,8 +128,8 @@ public enum HaloTokens {
     public enum LiveSurface {
         public static let attack: CGFloat = 0.03
         public static let cycles: CGFloat = 1.5
-        public static let deadRate: CGFloat = 1.2
-        public static let decay: CGFloat = 0.05
+        public static let deadRate: CGFloat = 1.4
+        public static let decay: CGFloat = 0.045
         public static let driftWidthsPerSecond: CGFloat = 0.3
         public static let flatRatio: CGFloat = 0.125
         public static let fullRate: CGFloat = 4
