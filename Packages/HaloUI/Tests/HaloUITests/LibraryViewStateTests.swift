@@ -150,10 +150,16 @@ import Testing
     }
 
     @Test func emptyHomeExplainsAReservedShortcutAndKeepsSettingsAvailable() {
-        let copy = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
+        let dictationsOnly = LibrarySectionRegistry(shipped: [.home, .dictations])
+        let copy = EmptyStateCopy.section(.home, registry: dictationsOnly, keyName: nil)
         #expect(copy.title == "No dictations yet")
         #expect(copy.sentence == "VoiceOver uses Control and Option. Choose another key in Dictation Settings.")
         #expect(copy.action == .dictationSettings)
+        // With meetings shipped, Home names both kinds and advertises no key (add-meeting-capture).
+        let shipping = EmptyStateCopy.section(.home, registry: .shipping, keyName: nil)
+        #expect(shipping.sentence == "Meetings and dictations you make or record on this Mac appear here.")
+        #expect(!shipping.sentence.contains("Control"))
+        #expect(shipping.action == .dictationSettings)
     }
 
     @Test func unavailableNeverShowsTheLibraryEmptyCopy() {
