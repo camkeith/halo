@@ -40,6 +40,7 @@ ORDINARY_TEXT = {
 ORDINARY_NONTEXT = {
     "nontext", "strata_nontext", "error_badge_glyph", "graphite_pressed",
     "graph_outline_nontext", "idle_glyph_nontext", "status_border_nontext", "on_graphite_glyph",
+    "rehearsal_streak",
 }
 GROUP_POLICIES = {
     **{name: ("text", "ordinary") for name in ORDINARY_TEXT},

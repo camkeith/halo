@@ -60,6 +60,10 @@ public final class SessionKeyRegistrar {
     /// The session keys registered right now.
     public var registered: Set<SessionKey> { Set(applied.keys) }
 
+    /// The chords registered right now, which a conflict probe skips
+    /// (add-onboarding-shortcuts D7).
+    public var registeredHotkeys: Set<SessionHotkey> { Set(applied.values) }
+
     /// Unregisters what is no longer desired (or whose chord changed), then registers what is
     /// missing. A refused registration is retried at the next call.
     public func apply(_ desired: Set<SessionKey>) {

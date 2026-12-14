@@ -193,6 +193,10 @@ The Dictations section SHALL show a real state for every condition, with no plac
 - **THEN** it names Control and Option only while Globe has another action, the fallback chord is enabled and VoiceOver is off, and otherwise names Fn
 - **AND** selecting Right Option or Right Command always shows the selected key's name.
 
+#### Scenario: The explicitly selected chord is used by VoiceOver
+- **WHEN** the empty Dictations section is open, Control and Option is the selected dictation key, and VoiceOver is on
+- **THEN** the section explains that VoiceOver uses the chord, keeps the retention description, and offers Open Dictation Settings to choose another key.
+
 #### Scenario: VoiceOver changes while Dictations is open
 - **WHEN** VoiceOver is turned on or off while the empty Dictations section is open
 - **THEN** the hint updates in place using the new VoiceOver state.
