@@ -231,10 +231,12 @@ public struct InputEnvironment: Sendable, Equatable {
 
     /// The one observable dictation state (D10).
     public private(set) var state = DictationState.idle
-    /// How the last session ended; stays readable after `state` returns to idle.
+    /// How the last session ended or a Paste Last write was rejected. Remains readable after `state` returns to idle.
     public private(set) var lastOutcome: DictationOutcome?
     /// When `lastOutcome` was set.
     public private(set) var lastOutcomeDate: Date?
+    /// Identifies the latest rejected clipboard write, including repeated Paste Last attempts.
+    public private(set) var pasteboardRejectionID: UUID?
     /// The most recent transcript (D9); in memory only.
     public private(set) var lastTranscript: LastTranscript?
     /// The target read at the current or last session's key-down (add-notch-island D3 input 4).
@@ -598,7 +600,16 @@ public struct InputEnvironment: Sendable, Equatable {
             guard let self else { return }
             let target = await InsertionTarget.capture(
                 app: app, readFocus: typingAllowed(app), accessibility: accessibility)
-            _ = await inserter.insert(text, into: target)
+            let result = await inserter.insert(text, into: target)
+            guard case .failed(let failure) = result.outcome, case .notInserted(.pasteboardRejected, _) = failure
+            else { return }
+            let failed = DictationState.failed(failure)
+            let alreadyShowing = state == failed
+            recordOutcome(result.outcome)
+            show(failed)
+            refreshState()
+            // An identical retry is still a fresh attempt. The Island observes the new rejection ID.
+            if alreadyShowing { announce(from: failed, to: failed) }
         }
     }
 
@@ -803,6 +814,8 @@ public struct InputEnvironment: Sendable, Equatable {
             announcer.announce(appName.map { "Text inserted into \($0)" } ?? "Text inserted")
         case .failed(.copiedInstead):
             announcer.announce("Couldn't type here. Copied instead.")
+        case .failed(.notInserted(.pasteboardRejected, _)):
+            announcer.announce("Couldn't write to the clipboard. Use Paste Last Transcript.")
         case .idle, .finalizing, .failed:
             break
         }
@@ -1468,8 +1481,7 @@ public struct InputEnvironment: Sendable, Equatable {
             .settled(
                 sessionID: session.id, outcome: outcome, endToInsertMilliseconds: endToInsert, engine: session.engine,
                 cleanupModel: session.cleaned?.modelID))
-        lastOutcome = outcome
-        lastOutcomeDate = Date()
+        recordOutcome(outcome)
         switch outcome {
         case .inserted(let verification): show(.inserted(verification, appName: session.appName))
         case .failed(let failure): show(.failed(failure))
@@ -1478,6 +1490,14 @@ public struct InputEnvironment: Sendable, Equatable {
         guard !session.delivering else { return }
         logDone(session, outcome: outcome, insertion: nil)
         sessions[number] = nil
+    }
+
+    private func recordOutcome(_ outcome: DictationOutcome) {
+        lastOutcome = outcome
+        lastOutcomeDate = Date()
+        if case .failed(.notInserted(.pasteboardRejected, _)) = outcome {
+            pasteboardRejectionID = UUID()
+        }
     }
 
     /// Shows an inserted or failed outcome for 1.5 s (D10).
