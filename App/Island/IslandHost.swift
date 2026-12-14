@@ -714,15 +714,22 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         let frame = screen.frame
         let reader = axReader
         Task { @MainActor in
-            let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
-                IslandFullScreenProbe.fact(pid: pid, screen: frame)
+            let fact: IslandFullScreenFact
+            if pid == ProcessInfo.processInfo.processIdentifier {
+                // Halo's own window is read from AppKit, never through AX: macOS answers an AX read of Halo's own pid
+                // in process on the reader's thread, where AppKit must not run (add-dictation D20).
+                fact = IslandFullScreenProbe.ownFact(
+                    keyWindowIsFullScreen: NSApp.keyWindow?.styleMask.contains(.fullScreen))
+            } else {
+                let outcome = await reader.read(pid: pid) { () -> IslandFullScreenFact? in
+                    IslandFullScreenProbe.fact(pid: pid, screen: frame)
+                }
+                switch outcome {
+                case .value(let value): fact = value
+                case .unknown: fact = .timeout
+                }
             }
             guard generation == self.probeGeneration else { return }
-            let fact: IslandFullScreenFact
-            switch outcome {
-            case .value(let value): fact = value
-            case .unknown: fact = .timeout
-            }
             let click = IslandFullScreen.clickOnly(fact, menuBarAutoHides: false)
             self.hover.setClickOnly(click)
             if let screen = self.pointerScreen(), let geometry = NotchGeometry.live(screen: screen) {

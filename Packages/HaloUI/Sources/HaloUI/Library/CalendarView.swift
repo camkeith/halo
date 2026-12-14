@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Calendar (design.md D7): the Lens range as a week of seven columns or a month of six rows of seven days, from
@@ -7,6 +8,9 @@ import SwiftUI
 struct CalendarView: View {
     @Binding var state: LibraryWindowState
     @FocusState private var focusedDay: Date?
+    /// Whether the focused day draws its focus ring: only once the keyboard moved focus, so arriving by mouse shows
+    /// today by its day-number tab alone (QA round 1 F8).
+    @State private var showsFocusRing = false
     /// The scroll view's visible height, so the six month rows and the week columns fill the column.
     @State private var viewport: CGFloat = 0
 
@@ -43,6 +47,9 @@ struct CalendarView: View {
         // Keyboard focus starts on today when the period shows it, else on the period's first day, rather than on
         // whichever cell AppKit's key view loop reaches first.
         .onAppear { focusedDay = (grid.days.first(where: isToday) ?? grid.days.first(where: \.isInPeriod))?.date }
+        .onChange(of: focusedDay) { _, day in
+            if day != nil, CalendarFocusRing.shows(after: NSApp.currentEvent?.type) { showsFocusRing = true }
+        }
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
         .safeAreaInset(edge: .top, spacing: 0) { header(grid) }
     }
@@ -109,7 +116,8 @@ struct CalendarView: View {
                     ForEach(grid.days[(week * 7)..<(week * 7 + 7)]) { day in
                         MonthCell(
                             day: day, calendar: state.calendar, isToday: isToday(day),
-                            focusedDay: $focusedDay, height: monthRowHeight
+                            focusedDay: $focusedDay, showsFocusRing: showsFocusRing,
+                            height: monthRowHeight
                         ) {
                             state.openDay(day.date)
                         } move: { move in
@@ -154,6 +162,7 @@ struct CalendarView: View {
             ForEach(grid.days) { day in
                 WeekColumn(
                     day: day, calendar: state.calendar, isToday: isToday(day), focusedDay: $focusedDay,
+                    showsFocusRing: showsFocusRing,
                     height: max(320, viewport - HaloTokens.Layout.contentInset)
                 ) {
                     state.openDay(day.date)
@@ -179,8 +188,15 @@ struct CalendarView: View {
     private func move(_ move: CalendarGrid.Move, from day: Date, grid: CalendarGrid) {
         let result = grid.move(move, from: day)
         if result.interval != grid.interval { state.lens.range = result.interval }
+        showsFocusRing = true
         focusedDay = result.focus
     }
+}
+
+/// When the calendar's focus ring shows (QA round 1 F8): after focus moved on a key press (Tab, an arrow key, or the
+/// Calendar mode chosen from the keyboard), never when it was set on appear or arrived by mouse.
+enum CalendarFocusRing {
+    static func shows(after event: NSEvent.EventType?) -> Bool { event == .keyDown }
 }
 
 /// One month cell: the day number (opens the day), up to three item titles and "+N more", as many lines as the row
@@ -191,6 +207,7 @@ private struct MonthCell: View {
     let calendar: Calendar
     let isToday: Bool
     var focusedDay: FocusState<Date?>.Binding
+    let showsFocusRing: Bool
     let height: CGFloat
     let open: @MainActor () -> Void
     let move: @MainActor (CalendarGrid.Move) -> Void
@@ -224,7 +241,9 @@ private struct MonthCell: View {
         .padding(HaloTokens.Spacing.sm)
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
         .contentShape(Rectangle())
-        .dayCellBehavior(day: day, calendar: calendar, focusedDay: focusedDay, open: open, move: move)
+        .dayCellBehavior(
+            day: day, calendar: calendar, focusedDay: focusedDay, showsFocusRing: showsFocusRing, open: open,
+            move: move)
     }
 }
 
@@ -234,6 +253,7 @@ private struct WeekColumn: View {
     let calendar: Calendar
     let isToday: Bool
     var focusedDay: FocusState<Date?>.Binding
+    let showsFocusRing: Bool
     let height: CGFloat
     let open: @MainActor () -> Void
     let move: @MainActor (CalendarGrid.Move) -> Void
@@ -264,17 +284,20 @@ private struct WeekColumn: View {
         .padding(HaloTokens.Spacing.sm)
         .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
         .contentShape(Rectangle())
-        .dayCellBehavior(day: day, calendar: calendar, focusedDay: focusedDay, open: open, move: move)
+        .dayCellBehavior(
+            day: day, calendar: calendar, focusedDay: focusedDay, showsFocusRing: showsFocusRing, open: open,
+            move: move)
     }
 }
 
 extension View {
     /// Focus, arrow keys, Return and the cell's single accessibility element (D7, D21).
     fileprivate func dayCellBehavior(
-        day: CalendarDay, calendar: Calendar, focusedDay: FocusState<Date?>.Binding,
+        day: CalendarDay, calendar: Calendar, focusedDay: FocusState<Date?>.Binding, showsFocusRing: Bool,
         open: @escaping @MainActor () -> Void, move: @escaping @MainActor (CalendarGrid.Move) -> Void
     ) -> some View {
         focusable()
+            .focusEffectDisabled(!showsFocusRing)
             .focused(focusedDay, equals: day.date)
             .onKeyPress(.leftArrow) {
                 move(.left)
