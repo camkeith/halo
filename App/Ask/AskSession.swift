@@ -28,6 +28,7 @@ import Observation
         )?
     @ObservationIgnored private var webQueryRevision = UUID()
     @ObservationIgnored private let resolveModel: () -> AskRunner.Model?
+    @ObservationIgnored private let qualifiedModelsOverride: (() -> [ModelSpec])?
     @ObservationIgnored private let languageModels: LanguageModelCoordinator?
     @ObservationIgnored private let openModels: ((ModelSpec.ID) -> Void)?
     @ObservationIgnored let openMicrophoneSettings: @MainActor () -> Void
@@ -137,12 +138,14 @@ import Observation
         },
         readAloud: ReadAloud = ReadAloud(),
         presentReplyMenu: ((NSMenu, NSView) -> Void)? = nil,
-        resolveModel: @escaping () -> AskRunner.Model? = { nil }
+        resolveModel: @escaping () -> AskRunner.Model? = { nil },
+        qualifiedModels: (() -> [ModelSpec])? = nil
     ) {
         self.store = store
         self.runner = runner
         self.liveWebConfiguration = liveWebConfiguration
         self.resolveModel = resolveModel
+        qualifiedModelsOverride = qualifiedModels
         self.chooseFiles = chooseFiles ?? Self.openPanel
         self.languageModels = languageModels
         self.openModels = openModels
@@ -270,7 +273,15 @@ import Observation
     }
 
     var modelID: String? { modelForNextReply()?.id }
-    var qualifiedModels: [ModelSpec] { languageModels?.qualifiedAskModels ?? [] }
+    var qualifiedModels: [ModelSpec] { qualifiedModelsOverride?() ?? languageModels?.qualifiedAskModels ?? [] }
+
+    /// The largest qualified model smaller than the one that ran out of memory: offered as "Use {smaller} for This
+    /// Reply" (D9). Choosing it runs only that reply on it; the Ask model setting is unchanged.
+    func smallerModel(than id: ModelSpec.ID?) -> ModelSpec? {
+        guard let failed = ModelRegistry.languageModels.first(where: { $0.id == id }) else { return nil }
+        return qualifiedModels.filter { $0.id != failed.id && $0.totalBytes < failed.totalBytes }
+            .max { $0.totalBytes < $1.totalBytes }
+    }
 
     private var tierModelID: ModelSpec.ID {
         languageModels?.tierDefaultID ?? HardwareModelTiers.recommend(memoryBytes: 0).assistantModelID
@@ -694,6 +705,17 @@ import Observation
         try await store.allConversations(before: nil, limit: Int.max)
     }
 
+    /// Renames a chat (one journaled `renamed-chat` change set); an empty title is refused. Recent reloads at once.
+    func renameChat(_ id: String, to title: String) async -> Bool {
+        do {
+            try await store.renameConversation(id: id, title: title, at: .now)
+            await refreshRecent()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func landingStarters(facts: AskStarters.Facts, recentDictationIDs: [String], now: Date, calendar: Calendar)
         async -> [String]
     {
@@ -860,16 +882,22 @@ import Observation
         await saveFork(fork, from: original.id, attachments: files.map(\.draft), closingEdit: id)
     }
 
-    func retry(_ versionID: String) async {
+    func retry(_ versionID: String, using modelID: ModelSpec.ID? = nil) async {
         guard edit == nil, var thread = transcript?.thread, let fork = thread.retry(versionID: versionID, at: .now)
         else { return }
-        await saveFork(fork, from: versionID)
+        let model = modelID.flatMap { id in
+            qualifiedModels.contains { $0.id == id }
+                ? AskRunner.Model(id: id, contextTokens: FitEstimator.agentContext) : nil
+        }
+        guard modelID == nil || model != nil else { return }
+        await saveFork(fork, from: versionID, model: model)
     }
 
     private func saveFork(
-        _ fork: AskVersion, from versionID: String, attachments: [AskDraftAttachment] = [], closingEdit: UUID? = nil
+        _ fork: AskVersion, from versionID: String, attachments: [AskDraftAttachment] = [], closingEdit: UUID? = nil,
+        model override: AskRunner.Model? = nil
     ) async {
-        let model = modelForNextReply()
+        let model = override ?? modelForNextReply()
         await changeVersion(of: versionID) { [self] chatID in
             let epoch = try await runner.prepareAdmission()
             try await store.addVersion(

@@ -33,6 +33,38 @@ enum AskViewInputs {
             lines: draft.lineCount, thumbnail: draft.thumbnail)
     }
 
+    /// A sent version's attachments, in its order, decrypted from the library when shown; pasted text offers Edit,
+    /// which edits the message.
+    static func sentPreviews(
+        _ version: AskVersion, blobs: [String: AskAttachmentCardMetadata], edit: (@MainActor () -> Void)?
+    ) -> [AttachmentPreviewController.Item] {
+        version.attachments.map { reference in
+            let metadata = blobs[reference.blobHash]
+            let kind = metadata?.kind ?? "file"
+            return AttachmentPreviewController.Item(
+                source: .stored(hash: reference.blobHash), name: reference.name, kind: kind,
+                thumbnail: metadata?.thumbnail, edit: kind == "pasted" ? edit : nil)
+        }
+    }
+
+    private static func editAction(_ allowed: Bool, session: AskSession, version: AskVersion)
+        -> (@MainActor () -> Void)?
+    {
+        guard allowed else { return nil }
+        return { session.beginEdit(version) }
+    }
+
+    /// A draft card's preview draws from the draft's own bytes, or reads the owner's file when shown (D3 rule 3).
+    static func draftPreview(_ item: AskSession.DraftFile) -> AttachmentPreviewController.Item {
+        let draft = item.file.draft
+        let source: AttachmentPreviewController.Item.Source =
+            switch draft.content {
+            case .data(let bytes): .memory(bytes)
+            case .file(let url): .file(url)
+            }
+        return .init(source: source, name: item.file.reference.name, kind: draft.kind, thumbnail: draft.thumbnail)
+    }
+
     private static func card(
         id: String, name: String, kind: String, pages: Int?, lines: Int?, thumbnail: Data?
     ) -> AskCardInput {
@@ -140,11 +172,8 @@ enum AskViewInputs {
             let draft = edit.flatMap { $0.versionID == version.id ? $0 : nil }
             let count = canChangeVersion && edit == nil ? (counts[version.turnID] ?? 1) : 1
             let message = message(transcript, version: version, now: now, edit: draft, count: count)
-            let pdfs =
-                draft == nil
-                ? version.attachments.indices.filter {
-                    transcript.blobs[version.attachments[$0].blobHash]?.kind == "pdf"
-                } : []
+            let previewable: [Int] = draft == nil ? Array(version.attachments.indices) : []
+            let editMessage = editAction(canChangeVersion && edit == nil, session: session, version: version)
             let owner = AskThreadRow(turn: version.turnID, version: version.id, side: .owner, label: "You") {
                 AskMessageRow(
                     message: message,
@@ -171,17 +200,14 @@ enum AskViewInputs {
                             }
                         },
                         anchoredPreview: { id, anchor in
-                            guard let card = Int(id), let index = pdfs.firstIndex(of: card),
+                            guard let card = Int(id), let index = previewable.firstIndex(of: card),
                                 session.transcript?.thread.id == transcript.thread.id,
                                 session.transcript?.thread.selectedPath().contains(where: { $0.id == version.id })
                                     == true
                             else { return }
-                            let items = pdfs.map { index in
-                                let reference = version.attachments[index]
-                                return AttachmentPreviewController.Item(hash: reference.blobHash, name: reference.name)
-                            }
+                            let items = sentPreviews(version, blobs: transcript.blobs, edit: editMessage)
                             session.attachmentPreview.show(items, at: index, from: anchor)
-                        }, anchoredPreviewIDs: Set(pdfs.map(String.init))),
+                        }, anchoredPreviewIDs: Set(previewable.map(String.init))),
                     toggleLookIn: { kind in
                         guard let draft else { return nil }
                         return session.toggleEditScope(draft.id, kind: kind).map { lookIn($0).menu }
@@ -230,6 +256,7 @@ enum AskViewInputs {
                 }
             let date = reply?.finishedAt ?? reply?.startedAt ?? version.sentAt
             let canRetry = canChangeVersion && edit == nil && !changing
+            let smallerName: String? = session.smallerModel(than: reply?.modelID)?.name
             let result: AskReplyResult
             if live?.saveFailed == true {
                 result = .failed(
@@ -239,9 +266,10 @@ enum AskViewInputs {
             } else {
                 result = replyResult(
                     reply, details: details, canRetry: canRetry, canOpenModels: session.canOpenModels,
-                    canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing)
+                    canRetryFailedReply: allowsFailedReplyRetry && edit == nil && !changing,
+                    smallerModel: smallerName)
             }
-            let blocks = AskMarkdown.blocks(text, final: result != .working)
+            let blocks = replyBlocks(text, final: result != .working, citations: citations)
             let waitingModel = ModelRegistry.languageModels.first { $0.id == live?.waitingForModelID }
             let pause = live?.phase == .pausedForDictation ? "Paused while you dictate" : nil
             let queueStatus: String?
@@ -252,14 +280,14 @@ enum AskViewInputs {
             }
             let status = pause ?? queueStatus ?? waitingModel.map { "Answers when \($0.name) is ready" }
             let line = status ?? evidence ?? (result == .working ? "Looking in your library…" : "Worked for")
-            let completed = blocks.completed.map { block($0, citations: citations) }
+            let completed = blocks.completed
             let readable =
                 reply?.state.isFinal == true ? session.readAloud.reply(versionID: version.id, blocks: completed) : nil
             let reading = session.readAloud.readingVersionID == version.id
             let input = AskReplyInput(
                 versionID: version.id,
                 completed: completed,
-                open: blocks.open.map { block($0, citations: citations) }, sources: sources, result: result,
+                open: blocks.open, sources: sources, result: result,
                 workLine: line, evidence: status == nil ? [] : evidence.map { [$0] } ?? [],
                 time: format.time(date, now: now),
                 timeTooltip: format.finishedTooltip(date, took: Double(details?.durationMilliseconds ?? 0) / 1000),
@@ -283,6 +311,9 @@ enum AskViewInputs {
                     recover: { recovery in
                         switch recovery {
                         case .retry, .tryAgain: Task { await session.retry(version.id) }
+                        case .useSmaller:
+                            let smaller: ModelSpec.ID? = session.smallerModel(than: reply?.modelID)?.id
+                            if let smaller { Task { await session.retry(version.id, using: smaller) } }
                         case .openModels: session.openModelsForFailedReply(reply?.modelID)
                         case .saveReply:
                             Task { await session.retryReplySave(in: transcript.thread.id, versionID: version.id) }
@@ -345,9 +376,10 @@ enum AskViewInputs {
 
     static func replyResult(
         _ reply: AskReply?, details: AskReplyDetails?, canRetry: Bool, canOpenModels: Bool = false,
-        canRetryFailedReply: Bool = false
+        canRetryFailedReply: Bool = false, smallerModel: String? = nil
     ) -> AskReplyResult {
-        switch reply?.state {
+        let canTryAgain = canRetry || canRetryFailedReply
+        return switch reply?.state {
         case .searchOnly: .searchOnly
         case .stopped where details?.failure == "interrupted":
             .interrupted("Halo quit while this was writing.", recovery: canRetry ? .retry : nil)
@@ -364,7 +396,7 @@ enum AskViewInputs {
         case .failed where details?.failure == AskLogLine.FailureReason.notEnoughMemory.rawValue:
             memoryFailure(
                 modelID: reply?.modelID, refusal: details?.memoryRefusal,
-                recovery: canRetry || canRetryFailedReply ? .tryAgain : nil)
+                recovery: canTryAgain ? smallerModel.map { .useSmaller(model: $0) } ?? .tryAgain : nil)
         case .failed: .failed("Ask couldn’t show this reply.")
         default: .working
         }
@@ -386,6 +418,18 @@ enum AskViewInputs {
             message += " (\(needed) needed, \(free) free)"
         }
         return .failed(message + ".", recovery: recovery)
+    }
+
+    /// A reply's text as reply-view blocks: completed blocks never change once emitted while the reply streams, and
+    /// the open block hides an unclosed marker (D11, D18).
+    static func replyBlocks(_ text: String, final: Bool, citations: AskCitations)
+        -> (completed: [AskBlockInput], open: AskBlockInput?)
+    {
+        let blocks = AskMarkdown.blocks(text, final: final)
+        return (
+            blocks.completed.map { block($0, citations: citations) },
+            blocks.open.map { block($0, citations: citations) }
+        )
     }
 
     private static func block(_ value: AskMarkdown.Block, citations: AskCitations) -> AskBlockInput {

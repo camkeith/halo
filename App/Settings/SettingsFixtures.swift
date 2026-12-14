@@ -136,6 +136,11 @@
             return window
         }
 
+        /// macOS refused the Quick Ask chord: the sentence names it under the open recorder (add-ask D12).
+        static func askChordRefusedWindow() -> NSWindow {
+            window(dictation, ask: askPane(choices: [], web: .none, shortcut: true, refused: true))
+        }
+
         /// Shortening Keep chats asks first with the count.
         static func askRetentionWindow() -> NSWindow {
             window(
@@ -156,7 +161,8 @@
 
         private static func askPane(
             choices: [AskSettingsView.ModelChoice], web: AskWebProviderSettings.Provider, shortcut: Bool = false,
-            keep: AskSettingsView.KeepChats = .forever, question: AskSettingsView.RetentionQuestion? = nil
+            refused: Bool = false, keep: AskSettingsView.KeepChats = .forever,
+            question: AskSettingsView.RetentionQuestion? = nil
         ) -> AskSettingsView {
             let suite = "halo-fixture-ask-web-\(UUID().uuidString)"
             let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -170,7 +176,10 @@
                 ? AnyView(
                     Group {
                         Toggle("Ask from any app", isOn: .constant(true))
-                        LabeledContent("Quick Ask shortcut") { FixtureRecorder(text: "⌃⌘K") }
+                        LabeledContent("Quick Ask shortcut") { FixtureRecorder(text: refused ? "" : "⌃⌘K") }
+                        if refused {
+                            Text(AskSettingsHost.refusedLine("⌃⌘K")).font(.footnote)
+                        }
                     }) : nil
             return AskSettingsView(
                 modelChoices: choices, model: .constant(nil), idleTimeout: .constant(AskSettings.defaultIdleTimeout),

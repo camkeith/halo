@@ -421,6 +421,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 showMainWindow()
                 return true
             })
+        quickAsk?.dictations = dictations
+        quickAsk?.openDictation = { [weak self] id in
+            self?.libraryModel.showDictations(selecting: id)
+            self?.showMainWindow()
+        }
         quickAskShortcut?.apply()
         askSession?.quickAskShortcut = quickAskShortcut
         applyLibraryInputs()
@@ -468,6 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cleanup: wiring.retryCleanup)
         model.start()
         dictations = model
+        quickAsk?.dictations = model
         statusItemController?.menu.openRecovered = { [weak self] id in self?.openDictations(selecting: id) }
     }
 

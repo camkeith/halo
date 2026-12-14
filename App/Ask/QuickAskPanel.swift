@@ -5,6 +5,9 @@ final class QuickAskPanel: NSPanel {
     var onOpenInHalo: () -> Void = {}
     var onHide: () -> Void = {}
     var onNewChat: () -> Void = {}
+    /// ⌘. stops the reply writing in this chat; ⇧⌘A opens Attach Files… for the composer.
+    var onStop: () -> Bool = { false }
+    var onAttach: () -> Void = {}
     var copyAnswerAction: () -> (() -> Void)? = { nil }
 
     init() {
@@ -41,6 +44,10 @@ final class QuickAskPanel: NSPanel {
             copy()
             return true
         }
+        if modifiers == [.shift, .command], event.charactersIgnoringModifiers?.lowercased() == "a" {
+            onAttach()
+            return true
+        }
         if modifiers == [.option, .command],
             event.charactersIgnoringModifiers?.lowercased() == LibraryShortcuts.newAskChat.key
         {
@@ -55,6 +62,8 @@ final class QuickAskPanel: NSPanel {
             case "w":
                 onHide()
                 return true
+            case ".":
+                return onStop()
             default: break
             }
         }

@@ -1,4 +1,5 @@
 import AppKit
+import HaloData
 import HaloUI
 import Observation
 import SwiftUI
@@ -23,7 +24,7 @@ import SwiftUI
     private(set) var isPresented = false
     private var summons = 0
     var onboardingPlaceholder: String? {
-        chatID == nil && summons <= 3 ? "Ask Halo. Esc hides this and keeps your draft." : nil
+        QuickAskDismissal.placeholder(summons: summons, hasChat: chatID != nil)
     }
     private var display: Display?
     private(set) var composerHeight: CGFloat = 0
@@ -41,9 +42,31 @@ import SwiftUI
     @ObservationIgnored private var idleSummon: Task<Void, Never>?
     @ObservationIgnored private var localMouseMonitor: Any?
     @ObservationIgnored private var globalMouseMonitor: Any?
-    @ObservationIgnored private var outsideRelease: NSEvent.EventType?
+    @ObservationIgnored private var outsideClick = QuickAskDismissal()
     @ObservationIgnored private var offsets: [CGDirectDisplayID: CGPoint] = [:]
     @ObservationIgnored private var appliedOrigin: CGPoint?
+    /// Citations in Quick Ask open the same popover as the main window (D18): Play through the Dictations player,
+    /// Open in Halo through the app, which shows the dictation in the main window.
+    @ObservationIgnored weak var dictations: DictationsModel?
+    @ObservationIgnored var openDictation: ((String) -> Void)?
+    @ObservationIgnored private var citationRouter: AskCitationRouter?
+
+    func showCitation(
+        _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String,
+        isReplyCurrent: @escaping @MainActor () -> Bool
+    ) {
+        guard isPresented, chatID == chat else { return }
+        let router =
+            citationRouter
+            ?? AskCitationRouter(session: session, dictations: dictations) { [weak self] id in
+                self?.hide()
+                self?.openDictation?(id)
+            }
+        citationRouter = router
+        router.show(record, source: source, anchor: anchor) { [weak self] in
+            self?.isPresented == true && self?.chatID == chat && isReplyCurrent()
+        }
+    }
 
     convenience init(
         session: AskSession, visibleFrame: @escaping () -> CGRect?, dictationKey: @escaping () -> String,
@@ -74,6 +97,11 @@ import SwiftUI
         panel.onOpenInHalo = { [weak self] in self?.openInHalo() }
         panel.onHide = { [weak self] in self?.hide() }
         panel.onNewChat = { [weak self] in self?.newChat() }
+        panel.onStop = { [weak self] in self?.stopReply() ?? false }
+        panel.onAttach = { [weak self] in
+            guard let self, isPresented, panel.attachedSheet == nil else { return }
+            Task { await self.session.attachFiles(in: self.panel) }
+        }
         panel.copyAnswerAction = { [weak self] in
             guard let self, self.isPresented, let chatID = self.chatID else { return nil }
             return self.session.copyAnswerAction(in: self.panel, field: self.field, chatID: chatID)
@@ -86,15 +114,15 @@ import SwiftUI
     isolated deinit { removeMouseMonitors() }
 
     func summon() {
-        if isPresented, panel.isKeyWindow {
+        let decision = QuickAskDismissal.summon(
+            isPresented: isPresented, isKey: panel.isKeyWindow, hasChat: chatID != nil,
+            hiddenFor: hiddenAt.map { now() - $0 }, timeout: idleTimeout())
+        if decision == .hide {
             hide()
             return
         }
         guard let display = currentDisplay(), !display.visibleFrame.isEmpty else { return }
-        let timeout = idleTimeout()
-        guard timeout != .never, !isPresented, let chatID, let hiddenAt,
-            now() - hiddenAt >= .seconds(timeout.rawValue * 60)
-        else {
+        guard decision == .checkIdleReset, let chatID else {
             show(on: display, isSummon: true)
             return
         }
@@ -103,7 +131,9 @@ import SwiftUI
         idleSummon = Task { [weak self] in
             let pending = await session.hasPendingReply(in: chatID)
             guard let self, !Task.isCancelled else { return }
-            if !pending, session.canMoveDraft, panel.attachedSheet == nil {
+            if QuickAskDismissal.startsFreshChat(
+                pendingReply: pending, canMoveDraft: session.canMoveDraft, sheetOpen: panel.attachedSheet != nil)
+            {
                 // Keep the composer intact and detach only from the old conversation.
                 self.chatID = nil
             }
@@ -150,6 +180,18 @@ import SwiftUI
         field.focus()
         installMouseMonitors()
         session.notices?.refreshVisibility()
+        // VoiceOver follows focus into the non-activating panel and names it once.
+        NSAccessibility.post(element: panel, notification: .focusedWindowChanged)
+        NSAccessibility.post(
+            element: NSApplication.shared, notification: .announcementRequested,
+            userInfo: [.announcement: "Quick Ask", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    /// ⌘. in the panel: stops the reply writing in this chat, keeping its partial text.
+    func stopReply() -> Bool {
+        guard isPresented, let chatID, let versionID = session.stoppableVersion(in: chatID) else { return false }
+        Task { await session.stopReply(in: chatID, versionID: versionID) }
+        return true
     }
 
     func hide() {
@@ -158,6 +200,7 @@ import SwiftUI
         rememberMovedOrigin()
         removeMouseMonitors()
         session.attachmentPreview.close()
+        citationRouter?.close()
         session.retireWebPresentation()
         isPresented = false
         hiddenAt = now()
@@ -181,7 +224,7 @@ import SwiftUI
         if let globalMouseMonitor { NSEvent.removeMonitor(globalMouseMonitor) }
         localMouseMonitor = nil
         globalMouseMonitor = nil
-        outsideRelease = nil
+        outsideClick.reset()
     }
 
     private func observeMouse(_ event: NSEvent, global: Bool) {
@@ -193,16 +236,17 @@ import SwiftUI
             window === target || (target == nil && window.isVisible && window.frame.contains(point))
         }
         let dictating = field.mountedFieldID.map { session.dictation?.composerFieldID == $0 } ?? false
-        let canDismiss = !inside && !dictating && panel.attachedSheet == nil
+        let press: QuickAskDismissal.Press
         switch event.type {
-        case .leftMouseDown, .rightMouseDown:
-            // Wait for release so a Finder press can become a drag into the panel.
-            outsideRelease = canDismiss ? (event.type == .leftMouseDown ? .leftMouseUp : .rightMouseUp) : nil
-        case .leftMouseUp, .rightMouseUp:
-            guard outsideRelease == event.type else { return }
-            outsideRelease = nil
-            if canDismiss { hide() }
-        default: break
+        case .leftMouseDown: press = .leftDown
+        case .leftMouseUp: press = .leftUp
+        case .rightMouseDown: press = .rightDown
+        case .rightMouseUp: press = .rightUp
+        default: return
+        }
+        // A press waits for its release so a Finder press can become a drag into the panel.
+        if outsideClick.observe(press, inside: inside, dictating: dictating, sheetOpen: panel.attachedSheet != nil) {
+            hide()
         }
     }
 
@@ -336,7 +380,12 @@ private struct QuickAskContent: View {
                                     isShowingChat: { [weak controller] in
                                         controller?.isPresented == true && controller?.chatID == id
                                     }, isShowingWeb: { [weak controller] in controller?.webSurfaceIsCurrent == true },
-                                    allowsFailedReplyRetry: true)
+                                    allowsFailedReplyRetry: true,
+                                    showCitation: { [weak controller] record, source, anchor, isReplyCurrent in
+                                        controller?.showCitation(
+                                            record, source: source, anchor: anchor, chat: id,
+                                            isReplyCurrent: isReplyCurrent)
+                                    })
                                     + queuedRows(in: id, transcript: $0, appearance: appearance)
                             } ?? [], appearance: appearance, inset: 0, field: controller.field, revealedVersion: nil)
                     }

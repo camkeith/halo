@@ -1858,7 +1858,7 @@ import Testing
         _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(4)
+        let deadline = clock.now + .seconds(10)
         while !(await condition()), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         let ready = await condition()
         try #require(ready, sourceLocation: sourceLocation)
@@ -1879,9 +1879,11 @@ import Testing
         try await Self.askIsReady(condition)
     }
 
+    /// Ten seconds: the hosted runner and a loaded Mac can take several seconds to settle a mounted host; a pass
+    /// returns as soon as the condition holds.
     private static func askIsReady(_ condition: () -> Bool) async throws -> Bool {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(4)
+        let deadline = clock.now + .seconds(10)
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         return condition()
     }

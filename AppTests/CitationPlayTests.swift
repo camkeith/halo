@@ -97,6 +97,87 @@ import Testing
         }
     }
 
+    /// Quick Ask's anchors open the same popover after a 300 ms hover: Play replays the kept audio in memory, and
+    /// Open in Halo hides the panel and asks the app to show the dictation.
+    @Test func quickAskCitationOpensOnHoverPlaysAndOpensInHalo() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let store = fixture.store
+        let now = Date.now
+        let quote = "The orchard plan was approved."
+        let samples = historySamples(16_000)
+        let id = UUID()
+        try await store.beginDictationJournal(
+            id: id, createdAt: now, language: "en", mode: "pushToTalk",
+            appName: nil, bundleID: nil, expiresAt: nil, audioExpiresAt: nil)
+        try await store.appendJournal(id: id, samples: samples)
+        try await store.finishDictationJournal(
+            id: id,
+            text: .init(
+                rawText: quote, cleanedText: nil, engine: nil, language: "en",
+                audioMilliseconds: 1_000, decodeMilliseconds: nil))
+        let sourceID = DictationHistory.key(id)
+        let chat = AskThread.start(
+            text: "What did we approve?", attachments: [], lookIn: AskScope(shipped: [.dictations]), at: now)
+        let version = try #require(chat.selectedPath().first)
+        try await store.createConversation(id: chat.id, firstVersion: version, attachments: [], at: now)
+        let reply = try await store.beginReply(versionID: version.id, at: now)
+        try await store.finishReply(
+            id: reply, state: .done, text: "The orchard plan [7].",
+            modelID: HardwareModelTiers.qwen4B, durationMs: 1,
+            sources: [.init(number: 7, kind: "dictation", itemID: sourceID, excerpt: quote, title: "Orchard")], at: now)
+
+        let output = SampleOutput()
+        let player = DictationPlayer(output: output, clock: TestClock())
+        let dictations = await DictationsModelTests().makeModel(
+            store, speech: ScriptedSpeech([]).transcriber, player: player)
+        defer { dictations.stopPlayback() }
+        let session = AskSession(
+            store: store, runner: AskRunner(store: store, service: NoGeneration(), tier: .essentials))
+        var opened: [String] = []
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { $0.orderFront(nil) }, openInHalo: { _, _ in false })
+        controller.dictations = dictations
+        controller.openDictation = { opened.append($0) }
+        defer { controller.hide() }
+        #expect(controller.openChat(chat.id))
+        let panel = controller.panel
+        let content = try #require(panel.contentView)
+        let anchor = try await waitFor {
+            content.layoutSubtreeIfNeeded()
+            return allViews(in: content).compactMap { $0 as? NSButton }.first {
+                $0.bounds.width > 0 && $0.bounds.width < 24 && $0.accessibilityLabel()?.hasPrefix("Source 1,") == true
+            }
+        }
+        let priorWindows = Set(NSApp.windows.map(\.windowNumber))
+        func popoverWindow() -> NSWindow? {
+            NSApp.windows.first { $0.isVisible && !priorWindows.contains($0.windowNumber) }
+        }
+        let entered = try #require(
+            NSEvent.enterExitEvent(
+                with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+        anchor.mouseEntered(with: entered)
+        #expect(popoverWindow() == nil)
+        let child = try await waitFor { popoverWindow() }
+        let popover = try #require(child.contentView)
+        popover.layoutSubtreeIfNeeded()
+        let play = try #require(allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Play" })
+        let before = try diskPaths(store: fixture.root)
+        play.performClick(nil)
+        let played = try await waitFor { output.samples }
+        #expect(played == samples)
+        #expect(try diskPaths(store: fixture.root) == before)
+        let open = try #require(
+            allViews(in: popover).compactMap { $0 as? NSButton }.first { $0.title == "Open in Halo" })
+        open.performClick(nil)
+        _ = try await waitFor { opened.isEmpty ? nil : opened }
+        #expect(opened == [sourceID])
+        #expect(!controller.isPresented)
+    }
+
     private func diskPaths(store: URL) throws -> [[String]] {
         let files = FileManager.default
         let temporaryFiles = try files.contentsOfDirectory(

@@ -346,6 +346,68 @@ import Testing
         #expect(session.draft == draft)
     }
 
+    /// With a smaller qualified model installed, the memory refusal offers it for this reply only (D9): the retry
+    /// runs on the smaller model, and the next question still uses the chosen model.
+    @Test func notEnoughMemoryOffersSmallerModelForThisReplyOnly() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = MemoryRefusal()
+        let large = AskRunner.Model(id: HardwareModelTiers.qwen9B, contextTokens: 8_192)
+        let specs = ModelRegistry.languageModels.filter {
+            [HardwareModelTiers.qwen4B, HardwareModelTiers.qwen9B].contains($0.id)
+        }
+        let smaller = try #require(specs.first { $0.id == HardwareModelTiers.qwen4B })
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner, resolveModel: { large }, qualifiedModels: { specs })
+        #expect(session.smallerModel(than: HardwareModelTiers.qwen9B)?.id == smaller.id)
+        #expect(session.smallerModel(than: HardwareModelTiers.qwen4B) == nil)
+        var chatID: String?
+        session.draft = "What did we decide about the orchard?"
+        await session.sendFirst { chatID = $0 }
+        let id = try #require(chatID)
+        let watch = Task { await session.watchChat(id) }
+        defer { watch.cancel() }
+        await runner.waitForReply(in: id)
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.state == .failed }
+        let transcript = try #require(session.transcript)
+        let version = try #require(transcript.thread.selectedPath().first)
+        let result = AskViewInputs.replyResult(
+            version.reply, details: transcript.replies[version.id], canRetry: true,
+            smallerModel: session.smallerModel(than: version.reply?.modelID)?.name)
+        #expect(result.notice?.recovery == .useSmaller(model: smaller.name))
+        let withoutSmaller = AskViewInputs.replyResult(
+            version.reply, details: transcript.replies[version.id], canRetry: true)
+        #expect(withoutSmaller.notice?.recovery == .tryAgain)
+
+        _ = NSApplication.shared
+        let content = AskThreadView(frame: NSRect(x: 0, y: 0, width: 780, height: 600))
+        let window = NSWindow(contentRect: content.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = content
+        defer { window.close() }
+        content.update(
+            rows: AskViewInputs.rows(
+                transcript, session: session, appearance: .init(), canChangeVersion: true, moveToTrash: nil),
+            appearance: .init())
+        let title = "Use \(smaller.name) for This Reply"
+        func recoveryMenu() -> NSMenu? {
+            content.layoutSubtreeIfNeeded()
+            return descendants(of: content).compactMap(\.menu).first { $0.item(withTitle: title) != nil }
+        }
+        try await waitFor { recoveryMenu() != nil }
+        let item = try #require(recoveryMenu()?.item(withTitle: title))
+        #expect(NSApp.sendAction(try #require(item.action), to: item.target, from: item))
+        try await waitFor { session.transcript?.thread.selectedPath().first?.reply?.state == .done }
+        #expect(await service.requests == [large.id, smaller.id])
+        #expect(session.modelID == large.id)
+
+        session.draft = "And the pears?"
+        await session.sendFollowUp(in: id)
+        try await waitFor { await service.requests.count == 3 }
+        #expect(await service.requests.last == large.id)
+    }
+
     private actor MemoryRefusal: AskStreamingService {
         private(set) var requests: [ModelSpec.ID?] = []
 

@@ -12,7 +12,9 @@
     enum WindowSnapshot {
         // Later UI changes add their windows here, one line each, with a lowercase hyphenated name. Windows show
         // fixed content only, never the user's data, since the PNGs are attached to reviews.
-        static let windows: [(name: String, make: @MainActor () -> NSWindow)] = [
+        static let windows: [(name: String, make: @MainActor () -> NSWindow)] = registered + AskFixtures.entries
+
+        private static let registered: [(name: String, make: @MainActor () -> NSWindow)] = [
             (
                 "ask-quit-alert",
                 {
@@ -156,6 +158,7 @@
             ("ask-settings-web-searxng", { S.askWebWindow(.searxng) }),
             ("ask-settings-web-exa", { S.askWebWindow(.exa) }),
             ("ask-settings-keep-question", { S.askRetentionWindow() }),
+            ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
             ("settings-models-llm", { S.modelsWindow(language: LM.installed) }),
@@ -202,7 +205,10 @@
             ("floating-bar-notice", { FloatingBarFixtures.window(.notice) }),
             ("floating-bar-saved-to-dictations", { FloatingBarFixtures.window(.savedToDictations) }),
             ("floating-bar-recovered", { FloatingBarFixtures.window(.recovered) }),
-            ("bar-ask-answer-ready", { FloatingBarFixtures.window(.personal(.answerReady(title: "Release plan"))) }),
+            (
+                "bar-ask-answer-ready",
+                { FloatingBarFixtures.window(.personal(.answerReady(title: "Release plan"))) }
+            ),
             ("dictations-empty", { D.window(.empty) }),
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
@@ -246,7 +252,10 @@
             ("settings-dictionary-import", { S.dictionaryWindow(S.dictionaryImportState) }),
             ("settings-dictionary-import-over-limit", { S.dictionaryWindow(S.dictionaryImportOverLimitState) }),
             ("settings-dictionary-import-refused", { S.dictionaryWindow(S.dictionaryImportRefusedState) }),
-            ("settings-dictionary-clear-learned", { S.dictionaryWindow(S.dictionaryState, opening: .clearLearned) }),
+            (
+                "settings-dictionary-clear-learned",
+                { S.dictionaryWindow(S.dictionaryState, opening: .clearLearned) }
+            ),
             ("settings-dictionary-delete-all", { S.dictionaryWindow(S.dictionaryState, opening: .deleteAll) }),
             ("settings-snippets", { S.snippetsWindow() }),
             ("settings-snippets-empty", { S.snippetsWindow(SnippetsSettingsViewState()) }),
@@ -280,6 +289,7 @@
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
+            ("island-ask-working-ring-reduce-motion", { IslandFixtures.askRingWindow(count: 3, writing: false) }),
         ]
 
         private static func askModelCheckFailedWindow() -> NSWindow {

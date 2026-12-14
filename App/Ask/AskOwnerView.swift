@@ -11,8 +11,7 @@ struct AskOwnerView: View {
     let library: LibraryWindowModel
     let dictations: DictationsModel?
     private var field: AskComposerFieldHandle { session.composerField }
-    @State private var citationPresenter = AskCitationPresenter()
-    @State private var citationLookup: Task<Void, Never>?
+    @State private var citationRouter: AskCitationRouter?
     @State private var composerHeight: CGFloat = 0
     @State private var landingFrame: CGRect = .zero
     @State private var starterResult: (inputs: StarterInputs, questions: [String])?
@@ -300,58 +299,24 @@ struct AskOwnerView: View {
         _ record: AskSourceRecord, source: AskSourceInput, anchor: NSView, chat: String,
         isReplyCurrent: @escaping @MainActor () -> Bool
     ) {
-        guard record.kind == ItemKind.dictation.rawValue, chatID == chat, isReplyCurrent() else { return }
-        citationLookup?.cancel()
-        if record.excerptRemoved {
-            citationPresenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
-            return
-        }
+        guard chatID == chat else { return }
         let reveal = library.state.askSearchVersionID
         let isCurrent: @MainActor () -> Bool = { [weak library] in
             guard let state = library?.state else { return false }
             return state.destination == .section(.ask) && state.path.last == .item(.chat, chat)
                 && state.askSearchVersionID == reveal && isReplyCurrent()
         }
-        citationLookup = Task { [weak anchor] in
-            let dictation: DictationRecord?
-            do {
-                dictation = try await session.dictationSource(record.itemID)
-            } catch {
-                return
+        let router =
+            citationRouter
+            ?? AskCitationRouter(session: session, dictations: dictations) { [weak library] id in
+                library?.showDictations(selecting: id)
             }
-            guard !Task.isCancelled, isCurrent(), let anchor, anchor.window != nil,
-                anchor.accessibilityLabel() == source.label
-            else { return }
-            guard let dictation else {
-                citationPresenter.show(.deleted(number: source.id), at: anchor, play: {}, openInHalo: {})
-                return
-            }
-            let duration =
-                dictations != nil && dictation.hasAudio && !dictation.audioUnreadable
-                ? dictation.audioMilliseconds.map { AskTimeFormat.clock(Double($0) / 1_000) } : nil
-            citationPresenter.show(
-                .available(source: source, words: .init(cited: source.excerpt), recordingDuration: duration),
-                at: anchor,
-                play: { [weak dictations, weak session] in
-                    Task {
-                        guard let latest = try? await session?.dictationSource(record.itemID),
-                            latest.hasAudio, !latest.audioUnreadable, isCurrent()
-                        else { return }
-                        await dictations?.play(id: record.itemID)
-                    }
-                },
-                openInHalo: { [weak library, weak session] in
-                    Task {
-                        guard (try? await session?.dictationSource(record.itemID)) != nil, isCurrent() else { return }
-                        library?.showDictations(selecting: record.itemID)
-                    }
-                })
-        }
+        citationRouter = router
+        router.show(record, source: source, anchor: anchor, isCurrent: isCurrent)
     }
 
     private func closePreviews() {
-        citationLookup?.cancel()
-        citationPresenter.close()
+        citationRouter?.close()
         session.attachmentPreview.close()
     }
 
@@ -368,6 +333,9 @@ private struct AskAllChatsView: View {
     let open: (String) -> Void
     @State private var chats: [AskConversationRow] = []
     @State private var unavailable = false
+    @State private var renaming: AskConversationRow?
+    @State private var newTitle = ""
+    @State private var revision = 0
 
     var body: some View {
         Group {
@@ -376,10 +344,30 @@ private struct AskAllChatsView: View {
             } else {
                 AskChatListView(
                     chats: chats.map(session.chatRow),
-                    now: library.state.now, open: open, moveToTrash: library.moveChatToTrash)
+                    now: library.state.now, open: open,
+                    rename: { id in
+                        guard let row = chats.first(where: { $0.id == id }) else { return }
+                        newTitle = row.title
+                        renaming = row
+                    },
+                    moveToTrash: library.moveChatToTrash)
             }
         }
-        .task(id: library.state.trash.filter { $0.kind == .chat }.map(\.id)) {
+        .alert(
+            "Rename Chat", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+            presenting: renaming
+        ) { row in
+            TextField("Title", text: $newTitle)
+            Button("Rename") {
+                let title = newTitle
+                Task {
+                    if await session.renameChat(row.id, to: title) { revision += 1 }
+                }
+            }
+            .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+        .task(id: "\(library.state.trash.filter { $0.kind == .chat }.map(\.id))-\(revision)") {
             do {
                 let rows = try await session.allChats()
                 guard !Task.isCancelled else { return }
@@ -416,6 +404,9 @@ struct AskSessionComposer: View {
     @State private var pasteEditor: AskSession.DraftFile?
     @State private var micRecovery: MicRecovery?
     @State private var micCheck: Task<Void, Never>?
+    /// When this composer's dictation started, and the clock its capsule timer reads (joins after 5 s, D13).
+    @State private var dictationStarted: Date?
+    @State private var dictationClock = Date.now
 
     private enum MicRecovery {
         case permission, speechModel
@@ -538,7 +529,13 @@ struct AskSessionComposer: View {
                     preview: { id in
                         pasteEditor = session.draftFiles.first { $0.id == id && $0.file.draft.kind == "pasted" }
                     },
-                    remove: { session.removeDraftFile(id: $0) }),
+                    remove: { session.removeDraftFile(id: $0) },
+                    anchoredPreview: { id, anchor in
+                        let files = session.draftFiles.filter { $0.file.draft.kind != "pasted" }
+                        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
+                        session.attachmentPreview.show(files.map(AskViewInputs.draftPreview), at: index, from: anchor)
+                    },
+                    anchoredPreviewIDs: Set(session.draftFiles.filter { $0.file.draft.kind != "pasted" }.map(\.id))),
                 toggleWebPanel: {
                     guard webSurfaceVisible else { return }
                     if session.needsWebSetup {
@@ -578,6 +575,16 @@ struct AskSessionComposer: View {
         .onDisappear {
             micCheck?.cancel()
             session.retireWebPresentation()
+        }
+        .onChange(of: activeDictation?.1, initial: true) {
+            dictationStarted = activeDictation == nil ? nil : (dictationStarted ?? .now)
+            dictationClock = .now
+        }
+        .task(id: dictationStarted) {
+            while dictationStarted != nil, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                dictationClock = .now
+            }
         }
         .onChange(of: session.webDraftRevision) {
             webReview = nil
@@ -659,7 +666,16 @@ struct AskSessionComposer: View {
         case .idle, .inserted, .failed: return .idle
         }
         let model = FloatingBarModel(kind: kind, reduceMotion: appearance.reduceMotion)
-        return .live(model, timer: nil, value: model.accessibilityLabel)
+        return .live(
+            model, timer: Self.capsuleTimer(since: dictationStarted, now: dictationClock),
+            value: model.accessibilityLabel)
+    }
+
+    /// The live capsule's elapsed time, shown once a dictation passes 5 s (composer spec 12.1).
+    static func capsuleTimer(since start: Date?, now: Date) -> String? {
+        guard let start else { return nil }
+        let elapsed = Int(now.timeIntervalSince(start))
+        return elapsed >= 5 ? TimerFormat.dictation(elapsed) : nil
     }
 
     private func toggleMic() {

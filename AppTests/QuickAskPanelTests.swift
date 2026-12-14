@@ -1226,6 +1226,69 @@ import Testing
         func cancel(requestID: UUID) async {}
     }
 
+    /// The panel's style and flags (composer spec section 9) and, at the height cap, adding a card keeps the top
+    /// edge where it was: the panel grows upward until the cap and then the transcript scrolls.
+    @Test func panelAtTheCapKeepsItsTopEdgeWhenACardIsAdded() async throws {
+        _ = NSApplication.shared
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let file = fixture.support.appending(path: "plan.txt")
+        try Data("Synthetic plan".utf8).write(to: file)
+        let runner = AskRunner(store: fixture.store, service: SearchOnlyService(), tier: .essentials)
+        let session = AskSession(store: fixture.store, runner: runner, chooseFiles: { _ in [file] })
+        // A short visible frame: bottom 160, cap 328, so a chat reaches the cap at once.
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 0, y: 0, width: 1280, height: 500) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        let panel = controller.panel
+        defer { controller.hide() }
+        #expect(panel.styleMask == [.nonactivatingPanel, .borderless, .fullSizeContentView])
+        #expect(panel.isFloatingPanel && panel.level == .floating)
+        #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        #expect(panel.collectionBehavior.contains(.moveToActiveSpace))
+        controller.summon()
+        let composer = try await field(in: panel)
+        composer.insertText("What did we plan?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) { session.transcript?.thread.selectedPath().first?.reply?.state == .searchOnly }
+        try await wait(in: panel) { panel.frame.height == 328 }
+        let top = panel.frame.maxY
+        #expect(panel.frame.minY == 160)
+        #expect(panel.performKeyEquivalent(with: key("a", code: 0, flags: [.shift, .command], in: panel)))
+        try await wait(in: panel) { session.draftFiles.count == 1 }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        #expect(abs(panel.frame.maxY - top) <= 1)
+        #expect(panel.frame.minY == 160)
+    }
+
+    /// ⌘. in the panel stops the reply writing in its chat and keeps the partial text.
+    @Test func commandPeriodStopsTheWritingReply() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let service = HeldFirstReply()
+        let runner = AskRunner(store: fixture.store, service: service, tier: .essentials)
+        let session = AskSession(
+            store: fixture.store, runner: runner,
+            resolveModel: { .init(id: HardwareModelTiers.qwen4B, contextTokens: 4096) })
+        let controller = QuickAskController(
+            session: session, visibleFrame: { CGRect(x: 100, y: 40, width: 1512, height: 940) },
+            dictationKey: { "Fn" }, present: { _ in }, openInHalo: { _, _ in false })
+        defer { controller.hide() }
+        let panel = controller.panel
+        #expect(!panel.performKeyEquivalent(with: key(".", code: 47, flags: .command, in: panel)))
+        controller.summon()
+        let composer = try await field(in: panel)
+        composer.insertText("What is the plan?", replacementRange: NSRange(location: NSNotFound, length: 0))
+        composer.keyDown(with: key("\r", code: 36, in: panel))
+        try await wait(in: panel) { session.preview?.text == "First partial" }
+        let chatID = try #require(controller.chatID)
+        #expect(panel.performKeyEquivalent(with: key(".", code: 47, flags: .command, in: panel)))
+        await runner.waitForReply(in: chatID)
+        try await wait(in: panel) { session.transcript?.thread.selectedPath().first?.reply?.state == .stopped }
+        #expect(session.transcript?.thread.selectedPath().first?.reply?.text == "First partial")
+        #expect(await service.cancellations.count == 1)
+    }
+
     private func key(
         _ text: String, code: UInt16, flags: NSEvent.ModifierFlags = [], in window: NSWindow
     ) -> NSEvent {
