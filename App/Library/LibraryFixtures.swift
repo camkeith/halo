@@ -516,13 +516,20 @@
             panel(RenameTagSheet(tags: tags, id: "tag-launch", initial: "review") { _ in }, title: "Rename Tag")
         }
 
-        /// The confirmation as `MainWindowView` words it, in an `NSAlert`'s own window.
+        /// Trash asking before Empty Trash, in the window's own destructive confirmation.
+        @MainActor static var emptyingTrash: LibraryWindowState {
+            var state = state(destination: .section(.trash))
+            state.alert = .emptyTrash
+            return state
+        }
+
+        /// An undoable confirmation as `MainWindowView` words it, in an `NSAlert`'s own window.
         @MainActor static func alert(_ alert: LibraryAlert) -> NSWindow {
             let copy = state().copy(for: alert)
             let panel = NSAlert()
             panel.messageText = copy.title
             panel.informativeText = copy.message ?? ""
-            panel.addButton(withTitle: copy.confirm).hasDestructiveAction = copy.isDestructive
+            panel.addButton(withTitle: copy.confirm)
             panel.addButton(withTitle: "Cancel")
             panel.layout()
             return panel.window

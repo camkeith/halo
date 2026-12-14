@@ -64,13 +64,21 @@ public struct MainWindowView: View {
         .sheet(item: $state.sheet) { sheet in
             OrganizationSheet(sheet: sheet, state: state, actions: actions) { state.sheet = nil }
         }
-        .alert(
-            state.alert.map { state.copy(for: $0).title } ?? "",
-            isPresented: Binding(get: { state.alert != nil }, set: { if !$0 { state.alert = nil } }),
-            presenting: state.alert
-        ) { alert in
+        // Delete Now and Empty Trash use Halo's own sheet, not the system dialog: its destructive button measured
+        // below 4.5:1 (#119, #177).
+        .sheet(item: alert(destructive: true)) { alert in
             let copy = state.copy(for: alert)
-            Button(copy.confirm, role: copy.isDestructive ? .destructive : nil) { confirm(alert) }
+            HaloDestructiveConfirmation(
+                title: copy.title, message: copy.message, confirmTitle: copy.confirm,
+                cancel: { state.alert = nil }, confirm: { confirm(alert) })
+        }
+        .alert(
+            undoable.wrappedValue.map { state.copy(for: $0).title } ?? "",
+            isPresented: Binding(
+                get: { undoable.wrappedValue != nil }, set: { if !$0 { undoable.wrappedValue = nil } }),
+            presenting: undoable.wrappedValue
+        ) { alert in
+            Button(state.copy(for: alert).confirm) { confirm(alert) }
             Button("Cancel", role: .cancel) {}
         } message: { alert in
             if let message = state.copy(for: alert).message { Text(message) }
@@ -180,6 +188,16 @@ public struct MainWindowView: View {
             }
             if let command = state.run(target) { actions.command(command) }
         }
+    }
+
+    /// The open confirmation whose change can be undone, which keeps the system alert.
+    private var undoable: Binding<LibraryAlert?> { alert(destructive: false) }
+
+    /// The open confirmation when its button is (or is not) destructive; nil otherwise.
+    private func alert(destructive: Bool) -> Binding<LibraryAlert?> {
+        Binding(
+            get: { state.alert.flatMap { state.copy(for: $0).isDestructive == destructive ? $0 : nil } },
+            set: { state.alert = $0 })
     }
 
     private func confirm(_ alert: LibraryAlert) {

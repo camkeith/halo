@@ -473,12 +473,12 @@ import Testing
         #expect(AdvancedSettingsView.resetTitle == PrivacySettingsViewState.resetSettingsTitle)
         #expect(AdvancedSettingsView.resetTitle == "Reset Settings")
         #expect(AdvancedSettingsView.resetConfirm == PrivacySettingsViewState.resetSettingsConfirm)
-        let words = [
-            "shortcuts", "microphone", "cleanup", "learning", "Always-on", "dictation history", "Ask", "Web search",
-        ]
+        let words = ["shortcuts", "microphone", "cleanup", "learning", "dictation history", "Ask", "Web search"]
         for word in words {
             #expect(PrivacySettingsViewState.resetSettingsConfirm.contains(word), "\(word)")
         }
+        // This build has no Always-on recording, so the question does not name it.
+        #expect(!PrivacySettingsViewState.resetSettingsConfirm.localizedCaseInsensitiveContains("always-on"))
     }
 
     @Test func resetSettingsRestoresTheHistoryDefaults() async throws {

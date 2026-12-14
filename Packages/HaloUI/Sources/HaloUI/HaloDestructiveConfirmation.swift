@@ -7,6 +7,9 @@ struct HaloDestructiveConfirmation: View {
     let confirmTitle: String
     let cancel: @MainActor () -> Void
     let confirm: @MainActor () -> Void
+    /// A choice that can be undone (Move to Trash), drawn as the primary button; the destructive one moves to the
+    /// leading edge, away from it.
+    var alternative: (title: String, action: @MainActor () -> Void)? = nil
 
     @FocusState private var cancelFocused: Bool
     @State private var handled = false
@@ -25,21 +28,31 @@ struct HaloDestructiveConfirmation: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: HaloTokens.Spacing.sm) {
+                if alternative != nil { destructive }
                 Spacer()
                 Button("Cancel", role: .cancel) { handle(cancel) }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(HaloButtonStyle(.secondary))
                     .focused($cancelFocused)
-                Button(confirmTitle, role: .destructive) { handle(confirm) }
-                    .buttonStyle(HaloButtonStyle(.destructive))
+                if let alternative {
+                    Button(alternative.title) { handle(alternative.action) }
+                        .buttonStyle(HaloButtonStyle(.primary))
+                } else {
+                    destructive
+                }
             }
         }
         .defaultFocus($cancelFocused, true)
         .disabled(handled)
         .interactiveDismissDisabled(handled)
-        .frame(width: 320)
+        .frame(width: alternative == nil ? 320 : 400)
         .padding(HaloTokens.Spacing.xl2)
         .background(HaloTokens.Color.ground.color, ignoresSafeAreaEdges: .all)
+    }
+
+    private var destructive: some View {
+        Button(confirmTitle, role: .destructive) { handle(confirm) }
+            .buttonStyle(HaloButtonStyle(.destructive))
     }
 
     private func handle(_ action: @MainActor () -> Void) {

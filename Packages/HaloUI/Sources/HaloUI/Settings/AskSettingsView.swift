@@ -68,7 +68,8 @@ public struct AskSettingsView: View {
         public static let moveToTrash = "Move to Trash"
         public static let eraseNow = "Erase Immediately"
         public static let retentionMessage = "These chats and their attachments are deleted now, without Trash."
-        public static let modelFooter = "Ask answers on this Mac. Your questions and chats stay on it."
+        public static let modelFooter =
+            "Ask answers on this Mac. Your questions and chats stay on it, except a web search you approve."
     }
 
     private let modelChoices: [ModelChoice]
@@ -82,14 +83,14 @@ public struct AskSettingsView: View {
     private let getModel: @MainActor () -> Void
     private let answerRetention: @MainActor (Bool) -> Void
     private let deleteAll: (@MainActor (_ erase: Bool) -> Void)?
-    @State private var confirmDeleteAll = false
+    @State private var confirmDeleteAll: Bool
 
     public init(
         modelChoices: [ModelChoice], model: Binding<String?>, idleTimeout: Binding<IdleTimeout>,
         keepChats: Binding<KeepChats> = .constant(.forever), retentionQuestion: RetentionQuestion? = nil,
         storage: String?, shortcut: AnyView? = nil, webSearchSection: AnyView? = nil,
         getModel: @escaping @MainActor () -> Void, answerRetention: @escaping @MainActor (Bool) -> Void = { _ in },
-        deleteAll: (@MainActor (_ erase: Bool) -> Void)? = nil
+        deleteAll: (@MainActor (_ erase: Bool) -> Void)? = nil, confirmsDeleteAll: Bool = false
     ) {
         self.modelChoices = modelChoices
         _model = model
@@ -102,6 +103,7 @@ public struct AskSettingsView: View {
         self.getModel = getModel
         self.answerRetention = answerRetention
         self.deleteAll = deleteAll
+        _confirmDeleteAll = State(initialValue: confirmsDeleteAll)
     }
 
     /// True when no choice names a model that can answer now, so the pane offers Get Model….
@@ -146,26 +148,35 @@ public struct AskSettingsView: View {
                     LabeledContent("") {
                         Button(Strings.deleteAll) { confirmDeleteAll = true }
                     }
-                    .confirmationDialog(Strings.deleteAllTitle, isPresented: $confirmDeleteAll) {
-                        Button(Strings.moveToTrash) { deleteAll(false) }
-                        Button(Strings.eraseNow, role: .destructive) { deleteAll(true) }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text(Strings.deleteAllMessage)
+                    .sheet(isPresented: $confirmDeleteAll) {
+                        HaloDestructiveConfirmation(
+                            title: Strings.deleteAllTitle, message: Strings.deleteAllMessage,
+                            confirmTitle: Strings.eraseNow, cancel: { confirmDeleteAll = false },
+                            confirm: {
+                                confirmDeleteAll = false
+                                deleteAll(true)
+                            },
+                            alternative: (
+                                Strings.moveToTrash,
+                                {
+                                    confirmDeleteAll = false
+                                    deleteAll(false)
+                                }
+                            ))
                     }
                 }
             }
             webSearchSection
         }
-        .confirmationDialog(
-            retentionQuestion?.title ?? "",
-            isPresented: Binding(get: { retentionQuestion != nil }, set: { if !$0 { answerRetention(false) } }),
-            titleVisibility: .visible
+        .sheet(
+            isPresented: Binding(get: { retentionQuestion != nil }, set: { if !$0 { answerRetention(false) } })
         ) {
-            Button("Delete", role: .destructive) { answerRetention(true) }
-            Button("Cancel", role: .cancel) { answerRetention(false) }
-        } message: {
-            Text(Strings.retentionMessage)
+            if let retentionQuestion {
+                // The host clears the question when it takes the answer, so the dismissal after it changes nothing.
+                HaloDestructiveConfirmation(
+                    title: retentionQuestion.title, message: Strings.retentionMessage, confirmTitle: "Delete",
+                    cancel: { answerRetention(false) }, confirm: { answerRetention(true) })
+            }
         }
     }
 }

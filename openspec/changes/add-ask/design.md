@@ -298,7 +298,7 @@ Snapshots (light and dark, whole window, `App/WindowSnapshot.swift`, fixtures in
 - Chat list with writing, waiting and unread rows; Trash with a chat.
 - Settings › Ask (default, chord refused with the recorder open, storage line); Settings › Models with the offer on.
 - Quick Ask: empty, first-summons placeholder, after first send, at the cap, at 360 wide, a writing reply, Increase Contrast.
-- Island and toasts (D22, D25, D40): `island-ask-working-ring`, `island-ask-waiting-ring`, `island-ask-working-ring-reduce-motion`, `notch-dial-quick-ask` (the dial with Quick Ask), `notification-toast-ask-answer-ready` and `notification-toast-ask-failed`.
+- Island and toasts (D22, D25, D40): `island-ask-working-ring`, `island-ask-waiting-ring`, `island-ask-working-ring-reduce-motion`, `notch-dial-quick-ask` (the dial with Quick Ask), `notification-toast-ask-answer-ready`, `notification-toast-ask-failed` and `notification-toast-ask-chats-trashed` (D45).
 
 About 70 entries, 140 PNGs. Unit tests are named in tasks.md per group; the Swift Testing suites in `HaloCore` run in `make test-core`.
 

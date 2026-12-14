@@ -82,7 +82,7 @@
             ("library-sheet-rename-folder", { L.renameFolderSheet }),
             ("library-sheet-rename-tag-error", { L.renameTagErrorSheet }),
             ("library-alert-delete-folder", { L.alert(.deleteFolder(id: "folder-clients")) }),
-            ("library-alert-empty-trash", { L.alert(.emptyTrash) }),
+            ("library-alert-empty-trash", { L.window(L.emptyingTrash) }),
             ("library-rail-now", { L.window(L.railNow) }),
             ("library-rail-past", { L.window(L.railPast) }),
             ("library-rail-gap", { L.window(L.railGap) }),
@@ -190,6 +190,7 @@
             ("ask-settings-web-searxng", { S.askWebWindow(.searxng) }),
             ("ask-settings-web-exa", { S.askWebWindow(.exa) }),
             ("ask-settings-keep-question", { S.askRetentionWindow() }),
+            ("ask-settings-delete-all", { S.askDeleteAllWindow() }),
             ("ask-settings-chord-refused", { S.askChordRefusedWindow() }),
             ("settings-models", { S.modelsWindow() }),
             ("settings-models-llm-offer-off", { S.modelsWindow(language: LM.offerOff) }),
@@ -210,8 +211,11 @@
             ("settings-models-switch", { LM.switchWindow() }),
             ("settings-models-catalog", { LM.catalogWindow() }),
             ("settings-models-remove", { LM.removeWindow() }),
+            ("settings-models-remove-speech", { S.modelsRemoveSpeechWindow() }),
+            ("settings-models-discard", { LM.discardWindow() }),
             ("settings-privacy", { S.privacyWindow() }),
             ("settings-advanced", { S.advancedWindow() }),
+            ("settings-advanced-copied", { S.advancedCopiedWindow() }),
             ("settings-privacy-history", { S.privacyHistoryWindow() }),
             ("settings-advanced-fineness", { S.advancedFinenessWindow() }),
             ("settings-about", { S.aboutWindow() }),
@@ -255,7 +259,9 @@
             ("dictations-unavailable", { D.window(.unavailable) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
+            ("dictations-list-delete", { D.window(.list, deleting: true) }),
             ("dictations-detail", { D.window(.detail) }),
+            ("dictations-detail-delete", { D.window(.detail, deleting: true) }),
             ("dictations-detail-cleaned", { D.window(.detailCleaned) }),
             ("dictations-fineness-popover", { D.finenessPopoverWindow() }),
             ("dictations-playing", { D.window(.playing) }),
@@ -347,6 +353,7 @@
             ("notification-toast-not-saved", { notSavedToastWindow() }),
             ("notification-toast-ask-answer-ready", { askToastWindow(.ready) }),
             ("notification-toast-ask-failed", { askToastWindow(.failed) }),
+            ("notification-toast-ask-chats-trashed", { askChatsTrashedToastWindow() }),
             ("island-ask-working-ring", { AskFixtures.ringWindow(count: 2, writing: true) }),
             ("island-ask-waiting-ring", { AskFixtures.ringWindow(count: 1, writing: false) }),
             ("island-ask-working-ring-reduce-motion", { AskFixtures.ringWindow(count: 3, writing: false) }),
@@ -397,10 +404,17 @@
 
         /// Ask's out-of-sight reply toast (add-ask D25): fixed words and Open, never the chat's title.
         private static func askToastWindow(_ outcome: AskNotices.Outcome) -> NSWindow {
+            askToastWindow(outcome.title, action: "Open", hint: "Opens the chat.")
+        }
+
+        private static func askChatsTrashedToastWindow() -> NSWindow {
+            askToastWindow("12 chats moved to Trash", action: "Undo", hint: "Puts the chats back.")
+        }
+
+        private static func askToastWindow(_ message: String, action: String, hint: String) -> NSWindow {
             let window = MainWindowController.makeWindow()
             let toast = NotificationToast(
-                message: outcome.title, actionTitle: "Open", actionHint: "Opens the chat.", onAction: {},
-                onDismiss: {})
+                message: message, actionTitle: action, actionHint: hint, onAction: {}, onDismiss: {})
             let host = WindowNotificationToast()
             precondition(host.show(toast, id: UUID(), in: window), "The snapshot toast did not mount.")
             return window
