@@ -92,7 +92,7 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `SelfTestSpeechSample`, `SelfTestSampleError` | `SelfTest/SelfTestSpeechSample.swift` |
 | `CleanedTranscript` | `Cleanup/CleanedTranscript.swift` |
 | `DictationCleanup` | `Cleanup/DictationCleanup.swift` |
-| `LastTranscript` | `Dictation/LastTranscript.swift` |
+| `LastTranscript` (with the `engine` that typed it, add-model-self-test D16) | `Dictation/LastTranscript.swift` |
 | `DictationHistorySink`, `DictationHistoryStart`, `DictationHistoryText` | `History/DictationHistorySink.swift` |
 | `DictationKeep`, `DictationAudioKeep`, `DictationHistorySettings` | `History/DictationHistorySettings.swift` |
 | `SessionHotkey`, `CarbonSessionHotkeys` | `Hotkeys/CarbonSessionHotkeys.swift` |

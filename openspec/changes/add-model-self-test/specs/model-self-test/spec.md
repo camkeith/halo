@@ -261,3 +261,40 @@ A Debug build launched with `-HaloSelfTestProbe <absolute file>` SHALL branch be
 #### Scenario: Only the word-boosting model is installed
 - **WHEN** Parakeet CTC 110M is the only installed model and the probe runs
 - **THEN** the probe quits without waiting for a check or writing a result line
+
+### Requirement: Writing says why after a macOS update
+While the engine dictation normally uses is recompiling after a macOS update, a dictation Writing for 1 s SHALL show "Getting ready after the macOS update" on the bar and in the island's dial and VoiceOver value, announced once. The words SHALL NOT show otherwise, including after an app update or once that engine is ready.
+
+#### Scenario: Dictating during the recompile
+- **WHEN** macOS was updated, Parakeet Ultra's check is waiting for its engine to load, and the user dictates
+- **THEN** the service routes the dictation to the next ready engine, and after 1 s of Writing the bar reads "Getting ready after the macOS update" and VoiceOver hears it once
+
+#### Scenario: A normal slow dictation
+- **WHEN** no recompile is running and a dictation is Writing for 3 s
+- **THEN** the bar shows only the Writing motion and its label stays "Writing"
+
+#### Scenario: The recompile ends
+- **WHEN** Parakeet Ultra reports ready
+- **THEN** the next dictation's Writing state carries no words
+
+### Requirement: The island's hallmark names the engine
+The island's dial hallmark SHALL name the engine that typed the last dictation.
+
+#### Scenario: Apple Speech typed it
+- **WHEN** the last dictation went through Apple Speech
+- **THEN** the dial's hallmark reads "on this Mac · Apple Speech" with its time
+
+### Requirement: A damaged model is repaired only when the user asks
+A model whose files fail their SHA-256 at launch SHALL NOT be downloaded again without an explicit user action. The launch resume of the saved checklist SHALL leave it out, and one notice on the bar or the island SHALL name the model, the download size and huggingface.co with Repair and Not Now. Repair SHALL install the model through the store; under Offline the notice SHALL offer no Repair and say to turn off Offline.
+
+#### Scenario: Parakeet Ultra is damaged at launch
+- **WHEN** Parakeet Ultra's files fail their SHA-256 at launch and onboarding consent was given
+- **THEN** no download starts, and the notice reads "Parakeet Ultra is damaged." with "Repair: 484.1 MB from huggingface.co", Repair and Not Now
+
+#### Scenario: Repair
+- **WHEN** the user chooses Repair
+- **THEN** the store installs Parakeet Ultra again and its check runs when the install completes
+
+#### Scenario: Offline
+- **WHEN** Offline is on and a model is damaged at launch
+- **THEN** the notice reads "Parakeet Ultra is damaged. Turn off Offline to repair it." with no Repair

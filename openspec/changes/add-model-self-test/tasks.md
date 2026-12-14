@@ -119,3 +119,13 @@ Conventions for every task:
 - [x] 14.5 `cd $R && make test-core 2>&1 | tail -2 && make docs-check 2>&1 | tail -2`. Verify: both pass.
 - [x] 14.6 `cd $R && openspec validate add-model-self-test --strict`. Verify: `Change 'add-model-self-test' is valid`.
 - [x] 14.7 Tick every task above except the deferred 10.5 and 10.6, commit the last section with explicit paths, and list in the final report any task that was adapted (task 1.2) with its reason and the deferred tasks under human_todo.
+
+## 15. Merge, magic audit follow-ups (T23, T25) and the PR
+
+- [ ] 15.1 Merge `origin/develop` (114 commits: shortcuts-era onboarding, the offline model policy, the license) into the branch and resolve the nine conflicts per D18. Verify: `cd $R && git diff --name-only --diff-filter=U` prints nothing and `make build` succeeds.
+- [ ] 15.2 T23 state (D16): `ModelSelfTests` marks a Parakeet check started as `stale` on a new OS build until its engine wait ends, and answers `gettingReadyAfterUpdate(pin:)`. Verify: `ModelSelfTestsTests` cases "os update marks the recompile until the engine is ready", "app build change does not mark it" and "marked engine not routed does not show it" pass.
+- [ ] 15.3 T23 bar and notch (D16): `FloatingBarInput.gettingReady`, `FloatingBarModel.writingNote` after 1 s of Writing, the wider bar, the label and the VoiceOver string; `IslandEvent.gettingReady` and its accessibility value; `LastTranscript.engine` and the island hallmark naming it; the app binds the flag from `ModelSelfTests`. Verify: `swift test --package-path Packages/HaloUI --filter 'FloatingBarReducerTests|IslandMachineTests'` passes the new state-mapping and VoiceOver cases.
+- [ ] 15.4 T25 (D17): `OnboardingInstalls.start` leaves out a model whose files failed their integrity check; `DamagedModels.ids(readiness:)`; the `modelDamaged` notice with Repair and Not Now (Offline: no Repair) shown once after the launch refresh; Repair installs each damaged model. Verify: AppTests "launch resume never downloads a damaged model", "repair notice copy names size and host" and "repair installs only after Repair" pass.
+- [ ] 15.5 Snapshots: register `floating-bar-getting-ready` and `floating-bar-notice-model-damaged` (and its offline variant) and review them in light and dark. Verify: `make snapshots` writes them and the PNGs are reviewed (Records).
+- [ ] 15.6 Docs: README.md, CLAUDE.md (status bullet, snapshot count), DESIGN.md decision log and the HaloUI and HaloPlatform guides describe T23 and T25. Verify: `make docs-check` and `make lint` pass.
+- [ ] 15.7 Push `feature/add-model-self-test` and open a draft PR against `develop`; hosted CI `build-test` is green on the head. Verify: `gh pr checks` shows every check passing.
