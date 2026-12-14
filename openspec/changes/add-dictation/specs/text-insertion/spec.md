@@ -43,6 +43,14 @@ The paste route SHALL write one pasteboard item, after `prepareForNewContents(wi
 - **WHEN** the paste route writes the pasteboard
 - **THEN** the item's types include the four nspasteboard.org types and the string type, and the write used the current-host-only option
 
+#### Scenario: Pasteboard rejects the transcript
+- **WHEN** the pasteboard refuses the promised item or a clipboard-only fallback
+- **THEN** Halo SHALL report an insertion failure and leave the transcript available for Paste Last Transcript. Halo SHALL post no Paste command for a rejected promise and SHALL report a successful copy only after the fallback write is accepted.
+
+#### Scenario: Paste Last Transcript is rejected again
+- **WHEN** a user retries Paste Last Transcript and the pasteboard rejects the write again
+- **THEN** Halo SHALL present and announce the new failure even when the earlier failure had the same message.
+
 ### Requirement: Command-V for the current layout
 Halo SHALL find the key that types "v" with Command held in the current keyboard layout with `UCKeyTranslate`, falling back to the current ASCII-capable layout, cache it until the input source changes, and SHALL NOT assume key code 9. With no such key, the paste route SHALL NOT be used.
 
@@ -86,6 +94,14 @@ Halo SHALL snapshot the user's clipboard (every item and type) before the paste 
 #### Scenario: Restore race
 - **WHEN** the target reads the pasteboard 5 ms after the chord
 - **THEN** it receives the transcript, never the old clipboard
+
+#### Scenario: Rejected write after preparation
+- **WHEN** Halo prepares the pasteboard but its write is rejected
+- **THEN** Halo SHALL restore only an already available, policy-permitted snapshot that matches the clipboard immediately before preparation, and only while Halo's prepared generation is still current. A clipboard-only fallback SHALL start no snapshot and wait for none.
+
+#### Scenario: Clipboard access changes before restore
+- **WHEN** the system withdraws clipboard read permission while Halo has a saved snapshot
+- **THEN** Halo SHALL skip restoration.
 
 ### Requirement: Clipboard snapshot never blocks
 Halo SHALL read the clipboard snapshot off the main thread, and only for a session held 300 ms or more or started locked. When the snapshot exceeds 64 MB or is not finished 100 ms after the paste is ready, Halo SHALL paste without restoring and log `restore=skippedLarge`.

@@ -104,7 +104,7 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `FrontmostApp`, `InsertionTarget` | `Insertion/InsertionTarget.swift` |
 | `KeyPoster` | `Insertion/KeyPoster.swift` |
 | `PasteKeyResolver` | `Insertion/PasteKeyResolver.swift` |
-| `PasteboardStore`, `ClipboardSnapshot`, `PasteboardWriting`, `PasteboardWriter`, `PendingSnapshot`, `ClipboardSnapshotting`, `ClipboardSnapshotter` | `Insertion/PasteboardClient.swift` |
+| `PasteboardStore`, `ClipboardSnapshot`, `PasteboardWriteResult` (`written` or `rejected`; a rejected promise posts no Paste), `PasteboardWriting`, `PasteboardWriter`, `PendingSnapshot`, `ClipboardSnapshotting`, `ClipboardSnapshotter` | `Insertion/PasteboardClient.swift` |
 | `TerminalText` | `Insertion/TerminalText.swift` |
 | `InsertionClock`, `SystemInsertionClock`, `VerifyCode`, `RestoreCode`, `InsertionResult`, `TextInserter` | `Insertion/TextInserter.swift` |
 | `UnicodeTyper` | `Insertion/UnicodeTyper.swift` |

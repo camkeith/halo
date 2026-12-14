@@ -421,6 +421,11 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         case .copiedInstead(.couldNotType, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
             post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
+        case .notInserted(.pasteboardRejected, _):
+            guard let id = dictation.pasteboardRejectionID, let step = machine.showPasteboardRejection(id: id) else {
+                return
+            }
+            post(step)
         case .copiedInstead(_, let appName), .notInserted(_, let appName):
             guard machine.capture != .fault(.couldNotType) else { return }
             post(machine.handle(.pasteFailed(appName: appName ?? app ?? "the app")))
@@ -552,6 +557,9 @@ final class IslandHostView: NSHostingView<IslandBodyView> {
         switch fault {
         case .couldNotType:
             return Notice(kind: .couldNotType, title: "Couldn't type into \(app).", action: "Paste", effect: .paste)
+        case .pasteboardRejected:
+            return Notice(
+                kind: .couldNotType, title: "Couldn't write to the clipboard.", action: "Paste", effect: .paste)
         case .noField:
             let copy = NoticeKind.noFieldNotice(saved: noFieldSaved)
             let session = dictation.lastTranscript?.sessionID.map(DictationHistory.key)
