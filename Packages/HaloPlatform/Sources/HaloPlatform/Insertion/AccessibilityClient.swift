@@ -71,8 +71,9 @@ public protocol AccessibilityClient: Sendable {
     /// The focused element of the app with this pid, read from the app's element.
     func focusedTarget(pid: pid_t) async -> FocusRead
     /// Sets `kAXSelectedTextAttribute` when `proceed` is still true. False when it is not, the call
-    /// failed, or the token is unknown. The AX queue reads `proceed` before it sets the attribute,
-    /// so a cancel that arrives while this call is already awaited does not write.
+    /// failed, or the token is unknown. The thread that writes (the AX queue, or the main thread for
+    /// Halo's own pid) reads `proceed` immediately before it sets the attribute, so a cancel that
+    /// arrives while this call is already awaited does not write.
     func write(_ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool) async -> Bool
     /// The element's string value and caret; nil when it exposes no readable string value.
     func readBack(token: ElementToken) async -> TextState?
@@ -210,10 +211,13 @@ public actor LiveAccessibilityClient: AccessibilityClient {
     public func write(
         _ text: String, to token: ElementToken, proceed: @escaping @Sendable () -> Bool = { true }
     ) -> Bool {
-        guard proceed() else { return false }
         guard let element = element(for: token) else { return false }
+        // `proceed` is read on the thread that writes, right before the write, so a cancel that the
+        // main thread handles while an own-pid call waits for it is still honored.
         return onCallThread(pid: AXCallThread.pid(of: element)) {
-            AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
+            guard proceed() else { return false }
+            return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
+                == .success
         }
     }
 
