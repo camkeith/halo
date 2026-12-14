@@ -161,6 +161,50 @@ private final class RecordingLLMDelegate: NSObject, NSXPCListenerDelegate, Senda
         if !checkOnClient { #expect(responder.events.withLock { $0.isEmpty }) }
     }
 
+    /// The signed lane keeps add-llm-service D9: a service that answered and then exits ends the call cancelled,
+    /// on the first call of a new connection too, and the next call reconnects.
+    @Test func signedLaneEndsAServiceExitCancelled() async throws {
+        let delegate = RecordingLLMDelegate()
+        let listener = startListener(delegate)
+        defer { listener.invalidate() }
+        let client = LLMServiceClient(signedLaneEndpoint: listener.endpoint)
+
+        let hang = LLMRequest(
+            role: .notes, messages: [LLMMessage(role: .user, content: RecordingLLMResponder.hang)], maxTokens: 8)
+        #expect(try await client.generate(hang).finish == .cancelled)
+        #expect(await !client.hasLiveConnection)
+
+        #expect(try await client.status() == RecordingLLMResponder.status)
+        delegate.invalidateOnStatus.withLock { $0 = true }
+        await #expect(throws: LLMServiceError.cancelled) { try await client.status() }
+        #expect(await !client.hasLiveConnection)
+
+        #expect(try await client.quickCheck(ModelRegistry.qwen35_4B).passed)
+        #expect(delegate.accepted == 3)
+        #expect(delegate.events(0) == [.guardState(held: false, sequence: 0), .generate])
+        #expect(delegate.events(2) == [.guardState(held: false, sequence: 0), .quickCheck])
+    }
+
+    /// A listener refusal never answers, so the signed lane reports it as the content-free transport failure.
+    @Test func signedLaneReportsARefusalAsConnectionFailed() async throws {
+        let policy = try #require(PeerSigningPolicy(teamIdentifier: "ABCDE12345"))
+        let responder = RecordingLLMResponder(invalidateOnStatus: .init(initialState: false))
+        let delegate = ServiceListenerDelegate(
+            responder: responder, peerSigning: policy, makeInterface: { NSXPCInterface(with: HaloLLMServiceXPC.self) })
+        let listener = startListener(delegate)
+        defer {
+            listener.invalidate()
+            withExtendedLifetime(delegate) {}
+        }
+        let client = LLMServiceClient(signedLaneEndpoint: listener.endpoint)
+
+        await #expect(throws: ServiceClientError.connectionFailed(description: "xpc_transport")) {
+            try await client.quickCheck(ModelRegistry.qwen35_4B)
+        }
+        #expect(await !client.hasLiveConnection)
+        #expect(responder.events.withLock { $0.isEmpty })
+    }
+
     @Test func delayedInterruptionLeavesReplacementAndItsGuardIntact() async throws {
         let delegate = RecordingLLMDelegate()
         let listener = startListener(delegate)

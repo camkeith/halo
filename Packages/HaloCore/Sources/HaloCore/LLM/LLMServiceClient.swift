@@ -4,7 +4,8 @@ import os
 /// The app's typed side of `HaloLLMServiceXPC` (add-llm-service D3, D9). Errors from a reply are thrown as the
 /// service's `LLMServiceError`. An interruption during a call ends it as cancelled: `generate` returns finish
 /// `.cancelled`, and other calls throw `LLMServiceError.cancelled`, so a service that exits never leaves the app
-/// waiting.
+/// waiting. With peer signing on, a connection first answers a ping before its first call; a connection that never
+/// answered was refused or never launched, so that call throws the content-free `connectionFailed` instead.
 ///
 /// The dictation guard never launches the service: `setGuard(held:)` only stores the state unless a connection
 /// opened for another call is live. Every new connection sends the stored state as its first message, and while
@@ -18,19 +19,25 @@ public actor LLMServiceClient {
 
     private let destination: XPCConnection.Destination
     private let peerSigning: PeerSigningPolicy.Configuration
+    /// Whether transport errors are content-free and refusal is told apart from the service exiting.
+    private let authenticated: Bool
     private let sleep: Sleep
     private var transport: XPCConnection.Transport?
     private var connection: NSXPCConnection? { transport?.connection }
     #if !HALO_DISTRIBUTION
         var connectionIdentity: UUID? { transport?.id }
     #endif
+    /// The last connection whose peer replied. A failure on it is the running service exiting (`cancelled`).
+    private var answeredTransportID: UUID?
     private var guardHeld = false
     private var guardSequence: UInt64 = 0
     private var heartbeat: Task<Void, Never>?
 
     /// The language model service embedded in the running app.
     public static func embedded(peerSigning: PeerSigningPolicy.Configuration) -> LLMServiceClient {
-        LLMServiceClient(destination: .embedded, sleep: { try await Task.sleep(for: $0) }, peerSigning: peerSigning)
+        LLMServiceClient(
+            destination: .embedded, sleep: { try await Task.sleep(for: $0) }, peerSigning: peerSigning,
+            authenticated: PeerSigningPolicy.authenticates(peerSigning))
     }
 
     #if !HALO_DISTRIBUTION
@@ -42,16 +49,28 @@ public actor LLMServiceClient {
         }
 
         init(endpoint: NSXPCListenerEndpoint?, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy?) {
-            self.init(destination: .init(testEndpoint: endpoint), sleep: sleep, peerSigning: peerSigning)
+            self.init(
+                destination: .init(testEndpoint: endpoint), sleep: sleep, peerSigning: peerSigning,
+                authenticated: PeerSigningPolicy.authenticates(peerSigning))
+        }
+
+        /// Tests only: the signed lane's transport handling against an unsigned test listener, which no signing
+        /// requirement admits.
+        init(signedLaneEndpoint endpoint: NSXPCListenerEndpoint) {
+            self.init(
+                destination: .init(testEndpoint: endpoint), sleep: { try await Task.sleep(for: $0) }, peerSigning: nil,
+                authenticated: true)
         }
     #endif
 
     private init(
-        destination: XPCConnection.Destination, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy.Configuration
+        destination: XPCConnection.Destination, sleep: @escaping Sleep, peerSigning: PeerSigningPolicy.Configuration,
+        authenticated: Bool
     ) {
         self.destination = destination
         self.sleep = sleep
         self.peerSigning = peerSigning
+        self.authenticated = authenticated
     }
 
     isolated deinit {
@@ -71,7 +90,8 @@ public actor LLMServiceClient {
         return try await request { service, reply in service.activate(data, withReply: reply) }
     }
 
-    /// Returns finish `.cancelled` on cancellation. A dropped connection throws when peer signing is required.
+    /// Returns finish `.cancelled` on cancellation or when the service exits. With peer signing on, a connection that
+    /// never answered throws `connectionFailed`.
     public func generate(_ generation: LLMRequest) async throws -> LLMResult {
         let data = try generation.jsonData()
         do {
@@ -143,9 +163,18 @@ public actor LLMServiceClient {
         let reply: LLMReply<Value>
         let active = activeTransport()
         do {
+            if authenticated, answeredTransportID != active.id {
+                // A listener refusal interrupts like a crash, so a connection proves its peer with a ping first;
+                // a later failure on it is the service exiting (add-llm-service D9), not a refusal.
+                let _: Bool = try await XPCConnection.call(
+                    on: active.connection, authenticated: true, as: (any HaloLLMServiceXPC).self
+                ) { service, finish in
+                    service.ping { @Sendable _ in finish(.success(true)) }
+                }
+                answeredTransportID = active.id
+            }
             reply = try await XPCConnection.call(
-                on: active.connection, authenticated: PeerSigningPolicy.authenticates(peerSigning),
-                as: (any HaloLLMServiceXPC).self
+                on: active.connection, authenticated: authenticated, as: (any HaloLLMServiceXPC).self
             ) { service, finish in
                 send(service) { @Sendable data in
                     do {
@@ -155,13 +184,14 @@ public actor LLMServiceClient {
                     }
                 }
             }
+            answeredTransportID = active.id
         } catch let error as ServiceClientError {
             guard case .connectionFailed = error else { throw error }
-            if PeerSigningPolicy.authenticates(peerSigning) {
+            if authenticated {
+                // A rejected peer can fail the call without promptly delivering invalidation.
                 active.connection.invalidate()
                 connectionInvalidated(active.id)
-                // The transport does not distinguish admission failure from other connection failures.
-                throw error
+                if answeredTransportID != active.id { throw error }
             }
             throw LLMServiceError.cancelled
         }
