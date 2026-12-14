@@ -13,8 +13,13 @@ public actor SpeechServiceClient {
     /// The last `prepareBoosting` value, sent again after an interruption so a relaunched service loads the model
     /// while the user has a boostable term (add-personalization D6).
     private var boostingEnabled: Bool?
-    /// Sessions the service accepted and the client has not finished or cancelled.
-    private var openSessions: Set<UUID> = []
+    /// Counts interruptions. The interruption handler bumps it on the connection's queue before its hop to the
+    /// actor, and `beginSession` reads it when the service's reply arrives, so the hop can tell a session of the
+    /// service that died from one the relaunched service accepted in the gap (QA RES-4).
+    private let interruptions = OSAllocatedUnfairLock(initialState: 0)
+    /// Sessions the service accepted and the client has not finished or cancelled, each with the interruption count
+    /// its acceptance was read under.
+    private var openSessions: [UUID: Int] = [:]
     /// Sessions that were open when the service was interrupted: they died with it, so their audio is dropped and
     /// their finish fails at once instead of waiting behind the relaunched service's model loads (QA RES-4).
     private var lostSessions: Set<UUID> = []
@@ -58,12 +63,18 @@ public actor SpeechServiceClient {
     /// Opens a session; returns the engine chosen for its language.
     public func beginSession(_ request: SpeechSessionRequest) async throws -> SpeechEngineID {
         let data = try request.jsonData()
+        let interruptions = interruptions
+        let acceptedUnder = OSAllocatedUnfairLock<Int?>(initialState: nil)
         let outcome: SessionStartOutcome = try await self.request { service, reply in
-            service.beginSession(data, withReply: reply)
+            service.beginSession(data) { @Sendable data in
+                let count = interruptions.withLock { $0 }
+                acceptedUnder.withLock { $0 = count }
+                reply(data)
+            }
         }
         switch outcome {
         case .started(let engine):
-            openSessions.insert(request.sessionID)
+            openSessions[request.sessionID] = acceptedUnder.withLock { $0 } ?? interruptions.withLock { $0 }
             return engine
         case .failed(let error): throw error
         }
@@ -79,7 +90,7 @@ public actor SpeechServiceClient {
     /// `endOfSpeechToText` signpost and logs `historyPass` instead, so it never mixes into dictation latency
     /// (add-dictation-history D9).
     public func finishSession(sessionID: UUID, kind: SpeechSessionKind = .dictation) async throws -> Transcript {
-        openSessions.remove(sessionID)
+        openSessions[sessionID] = nil
         if lostSessions.remove(sessionID) != nil { throw SpeechServiceError.sessionNotFound }
         let endInterval = kind == .history ? nil : latencyInterval("endOfSpeechToText")
         defer { endInterval?() }
@@ -114,7 +125,7 @@ public actor SpeechServiceClient {
 
     /// One way: drops an open session.
     public func cancelSession(sessionID: UUID) {
-        openSessions.remove(sessionID)
+        openSessions[sessionID] = nil
         if lostSessions.remove(sessionID) != nil { return }
         proxy()?.cancelSession(sessionID: sessionID.uuidString)
     }
@@ -133,16 +144,25 @@ public actor SpeechServiceClient {
     }
 
     /// Relaunches the service and restarts its loads before the next key-down (D2 "Interruption"), boosting's
-    /// included when it was enabled. The sessions open at the interruption are marked lost (QA RES-4).
-    func connectionInterrupted() {
+    /// included when it was enabled. The sessions accepted before interruption `count` died with that service and
+    /// are marked lost; one the relaunched service accepted before this hop ran stays open (QA RES-4).
+    func connectionInterrupted(count: Int) {
+        let lost = openSessions.filter { $0.value < count }.keys
         HaloLog.xpc.error(
-            "connection interrupted service=speech lostSessions=\(self.openSessions.count, privacy: .public), sending prepare"
-        )
-        lostSessions.formUnion(openSessions)
-        openSessions.removeAll()
+            "connection interrupted service=speech lostSessions=\(lost.count, privacy: .public), sending prepare")
+        for id in lost { openSessions[id] = nil }
+        lostSessions.formUnion(lost)
         let service = proxy()
         service?.prepare { _ in }
         if boostingEnabled == true { service?.prepareBoosting(enabled: true) }
+    }
+
+    /// Counts one interruption and returns the new count; the interruption handler calls it before its hop.
+    nonisolated func countInterruption() -> Int {
+        interruptions.withLock {
+            $0 += 1
+            return $0
+        }
     }
 
     /// Whether the held connection has an interruption handler; tests read it.
@@ -171,7 +191,10 @@ public actor SpeechServiceClient {
         if let connection { return connection }
         let connection = XPCConnection.open(
             kind: .speech, endpoint: endpoint, interface: NSXPCInterface(with: HaloSpeechServiceXPC.self),
-            interruptionHandler: { @Sendable [weak self] in Task { await self?.connectionInterrupted() } },
+            interruptionHandler: { @Sendable [weak self] in
+                guard let count = self?.countInterruption() else { return }
+                Task { await self?.connectionInterrupted(count: count) }
+            },
             invalidated: { @Sendable [weak self] id in
                 Task { await self?.connectionInvalidated(id) }
             })

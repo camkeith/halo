@@ -80,6 +80,13 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
     }
 }
 
+extension SpeechServiceClient {
+    /// What the interruption handler does: counts the interruption, then delivers the hop.
+    fileprivate func interrupt() {
+        connectionInterrupted(count: countInterruption())
+    }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct SpeechServiceClientTests {
     static let unknownSession = UUID()
 
@@ -218,7 +225,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         #expect(await client.hasInterruptionHandler)
         #expect(responder.record.withLock { $0.prepares } == 0)
 
-        await client.connectionInterrupted()
+        await client.interrupt()
         // A later round trip on the same connection is delivered after the one-way prepare.
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
 
@@ -235,12 +242,12 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let client = SpeechServiceClient(endpoint: listener.endpoint)
 
         await client.prepareBoosting(enabled: true)
-        await client.connectionInterrupted()
+        await client.interrupt()
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         #expect(responder.record.withLock { $0.boostingPrepares } == [true, true])
 
         await client.prepareBoosting(enabled: false)
-        await client.connectionInterrupted()
+        await client.interrupt()
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: UUID(), language: .en))
         #expect(responder.record.withLock { $0.boostingPrepares } == [true, true, false])
         withExtendedLifetime(delegate) {}
@@ -257,7 +264,7 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let later = UUID()
 
         _ = try await client.beginSession(SpeechSessionRequest(sessionID: lost, language: .en))
-        await client.connectionInterrupted()
+        await client.interrupt()
         await client.appendAudio(sessionID: lost, samples: [0.5])
         await #expect(throws: SpeechServiceError.sessionNotFound) {
             _ = try await client.finishSession(sessionID: lost)
@@ -271,6 +278,34 @@ private final class RecordingSpeechResponder: NSObject, HaloSpeechServiceXPC, Se
         let record = responder.record.withLock { $0 }
         #expect(record.finishes == [later.uuidString])
         #expect(record.chunkFirstSamples == [0.25])
+        withExtendedLifetime(delegate) {}
+    }
+
+    /// QA RES-4: the interruption's hop to the actor can run after the relaunched service accepted a new session.
+    /// Only the session the dead service accepted is marked lost; the new one is served as usual.
+    @Test func aSessionBegunBeforeTheInterruptionHopIsNotLost() async throws {
+        let responder = RecordingSpeechResponder()
+        let (delegate, listener) = Self.serve(responder)
+        defer { listener.invalidate() }
+        let client = SpeechServiceClient(endpoint: listener.endpoint)
+        let lost = UUID()
+        let relaunched = UUID()
+
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: lost, language: .en))
+        // The handler counts the interruption on the connection's queue; its hop has not reached the actor yet.
+        let count = client.countInterruption()
+        _ = try await client.beginSession(SpeechSessionRequest(sessionID: relaunched, language: .en))
+        await client.connectionInterrupted(count: count)
+
+        await client.appendAudio(sessionID: relaunched, samples: [0.75])
+        #expect(try await client.finishSession(sessionID: relaunched) == RecordingSpeechResponder.transcript)
+        await #expect(throws: SpeechServiceError.sessionNotFound) {
+            _ = try await client.finishSession(sessionID: lost)
+        }
+
+        let record = responder.record.withLock { $0 }
+        #expect(record.finishes == [relaunched.uuidString])
+        #expect(record.chunkFirstSamples == [0.75])
         withExtendedLifetime(delegate) {}
     }
 }
