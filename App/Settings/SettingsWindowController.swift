@@ -100,6 +100,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // below; with it the pane's ground runs under the toolbar and the tabs sit on glass (measured 2026-12-04).
         window.titlebarAppearsTransparent = true
         window.contentViewController = tabs
+        // VoiceOver, the Window menu and Mission Control name the window by the selected pane; the tabs keep it current.
+        window.title = tabs.selection.label ?? ""
         // A window created in code is released on close by default, which would break reopening it.
         window.isReleasedWhenClosed = false
         window.setContentSize(size)

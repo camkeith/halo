@@ -108,6 +108,13 @@ public final class LiveShortcuts {
         KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
     }
 
+    /// Reset Settings: every action's shortcut back to its default chord (none for Toggle and Teach Halo). The pause
+    /// name stays disabled, since Halo registers that chord itself during a locked session.
+    public func resetToDefaults() {
+        KeyboardShortcuts.reset(ShortcutAction.allCases.map(\.name))
+        KeyboardShortcuts.disable(ShortcutAction.pauseDictation.name)
+    }
+
     /// The recorded shortcuts as plain values.
     public var lookup: ShortcutLookup {
         ShortcutLookup(

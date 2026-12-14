@@ -614,9 +614,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     Task {
                         await Self.resetSettings(
                             dictation: dictation.settings, cleanup: dictation.cleanupSettings,
-                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history)
-                        // A reset that would delete dictations waits for its question, which Privacy shows.
-                        if history.state.confirmation != nil { self?.showSettings(tab: "Privacy") }
+                            personalization: dictation.personalization, alwaysOn: alwaysOn, history: history,
+                            shortcuts: { DictationShortcuts.live.resetToDefaults() })
+                        // The menus show the shortcuts' chords.
+                        self?.updateDictationStatus()
+                        self?.applyLibraryInputs()
+                        // A reset that would delete dictations waits for its question, and one that cannot count
+                        // them says so; Privacy shows both.
+                        if history.state.confirmation != nil || history.state.needsLibrary {
+                            self?.showSettings(tab: "Privacy")
+                        }
                     }
                 },
                 copyReport: { [weak self] in self?.diagnosticsController()?.copyReportToPasteboard() },
@@ -626,15 +633,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lowPower: LowPowerState()))
     }
 
-    /// Settings › Reset Settings: the dictation, cleanup (add-dictation-cleanup D10), learning, Always-on and
+    /// Settings › Reset Settings: the dictation, shortcut, cleanup (add-dictation-cleanup D10), learning, Always-on and
     /// dictation history defaults. History goes through its Settings model, so a reset that would delete dictations
     /// states how many and asks first (add-dictation-history D5). The dictionary and snippets are library data, not
     /// settings, and stay (add-personalization D16).
     static func resetSettings(
         dictation: DictationSettings, cleanup: CleanupSettings, personalization: PersonalizationSettings,
-        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel
+        alwaysOn: AlwaysOnSettings, history: HistorySettingsModel, shortcuts: @MainActor () -> Void
     ) async {
         dictation.resetDictation()
+        shortcuts()
         cleanup.resetCleanup()
         personalization.reset()
         alwaysOn.reset()

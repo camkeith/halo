@@ -19,10 +19,9 @@ public struct AdvancedSettingsView: View {
     public static let dictationsTitle = "Dictations"
     public static let finenessTitle = "Show how much Halo changed"
     public static let finenessLine = "Shows \"96% your words, 4% cleaned up\" under each dictation."
-    public static let resetTitle = "Reset All Settings"
-    public static let resetConfirm =
-        "Reset dictation, dictation history and the speech engine choice to their defaults? Downloaded models "
-        + "stay, and Halo asks before deleting any dictation."
+    /// The same action as Privacy's, with the same name and question.
+    public static let resetTitle = PrivacySettingsViewState.resetSettingsTitle
+    public static let resetConfirm = PrivacySettingsViewState.resetSettingsConfirm
 
     private let state: AdvancedSettingsViewState
     private let actions: AdvancedSettingsActions
@@ -58,11 +57,15 @@ public struct AdvancedSettingsView: View {
                 Button(Self.resetTitle, role: .destructive) { confirmReset = true }
             }
         }
-        .confirmationDialog(Self.resetTitle, isPresented: $confirmReset, titleVisibility: .visible) {
-            Button(Self.resetTitle, role: .destructive) { actions.resetSettings() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(Self.resetConfirm)
+        // Halo's own sheet, not the system dialog: its destructive button measured below 4.5:1 (#119).
+        .sheet(isPresented: $confirmReset) {
+            HaloDestructiveConfirmation(
+                title: Self.resetTitle, message: Self.resetConfirm, confirmTitle: Self.resetTitle,
+                cancel: { confirmReset = false },
+                confirm: {
+                    actions.resetSettings()
+                    confirmReset = false
+                })
         }
     }
 }

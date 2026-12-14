@@ -25,13 +25,19 @@ extension LocalStore: HistorySettingsStore {}
         var question: String?
     }
 
-    /// The open library, or nil before it opens or when it cannot (then nothing older can be deleted).
+    /// The open library, or nil before it opens or when it cannot. Without it Halo cannot count what a shorter window
+    /// would delete, so a shorter choice is refused rather than applied unasked when the library opens.
     var store: (any HistorySettingsStore)? {
         didSet {
-            if oldValue !== store { pending = nil }
+            if oldValue !== store {
+                pending = nil
+                needsLibrary = false
+            }
         }
     }
     private var pending: Pending?
+    /// True after a shorter choice was refused because the library is not open.
+    private var needsLibrary = false
     /// True after the last Delete All Dictations failed.
     private var deleteAllFailed = false
 
@@ -56,7 +62,8 @@ extension LocalStore: HistorySettingsStore {}
         let audio = pending?.audio ?? (choices.contains(settings.audio) ? settings.audio : .sameAsDictations)
         return PrivacySettingsViewState.History(
             keep: keep.rawValue, audio: audio.rawValue, audioChoices: choices.map(\.rawValue),
-            confirmation: pending?.question, canDeleteAll: store != nil, deleteAllFailed: deleteAllFailed)
+            confirmation: pending?.question, canDeleteAll: store != nil, deleteAllFailed: deleteAllFailed,
+            needsLibrary: needsLibrary)
     }
 
     var showFineness: Bool { settings.showFineness }
@@ -68,10 +75,16 @@ extension LocalStore: HistorySettingsStore {}
     /// Writes the dictation window, or holds it and asks first when a shorter window would delete dictations.
     func setKeep(_ keep: DictationKeep) async {
         guard pending == nil, keep != settings.keep else { return }
-        guard let seconds = keep.seconds, seconds < settings.keep.seconds ?? .infinity, let store else {
+        guard let seconds = keep.seconds, seconds < settings.keep.seconds ?? .infinity else {
+            needsLibrary = false
             settings.keep = keep
             return
         }
+        guard let store else {
+            needsLibrary = true
+            return
+        }
+        needsLibrary = false
         let held = Pending(keep: keep)
         pending = held
         let count = try? await store.dictationCount(createdBefore: now().addingTimeInterval(-seconds))
@@ -88,10 +101,16 @@ extension LocalStore: HistorySettingsStore {}
     func setAudio(_ audio: DictationAudioKeep) async {
         guard pending == nil, audio != settings.audio, settings.audioChoices.contains(audio) else { return }
         let seconds = audio.seconds.map { min($0, settings.keep.seconds ?? $0) } ?? settings.keep.seconds
-        guard let seconds, seconds < settings.effectiveAudioSeconds ?? .infinity, let store else {
+        guard let seconds, seconds < settings.effectiveAudioSeconds ?? .infinity else {
+            needsLibrary = false
             settings.audio = audio
             return
         }
+        guard let store else {
+            needsLibrary = true
+            return
+        }
+        needsLibrary = false
         let held = Pending(audio: audio)
         pending = held
         let count = try? await store.dictationAudioCount(createdBefore: now().addingTimeInterval(-seconds))
@@ -110,14 +129,20 @@ extension LocalStore: HistorySettingsStore {}
     /// Reset Settings: the fineness line, 30 days and Same as dictations. Only a shorter dictation window can delete
     /// anything (Same as dictations is the longest audio choice), so a reset from Forever with older dictations is held
     /// and asked like a picker change; from Don't keep or a shorter window it writes at once and turns history back on.
+    /// Without an open library a reset from Forever keeps both windows, as a failed count does.
     func reset() async {
         settings.showFineness = true
         pending = nil
+        needsLibrary = false
         let keep = DictationKeep.thirtyDays
         let audio = DictationAudioKeep.sameAsDictations
-        guard let seconds = keep.seconds, seconds < settings.keep.seconds ?? .infinity, let store else {
+        guard let seconds = keep.seconds, seconds < settings.keep.seconds ?? .infinity else {
             settings.keep = keep
             settings.audio = audio
+            return
+        }
+        guard let store else {
+            needsLibrary = true
             return
         }
         let held = Pending(keep: keep, audio: audio)

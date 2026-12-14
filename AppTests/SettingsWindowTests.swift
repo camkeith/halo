@@ -196,6 +196,23 @@ import Testing
         #expect(tabs.selectedTabViewItemIndex == 1)
     }
 
+    /// The window is named for the selected pane, so VoiceOver, the Window menu and Mission Control can tell it apart.
+    @Test func theWindowIsNamedForTheSelectedPane() throws {
+        let window = SettingsFixtures.window(SettingsFixtures.dictation)
+        defer { window.close() }
+        let tabs = try #require(window.contentViewController as? NSTabViewController)
+        #expect(window.title == "Dictation")
+        tabs.selectedTabViewItemIndex = 6
+        #expect(window.title == "Privacy")
+    }
+
+    /// An unselected tab under the pointer takes the hover fill; the selected tab keeps the system pill alone.
+    @Test func onlyAnUnselectedTabShowsTheHoverFill() {
+        #expect(SettingsTab.showsHoverFill(hovering: true, selected: false))
+        #expect(!SettingsTab.showsHoverFill(hovering: true, selected: true))
+        #expect(!SettingsTab.showsHoverFill(hovering: false, selected: false))
+    }
+
     /// Nine tabs fit the token width: the toolbar shows every tab, with no overflow menu (add-personalization D16).
     @Test func everyTabIsVisibleInTheToolbar() async throws {
         let window = SettingsFixtures.window(SettingsFixtures.dictation)
