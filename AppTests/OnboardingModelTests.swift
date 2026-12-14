@@ -1637,12 +1637,13 @@ import Testing
         replacement: (key: DictationSettingsViewState.Key, instruction: String)
     ) async throws {
         let harness = Harness(
-            step: .tryIt, configure: { $0.trusted = true },
+            step: .tryIt, configure: { $0.trusted = true }, readiness: [Self.ultraID: Self.installedModel],
             prepare: { SpeechServiceStatus(engines: [.ultra: .ready], appleLanguages: []) },
             configureDictation: { dictation, settings in
                 dictation.voiceOver = true
                 settings.key = .controlOption
-            })
+            },
+            passed: [Self.ultraID])
         defer { harness.cleanUp() }
 
         try #require(await eventually { harness.model.state.tryPhase == .ready })
