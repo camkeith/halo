@@ -177,6 +177,13 @@
             return state
         }
 
+        /// The library could not open on a nearly full disk (QA RES-3).
+        @MainActor static var outOfSpace: LibraryWindowState {
+            var state = load(.unavailable)
+            state.outOfSpace = true
+            return state
+        }
+
         @MainActor static var noModel: LibraryWindowState {
             var state = shipped()
             state.footer = LibraryFooter()

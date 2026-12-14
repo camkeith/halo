@@ -35,6 +35,7 @@
             ("library-shipping-footer-no-model", { L.window(L.noModel) }),
             ("library-shipping-loading", { L.window(L.load(.loading)) }),
             ("library-shipping-unavailable", { L.window(L.load(.unavailable)) }),
+            ("library-shipping-out-of-space", { L.window(L.outOfSpace) }),
             ("library-home-timeline", { L.window(L.state()) }),
             ("library-home-timeline-lens", { L.window(L.lensed) }),
             ("library-home-list", { L.window(L.state(mode: .list)) }),
@@ -189,6 +190,7 @@
             ("dictations-history-off", { D.window(.historyOff) }),
             ("dictations-history-off-recovered", { D.window(.historyOffRecovered) }),
             ("dictations-locked", { D.window(.locked) }),
+            ("dictations-out-of-space", { D.window(.outOfSpace) }),
             ("dictations-loading", { D.window(.loading) }),
             ("dictations-list", { D.window(.list) }),
             ("dictations-list-table", { D.window(.list, mode: .list) }),
@@ -315,6 +317,7 @@
             ("settings-snippets-edit", { S.snippetsWindow(editor: S.snippetEditor) }),
             ("settings-snippets-duplicate", { S.snippetsWindow(editor: S.snippetDuplicateEditor) }),
             ("settings-snippets-too-long", { S.snippetsWindow(editor: S.snippetTooLongEditor) }),
+            ("settings-snippets-typed-shortcut", { S.snippetsWindow(editor: S.snippetTypedShortcutEditor) }),
             ("settings-dictation-learning", { S.window(S.dictation, startsAtBottom: true) }),
             ("settings-dictation-teach-shortcut", { S.window(S.dictation, shortcuts: S.teachShortcuts) }),
             ("settings-privacy-personalization", { S.privacyBottomWindow() }),
@@ -333,11 +336,18 @@
             ("floating-bar-teach-needs-selection", { B.window(.personal(B.personal("teach-needs-selection"))) }),
             ("floating-bar-teach-needs-copy", { B.window(.personal(B.personal("teach-needs-copy"))) }),
             ("floating-bar-teach-too-long", { B.window(.personal(B.personal("teach-too-long"))) }),
+            ("floating-bar-not-saved", { B.window(.personal(B.personal("not-saved-out-of-space"))) }),
             ("island-learned", { IslandFixtures.window(B.personal("learned")) }),
             ("island-teach-confirm", { IslandFixtures.window(B.personal("teach-confirm")) }),
             ("island-teach-needs-selection", { IslandFixtures.window(B.personal("teach-needs-selection")) }),
             ("island-teach-needs-copy", { IslandFixtures.window(B.personal("teach-needs-copy")) }),
             ("island-teach-too-long", { IslandFixtures.window(B.personal("teach-too-long")) }),
+            ("island-not-saved", { IslandFixtures.window(B.personal("not-saved-out-of-space")) }),
+            // Dictations held for Paste Last (add-notch-island "Held dictation ending").
+            ("island-held-switched-apps", { IslandFixtures.window(IslandHold.focusChanged) }),
+            ("island-held-paused-too-long", { IslandFixtures.window(IslandHold.pausedTooLong) }),
+            ("island-held-interrupted", { IslandFixtures.window(IslandHold.interrupted) }),
+            ("island-held-password-field", { IslandFixtures.window(IslandHold.secureField) }),
         ]
 
         private static func notice(_ notice: MeetingNotice) -> NSWindow {

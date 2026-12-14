@@ -21,6 +21,7 @@
             ("teach-needs-selection", .teachHaloNeedsSelection),
             ("teach-needs-copy", .teachHaloNeedsCopy),
             ("teach-too-long", .teachHaloTooLong),
+            ("not-saved-out-of-space", .notSaved(outOfSpace: true)),
         ]
 
         static func personal(_ name: String) -> FloatingBarNotice {

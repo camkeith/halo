@@ -155,6 +155,8 @@ public struct SnippetEditorState: Sendable {
     public static let cancelTitle = "Cancel"
     public static let duplicateMessage = "Another snippet uses this phrase."
     public static let noLetterMessage = "A trigger needs at least one letter or digit."
+    public static let edgePunctuationMessage =
+        "A trigger can't start or end with punctuation. Halo hears words, not punctuation."
     public static let triggerTooLongMessage = "A trigger can be up to 60 characters."
 
     /// The Insert Variable menu's items and what each inserts.
@@ -182,8 +184,18 @@ public struct SnippetEditorState: Sendable {
         if trigger.count > Self.maximumTrigger { return Self.triggerTooLongMessage }
         let key = triggerKey(trigger)
         if key.isEmpty { return Self.noLetterMessage }
+        if hasEdgePunctuation { return Self.edgePunctuationMessage }
         if takenKeys.contains(key) { return Self.duplicateMessage }
         return nil
+    }
+
+    /// The trigger starts with a character `triggerKey` drops, or ends with one other than sentence punctuation, like
+    /// a typed shortcut (";email", "C++"), which would match the bare word in ordinary speech (the same rule as
+    /// `SnippetFold.hasEdgePunctuation`).
+    private var hasEdgePunctuation: Bool {
+        let trimmed = trigger.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first, let last = trimmed.last else { return false }
+        return triggerKey(String(first)).isEmpty || (triggerKey(String(last)).isEmpty && !".!?,".contains(last))
     }
 
     /// "12 / 4,000"; past the limit it shows the overflow ("4,001 / 4,000").

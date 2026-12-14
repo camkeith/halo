@@ -320,13 +320,21 @@ public struct EmptyStateCopy: Equatable, Sendable {
         EmptyStateCopy(title: "Nothing tagged #\(path)", sentence: "Notes you tag #\(path) appear here.", action: nil)
     }
 
-    /// The library could not be opened or read (D20). Named from the visible kinds.
-    public static func unavailable(registry: LibrarySectionRegistry) -> EmptyStateCopy {
+    /// The library could not be opened or read (D20). Named from the visible kinds. `outOfSpace` says the Mac's disk
+    /// is nearly full, the likely cause, and what to do (QA RES-3).
+    public static func unavailable(registry: LibrarySectionRegistry, outOfSpace: Bool = false) -> EmptyStateCopy {
         let kinds = registry.visibleKinds.sorted().map(\.plural)
         let names = kinds.isEmpty ? "notes" : list(kinds)
-        return EmptyStateCopy(
-            title: "Couldn't open your library", sentence: "Your \(names) are still on this Mac.", action: .tryAgain)
+        let kept = "Your \(names) are still on this Mac."
+        guard outOfSpace else { return EmptyStateCopy(title: unavailableTitle, sentence: kept, action: .tryAgain) }
+        return EmptyStateCopy(title: outOfSpaceTitle, sentence: "\(kept) \(outOfSpaceAdvice)", action: .tryAgain)
     }
+
+    /// The library could not be opened.
+    public static let unavailableTitle = "Couldn't open your library"
+    /// The library could not be opened and the Mac's disk is nearly full.
+    public static let outOfSpaceTitle = "Your Mac is out of space"
+    public static let outOfSpaceAdvice = "Free up some space, then try again."
 
     /// "a", "a and b", "a, b and c".
     static func list(_ words: [String]) -> String {
@@ -348,11 +356,11 @@ public enum LibraryBody: Equatable, Sendable {
 
     public static func resolve(
         load: LibraryLoadState, elapsed: TimeInterval, content: CollectionContent, empty: EmptyStateCopy,
-        registry: LibrarySectionRegistry
+        registry: LibrarySectionRegistry, outOfSpace: Bool = false
     ) -> LibraryBody {
         switch load {
         case .loading: return load.showsSkeleton(elapsed: elapsed) ? .skeleton : .blank
-        case .unavailable: return .unavailable(.unavailable(registry: registry))
+        case .unavailable: return .unavailable(.unavailable(registry: registry, outOfSpace: outOfSpace))
         case .ready:
             switch content {
             case .items: return .items

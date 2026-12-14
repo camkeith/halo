@@ -104,8 +104,10 @@ final class LibraryWindowModel {
         await reload()
     }
 
-    /// The App could not open the store: the unavailable state, never the empty copy.
-    func storeOpenFailed() {
+    /// The App could not open the store: the unavailable state, never the empty copy. `outOfSpace` names a nearly
+    /// full disk as the cause (QA RES-3).
+    func storeOpenFailed(outOfSpace: Bool = false) {
+        state.outOfSpace = outOfSpace
         state.load = .unavailable
     }
 
@@ -117,10 +119,11 @@ final class LibraryWindowModel {
             do {
                 try await store.open()
                 storeIsOpen = true
+                state.outOfSpace = false
                 host.storeReopened()
             } catch {
                 // LocalStore.open logs the case name.
-                state.load = .unavailable
+                storeOpenFailed(outOfSpace: store.isLowOnSpace)
                 return
             }
         }

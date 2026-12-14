@@ -406,6 +406,11 @@
             snippetEditor(id: nil, trigger: "My Address", expansion: "1 Harbour Street")
         }
 
+        /// A new snippet whose trigger is a typed shortcut, refused because its punctuation is not spoken.
+        static var snippetTypedShortcutEditor: SnippetEditorState {
+            snippetEditor(id: nil, trigger: ";email", expansion: "sam@example.com")
+        }
+
         /// A new snippet one character over the limit.
         static var snippetTooLongEditor: SnippetEditorState {
             let paragraph = "Thanks for reaching out. Our office hours are Monday to Friday, nine to five. "
