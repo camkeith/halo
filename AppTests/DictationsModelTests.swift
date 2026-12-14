@@ -45,7 +45,7 @@ import Testing
 
     func makeModel(
         _ store: any DictationsStore, speech: DictationTranscriber, settings: DictationHistorySettings? = nil,
-        history: DictationHistory? = nil, player: DictationPlayer? = nil,
+        history: DictationHistory? = nil, player: TranscriptPlayer? = nil,
         isCapturing: @escaping @MainActor () -> Bool = { false }, personal: Personal? = nil,
         cleanup: DictationRetryCleanup? = nil, copyPasteboard: (any PasteboardStore)? = nil,
         copyClock: any Clock<Duration> = ContinuousClock(), chord: @escaping @MainActor (Bool) -> String = { _ in "Fn" }
@@ -54,7 +54,9 @@ import Testing
         let spoken = spoken
         let model = DictationsModel(
             retry: DictationRetry(speech: speech, status: { Self.status }),
-            player: player ?? DictationPlayer(output: DictationPlayerTests.FakeOutput(), clock: TestClock()),
+            player: player
+                ?? TranscriptPlayer(
+                    output: TranscriptPlayerTests.FakeOutput(), clock: TestClock(), defaults: temporaryDefaults()),
             history: history,
             pasteboard: PasteboardWriter(
                 pasteboard: copyPasteboard ?? pasteboard, sourceBundleID: "io.github.camkeith.halo.dev"),
@@ -434,7 +436,7 @@ import Testing
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let id = try await untranscribed(fixture.store)
-        let history = DictationHistory(settings: temporaryHistorySettings(), stopPlayback: {})
+        let history = DictationHistory(settings: temporaryHistorySettings(), pausePlayback: {})
         let model = await makeModel(fixture.store, speech: ScriptedSpeech([]).transcriber, history: history)
         model.start()
         #expect(model.state.detail?.transcribe == "Transcribe")
@@ -475,34 +477,42 @@ import Testing
         #expect(fixture.audioFiles().isEmpty)
     }
 
-    /// D8: replay never starts into a live recording, nor after the selection moved while the audio was read.
+    /// D8, D9: the detail reads its recording when it opens; playback never starts into a live recording, and a
+    /// selection change while the audio is read drops that read and unloads.
     @Test func playIsDroppedWhenCapturingOrTheSelectionMoved() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }
         let older = DictationHistory.key(try await dictate(fixture.store, "older words", minutesAgo: 10))
         let newer = DictationHistory.key(try await dictate(fixture.store, "newer words", minutesAgo: 5))
-        let output = DictationPlayerTests.FakeOutput()
-        let player = DictationPlayer(output: output, clock: TestClock())
+        let output = TranscriptPlayerTests.FakeOutput()
+        let player = TranscriptPlayer(output: output, clock: TestClock(), defaults: temporaryDefaults())
         let capturing = CaptureFlag()
         let gated = GatedReads(fixture.store)
         let model = await makeModel(
             gated, speech: ScriptedSpeech([]).transcriber, player: player, isCapturing: { capturing.on })
         #expect(model.state.selection == newer)
+        #expect(await eventually { player.loadedID == newer })
+        #expect(model.state.detail?.player?.availability == .ready)
         await model.play(id: newer)
-        #expect(player.loadedID == nil)
+        #expect(!output.calls.contains("play"))
 
         capturing.on = false
         await gated.close()
-        let play = Task { await model.play(id: newer) }
-        #expect(await eventually { gated.waiting })
         await model.select(id: older)
+        #expect(player.loadedID == nil)
+        let play = Task { await model.play(id: older) }
+        #expect(await eventually { gated.waiting })
+        await model.select(id: newer)
         await gated.open()
         await play.value
-        #expect(player.loadedID == nil)
+        #expect(player.loadedID != older)
         #expect(!output.calls.contains("play"))
 
-        await model.play(id: older)
-        #expect(player.loadedID == older)
+        await model.play(id: newer)
+        #expect(player.loadedID == newer)
+        #expect(output.calls.contains("play"))
+        model.stopPlayback()
+        #expect(player.loadedID == nil)
     }
 
     @Test func aFailedDeleteSaysSo() async throws {

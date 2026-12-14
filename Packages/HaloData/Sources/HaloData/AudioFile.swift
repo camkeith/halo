@@ -144,8 +144,9 @@ enum AudioFile {
             openFrame(file, at: offset, index: index, recordingID: uuid, noncePrefix: noncePrefix, fileKey: fileKey)
         }
         while offset < file.count {
-            guard let frame = open(at: offset, index: expected),
-                let decoded = try? SpeechAudioFormat.samples(from: frame.plain)
+            // Each frame's plaintext and decoded copy are zeroed once appended (add-transcript-player D9).
+            guard var frame = open(at: offset, index: expected),
+                var decoded = try? SpeechAudioFormat.samples(from: frame.plain)
             else {
                 if expected == 0 { return (samples, offset, false, true) }
                 let full = frameLength(samples: samplesPerFrame)
@@ -159,6 +160,8 @@ enum AudioFile {
                 return (samples, offset, true, false)
             }
             samples.append(contentsOf: decoded)
+            frame.plain.resetBytes(in: 0..<frame.plain.count)
+            decoded.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
             offset = frame.end
             expected += 1
         }

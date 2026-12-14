@@ -12,6 +12,8 @@ protocol DictationsStore: Sendable {
     func dictationSummary(id: String) async throws -> DictationSummary?
     func dictation(id: String) async throws -> DictationRecord?
     func readSamples(recordingID: String) async throws -> [Float]
+    /// The recording decrypted into one zeroable buffer (add-transcript-player D9).
+    func readSampleBuffer(recordingID: String) async throws -> DecryptedSamples
     func setDictationText(id: String, fields: DictationTextFields, audioExpiresAt: Date?) async throws -> Bool
     func retryDictation(id: String, fields: DictationTextFields) async throws
     func restorePreviousTranscript(id: String) async throws -> Bool
@@ -25,6 +27,41 @@ protocol DictationsStore: Sendable {
 }
 
 extension LocalStore: DictationsStore {}
+
+extension DictationsStore {
+    /// Stores without a zeroable reader (test fakes) copy the samples once.
+    func readSampleBuffer(recordingID: String) async throws -> DecryptedSamples {
+        DecryptedSamples(copying: try await readSamples(recordingID: recordingID))
+    }
+}
+
+/// The word times of recently shown recordings, in memory only (add-transcript-player D5): 64 entries, least
+/// recently used out. Never stored, so there is no migration; a relaunch recomputes them.
+struct WordTimingCache {
+    static let limit = 64
+    private var entries: [(key: String, words: [TranscriptWord])] = []
+
+    mutating func words(for key: String) -> [TranscriptWord]? {
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: 0)
+        return entry.words
+    }
+
+    mutating func set(_ words: [TranscriptWord], for key: String) {
+        entries.removeAll { $0.key == key }
+        entries.insert((key, words), at: 0)
+        if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
+    }
+
+    mutating func remove(_ key: String) {
+        entries.removeAll { $0.key == key }
+    }
+
+    mutating func removeAll() { entries = [] }
+
+    var count: Int { entries.count }
+}
 
 /// The live Dictations section (add-dictation-history D7 to D10, D14): loads every stored summary (in pages of 200,
 /// so the whole list is in memory) and the selected record, and maps them to
@@ -45,6 +82,8 @@ extension LocalStore: DictationsStore {}
         var isCapturing: @MainActor () -> Bool = { false }
         var clock: @MainActor () -> DictationsClock = { .current() }
         var copyClock: any Clock<Duration> = ContinuousClock()
+        /// Times the word timing pass's dwell (add-transcript-player D6).
+        var dwellClock: any Clock<Duration> = ContinuousClock()
         /// Speaks a result to VoiceOver: a copy, a failed delete, and a transcription starting and ending.
         var announce: @MainActor (String) -> Void = DictationsModel.postAnnouncement
         /// The dictionary and snippets as dictation last copied them, for Retry and first transcription, and the
@@ -100,7 +139,12 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private var store: (any DictationsStore)?
     @ObservationIgnored private var attached = false
     @ObservationIgnored private let retry: DictationRetry
-    @ObservationIgnored private let player: DictationPlayer
+    @ObservationIgnored let player: TranscriptPlayer
+    @ObservationIgnored private var timings = WordTimingCache()
+    /// The audio read, envelope and timing pass for the shown detail; cancelled when the detail changes.
+    @ObservationIgnored private var playerTask: Task<Void, Never>?
+    /// The dictation whose audio is being read (the row shows its loading state).
+    private var loadingAudioID: String?
     @ObservationIgnored private let history: DictationHistory?
     @ObservationIgnored private let pasteboard: PasteboardWriter
     @ObservationIgnored private let settings: DictationHistorySettings
@@ -114,7 +158,7 @@ extension LocalStore: DictationsStore {}
     @ObservationIgnored private var reloadsInFlight = 0
 
     init(
-        retry: DictationRetry, player: DictationPlayer, history: DictationHistory?, pasteboard: PasteboardWriter,
+        retry: DictationRetry, player: TranscriptPlayer, history: DictationHistory?, pasteboard: PasteboardWriter,
         settings: DictationHistorySettings, environment: Environment = Environment(),
         cleanup: DictationRetryCleanup? = nil
     ) {
@@ -129,6 +173,7 @@ extension LocalStore: DictationsStore {}
 
     isolated deinit {
         changes?.cancel()
+        playerTask?.cancel()
         for task in copiedTasks.values { task.cancel() }
     }
 
@@ -169,6 +214,8 @@ extension LocalStore: DictationsStore {}
         guard let store else {
             summaries = []
             record = nil
+            // The library locked: the recording unloads and its samples are zeroed (D9).
+            unloadPlayer()
             loaded = attached
             return
         }
@@ -297,7 +344,7 @@ extension LocalStore: DictationsStore {}
 
     /// The actions the views send, each running its async work in a task.
     var actions: DictationsActions {
-        DictationsActions(
+        var actions = DictationsActions(
             select: { [weak self] id in Task { await self?.select(id: id) } },
             play: { [weak self] id in Task { await self?.play(id: id) } },
             pause: { [weak self] in self?.player.pause() },
@@ -319,6 +366,29 @@ extension LocalStore: DictationsStore {}
             confirmRetry: { [weak self] retry in Task { await self?.confirmRetry(retry) } },
             requestCorrect: { [weak self] id in self?.requestCorrect(id: id) },
             correctOpened: { [weak self] in self?.pendingCorrect = nil })
+        actions.player = playerActions
+        actions.playbackSource = { [weak self] in self?.player }
+        return actions
+    }
+
+    /// The player row's actions (add-transcript-player D11, D12).
+    private var playerActions: TranscriptPlayerActions {
+        TranscriptPlayerActions(
+            play: { [weak self] in
+                guard let self, let id = self.selection else { return }
+                Task { await self.play(id: id) }
+            },
+            pause: { [weak self] in self?.player.pause() },
+            seek: { [weak self] in self?.player.seek(to: $0) },
+            setSpeedNotch: { [weak self] in self?.player.setSpeed(PlaybackSpeed(notch: $0)) },
+            scrubbing: { [weak self] in self?.player.scrubbing($0) },
+            engage: { [weak self] in self?.startTiming() },
+            playFromText: { [weak self] location, play in
+                self?.startTiming()
+                guard let self, let start = self.player.wordStart(at: location) else { return }
+                if play, self.environment.isCapturing() { return }
+                self.player.seekToWord(at: start, play: play)
+            })
     }
 
     private func rowInput(_ summary: DictationSummary) -> DictationRowInput {
@@ -358,7 +428,34 @@ extension LocalStore: DictationsStore {}
             replacements: record.replacements.map(replacementInput),
             learned: learned.flatMap { $0.dictationID == record.id ? $0.pairs : nil }?
                 .map { DictationLearnedPair(wrong: $0.wrong, right: $0.right) } ?? [],
-            confirmingRetry: pendingRetry?.id == record.id, opensCorrect: pendingCorrect == record.id)
+            confirmingRetry: pendingRetry?.id == record.id, opensCorrect: pendingCorrect == record.id,
+            player: playerState(record), audioRemovedOn: audioRemovedOn(record))
+    }
+
+    /// The player row for a record with readable audio (add-transcript-player D7, D11).
+    private func playerState(_ record: DictationRecord) -> TranscriptPlayerState? {
+        guard record.hasAudio, !record.audioUnreadable, record.recordingID != nil else { return nil }
+        let locale = environment.clock().locale
+        let labels = PlaybackSpeed.allCases.map { $0.label(locale: locale) }
+        let values = PlaybackSpeed.allCases.map { $0.accessibilityValue(locale: locale) }
+        guard player.loadedID == record.id else {
+            let seconds = Double(record.audioMilliseconds ?? 0) / 1000
+            return TranscriptPlayerState(
+                id: record.id, availability: .loading, duration: seconds, speedNotch: player.speed.notch,
+                speedLabels: labels, speedValues: values)
+        }
+        return TranscriptPlayerState(
+            id: record.id, availability: .ready, duration: player.duration, isPlaying: player.isPlaying,
+            isEngaged: player.isEngaged, speedNotch: player.speed.notch, speedLabels: labels, speedValues: values,
+            version: player.version, timed: player.timeline?.isUsable ?? false, armedFromWord: player.armedFromWord)
+    }
+
+    /// When retention removed the audio, for "Audio removed on <date>" (D7); nil when it is not known.
+    private func audioRemovedOn(_ record: DictationRecord) -> Date? {
+        guard !record.hasAudio, record.state == .done else { return nil }
+        if settings.audio == .untilTranscribed { return record.audioExpiresAt ?? record.createdAt }
+        guard let expired = record.audioExpiresAt, expired <= environment.clock().now else { return nil }
+        return expired
     }
 
     private func replacementInput(_ item: StoredReplacement) -> DictationReplacementInput {
@@ -397,37 +494,132 @@ extension LocalStore: DictationsStore {}
         guard id != selection else { return }
         // The learned line belongs to the dictation it was shown with (D11).
         learned = nil
-        // Also cancels a play still reading its audio (its player generation no longer matches).
-        if player.loadedID != id { player.stop() }
+        // A new detail unloads the old recording, which zeroes its samples (add-transcript-player D9).
+        if player.loadedID != id { unloadPlayer() }
         selection = id
         await loadRecord()
     }
 
     /// Plays `id`. Reading and decrypting the audio can wait behind other store work, so the play is dropped when the
-    /// player stopped meanwhile (a selection change, a closed window, or `willCapture`) or a dictation is capturing.
+    /// detail changed meanwhile or a dictation is capturing.
     func play(id: String) async {
         guard !environment.isCapturing() else { return }
-        if player.loadedID == id {
-            player.play(id: id, samples: [])
+        if player.loadedID != id {
+            if selection != id { await select(id: id) }
+            await loadAudio(id: id)
+        }
+        guard player.loadedID == id, !environment.isCapturing() else { return }
+        startTiming()
+        player.play()
+    }
+
+    /// The window closed (D8): the recording unloads and its samples are zeroed.
+    func stopPlayback() {
+        unloadPlayer()
+    }
+
+    /// A dictation is about to capture: playback pauses and keeps its position (add-transcript-player D8).
+    func pausePlayback() {
+        player.pause()
+    }
+
+    private func unloadPlayer() {
+        playerTask?.cancel()
+        playerTask = nil
+        pendingTiming = nil
+        loadingAudioID = nil
+        player.unload()
+    }
+
+    /// Reads the shown record's audio into the player, then its envelope off the main actor, then, after a 300 ms
+    /// dwell, its word times (add-transcript-player D5, D9). A text change realigns the cached words at once.
+    private func preparePlayer(_ record: DictationRecord?) {
+        guard let record, record.hasAudio, !record.audioUnreadable, record.recordingID != nil else {
+            if player.loadedID != nil || loadingAudioID != nil { unloadPlayer() }
             return
         }
-        let ticket = player.generation
-        guard let store, let found = try? await store.dictation(id: id), let recordingID = found.recordingID,
-            found.hasAudio
-        else { return }
-        do {
-            let samples = try await store.readSamples(recordingID: recordingID)
-            guard player.generation == ticket, !environment.isCapturing() else { return }
-            player.play(id: id, samples: samples)
-        } catch {
-            HaloLog.app.error(
-                "history playback failed reason=\(DictationHistory.reason(error), privacy: .public)")
+        if player.loadedID == record.id {
+            align(record)
+            return
+        }
+        guard loadingAudioID != record.id else { return }
+        playerTask?.cancel()
+        playerTask = Task { [weak self] in
+            await self?.loadAudio(id: record.id)
         }
     }
 
-    /// The window closed or a dictation is about to start (D8).
-    func stopPlayback() {
-        player.stop()
+    private func loadAudio(id: String) async {
+        guard let store, player.loadedID != id else { return }
+        loadingAudioID = id
+        defer { if loadingAudioID == id { loadingAudioID = nil } }
+        guard let found = try? await store.dictation(id: id), let recordingID = found.recordingID, found.hasAudio,
+            !found.audioUnreadable, selection == id, !Task.isCancelled
+        else { return }
+        let samples: DecryptedSamples
+        do {
+            samples = try await store.readSampleBuffer(recordingID: recordingID)
+        } catch {
+            HaloLog.app.error("history playback failed reason=\(DictationHistory.reason(error), privacy: .public)")
+            return
+        }
+        let audio = DecryptedAudio(samples: samples)
+        guard selection == id, loadingAudioID == id, !Task.isCancelled else {
+            audio.unload()
+            return
+        }
+        player.load(id: id, kind: .dictation, audio: audio)
+        let envelope = await Task.detached(priority: .userInitiated) { audio.envelope() }.value
+        player.setEnvelope(envelope, for: id)
+        align(found)
+        guard timings.words(for: recordingID) == nil else { return }
+        pendingTiming = PendingTiming(
+            id: id, recordingID: recordingID, audio: audio, language: Self.language(found.language),
+            engine: found.engine.flatMap(SpeechEngineID.init))
+        playerTask = Task { [weak self, clock = environment.dwellClock] in
+            try? await clock.sleep(for: Self.timingDwell)
+            guard !Task.isCancelled else { return }
+            self?.startTiming()
+        }
+    }
+
+    /// The word timing pass waits this long on a shown detail, so arrowing through the list starts none (D6).
+    static let timingDwell = Duration.milliseconds(300)
+
+    private struct PendingTiming {
+        var id: String
+        var recordingID: String
+        var audio: DecryptedAudio
+        var language: DictationLanguage
+        var engine: SpeechEngineID?
+    }
+
+    /// The pass waiting for its dwell; Play, a contour hover or a word click start it at once.
+    @ObservationIgnored private var pendingTiming: PendingTiming?
+
+    /// Starts the waiting timing pass now (never while capturing: it starts at the next request).
+    func startTiming() {
+        guard let pending = pendingTiming, pending.id == selection, player.loadedID == pending.id,
+            !environment.isCapturing()
+        else { return }
+        pendingTiming = nil
+        playerTask?.cancel()
+        playerTask = Task { [weak self, retry] in
+            let words = await retry.wordTimes(audio: pending.audio, language: pending.language, engine: pending.engine)
+            guard !Task.isCancelled, let self, let words else { return }
+            self.timings.set(words, for: pending.recordingID)
+            if let record = self.record, record.id == pending.id { self.align(record) }
+        }
+    }
+
+    /// Aligns the cached words to the shown text (a Retry, Correct… or Undo AI Edit changes it).
+    private func align(_ record: DictationRecord) {
+        guard player.loadedID == record.id, let recordingID = record.recordingID,
+            let words = timings.words(for: recordingID)
+        else { return }
+        let timeline = WordTimeline(
+            shownText: record.shownText, words: words, language: Self.language(record.language))
+        player.setTimeline(timeline, for: record.id)
     }
 
     /// Transcribes the stored audio with `engine` and keeps the replaced transcript for Restore (D9). A corrected
@@ -478,7 +670,8 @@ extension LocalStore: DictationsStore {}
 
     func delete(id: String) async {
         guard let store, !isRunning(id) else { return }
-        if player.loadedID == id { player.stop() }
+        if player.loadedID == id { unloadPlayer() }
+        if let recordingID = record?.id == id ? record?.recordingID : nil { timings.remove(recordingID) }
         do {
             try await store.deleteDictation(id: id)
         } catch {
@@ -500,7 +693,8 @@ extension LocalStore: DictationsStore {}
     /// Settings › Privacy › Delete All Dictations. False when the store failed, so Settings can say so.
     @discardableResult func deleteAll() async -> Bool {
         guard let store else { return false }
-        player.stop()
+        unloadPlayer()
+        timings.removeAll()
         do {
             try await store.deleteAllDictations()
         } catch {
@@ -738,6 +932,7 @@ extension LocalStore: DictationsStore {}
         guard let store, let selection else {
             record = nil
             detailFineness = nil
+            preparePlayer(nil)
             return
         }
         let found: DictationRecord?
@@ -763,6 +958,7 @@ extension LocalStore: DictationsStore {}
         }
         record = found
         detailFineness = fineness
+        preparePlayer(found)
     }
 
     private func runTranscription(id: String, engine: SpeechEngineID?) async {

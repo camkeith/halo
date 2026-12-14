@@ -122,6 +122,64 @@ actor DictationRetry {
         }
     }
 
+    /// The word times of `audio` (add-transcript-player D4, D5): a `history` session that asks for `wordTimes`, with
+    /// the recording's own engine when it can still serve, after any pass already running. Cancelling the calling
+    /// task cancels the session, so the service runs no further window. Nil on any failure: the transcript still
+    /// shows, without following.
+    func wordTimes(
+        audio: DecryptedAudio, language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> [TranscriptWord]? {
+        let previous = tail
+        let pass = Task { () -> [TranscriptWord]? in
+            await previous?.value
+            return await self.timingPass(audio: audio, language: language, engine: engine)
+        }
+        tail = Task { _ = await pass.value }
+        return await withTaskCancellationHandler {
+            await pass.value
+        } onCancel: {
+            pass.cancel()
+        }
+    }
+
+    private func timingPass(
+        audio: DecryptedAudio, language: DictationLanguage, engine: SpeechEngineID?
+    ) async -> [TranscriptWord]? {
+        guard !Task.isCancelled, audio.frameCount > 0 else { return nil }
+        let sessionID = UUID()
+        do {
+            _ = try await speech.begin(
+                SpeechSessionRequest(
+                    sessionID: sessionID, language: language, kind: .history, preferredEngine: engine, wordTimes: true))
+        } catch {
+            return nil
+        }
+        let speech = speech
+        return await withTaskCancellationHandler {
+            var start = 0
+            while start < audio.frameCount {
+                guard !Task.isCancelled else {
+                    await speech.cancel(sessionID)
+                    return nil
+                }
+                let end = min(start + Self.chunkSamples, audio.frameCount)
+                guard let chunk = audio.withSamples(in: start..<end, { Array($0) }) else {
+                    await speech.cancel(sessionID)
+                    return nil
+                }
+                await speech.append(sessionID, chunk)
+                start = end
+            }
+            guard !Task.isCancelled else {
+                await speech.cancel(sessionID)
+                return nil
+            }
+            return try? await speech.finish(sessionID).words
+        } onCancel: {
+            Task { await speech.cancel(sessionID) }
+        }
+    }
+
     private func failed(_ failure: Failure, engine: String) -> Result<Transcript, Failure> {
         HaloLog.app.error(
             "history retry engine=\(engine, privacy: .public) ok=0 reason=\(failure.rawValue, privacy: .public)")

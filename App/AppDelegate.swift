@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Dictation history, replay, retry, retention and launch recovery (add-dictation-history D3, D4, D5, D8, D9).
     /// Created with dictation, so a test host and a snapshot run have none of them.
     private var history: DictationHistory?
-    private var player: DictationPlayer?
+    private var player: TranscriptPlayer?
     private var retry: DictationRetry?
     private var retention: HistoryRetention?
     private var recovery: DictationRecovery?
@@ -114,9 +114,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let speech = SpeechServiceClient.embedded()
         speechClient = speech
         // History and replay exist before the controller, so its first session is journaled (D3).
-        let player = DictationPlayer()
+        let player = TranscriptPlayer()
         self.player = player
-        let history = DictationHistory(settings: historySettings, stopPlayback: { [weak player] in player?.stop() })
+        let history = DictationHistory(settings: historySettings, pausePlayback: { [weak player] in player?.pause() })
         self.history = history
         retry = DictationRetry.live(speech)
         // The one microphone input: dictation, onboarding and the Settings meter are its clients (add-capture-hub D1).
@@ -225,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Dictations section's model and how the window and the status item reach it (add-dictation-history D10).
     private func makeDictations(
         wiring: DictationWiring, monitor: HealthMonitor, history: DictationHistory, retry: DictationRetry,
-        player: DictationPlayer
+        player: TranscriptPlayer
     ) {
         let controller = wiring.controller
         let settings = wiring.settings
