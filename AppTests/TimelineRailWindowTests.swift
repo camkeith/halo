@@ -301,27 +301,31 @@ import Testing
         host.window.setAccessibilityIdentifier(identifier)
         // The first read connects the client; under load the tree can take a few reads to fill in.
         var nows: [AXNode] = []
-        for _ in 0..<12 where nows.isEmpty {
+        for _ in 0..<12 where nows.isEmpty && host.window.isOnActiveSpace {
             try await Task.sleep(for: .milliseconds(250))
             nows = AXTree.read(windowIdentifier: identifier).filter {
                 $0.label == "Now" && $0.role != "AXRow" && $0.role != "AXCell"
             }
         }
-        #expect(nows.count == 1, "\(nows.map(\.path))")
-        let now = try #require(nows.first, "no now element")
-        #expect(now.value == LibraryFormat.time(RailFixture.now, calendar: LibraryFixtures.calendar))
         let frame = try #require(host.frame(of: RailHost.nowID))
         #expect(host.inMiddleThird(frame), "now \(frame); \(host.report)")
         // The Lens bar's Now shows only while the now line is out of view (D9).
         let scrollToNow = { AXTree.read(windowIdentifier: identifier).filter { $0.label == "Scroll to Now" } }
-        #expect(scrollToNow().isEmpty, "Now shown while now is in view")
+        let shownInView = scrollToNow()
         host.scrollToTop()
         var shown: [AXNode] = []
-        for _ in 0..<12 where shown.isEmpty {
+        for _ in 0..<12 where shown.isEmpty && host.window.isOnActiveSpace {
             try await Task.sleep(for: .milliseconds(250))
             shown = scrollToNow()
         }
-        #expect(shown.count == 1, "\(shown.map(\.path))")
+        // The AX tree lists only windows on the active Space (fix-test-stability).
+        withOffSpaceKnownIssue(host.window) {
+            #expect(nows.count == 1, "\(nows.map(\.path))")
+            let now = try #require(nows.first, "no now element")
+            #expect(now.value == LibraryFormat.time(RailFixture.now, calendar: LibraryFixtures.calendar))
+            #expect(shownInView.isEmpty, "Now shown while now is in view")
+            #expect(shown.count == 1, "\(shown.map(\.path))")
+        }
     }
 }
 

@@ -28,37 +28,39 @@ import Testing
         let (window, elements) = try await shownTree(state, name: "rows-\(mode.rawValue)")
         defer { window.close() }
 
-        // Rows the collection has drawn; a row scrolled out of view has no cells yet. The sidebar is not checked.
-        let rows = elements.filter { $0.role == "AXRow" && !$0.inner.isEmpty && !$0.path.contains("(Sidebar)") }
-        // The now line and the gap markers are rail rows with one label of their own (improve-timeline D4, D10).
-        let markers = rows.filter { row in row.inner.contains { Self.isMarker($0) } }
-        for marker in markers {
-            #expect(marker.inner.count == 1, "a marker row speaks \(marker.inner)")
-        }
-        let itemRows = rows.filter { row in !row.isHeader && !row.inner.contains { Self.isMarker($0) } }
-        #expect(!itemRows.isEmpty, "no item rows; \(summary(elements))")
-        for row in itemRows {
-            let labels = row.inner.filter { $0.wholeMatch(of: Self.rowLabel) != nil }
-            #expect(labels.count == 1, "row has \(labels.count) item labels: \(row.inner)")
-            if mode == .timeline {
-                // The Timeline row is one element: nothing else in it speaks, not even its mark.
-                #expect(row.inner.count == 1, "row speaks more than one element: \(row.inner)")
+        withOffSpaceKnownIssue(window) {
+            // Rows the collection has drawn; a row scrolled out of view has no cells yet. The sidebar is not checked.
+            let rows = elements.filter { $0.role == "AXRow" && !$0.inner.isEmpty && !$0.path.contains("(Sidebar)") }
+            // The now line and the gap markers are rail rows with one label of their own (improve-timeline D4, D10).
+            let markers = rows.filter { row in row.inner.contains { Self.isMarker($0) } }
+            for marker in markers {
+                #expect(marker.inner.count == 1, "a marker row speaks \(marker.inner)")
             }
+            let itemRows = rows.filter { row in !row.isHeader && !row.inner.contains { Self.isMarker($0) } }
+            #expect(!itemRows.isEmpty, "no item rows; \(summary(elements))")
+            for row in itemRows {
+                let labels = row.inner.filter { $0.wholeMatch(of: Self.rowLabel) != nil }
+                #expect(labels.count == 1, "row has \(labels.count) item labels: \(row.inner)")
+                if mode == .timeline {
+                    // The Timeline row is one element: nothing else in it speaks, not even its mark.
+                    #expect(row.inner.count == 1, "row speaks more than one element: \(row.inner)")
+                }
+            }
+            if mode == .timeline {
+                #expect(markers.contains { $0.inner == ["Now"] }, "no now line; \(summary(elements))")
+            } else {
+                #expect(markers.isEmpty, "the List speaks rail markers: \(markers.map(\.inner))")
+            }
+            // Every spoken label is one the state draws; the rail's rows carry the same labels as the List's.
+            let labels = Dictionary(uniqueKeysWithValues: state.listRows.map { ($0.id, $0.accessibilityLabel) })
+            let expected = Set(
+                mode == .list
+                    ? state.listRows.map(\.accessibilityLabel)
+                    : state.timelineRail.rowIDs.compactMap { labels[$0] })
+            let spoken = Set(itemRows.flatMap(\.inner).filter { $0.wholeMatch(of: Self.rowLabel) != nil })
+            #expect(spoken.isSubset(of: expected), "labels the state does not draw: \(spoken.subtracting(expected))")
+            assertButtonsHaveTitles(elements)
         }
-        if mode == .timeline {
-            #expect(markers.contains { $0.inner == ["Now"] }, "no now line; \(summary(elements))")
-        } else {
-            #expect(markers.isEmpty, "the List speaks rail markers: \(markers.map(\.inner))")
-        }
-        // Every spoken label is one the state draws; the rail's rows carry the same labels as the List's.
-        let labels = Dictionary(uniqueKeysWithValues: state.listRows.map { ($0.id, $0.accessibilityLabel) })
-        let expected = Set(
-            mode == .list
-                ? state.listRows.map(\.accessibilityLabel)
-                : state.timelineRail.rowIDs.compactMap { labels[$0] })
-        let spoken = Set(itemRows.flatMap(\.inner).filter { $0.wholeMatch(of: Self.rowLabel) != nil })
-        #expect(spoken.isSubset(of: expected), "labels the state does not draw: \(spoken.subtracting(expected))")
-        assertButtonsHaveTitles(elements)
     }
 
     /// Rail accessibility (improve-timeline D11): "Today", the 08:00 row, the 10:30 row, then "Now" with the time;
@@ -68,26 +70,28 @@ import Testing
         let (window, elements) = try await shownTree(state, name: "rail-order")
         defer { window.close() }
 
-        let rows = elements.filter { $0.role == "AXRow" && !$0.path.contains("(Sidebar)") }
-        let spoken = rows.flatMap(\.inner)
-        let labels = Dictionary(uniqueKeysWithValues: state.listRows.map { ($0.id, $0.accessibilityLabel) })
-        let items = state.timelineRail.rowIDs.compactMap { labels[$0] }
-        #expect(items.count == 2)
-        let ordered = spoken.filter { $0.hasPrefix("Today") || items.contains($0) || $0 == "Now" }
-        #expect(
-            ordered.count == 4 && ordered.first?.hasPrefix("Today") == true
-                && Array(ordered.dropFirst()) == items + ["Now"],
-            "read \(spoken); \(summary(elements))")
-        let now = elements.first { $0.label == "Now" && $0.role != "AXRow" }
-        #expect(
-            now?.value == LibraryFormat.time(Self.railNow, calendar: LibraryFixtures.calendar),
-            "\(String(describing: now))")
-        #expect(spoken.contains("3 hours later"), "read \(spoken)")
-        // Each non-header row speaks one element: the item, the gap or the now line. The marks and the runway speak
-        // nothing, so the rows speak exactly the two items, the two gaps and the now line.
-        let other = rows.filter { !$0.isHeader && !$0.inner.isEmpty }
-        #expect(other.allSatisfy { $0.inner.count == 1 }, "rows speak \(other.map(\.inner))")
-        #expect(other.count == 5, "rows speak \(other.map(\.inner))")
+        withOffSpaceKnownIssue(window) {
+            let rows = elements.filter { $0.role == "AXRow" && !$0.path.contains("(Sidebar)") }
+            let spoken = rows.flatMap(\.inner)
+            let labels = Dictionary(uniqueKeysWithValues: state.listRows.map { ($0.id, $0.accessibilityLabel) })
+            let items = state.timelineRail.rowIDs.compactMap { labels[$0] }
+            #expect(items.count == 2)
+            let ordered = spoken.filter { $0.hasPrefix("Today") || items.contains($0) || $0 == "Now" }
+            #expect(
+                ordered.count == 4 && ordered.first?.hasPrefix("Today") == true
+                    && Array(ordered.dropFirst()) == items + ["Now"],
+                "read \(spoken); \(summary(elements))")
+            let now = elements.first { $0.label == "Now" && $0.role != "AXRow" }
+            #expect(
+                now?.value == LibraryFormat.time(Self.railNow, calendar: LibraryFixtures.calendar),
+                "\(String(describing: now))")
+            #expect(spoken.contains("3 hours later"), "read \(spoken)")
+            // Each non-header row speaks one element: the item, the gap or the now line. The marks and the runway
+            // speak nothing, so the rows speak exactly the two items, the two gaps and the now line.
+            let other = rows.filter { !$0.isHeader && !$0.inner.isEmpty }
+            #expect(other.allSatisfy { $0.inner.count == 1 }, "rows speak \(other.map(\.inner))")
+            #expect(other.count == 5, "rows speak \(other.map(\.inner))")
+        }
     }
 
     /// The Calendar header reads previous, Today, next, the title as a header, then the period control
@@ -97,9 +101,11 @@ import Testing
         let state = LibraryFixtures.state(mode: .calendar, period: period)
         let (window, elements) = try await shownTree(state, name: "calendar-header-\(period)")
         defer { window.close() }
-        let header = try #require(CalendarHeaderNodes(elements, period: period), "\(summary(elements))")
-        #expect(header.title.isHeading, "title \(header.title.node.path)")
-        #expect(!header.title.node.label.isEmpty)
+        withOffSpaceKnownIssue(window) {
+            let header = try #require(CalendarHeaderNodes(elements, period: period), "\(summary(elements))")
+            #expect(header.title.isHeading, "title \(header.title.node.path)")
+            #expect(!header.title.node.label.isEmpty)
+        }
     }
 
     /// Buttons stay put (improve-timeline D12): the previous, Today and next buttons keep their place for a short
@@ -126,18 +132,21 @@ import Testing
             state.lens.range = range
             let (window, elements) = try await shownTree(state, name: "calendar-stay-\(index)")
             defer { window.close() }
-            let header = try #require(CalendarHeaderNodes(elements, period: period), "\(summary(elements))")
-            let buttons = [header.previous, header.today, header.next].compactMap(\.frame)
-            let title = try #require(header.title.node.frame)
-            let control = try #require(header.control.frame)
-            #expect(buttons.count == 3)
-            let origin = window.frame.minX
-            places.append(buttons.map { $0.minX - origin })
-            #expect(buttons.allSatisfy { $0.maxX <= title.minX }, "buttons \(buttons), title \(title)")
-            #expect(
-                (buttons + [title]).allSatisfy { $0.maxX < control.maxX }, "control \(control), title \(title)")
+            withOffSpaceKnownIssue(window) {
+                let header = try #require(CalendarHeaderNodes(elements, period: period), "\(summary(elements))")
+                let buttons = [header.previous, header.today, header.next].compactMap(\.frame)
+                let title = try #require(header.title.node.frame)
+                let control = try #require(header.control.frame)
+                #expect(buttons.count == 3)
+                let origin = window.frame.minX
+                places.append(buttons.map { $0.minX - origin })
+                #expect(buttons.allSatisfy { $0.maxX <= title.minX }, "buttons \(buttons), title \(title)")
+                #expect(
+                    (buttons + [title]).allSatisfy { $0.maxX < control.maxX }, "control \(control), title \(title)")
+            }
         }
-        let first = try #require(places.first)
+        // Places come only from windows read on the active Space; an off-Space read recorded a known issue above.
+        guard let first = places.first else { return }
         for place in places {
             #expect(zip(place, first).allSatisfy { abs($0 - $1) <= 0.5 }, "button places \(places)")
         }
@@ -148,15 +157,17 @@ import Testing
         let (window, elements) = try await shownTree(state, name: "calendar-month")
         defer { window.close() }
 
-        let days = elements.filter { $0.label.wholeMatch(of: Self.dayLabel) != nil }
-        #expect(days.count == 42, "\(days.count) day cells; \(summary(elements))")
-        for day in days {
-            #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
-            #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
+        withOffSpaceKnownIssue(window) {
+            let days = elements.filter { $0.label.wholeMatch(of: Self.dayLabel) != nil }
+            #expect(days.count == 42, "\(days.count) day cells; \(summary(elements))")
+            for day in days {
+                #expect(day.role == "AXButton", "\(day.label) has role \(day.role)")
+                #expect(day.inner.isEmpty, "\(day.label) has inner elements \(day.inner)")
+            }
+            let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
+            #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
+            assertButtonsHaveTitles(elements)
         }
-        let friday = days.first { $0.label.hasPrefix("Friday, December 4") }
-        #expect(friday?.label == "Friday, December 4, 1 note, 2 dictations", "\(friday?.label ?? "none")")
-        assertButtonsHaveTitles(elements)
     }
 
     // MARK: Helpers
@@ -198,8 +209,9 @@ import Testing
         _ = AXTree.read(windowIdentifier: identifier)
         try await Task.sleep(for: .milliseconds(500))
         var elements = AXTree.read(windowIdentifier: identifier)
-        // Under load the window can be missing from the application's children for a moment; read again.
-        for _ in 0..<30 where elements.isEmpty {
+        // Under load the window can be missing from the application's children for a moment; read again. A window off
+        // the active Space is never listed, so it is not waited for (`withOffSpaceKnownIssue`).
+        for _ in 0..<30 where elements.isEmpty && window.isOnActiveSpace {
             try await Task.sleep(for: .milliseconds(300))
             elements = AXTree.read(windowIdentifier: identifier)
         }
@@ -220,6 +232,18 @@ import Testing
     private func summary(_ elements: [AXNode]) -> String {
         guard !elements.isEmpty else { return "0 elements; " + AXTree.applicationSummary() }
         return "\(elements.count) elements: " + elements.prefix(120).map(\.path).joined(separator: "; ")
+    }
+}
+
+/// AppKit lists only the windows on the active Space in the AX tree. When another app is in full screen on the
+/// development Mac, the test window opens on a different Space and the tree is empty; the expectations then record a
+/// known issue instead of failing, and run in full whenever the window is on the active Space (fix-test-stability).
+@MainActor func withOffSpaceKnownIssue(_ window: NSWindow, _ body: () throws -> Void) {
+    let offSpace = !window.isOnActiveSpace
+    withKnownIssue("the window is not on the active Space", isIntermittent: true) {
+        try body()
+    } when: {
+        offSpace
     }
 }
 
@@ -278,16 +302,6 @@ struct AXNode: Sendable {
 @MainActor enum AXTree {
     static func read(windowIdentifier: String) -> [AXNode] {
         let app = AXUIElementCreateApplication(getpid())
-        // AppKit leaves a window on another Space out of the application's children: with another app's full-screen
-        // Space showing, the test windows open on a desktop Space and the tree has no window. For the read, the
-        // window is added to the children AppKit lists, and the list is put back afterwards.
-        let listed = NSApp.accessibilityChildren()
-        let missing = NSApp.windows.first { window in
-            window.accessibilityIdentifier() == windowIdentifier
-                && !(listed ?? []).contains { ($0 as AnyObject) === window }
-        }
-        if let missing { NSApp.setAccessibilityChildren((listed ?? []) + [missing]) }
-        defer { if missing != nil { NSApp.setAccessibilityChildren(listed) } }
         // The app's children: AXWindows of this process did not return when read from another thread.
         let window = children(of: app, attribute: kAXChildrenAttribute).first {
             string($0, kAXIdentifierAttribute) == windowIdentifier

@@ -35,7 +35,7 @@ Halo is a native macOS app for speaking into your Mac. It is planned to do two j
   - Closing the window keeps your place; the menu bar item's "Finish Setting Up Halo…" or a Dock click resumes it.
 - **Dictation anywhere.** Hold Fn to talk and release to insert. Double-tap to lock hands-free, enable Fn + Space as a lock shortcut, or select toggle mode. You can pause and resume within a session of up to 60 minutes. Esc cancels insertion and keeps the words available through **Paste Last Transcript** or **Copy Last Transcript** in the menu bar. The idle event tap listens only for modifier changes. Dictation runs on this Mac without network access.
 - **Cleanup, on this Mac.** Before Halo types, it removes filler words, applies spoken corrections such as "scratch that" and "actually", formats spoken punctuation (and, with the model, lists of three or more items), and matches capitals and spaces to the text around the cursor. English dictations of up to 40 words go through S1-mini by Superwhisper, run on the CPU inside `HaloSpeech` from a llama.cpp build compiled from source (CPU only, linked statically), with a 250 ms deadline. Halo checks every model answer and falls back to its own rules when an answer adds, drops or rewrites words. Longer dictations, German, French, Spanish, Portuguese, Italian and Dutch (each with its own rules), the other Parakeet Ultra languages (repeated words and spacing), Japanese and Chinese (spacing only), Low Power Mode, terminals and code editors use rules only, so the model never rewrites what you say there. The raw words are one Option-click away: hold Option in the menu bar menu for **Paste Last Transcript as Spoken** and **Copy Last Transcript as Spoken**, or choose **Undo AI Edit** on the dictation in Dictations. Settings › Dictation has the Cleanup section (on or off, Standard, Casual or Very casual, Format lists, Match the text around the cursor, and the Keep my wording in app list), and onboarding's Try it shows the cleaned text, the words as spoken and its hallmark.
-- Halo writes directly to supported native fields and pastes in other apps. It checks the result when the focused field permits read-back. Clipboard restoration depends on clipboard access, size and whether another app changed the clipboard. A focus change can leave the transcript waiting for Paste Last.
+- Halo writes directly to supported native fields and pastes in other apps. It checks the result when the focused field permits read-back. Clipboard restoration depends on clipboard access, size and whether another app changed the clipboard. A focus change can leave the transcript waiting for Paste Last. When macOS refuses Halo's clipboard write, Halo sends no Paste, says so, and keeps the transcript for Paste Last; it puts your earlier clipboard back only when clipboard access still allows it and nothing newer was copied.
 - **Settings › Dictation** lets you choose the key, shortcuts, language and microphone, with a live level meter. **Settings › General** controls opening Halo at login.
 - Dictation, onboarding's Microphone step and Try it, and the Settings level meter share one microphone input. It runs only while something is listening, so the orange microphone indicator is off otherwise. Each listener gets its own audio from the moment it starts, never earlier (a second Try it attempt never resends the first), and the input level is measured every audio cycle (about 11 ms) instead of every 100 ms. The end of a dictation no longer waits a fixed 100 ms for the last audio: Halo keeps the audio up to the instant you release the key, normally within one audio cycle, and Try it keeps its last word the same way. Pausing a dictation turns the input off when nothing else uses it. The input follows the microphone chosen for dictation and is rebuilt after a device change, sleep and wake, or a restart of the system audio service. An in-process paired check against the old capture path shows no slower dictation; the same check on the real microphone and in real apps is still pending.
 - **The library window.** The main window opens on your library, everything on this Mac and nothing from the network:
@@ -244,6 +244,8 @@ Maintainers rebuild the bundled language model catalog with `make catalog`. It b
 TEST_RUNNER_HALO_SKIP_CAPTURE_TESTS=1 make test
 ```
 
+With another app in full screen, the window capture and VoiceOver tree checks report a known issue instead of failing, because macOS shows Halo's test windows only on the active Space.
+
 The Debug file-transcription harness accepts `-HaloTranscribeInsert YES` with `-HaloTranscribeInsertBundle <expected bundle id>` to exercise insertion into a dedicated test document. The package harness runs as `swift run --package-path Packages/HaloPlatform insbench <command>`. Use `layouts` to inspect paste-key mappings or `fixture` to create a disposable target for insertion tests. `capture --hub` and `capture --paired` time the shared microphone input on a real input device (a few seconds of microphone from your terminal, codes and timings only), and `capture --verdict-real-app <hub.log> <legacy.log>` turns the app's logs from launches with and without `-HaloLegacyCapture YES` into the real-app verdict. The paired dictation check on a synthetic input runs only when asked, never in CI:
 
 ```sh
@@ -280,12 +282,22 @@ Other targets:
 | `make design` | regenerate the Swift design tokens and accent color from `Design/System/tokens.json` |
 | `make docs-check` | check that README.md and CLAUDE.md match the repository |
 | `make catalog` | maintainers: run Halo's language model gate on the installed tier defaults with an optimized build and rewrite the bundled catalog (Debug only, needs the models installed) |
+| `make bench-data` | download pinned public sets from huggingface.co and prepare local clips (network, opt-in) |
+| `make bench` | transcribe the selected prepared sets with installed models and score the run (opt-in) |
+| `make bench-check` | run offline scoring and publication checks on fixtures (CI) |
+| `make bench-publish` | validate a completed run and write aggregate results locally |
+| `make bench-golden` | regenerate scorer parity fixtures with regex and kaldialign from PyPI through uv (network, opt-in) |
+| `make bench-latency` | measure end of speech to insertion in a scratch TextEdit document (opt-in) |
 | `make g0` | the dictation-under-load gate: builds an optimized Debug app, makes three spoken fixtures with `say`, runs `G0_PAIRS` (default 200) idle and `G0_LOAD` (default `spin`) dictations in ABBA order into Halo's own test window, and prints the gate report from `build/g0/g0.jsonl`; it takes the screen for about 30 minutes |
 | `make g0-check` | self-test of the `make g0` report and gate (`Evals/dictation-load/g0.py selftest`), no app needed; CI runs it |
 | `make personalization-eval-data` | opt-in: download and prepare the Earnings-22 dev split for the term-recall harness (needs `uv`; never in CI) |
 | `make clean` | remove `build/` |
 
 Release builds, signing, notarization and the DMG are planned (`add-release-pipeline`). Debug builds are signed with the local identity once `make dev-signing` has run; every other build is signed ad hoc until `add-release-pipeline` adds Developer ID signing.
+
+## Benchmarks
+
+Halo measures speech recognition accuracy before and after cleanup on AMI meetings, Earnings-22 calls, Monsoon Indian-English conversations and VoxPopuli speeches. The published results record the test Mac and date. Idle-Mac throughput and end-of-speech insertion latency are pending. To reproduce the accuracy run, prepare the package cache with `make build`, install the models, run `make bench-data`, then run `make bench` once per set as shown in the operator guide. The opt-in download is about 4 GB and the prepared clips need another 2 GB. [Methodology](docs/benchmarks/methodology.md) · [Operator guide](Evals/asr-bench/README.md)
 
 ## Website
 

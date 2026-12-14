@@ -1,7 +1,8 @@
 import HaloCore
-import HaloSpeechEngine
 import Synchronization
 import Testing
+
+@testable import HaloSpeechEngine
 
 @Suite(.timeLimit(.minutes(1))) struct AneSchedulerTests {
     /// Counts jobs that started and the most that ever ran at once.
@@ -115,34 +116,41 @@ import Testing
     }
 
     @Test func alwaysOnLiveWaitsBehindFinalAndRunsBeforePost() async throws {
-        let scheduler = AneScheduler()
-        let gate = Gate()
-        let order = Mutex<[String]>([])
-        let finalJob: @Sendable () async throws -> Void = {
-            order.withLock { $0.append("final start") }
-            await gate.wait()
-            order.withLock { $0.append("final end") }
-        }
-        let liveJob: @Sendable () async throws -> Void = {
-            order.withLock { $0.append("live") }
-        }
-        let postJob: @Sendable () async throws -> Void = {
-            order.withLock { $0.append("post") }
-        }
+        // Medium floor: the post job's .background QoS can starve under load; this test checks order, not priority.
+        try await AneScheduler.$minimumJobPriority.withValue(.medium) {
+            let scheduler = AneScheduler()
+            let gate = Gate()
+            let order = Mutex<[String]>([])
+            let postPriority = Mutex<TaskPriority?>(nil)
+            let finalJob: @Sendable () async throws -> Void = {
+                order.withLock { $0.append("final start") }
+                await gate.wait()
+                order.withLock { $0.append("final end") }
+            }
+            let liveJob: @Sendable () async throws -> Void = {
+                order.withLock { $0.append("live") }
+            }
+            let postJob: @Sendable () async throws -> Void = {
+                postPriority.withLock { $0 = Task.currentPriority }
+                order.withLock { $0.append("post") }
+            }
 
-        let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
-        await eventually("final started") { order.withLock { $0 } == ["final start"] }
+            let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
+            await eventually("final started") { order.withLock { $0 } == ["final start"] }
 
-        let live = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, liveJob) }
-        let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, postJob) }
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(order.withLock { $0 } == ["final start"])
+            let live = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, liveJob) }
+            await eventually("live queued") { await scheduler.queuedKinds == [.alwaysOnLive] }
+            let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, postJob) }
+            await eventually("post queued") { await scheduler.queuedKinds == [.alwaysOnLive, .alwaysOnPost] }
+            #expect(order.withLock { $0 } == ["final start"])
 
-        gate.open()
-        try await final.value
-        try await live.value
-        try await post.value
-        #expect(order.withLock { $0 } == ["final start", "final end", "live", "post"])
+            gate.open()
+            try await final.value
+            try await live.value
+            try await post.value
+            #expect(order.withLock { $0 } == ["final start", "final end", "live", "post"])
+            #expect(try #require(postPriority.withLock { $0 }) >= .medium)
+        }
     }
 
     @Test func alwaysOnLiveRunsAtUtility() async throws {
@@ -154,33 +162,52 @@ import Testing
     }
 
     @Test func historyPassRunsAfterALaterFinalAndBeforePost() async throws {
-        let scheduler = AneScheduler()
-        let gate = Gate()
-        let order = Mutex<[String]>([])
-        let blockerJob: @Sendable () async throws -> Void = {
-            order.withLock { $0.append("running") }
-            await gate.wait()
+        // Medium floor: the post job's .background QoS can starve under load; this test checks order, not priority.
+        try await AneScheduler.$minimumJobPriority.withValue(.medium) {
+            let scheduler = AneScheduler()
+            let gate = Gate()
+            let order = Mutex<[String]>([])
+            let postPriority = Mutex<TaskPriority?>(nil)
+            let blockerJob: @Sendable () async throws -> Void = {
+                order.withLock { $0.append("running") }
+                await gate.wait()
+            }
+            let postJob: @Sendable () async throws -> Void = {
+                postPriority.withLock { $0 = Task.currentPriority }
+                order.withLock { $0.append("post") }
+            }
+            let historyJob: @Sendable () async throws -> Void = { order.withLock { $0.append("history") } }
+            let finalJob: @Sendable () async throws -> Void = { order.withLock { $0.append("final") } }
+
+            let blocker = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, blockerJob) }
+            await eventually("blocker started") { order.withLock { $0 } == ["running"] }
+            let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, postJob) }
+            await eventually("post queued") { await scheduler.queuedKinds == [.alwaysOnPost] }
+            let history = Task { try await scheduler.run(.historyPass, engine: .ultra, historyJob) }
+            await eventually("history queued") { await scheduler.queuedKinds == [.alwaysOnPost, .historyPass] }
+            let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
+            await eventually("final queued") {
+                await scheduler.queuedKinds == [.alwaysOnPost, .historyPass, .dictationFinal]
+            }
+            #expect(order.withLock { $0 } == ["running"])
+
+            gate.open()
+            try await blocker.value
+            try await final.value
+            try await history.value
+            try await post.value
+            #expect(order.withLock { $0 } == ["running", "final", "history", "post"])
+            #expect(try #require(postPriority.withLock { $0 }) >= .medium)
         }
-        let postJob: @Sendable () async throws -> Void = { order.withLock { $0.append("post") } }
-        let historyJob: @Sendable () async throws -> Void = { order.withLock { $0.append("history") } }
-        let finalJob: @Sendable () async throws -> Void = { order.withLock { $0.append("final") } }
+    }
 
-        let blocker = Task { try await scheduler.run(.alwaysOnLive, engine: .ultra, blockerJob) }
-        await eventually("blocker started") { order.withLock { $0 } == ["running"] }
-        let post = Task { try await scheduler.run(.alwaysOnPost, engine: .ultra, postJob) }
-        try await Task.sleep(for: .milliseconds(50))
-        let history = Task { try await scheduler.run(.historyPass, engine: .ultra, historyJob) }
-        try await Task.sleep(for: .milliseconds(50))
-        let final = Task { try await scheduler.run(.dictationFinal, engine: .ultra, finalJob) }
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(order.withLock { $0 } == ["running"])
-
-        gate.open()
-        try await blocker.value
-        try await final.value
-        try await history.value
-        try await post.value
-        #expect(order.withLock { $0 } == ["running", "final", "history", "post"])
+    @Test func minimumJobPriorityRaisesOnlyInsideItsBinding() {
+        #expect(AneScheduler.jobPriority(for: .alwaysOnPost) == .background)
+        #expect(AneScheduler.jobPriority(for: .dictationFinal) == .userInitiated)
+        AneScheduler.$minimumJobPriority.withValue(.medium) {
+            #expect(AneScheduler.jobPriority(for: .alwaysOnPost) == .medium)
+            #expect(AneScheduler.jobPriority(for: .dictationFinal) == .userInitiated)
+        }
     }
 
     @Test func historyPassIsQueuedNotDroppedWhileAJobRuns() async throws {

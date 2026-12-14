@@ -96,13 +96,14 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 | `TapFilter` | `Hotkeys/TapFilter.swift` |
 | `ElementToken`, `FocusedElement`, `FocusRead`, `TextState`, `AccessibilityClient`, `LiveAccessibilityClient` | `Insertion/AccessibilityClient.swift` |
 | `AppClass` | `Insertion/AppClass.swift` |
+| `DebugScratchDocument`, `DebugScratchRefusal`, `DebugScratchWrite`, `DebugScratchInsertion` (Debug only) | `Insertion/DebugScratchDocument.swift` |
 | `ClipboardPolicy` | `Insertion/ClipboardPolicy.swift` |
 | `InputSourceState` | `Insertion/InputSourceState.swift` |
 | `InsertionPlanner` | `Insertion/InsertionPlanner.swift` |
 | `FrontmostApp`, `InsertionTarget` | `Insertion/InsertionTarget.swift` |
 | `KeyPoster` | `Insertion/KeyPoster.swift` |
 | `PasteKeyResolver` | `Insertion/PasteKeyResolver.swift` |
-| `PasteboardStore`, `ClipboardSnapshot`, `PasteboardWriting`, `PasteboardWriter`, `PendingSnapshot`, `ClipboardSnapshotting`, `ClipboardSnapshotter` | `Insertion/PasteboardClient.swift` |
+| `PasteboardStore`, `ClipboardSnapshot`, `PasteboardWriteResult` (`written` or `rejected`; a rejected promise posts no Paste), `PasteboardWriting`, `PasteboardWriter`, `PendingSnapshot`, `ClipboardSnapshotting`, `ClipboardSnapshotter` | `Insertion/PasteboardClient.swift` |
 | `TerminalText` | `Insertion/TerminalText.swift` |
 | `InsertionClock`, `SystemInsertionClock`, `VerifyCode`, `RestoreCode`, `InsertionResult`, `TextInserter` | `Insertion/TextInserter.swift` |
 | `UnicodeTyper` | `Insertion/UnicodeTyper.swift` |
@@ -112,6 +113,8 @@ The controller exposes mode, session state, level, `meterReading`, `hotkeyFocus`
 `DictationShortcuts.defaultChords` (`[ShortcutAction: SessionHotkey]`) is the public list of default global chords: Pause Control-Shift-Space, Paste Last Transcript Control-Command-V and Copy Last Transcript Control-Command-C; Toggle has none. It is built from the same `defaultShortcut` values as the `KeyboardShortcuts.Name` initials, so the two cannot drift, and `AppTests/ShortcutCollisionTests` checks `HaloUI`'s `LibraryShortcuts` global rows against it (add-library-views D14). `DictationShortcuts.refusal(for:action:others:inApp:)` refuses a chord another dictation action uses ("Halo already uses this shortcut for <action>.") and then a chord in `inApp` ("Halo uses this shortcut for <meaning>."); `inApp` defaults to empty. `ShortcutRecorder(_:inApp:onChange:)` passes it through; the app's Settings recorder fills it from `LibraryShortcuts.inAppChords(registry:)` (`App/Settings/InAppShortcuts.swift`), so a user cannot record a chord Halo's menus bind or reserve. `DictationShortcutsTests` covers the defaults and the in-app refusal.
 
 Accessibility calls use the AX queue. Clipboard snapshot reads use the snapshotter queue, and the pasteboard promise never waits for AX. Never set AXManualAccessibility or query kAXFocusedApplicationAttribute.
+
+**Debug scratch insertion (add-asr-benchmarks D11).** `DebugScratchDocument`, `DebugScratchRefusal`, `DebugScratchWrite`, `DebugScratchInsertion`, `TextInserter.insertInScratch(_:target:write:)` and `LiveAccessibilityClient.writeToScratch(_:token:pid:document:)` exist only under `#if DEBUG`, for `make bench-latency` (the app's `SpeechDebugTrigger` calls them); Release has none of them. The scratch route uses the AX write only: it has no keyed or clipboard fallback, and a native, non-secure focused element is required. It writes only after the TextEdit document's exact file URL, the scratch file's inode (and its private directory's identity) and focus are re-verified immediately before the AX setter on the same token, and reports `wrongTarget` otherwise; an admission refusal is written only to the recipe's reserved, empty `refusal.*` marker. Its focus check reads the system-wide `kAXFocusedApplicationAttribute` as an extra, fail-closed confirmation that TextEdit's PID is frontmost; this Debug-only check is the one exception to the rule above, which stands for every Release path.
 
 Run `swift run --package-path Packages/HaloPlatform insbench layouts` to inspect paste-key mappings. The other commands are `fixture` (disposable native and web fields), `insert` (conformance), `keys` (hotkey delivery), and `capture` (audio timing: the legacy capture by default, `capture --hub` for the hub with `--pause`, `--builtin`, `--nondefault` or `--uid`, `capture --paired` for the legacy and hub paths alternated run by run with a device-mode `PairedVerdict` summary, and `capture --verdict-real-app <hub.log> <legacy.log>` for the real-app verdict from each path's `log show` output, and `capture --is-running-input --pid <n>` for one process's input state). Codes and timings only.
 
@@ -142,3 +145,5 @@ Tests (Swift Testing) in `Tests/HaloPlatformTests/`: `PermissionRegimeTests`, `C
 | `swift test --package-path Packages/HaloPlatform` | the package tests with SwiftPM; no Xcode project needed |
 | `make test` | the full suite through `xcodebuild`, including `HaloPlatformTests` |
 | `make lint` | swift-format lint and the source guards |
+
+Test notes (fix-test-stability): every wall-clock upper bound uses `timingBudget()` from `Tests/HaloPlatformTests/TimingBudget.swift` (the limit times `HALO_TIMING_SLACK`, at least 1; CI sets 1000). Capture finish bounds measure to `Recording.endedAt` (`HubRig.swift`), the instant the stream ended read in the recording's own task, because a parallel run keeps the main actor busy. History sink fakes capture `[weak self]`, never `[unowned self]`, because a session can settle after its test returned. Hub tests let the drain run (`settle()`, or wait until the clock passes the stamped cycles) before a client restarts.
