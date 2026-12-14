@@ -487,7 +487,7 @@ extension LocalStore {
             guard let (fileID, wrapped, byteCount) = row, let uuid = UUID(uuidString: fileID),
                 uuid.uuidString.lowercased() == fileID
             else { throw StoreError.invalidAttachment }
-            var fileKey = try self.unwrap(wrapped, audioKey: audioKey)
+            var fileKey = try Self.unwrap(wrapped, audioKey: audioKey)
             defer { fileKey.resetBytes(in: 0..<fileKey.count) }
             let bytes = try AskAttachmentCleanup.withDirectory(at: self.root) { directory in
                 try AttachmentFile.read(

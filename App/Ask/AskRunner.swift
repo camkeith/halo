@@ -996,6 +996,9 @@ actor AskRunner: AskQuitWork {
             case .cancelled: failure = .serviceQuit
             default: failure = .other
             }
+        } catch is ServiceClientError {
+            // Peer signing refused the connection, or the reply could not be read: the model service, not the library.
+            failure = .serviceQuit
         } catch {
             failure = .libraryUnavailable
         }

@@ -1,20 +1,60 @@
 import Foundation
 import HaloCore
+import Synchronization
 import os
 
 /// The object `HaloLLM.xpc` exports (add-llm-service D3). Each call decodes its JSON, runs on the `ModelManager`
 /// and replies an `LLMReply`; a request that does not decode replies `malformedSpec` and never crashes the service.
-/// Guard messages go to the `GPUGate` in the order NSXPC delivers them; a connection's end releases the gate.
+/// Each connection gets its own responder. Model work waits for preceding guard updates to reach the shared gate.
 public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConnectionObserver, Sendable {
+    private enum Admission: Sendable {
+        case guardUpdate(held: Bool, sequence: UInt64)
+        case work(@Sendable (Bool) -> Void)
+    }
+
     private let ping: PingResponder
     private let manager: ModelManager
-    private let gate: GPUGate
+    private let admission: AsyncStream<Admission>.Continuation
+    private let retired = Mutex(false)
 
-    public init(ping: PingResponder, manager: ModelManager, gate: GPUGate) {
+    public convenience init(ping: PingResponder, manager: ModelManager, gate: GPUGate) {
+        self.init(ping: ping, manager: manager, gate: gate, onGuardCleanup: {})
+    }
+
+    init(
+        ping: PingResponder, manager: ModelManager, gate: GPUGate,
+        onGuardCleanup: @escaping @Sendable () -> Void
+    ) {
         self.ping = ping
         self.manager = manager
-        self.gate = gate
+        let (events, continuation) = AsyncStream<Admission>.makeStream()
+        admission = continuation
+        super.init()
+        let session = UUID()
+        Task(priority: .userInitiated) { [weak self] in
+            var initialized = false
+            for await event in events {
+                let open = self?.isOpen == true
+                switch event {
+                case .guardUpdate(let held, let sequence):
+                    guard open else { continue }
+                    await gate.setGuard(held: held, sequence: sequence, session: session) { [weak self] in
+                        self?.isOpen == true
+                    }
+                    initialized = true
+                case .work(let dispatch):
+                    // Reaching this event acknowledges application, not merely receipt, of the guard update.
+                    dispatch(open && initialized)
+                }
+            }
+            await gate.connectionInvalidated(session: session)
+            onGuardCleanup()
+        }
     }
+
+    deinit { admission.finish() }
+
+    private var isOpen: Bool { retired.withLock { !$0 } }
 
     public func ping(withReply reply: @escaping @Sendable (Data) -> Void) {
         ping.ping(withReply: reply)
@@ -29,17 +69,15 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
         guard let request = try? ActivateRequest(jsonData: request) else {
             return Self.send(LLMReply<SwitchOutcome>.failure(.malformedSpec), to: reply)
         }
-        let manager = manager
-        Task(priority: .userInitiated) { Self.send(LLMReply.value(await manager.activate(request)), to: reply) }
+        runModelWork(priority: .userInitiated, reply: reply) { await $0.activate(request) }
     }
 
     public func generate(_ request: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
         guard let request = try? LLMRequest(jsonData: request) else {
             return Self.send(LLMReply<LLMResult>.failure(.malformedSpec), to: reply)
         }
-        let manager = manager
-        Task(priority: request.role.isInteractive ? .userInitiated : .utility) {
-            Self.send(await Self.reply { try await manager.generate(request) }, to: reply)
+        runModelWork(priority: request.role.isInteractive ? .userInitiated : .utility, reply: reply) {
+            try await $0.generate(request)
         }
     }
 
@@ -63,14 +101,10 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
                 sink.deliver(data)
             }
         }
-        let manager = manager
-        Task(priority: request.role.isInteractive ? .userInitiated : .utility) {
+        runModelWork(priority: request.role.isInteractive ? .userInitiated : .utility, reply: reply) {
             let privateDiagnostics = request.role == .agent
-            let result = await Self.reply {
-                try await manager.generate(request, privateDiagnostics: privateDiagnostics, events: events)
-            }
-            if !privateDiagnostics { HaloLog.llm.debug("llm stream events=\(sequence.withLock { $0 })") }
-            Self.send(result, to: reply)
+            defer { if !privateDiagnostics { HaloLog.llm.debug("llm stream events=\(sequence.withLock { $0 })") } }
+            return try await $0.generate(request, privateDiagnostics: privateDiagnostics, events: events)
         }
     }
 
@@ -81,32 +115,27 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
     }
 
     public func setDictationGuard(held: Bool, sequence: UInt64) {
-        // Tasks may start out of order; the gate ignores a message older than the last one it accepted.
-        let gate = gate
-        Task(priority: .userInitiated) { await gate.setGuard(held: held, sequence: sequence) }
+        admission.yield(.guardUpdate(held: held, sequence: sequence))
     }
 
     public func quickCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
         guard let spec = try? ModelSpec(jsonData: spec) else {
             return Self.send(LLMReply<QuickCheckResult>.failure(.malformedSpec), to: reply)
         }
-        let manager = manager
-        Task(priority: .utility) { Self.send(await Self.reply { try await manager.quickCheck(spec) }, to: reply) }
+        runModelWork(priority: .utility, reply: reply) { try await $0.quickCheck(spec) }
     }
 
     public func speedCheck(_ spec: Data, withReply reply: @escaping @Sendable (Data) -> Void) {
         guard let spec = try? ModelSpec(jsonData: spec) else {
             return Self.send(LLMReply<SpeedMeasurement>.failure(.malformedSpec), to: reply)
         }
-        let manager = manager
-        Task(priority: .utility) { Self.send(await Self.reply { try await manager.speedCheck(spec) }, to: reply) }
+        runModelWork(priority: .utility, reply: reply) { try await $0.speedCheck(spec) }
     }
 
     public func unload(withReply reply: @escaping @Sendable (Data) -> Void) {
-        let manager = manager
-        Task {
-            await manager.unload()
-            Self.send(LLMReply.value(LLMAck()), to: reply)
+        runModelWork(priority: .userInitiated, reply: reply) {
+            await $0.unload()
+            return LLMAck()
         }
     }
 
@@ -121,8 +150,22 @@ public final class LLMServiceResponder: NSObject, HaloLLMServiceXPC, ServiceConn
     }
 
     public func connectionEnded() {
-        let gate = gate
-        Task { await gate.connectionInvalidated() }
+        retired.withLock { $0 = true }
+        admission.finish()
+    }
+
+    private func runModelWork<Value: Codable & Sendable>(
+        priority: TaskPriority, reply: @escaping @Sendable (Data) -> Void,
+        _ body: @escaping @Sendable (ModelManager) async throws -> Value
+    ) {
+        let dispatch: @Sendable (Bool) -> Void = { [weak self] admitted in
+            guard admitted else { return Self.send(LLMReply<Value>.failure(.cancelled), to: reply) }
+            Task(priority: priority) { [weak self] in
+                guard let self, isOpen else { return Self.send(LLMReply<Value>.failure(.cancelled), to: reply) }
+                Self.send(await Self.reply { try await body(manager) }, to: reply)
+            }
+        }
+        if case .terminated = admission.yield(.work(dispatch)) { dispatch(false) }
     }
 
     private static func reply<Value: Codable & Sendable>(

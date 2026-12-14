@@ -7,6 +7,30 @@ import Testing
 @testable import Halo
 
 @Suite(.serialized) @MainActor struct AskServiceExitTests {
+    /// A refused connection (peer signing) or an unreadable reply names the model service, never the library.
+    @Test func aRefusedServiceConnectionIsNotALibraryFailure() async throws {
+        let fixture = try await TemporaryStore()
+        defer { fixture.remove() }
+        let runner = AskRunner(store: fixture.store, service: RefusingService(), tier: .essentials)
+        let thread = AskThread.start(text: "Question", lookIn: AskScope(shipped: [.dictations]), at: .now)
+        let version = try #require(thread.selectedPath().first)
+        try await fixture.store.createConversation(
+            id: thread.id, firstVersion: version, attachments: [], at: .now)
+        try await runner.enqueue(
+            chatID: thread.id, versionID: version.id, model: .init(id: HardwareModelTiers.qwen4B, contextTokens: 8_192))
+        await runner.waitForReply(in: thread.id)
+        #expect(try await fixture.store.replyDetails(conversationID: thread.id)[version.id]?.failure == "serviceQuit")
+    }
+
+    private actor RefusingService: AskStreamingService {
+        func streamAsk(_ request: LLMRequest, onEvent: @escaping @Sendable (LLMStreamEvent) -> Void)
+            async throws -> LLMResult
+        {
+            throw ServiceClientError.connectionFailed(description: "xpc_transport")
+        }
+        func cancel(requestID: UUID) async {}
+    }
+
     @Test func serviceExitKeepsPartialAndRetrySavesADistinctVersion() async throws {
         let fixture = try await TemporaryStore()
         defer { fixture.remove() }

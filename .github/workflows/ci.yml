@@ -71,6 +71,7 @@ jobs:
           restore-keys: |
             build-${{ runner.os }}-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('Halo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Scripts/patches/**') }}-
       - run: make bootstrap
+      - run: make release-fixtures-ci
       - run: make docs-check
       - run: make lint
       - run: make test-core
@@ -80,6 +81,7 @@ jobs:
       # On the self-hosted runner HALO_SLOT (set in the runner's .env) shares the Mac's build slots with local work.
       - run: ${HALO_SLOT:+"$HALO_SLOT" test} make build
       - run: make smoke
+      - run: make notices-check
       - run: ${HALO_SLOT:+"$HALO_SLOT" test} make test
       - name: Record App test results
         shell: bash

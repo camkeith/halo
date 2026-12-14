@@ -27,6 +27,7 @@
             editor: SnippetEditorState? = nil, models: ModelsSettingsViewState? = nil,
             language: LanguageModelFacts? = nil, modelsOpening: ModelsSettingsView.Opening? = nil,
             scrollTo offset: CGFloat? = nil, selectedLanguageModel: ModelSpec.ID? = nil, ask: AskSettingsView? = nil,
+            showsSparkleNotice: Bool = false, updates: GeneralSettingsViewState.Updates? = nil,
             acknowledgementsRequest: Int = 0
         ) -> NSWindow {
             let dictation = DictationSettingsView(
@@ -38,7 +39,8 @@
                 },
                 appIcon: SettingsInputs.appIcon, scrollTarget: scrollsTo)
             let general = GeneralSettingsView(
-                state: general ?? GeneralSettingsViewState(loginItem: loginItem), actions: GeneralSettingsActions())
+                state: general ?? GeneralSettingsViewState(loginItem: loginItem, updates: updates),
+                actions: GeneralSettingsActions())
             let dictionaryView = DictionarySettingsView(
                 state: dictionary, actions: DictionarySettingsActions(), opening: opening)
             let snippetsView = SnippetsSettingsView(state: snippets, actions: SnippetsSettingsActions(), editor: editor)
@@ -52,8 +54,10 @@
             let privacy = PrivacySettingsView(
                 state: privacy ?? privacyState, actions: PrivacySettingsActions(), offline: .constant(false))
             let advanced = AdvancedSettingsView(state: advanced, actions: AdvancedSettingsActions())
+            var aboutActions = AboutSettingsActions(openThirdPartyNotices: {})
+            if showsSparkleNotice { aboutActions.openSparkleNotice = {} }
             let about = AboutSettingsView(
-                state: aboutState, actions: AboutSettingsActions(), acknowledgementsRequest: acknowledgementsRequest)
+                state: aboutState, actions: aboutActions, acknowledgementsRequest: acknowledgementsRequest)
             var panes: [SettingsWindowController.Tab] = [
                 .init(label: "General", symbol: "gearshape", view: AnyView(general)),
                 .init(label: "Dictation", symbol: "mic", view: AnyView(dictation)),
@@ -111,6 +115,14 @@
 
         /// The window on its General tab.
         static func generalWindow() -> NSWindow { paneWindow(0) }
+
+        /// General in a Distribution build with feed settings: the Updates rows, online or Offline (D6).
+        static func generalUpdatesWindow(offline: Bool) -> NSWindow {
+            let window = SettingsFixtures.window(dictation, updates: .init(automatic: !offline, offline: offline))
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 0
+            scrollToEnd(window)
+            return window
+        }
 
         /// General with the Notices rows changed from their defaults, or with Halo's menu bar icon behind the camera
         /// (improve-notch-island D7, D20).
@@ -238,6 +250,12 @@
         static func aboutLicenseWindow() -> NSWindow { paneWindow(7, down: 300) }
         /// About as Help › Acknowledgements opens it: scrolled to the Acknowledgements section by the pane itself.
         static func aboutAcknowledgementsWindow() -> NSWindow { paneWindow(7, acknowledgementsRequest: 1) }
+
+        static func aboutSparkleNoticeWindow() -> NSWindow {
+            let window = SettingsFixtures.window(dictation, startsAtBottom: true, showsSparkleNotice: true)
+            (window.contentViewController as? NSTabViewController)?.selectedTabViewItemIndex = 7
+            return window
+        }
 
         /// Privacy with a shorter dictation window chosen: 7 days, audio for 24 hours (add-dictation-history D5).
         static func privacyHistoryWindow() -> NSWindow {

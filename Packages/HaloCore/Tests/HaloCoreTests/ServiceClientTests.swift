@@ -19,12 +19,15 @@ import Testing
     private static func pingExporting(_ sink: RecordingSink, endpoint: NSXPCListenerEndpoint) async throws -> PingReply
     {
         let connection = XPCConnection.open(
-            kind: .llm, endpoint: endpoint, interface: NSXPCInterface(with: HaloServiceXPC.self),
+            kind: .llm, destination: .endpoint(endpoint), peerSigning: nil,
+            interface: NSXPCInterface(with: HaloServiceXPC.self),
             exportedInterface: NSXPCInterface(with: HaloLLMStreamSinkXPC.self), exportedObject: sink,
-            interruptionHandler: {}, invalidated: { _ in })
+            interruptionHandler: { _ in }, invalidated: { _ in }
+        ).connection
         defer { connection.invalidate() }
-        let data: Data = try await XPCConnection.call(on: connection, as: (any HaloServiceXPC).self) {
-            service, finish in
+        let data: Data = try await XPCConnection.call(
+            on: connection, authenticated: false, as: (any HaloServiceXPC).self
+        ) { service, finish in
             service.ping { finish(.success($0)) }
         }
         return try PingReply(jsonData: data)
@@ -77,10 +80,12 @@ import Testing
             try await ServiceClient(kind: .speech, endpoint: listener.endpoint).ping()
         }
 
-        guard case .connectionFailed = error else {
+        guard case .connectionFailed(let description) = error else {
             Issue.record("expected connectionFailed, got \(String(describing: error))")
             return
         }
+        #expect(!description.isEmpty)
+        #expect(description != "xpc_transport")
         withExtendedLifetime(delegate) {}
     }
 

@@ -14,7 +14,10 @@ enum MainMenu {
 
     static let disabledDictationKey = "NSDisabledDictationMenuItem"
 
-    static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry) -> NSMenu {
+    /// `checksForUpdates` adds Check for Updates…, only in a build that can update (add-release-pipeline D6).
+    static func make(registry: LibrarySectionRegistry = LibraryOwnerViews.liveRegistry, checksForUpdates: Bool = false)
+        -> NSMenu
+    {
         // Halo's windows never use tabs, so AppKit must not add Show Tab Bar, Show All Tabs, the tab items and Merge
         // All Windows to the View and Window menus (QA round 1 F5: no dead controls).
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -45,7 +48,8 @@ enum MainMenu {
         let fileMenu = registry.showsMoveToTrash ? [Self.fileMenu(registry: registry)] : []
         let askMenus = registry.shipped.contains(.ask) ? [askMenu()] : []
         let menus =
-            [appMenu()] + fileMenu + [editMenu(), viewMenu(registry: registry)] + askMenus
+            [appMenu(checksForUpdates: checksForUpdates)] + fileMenu + [editMenu(), viewMenu(registry: registry)]
+            + askMenus
             + [windowMenu, helpMenu]
         for submenu in menus {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
@@ -67,11 +71,11 @@ enum MainMenu {
             ])
     }
 
-    private static func appMenu() -> NSMenu {
-        menu(
+    private static func appMenu(checksForUpdates: Bool) -> NSMenu {
+        let updates = checksForUpdates ? [item(UpdateCopy.menuTitle, #selector(AppDelegate.checkForUpdates(_:)))] : []
+        return menu(
             "Halo",
-            [
-                item("About Halo", #selector(AppDelegate.showAbout(_:))),
+            [item("About Halo", #selector(AppDelegate.showAbout(_:)))] + updates + [
                 .separator(),
                 // Opens the Settings window (add-dictation D11).
                 item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
