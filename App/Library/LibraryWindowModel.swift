@@ -30,6 +30,7 @@ enum LibraryMenuCommand: Equatable {
 final class LibraryWindowModel {
     /// The App's part of the window's commands.
     struct Host {
+        var postOutcome: @MainActor (NoticeCatalog.LibraryOutcome) -> Void = { _ in }
         /// Settings on a tab ("Models", "Dictation"), or on its current tab for nil.
         var openSettings: @MainActor (String?) -> Void = { _ in }
         var showDiagnostics: @MainActor () -> Void = {}
@@ -99,8 +100,10 @@ final class LibraryWindowModel {
         await reload()
     }
 
-    /// The App could not open the store: the unavailable state, never the empty copy.
-    func storeOpenFailed() {
+    /// The App could not open the store: the unavailable state, never the empty copy. `outOfSpace` names a nearly
+    /// full disk as the cause (QA RES-3).
+    func storeOpenFailed(outOfSpace: Bool = false) {
+        state.outOfSpace = outOfSpace
         state.load = .unavailable
     }
 
@@ -112,10 +115,11 @@ final class LibraryWindowModel {
             do {
                 try await store.open()
                 storeIsOpen = true
+                state.outOfSpace = false
                 host.storeReopened()
             } catch {
                 // LocalStore.open logs the case name.
-                state.load = .unavailable
+                storeOpenFailed(outOfSpace: store.isLowOnSpace)
                 return
             }
         }
@@ -489,7 +493,7 @@ final class LibraryWindowModel {
 
     /// Runs one store write, registers its Undo under `name` (nil: not undoable), then reloads. The write returns the
     /// change sets it recorded, in order. Its sheet or confirmation has already closed, so a refusal the window could
-    /// not predict (a name taken since, a folder child's name) is shown in a notice alert.
+    /// not predict (a name taken since, a folder child's name) is reported by the toast owner.
     private func write(
         _ name: String?, _ operation: @escaping @Sendable (LocalStore, Date) async throws -> [String]
     ) {
@@ -500,29 +504,30 @@ final class LibraryWindowModel {
                 if let name, !sets.isEmpty { registerUndo(name: name) { sets } }
             } catch {
                 HaloLog.store.notice("library write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                state.alert = .changeNotMade(Self.refusal(error))
+                host.postOutcome(.changeNotMade(Self.refusal(error)))
             }
             await reload()
         }
     }
 
     /// The notice sentence for a write the store refused or could not make. Never names user text.
-    static func refusal(_ error: any Error) -> String {
+    static func refusal(_ error: any Error) -> NoticeCatalog.LibraryOutcome.Refusal {
         switch error as? StoreError {
-        case .tagExists: "Another tag already has one of the new names."
-        case .invalidFolder: "Another folder in the same place already has that name, or the folder is gone."
-        case .invalidTag: "Tags use letters, digits, _ and -, with / between levels."
-        default: "Halo couldn't save the change to your library."
+        case .tagExists: .tagExists
+        case .invalidFolder: .invalidFolder
+        case .invalidTag: .invalidTag
+        default: .failed
         }
     }
 
     // MARK: Undo and Redo (D12)
 
-    /// What one Undo or Redo did: the change sets it recorded, and the alert to show when part or all of it could
+    /// What one Undo or Redo did: the change sets it recorded, and the outcome to report when part or all of it could
     /// not be reverted.
     private struct RevertOutcome {
         var recorded: [String] = []
-        var notice: LibraryAlert?
+        var failure: NoticeCatalog.LibraryOutcome.UndoFailure?
+        var kept = false
     }
 
     /// The registration's own target, so a Redo that would do nothing can be removed alone.
@@ -547,38 +552,42 @@ final class LibraryWindowModel {
     }
 
     /// Reverts the change sets. A change that can no longer be undone (a note in it was erased, or its names
-    /// expired) or a field kept because it changed later is reported in an alert. A thrown write ends the group,
-    /// keeping any committed inverses. When nothing was recorded, the inverse registration is removed.
+    /// expired) or a field kept because it changed later is reported by the toast owner. A thrown write stops
+    /// the group and keeps committed inverses. When nothing was recorded, the empty inverse is removed.
     private func revert(name: String, _ pending: @escaping @MainActor () async -> [String]) {
         let store = self.store
-        let isRedo = undoManager()?.isRedoing == true
+        let operation: NoticeCatalog.LibraryOutcome.Revert = undoManager()?.isRedoing == true ? .redo : .undo
         let task = Task {
-            guard let store else { return RevertOutcome() }
             var outcome = RevertOutcome()
-            var kept = false
-            // The newest change set first. The inverses are recorded in the order they ran, so the next revert
-            // undoes them newest first too.
+            guard let store else { return outcome }
             for id in await pending().reversed() {
                 do {
                     let result = try await store.undoChangeSet(id: id, at: Date())
                     if let next = result.recordedChangeSetID { outcome.recorded.append(next) }
-                    if let reason = result.unavailableReason { outcome.notice = .undoUnavailable(reason) }
-                    if !result.keptFields.isEmpty { kept = true }
+                    switch result.state {
+                    case .tombstone: outcome.failure = .erased
+                    case .expired: outcome.failure = .expired
+                    case .available, .undone: break
+                    }
+                    if !result.keptFields.isEmpty { outcome.kept = true }
                 } catch {
-                    outcome.notice = .revertFailed(isRedo: isRedo, hasInverse: !outcome.recorded.isEmpty)
+                    outcome.failure = .failed
                     HaloLog.store.notice(
-                        "library revert write failed reason=\(DictationHistory.reason(error), privacy: .public)")
-                    return outcome
+                        "library undo failed reason=\(DictationHistory.reason(error), privacy: .public)")
+                    break
                 }
             }
-            if outcome.notice == nil, kept { outcome.notice = .undoKeptLaterChange }
             return outcome
         }
         let inverse = registerUndo(name: name) { await task.value.recorded }
         Task {
             let outcome = await task.value
             if outcome.recorded.isEmpty, let inverse { undoManager()?.removeAllActions(withTarget: inverse) }
-            if let notice = outcome.notice { state.alert = notice }
+            if let failure = outcome.failure {
+                host.postOutcome(.revertUnavailable(operation, failure, partial: !outcome.recorded.isEmpty))
+            } else if outcome.kept {
+                host.postOutcome(.keptLaterChange(operation))
+            }
             await reload()
         }
     }

@@ -63,7 +63,7 @@ import Testing
     @Test func failedAttemptShowsNoGold() {
         let view = plateView(level: -12)
         view.apply(model(.listening(labeled: false), level: -12))
-        view.apply(FloatingBarModel(kind: .notice(.transcriptionFailed)))
+        view.apply(FloatingBarModel(kind: .notice(NoticeCatalog.d11())))
         #expect(view.ghost.opacity == 0)
         #expect(view.gold.opacity == 0)
         #expect(view.ink.opacity == 1)
@@ -116,7 +116,7 @@ import Testing
         let writing = plateView()
         writing.apply(FloatingBarModel(kind: .writing(labeled: false), reduceMotion: true, startedAt: t0))
         let failed = plateView()
-        failed.apply(FloatingBarModel(kind: .notice(.transcriptionFailed), reduceMotion: true))
+        failed.apply(FloatingBarModel(kind: .notice(NoticeCatalog.d11()), reduceMotion: true))
         #expect(writing.gold.opacity == 1)
         #expect(failed.gold.opacity == 0)
     }
@@ -164,7 +164,7 @@ import Testing
                 kind: .ready(labeled: false), fill: FloatingBarMotion.lowerLobeFraction, reduceMotion: reduceMotion,
                 startedAt: t0),
             FloatingBarModel(kind: .paused(labeled: false), reduceMotion: reduceMotion, startedAt: t0),
-            FloatingBarModel(kind: .notice(.transcriptionFailed), reduceMotion: reduceMotion),
+            FloatingBarModel(kind: .notice(NoticeCatalog.d11()), reduceMotion: reduceMotion),
         ]
         for other in others {
             let view = plateView(level: -12)

@@ -35,11 +35,31 @@ import Testing
             #expect(Array(summary.preview.utf8) == Array(entry.expected.utf8))
             #expect(Array(payload.utf8) == Array(entry.expected.utf8))
             #expect(library.hasCopyText == !entry.expected.isEmpty)
+            #expect(summary.hasCopyText == library.hasCopyText)
             #expect(summary.shownEqualsRaw == (entry.expected == entry.raw))
             #expect(record.rawText == entry.raw && record.cleanedText == (entry.cleaned ?? entry.raw))
             #expect(record.correctedText == entry.corrected)
             if entry.cleaned == "\t" { #expect(!summary.cleanedDiffers) }
         }
+    }
+
+    @Test func copyAvailabilityUsesFullSavedText() async throws {
+        let fixture = StoreFixture()
+        defer { fixture.remove() }
+        let store = fixture.store()
+        try await store.open()
+        let id = try await store.insertDictation(rawText: "raw", cleanedText: "clean", bundleID: nil, createdAt: .now)
+        try await store.setCorrectedText(id: id, text: " \r\n\t")
+        let blank = try #require(try await store.dictationSummaries(before: nil, limit: 4).first)
+        #expect(blank.preview.isEmpty && !blank.hasCopyText)
+        #expect(try await store.dictationTexts(ids: [id])[id] == "")
+
+        let padded = String(repeating: " ", count: 201) + "saved correction"
+        try await store.setCorrectedText(id: id, text: padded)
+        let beyondPreview = try #require(try await store.dictationSummaries(before: nil, limit: 4).first)
+        #expect(beyondPreview.preview == String(repeating: " ", count: 200))
+        #expect(beyondPreview.hasCopyText)
+        #expect(try await store.dictationTexts(ids: [id])[id] == padded)
     }
 
     @Test func summariesPageNewestFirst() async throws {
@@ -199,7 +219,11 @@ import Testing
         #expect(try await store.dictationCount(createdBefore: Date().addingTimeInterval(60)) == 2)
         #expect(try await store.dictationAudioCount(createdBefore: Date().addingTimeInterval(60)) == 2)
 
-        try await store.deleteAllDictations()
+        let live = UUID()
+        try await beginJournal(store, id: live)
+        let deleted = try await store.deleteAllDictations()
+        #expect(deleted == [first, session.uuidString.lowercased()])
+        #expect(try await store.dictation(id: live.uuidString.lowercased())?.state == .recording)
         #expect(try await store.dictationSummaries(before: nil, limit: 10).isEmpty)
         #expect(try await store.meetingTitle(id: meeting) == "Standup")
         #expect(try await store.noteBody(id: note) == "keep me\n")
@@ -207,7 +231,7 @@ import Testing
         let recordings = try await store.withDatabase { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM recording") ?? -1
         }
-        #expect(recordings == 0)
+        #expect(recordings == 1)
     }
 
     @Test func appendDuringALongReadKeepsFramesIntact() async throws {

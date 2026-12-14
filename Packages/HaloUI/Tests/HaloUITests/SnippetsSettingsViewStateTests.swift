@@ -66,6 +66,14 @@ import Testing
         #expect(fresh.triggerMessage == nil)
         #expect(fresh.canSave)
         #expect(editor(trigger: "!!", expansion: "x").triggerMessage == "A trigger needs at least one letter or digit.")
+        // QA personalize-4: a typed shortcut's punctuation is not spoken, so ";email" would fire on every "email".
+        for typed in [";email", "@thanks", "addr;", "C++"] {
+            let shortcut = editor(trigger: typed, expansion: "x")
+            #expect(
+                shortcut.triggerMessage
+                    == "A trigger can't start or end with punctuation. Halo hears words, not punctuation.")
+            #expect(!shortcut.canSave)
+        }
         #expect(
             editor(trigger: String(repeating: "a", count: 61), expansion: "x").triggerMessage
                 == "A trigger can be up to 60 characters.")
