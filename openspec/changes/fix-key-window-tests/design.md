@@ -32,9 +32,9 @@ A regular app's windows open on one of its own Spaces, which is hidden while ano
 
 The class keeps its pending reads without a lock, and only main actor code uses it. Its async method ran off the main actor because a nested type does not inherit its suite's isolation. The other test classes with async methods were checked: each is `Sendable` through its protocol, or on the main actor.
 
-### D5: The timeline waits for its list
+### D5: The timeline finds its own list
 
-`LibraryTimelineView.position` scrolls, then reads the list's rows through `RailViewport.scrollView` to place the restored row, pin the day, choose the rows that draw in and record the newest row seen. A background view finds that scroll view a turn after the list appears. On macOS 26 that is before those reads; on macOS 27.0.1 the canary shows it is after, so every step found no rows. `RailViewport.waitForList(of:)` waits for the scroll view and its rows, for 200 ms at most, and the list stays hidden meanwhile. The existing `TimelineRailWindowTests` cover it on the canary.
+A background view gives `RailViewport` the list's scroll view, which the opening position, paging and Back read. It took the first table as tall as its own frame. On macOS 27.0.1 the canary shows the sidebar's list first: it is as tall, and it touches the timeline's leading edge, so it passed the height check. The timeline then read the sidebar's table, whose row count never matches, and skipped every step that needs its rows. The lookup now takes the scroll view that contains the whole frame. The existing `TimelineRailWindowTests` cover it on both systems.
 
 ### D6: The canary selects its Xcode for the whole system
 
