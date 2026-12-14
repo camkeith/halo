@@ -59,10 +59,12 @@ extension ResourceCoordinator: ModelInstalling {}
 
     /// Starts the sequence unless one is already running. `ids` is the checked selection, in registry order.
     /// A model in `skipped` stays out. A ready model is left alone (`install` returns nil). An empty selection
-    /// does not start.
+    /// does not start. A model whose files failed their SHA-256 is left out: only the user's Repair, Try Again or
+    /// Re-download downloads it again (add-model-self-test D17).
     func start(_ ids: [String] = ModelRegistry.onboarding.map(\.id)) {
         guard let startupPermit else { return }
         self.startupPermit = nil
+        let ids = ids.filter { !DamagedModels.isDamaged(installer.readiness[$0]) }
         guard task == nil, !ids.isEmpty, !isPaused else { return }
         guard (try? egress.check(startupPermit)) != nil else { return pause() }
         run(ids, permit: startupPermit)

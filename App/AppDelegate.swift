@@ -193,6 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await coordinator.refresh()
             selfTests.start()
             llm.start()
+            // A damaged model is offered for repair, never downloaded on its own (add-model-self-test D17).
+            offerRepair(coordinator: coordinator)
             producers.resumeSavedChecklist(downloadChoice.installOrder)
             #if DEBUG
                 await producers.runDebugInstalls(arguments: ProcessInfo.processInfo.arguments)
@@ -349,6 +351,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             floatingBar.showPersonal(notice)
         }
+    }
+
+    /// One notice for the models whose files failed their SHA-256 at launch: Repair downloads them again through the
+    /// store's repair path; Not Now, or letting it close, leaves them as they are (add-model-self-test D17).
+    private func offerRepair(coordinator: ResourceCoordinator) {
+        let ids = DamagedModels.ids(readiness: coordinator.readiness)
+        let offline = modelEgressSettings.isOffline
+        guard let notice = DamagedModels.notice(for: ids, offline: offline) else { return }
+        guard !offline else { return showPersonal(PersonalNotice(notice)) }
+        showPersonal(PersonalNotice(notice) { [weak coordinator] in for id in ids { coordinator?.install(id) } })
     }
 
     /// What Halo learned, with Undo of that change set (D12, D13).
@@ -782,6 +794,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let island = IslandHost(
             dictation: controller, settings: settings, bar: bar, keepsDictations: keeps, openDictations: open)
         self.island = island
+        // Writing says why after a macOS update while the usual engine recompiles (add-model-self-test D16).
+        let gettingReady: @MainActor () -> Bool = { [weak self] in
+            self?.selfTests?.gettingReadyAfterUpdate(pin: settings.speechPin) ?? false
+        }
+        bar.gettingReady = gettingReady
+        island.gettingReady = gettingReady
         bar.start()
         island.start()
         observeDictation()
